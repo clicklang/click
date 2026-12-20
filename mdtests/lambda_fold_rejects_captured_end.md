@@ -1,7 +1,7 @@
-# A lambda fold that captures its end has no predecessor-call law
+# A lambda that captures the endpoint changes the prefix
 
-Changing the end argument changes every cell's body. The append law refuses
-the named function because its body reads the endpoint parameter.
+The shorter call uses a different step function. The closer cannot
+derive this equation by extending the prefix.
 
 ```click
 function captured_end(lo: uint64, hi: uint64) -> Integer {
@@ -13,12 +13,11 @@ theorem not_a_predecessor_call(lo: uint64, hi: uint64) {
     requires lo <= hi;
     requires hi < 18446744073709551615u64;
     ensures captured_end(lo, hi + 1u64) == captured_end(lo, hi) + to_integer(hi) by {
-        apply(integer_range_fold_append(captured_end(lo, hi)));
         close();
     }
 }
 ```
 
 ```expect
-fail: the fold's body also reads endpoint parameter `hi` in `captured_end`
+fail: could not establish `captured_end
 ```

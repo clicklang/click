@@ -5,13 +5,44 @@ lose their memory snapshot in four steps. Step 4's design (the path-graph
 context) approved 2026-12-03. P0 is implemented, and logical
 integer reads ask `ProgramPoint::read_version`.
 
+## Regression coverage
+
+The nightly test `every_mdtest_names_each_read_once` checks integer
+reads registered in the equality graph. For each memory state, address and
+read kind it fails if both point and memory names occur. It reports the
+producer of each memory-named read before failing. A verifier thread panic
+or an empty selection also fails the test. The same verification checks for
+distinct names that assumption-free load equality proves denote the same read.
+
+```sh
+cargo test --locked --lib every_mdtest_names_each_read_once -- --ignored --nocapture
+```
+
+Set `CLICK_MIXED_READ_NAMES_ONLY` to a fixture stem for diagnosis. Unset it
+for the full run. Set `CLICK_REPORT_LOAD_VARIABLE_FACTS=1` to also print the
+load-variable fact census for the selected fixtures. Nightly skips that report.
+
+The unfiltered run on the `a60fb8df65` corpus found zero
+mixed names across 6,742 fixtures. This result does not establish that every
+read has a point. The audit cannot detect a producer that only uses memory
+names or a read kind outside the integer registrations.
+
+When extending coverage, check the selected version and the raise/lower
+round trip through joins, calls, loop views and composite resource bodies.
+Keep the body's incoming point fixed as earlier clauses expose cells to
+later ones. Check uninitialized access separately from initialized ranges.
+Exercise typed reads, pointer provenance, symbolic offsets and reads
+assembled from bytes. For a read without a point ID, `synthesize_at_read_origin`
+still uses `synthesize_at_memory`. Identify its callers before removing that
+path. The [memory-history checks](../docs/internals/verification-efficiency.md#memory-history-checking-boundaries)
+cover the independent cost of selecting a version.
+
 ## Problem
 
-The program-point migration (`roadmap/smart-tactics.md`, "Program-point memory
-migration") moves reads from names keyed by a memory snapshot to names keyed
-by a program point, and then deletes the legacy snapshot walk
-(`resource_tracker::last_same_version_point`). Slices so far have each taken one
-narrow read shape. A general slice does not survive the test corpus.
+A read named by its program point and the same read named by a memory
+snapshot can become two terms that no proof rule relates. Migrate all
+producers of a given read shape together. The original attempt to migrate
+all shapes at once exposed dependencies on the old equality rules.
 
 The general slice tried on 2026-11-22: a read of a caller cell at a symbolic
 offset is named at the start of the recorded suffix in which every step left
@@ -62,7 +93,7 @@ memory (`reasoning/substitution.rs`; it now keeps entry and exact selections).
 | | relation | works for memory-named reads by | for point-named reads today |
 | --- | --- | --- | --- |
 | R1 | the same cell is one term while it is cached | the memory carrying the term | bypassed when a selector runs before the cached-value lookup |
-| R2 | a read across a step that facts prove separate equals the read before it | an explicit `preserve`; the fact-crossing walk is deleted | the touch index names one version for both reads only when no step touched the cell (`touch_load_equality`); a fact-separated step needs `preserve` |
+| R2 | a read across a step that facts prove separate equals the read before it | an explicit `close()`; the fact-crossing walk is deleted | the touch index names one version for both reads only when no step touched the cell (`touch_load_equality`); a fact-separated step needs `close()` |
 | R3 | exact lookup: a goal finds a premise spelled the same | fact keys and comparison forms; the equality graph's projection edges | point reads are their own comparison identity, and projection edges are skipped for them (`register_logical_read_values`, `pointer_domain_read_key`) |
 
 R3 holds whenever both producers chose the same version. It breaks only on
@@ -78,14 +109,12 @@ Read identity had no owner: integer read terms were built directly at 69
 non-test sites in 26 files, and the mixed-name census could attribute a read
 only to the first code that built a bare point for its memory, which is not
 always the code that built the read. The census now records the producer at
-the constructor. Every integer read term is now built by
-`OldMachineTerm::read_named(point, pointer, kind)`, or by
-`OldMachineTerm::memory_read(memory, ..)` for the legacy memory name.
-`build_support/read_construction.rs` holds other direct
-`OldMachineTerm::MemoryLoad(..)` constructions outside test code to zero, so the
-rule cannot erode. Both constructors take `#[track_caller]` in test builds:
-the census can name the producer exactly, and a change to how reads are named
-has one place to go. The other read representations
+the constructor. `WrittenMachineRead::named(point, pointer, kind)` builds
+a named read. Its test build records the caller. The build check in
+`build_support/read_construction.rs` tracks direct construction of read
+operands. A producer names a read through `read_operands`. Reconstructing
+a retained descriptor through `exported_read_operands` gives the same point
+and address without claiming a second read site. The other read representations
 (`AlgebraicTermNode::MemoryLoad`, `KernelTermNode::MemoryLoad`) get the same
 treatment when a slice reaches them.
 
@@ -132,7 +161,7 @@ It is one hop per question, like the deleted load-equality walk. A longer chain 
 written as `have` links, as today. Nothing is recorded on the shared edge,
 which stays assumption-free. The hop is asked where R2 is asked now: candidate
 pairs from fact matching (`memory_loads_proven_equal`) and the
-frame/`preserve` tactics. It is never asked by scanning reads.
+frame/`close()` tactics. It is never asked by scanning reads.
 
 ### P3. R3 needs no new mechanism
 
@@ -210,7 +239,7 @@ split further.
    point, one call chain at a time: the caller passes the point it has, or the
    read site gets a decision about what point it has. A place is no part of a
    read's identity, so no proof changes. Ends with deleting
-   `ProgramPoint::unplaced` and `OldMachineTerm::memory_read`. Tests that use
+   `ProgramPoint::unplaced`. The memory-only word constructor is gone. Tests that use
    memory-only reads as fixtures for other features are converted to point
    reads.
 2. **Every use of a read's memory is visible.** Route every place that takes
@@ -272,7 +301,7 @@ split further.
      `alpha_pointer_load_with_bindings`,
      `alpha_pure_function_argument_key_with_bindings`,
      `alpha_bitvector_key_with_bindings`, `alpha_proposition_key_with_bindings`;
-     `kernel/proof/facts.rs`: `bitvector_equality_atom_key`;
+     `bitvector_read_atom_key` in `kernel/proof/facts.rs`,
      `kernel/proof/arithmetic_special.rs`: `bounded_term_hashes`;
      `kernel/proof/term_rewrite.rs`: `record_read`,
      `comparison_read_batch_with_algebraic`, `same_payload`;

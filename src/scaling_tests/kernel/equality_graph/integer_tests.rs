@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::click_call;
 
 #[test]
 fn integer_known_fact_queries_ignore_unrelated_equalities() {
@@ -70,14 +71,17 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
     let mut costs = Vec::new();
     for depth in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
-        let leaf = OldMachineTerm::ClickFunctionApplication {
-            name: "argument_leaf".into(),
-            arguments: vec![PureFunctionArgument::Value(
+        let leaf = click_call(
+            "argument_leaf",
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::uint64_variable_value(982821),
             )],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let mut root = KernelTerm::retained_native_machine_operand(M::UInt64, &leaf);
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let mut root = KernelTerm::retained_machine_operand(
+            M::UInt64,
+            crate::kernel::MachineOperandView::Shared(&leaf),
+        );
         for _ in 0..depth {
             root = KernelTerm::machine_binary_shared(
                 M::UInt64,
@@ -87,15 +91,19 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
         }
         let exact = SharedMachineIntegerTerm::from_shared(M::UInt64, root.clone()).unwrap();
         let bound = |argument| {
-            crate::kernel::StoredConditionTerm::machine_compare(
+            crate::kernel::StoredConditionTerm::machine_compare_views(
                 M::UInt8,
                 crate::kernel::CompareRelation::LessEqual,
-                OldMachineTerm::literal_word(M::UInt8, 48),
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "argument_digit".into(),
-                    arguments: vec![PureFunctionArgument::SharedMachine(argument)],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+                [
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::machine_literal(M::UInt8, 48),
+                    ),
+                    crate::kernel::MachineOperandView::Shared(&click_call(
+                        "argument_digit",
+                        vec![PureFunctionArgument::from(argument)],
+                        crate::kernel::DeclaredResultType::int32(),
+                    )),
+                ],
             )
         };
         let query = crate::kernel::machine_integer::comparison::narrow_fact_widening(

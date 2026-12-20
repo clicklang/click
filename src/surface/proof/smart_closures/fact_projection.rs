@@ -36,7 +36,7 @@ fn disjunction_proof(
     Ok((surface.clone(), vec![ProofTactic::CloseByFact]))
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Establish one selected fact through ordinary explicit proof syntax.
     /// A failed candidate leaves the immutable input untouched. Candidates
     /// are direct closure, one implication application, or cases with checked
@@ -80,10 +80,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             // Close an outer goal established by the selected fact.
             // Retain an ordinary explicit closer for that case.
-            if (added
+            if added
                 .goal()
                 .is_some_and(|goal| added.facts().contains(goal))
-                || added.surface_goal() == Some(surface))
                 && let Some(closed) =
                     attempt::candidate_outcome(added.driver().apply_step(ProofStep::CloseByFact))?
             {

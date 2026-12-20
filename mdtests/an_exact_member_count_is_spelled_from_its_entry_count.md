@@ -1,6 +1,6 @@
 # An exact member's count is spelled from its entry count
 
-Without the empty-population law, the call's requirement on an exact member's
+Without evidence of an empty population, the call's requirement on an exact member's
 count is left open, and the refusal spells that count `old(count(R(a, k)))`
 rather than a report-local `<unnamed A>`.
 
@@ -24,7 +24,6 @@ void need_absent(struct pool* pool, struct object* object) {
 }
 void caller(struct pool* pool, struct object* object) {
     owns control(pool);
-    requires count(item(pool, _)) == 0;
 } by {
     step();
     step_until(function.exit);

@@ -1,12 +1,12 @@
 //! Scalar storage identity follows the native variant and field order.
 //! Shared arithmetic projects each selected DAG node once.
 use super::*;
-use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
+use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
-pub(crate) struct ScalarStorageKey(Arc<ScalarKeyData>);
+pub struct ScalarStorageKey(Arc<ScalarKeyData>);
 #[derive(Debug)]
 struct ScalarKeyData {
     shape: ScalarShape,
@@ -53,30 +53,6 @@ pub(in crate::kernel) enum ScalarAtom {
     ApplicationCount(Arc<PureApplicationIdentity>) = 19,
 }
 
-/// Exact retained syntax inside a native word index bucket.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::kernel) enum ScalarLookupKey {
-    Atom(ScalarAtom),
-    Arithmetic(KernelTerm),
-    Compound(ScalarStorageKey),
-}
-
-impl ScalarLookupKey {
-    pub(in crate::kernel) fn from_native(word: &OldMachineTerm) -> Self {
-        ScalarAtom::native(word)
-            .map(Self::Atom)
-            .unwrap_or_else(|| Self::Compound(ScalarStorageKey::native(word)))
-    }
-
-    pub(in crate::kernel) fn matches_native(&self, word: &OldMachineTerm) -> bool {
-        match self {
-            Self::Atom(atom) => ScalarAtom::native(word).as_ref() == Some(atom),
-            Self::Arithmetic(root) => root.matches_native_arithmetic(word),
-            Self::Compound(key) => key.matches_native(word),
-        }
-    }
-}
-
 impl KernelTerm {
     /// Hash the native discriminant, operator, format and children in declaration
     /// order when both operands are written leaves. Resource quantity addition
@@ -110,33 +86,13 @@ impl ScalarAtom {
         }
     }
 
-    pub(in crate::kernel) fn native(word: &OldMachineTerm) -> Option<Self> {
-        if let Some(leaf) = MachineOperandView::from(word).written_leaf() {
-            return Some(Self::written(leaf));
-        }
-        match word {
-            OldMachineTerm::PureApplicationCount(application) => {
-                Some(Self::ApplicationCount(application.identity()))
-            }
-            _ => Self::read_operand(word),
-        }
-    }
-
-    pub(in crate::kernel) fn read_operand(word: &OldMachineTerm) -> Option<Self> {
-        match word {
-            OldMachineTerm::RetainedVariable(variable) => {
-                Some(Self::Variable(*variable.variable()))
-            }
-            OldMachineTerm::MemoryLoad(_, cell, kind) => {
-                Some(Self::Read(cell.load().clone(), *kind))
-            }
-            _ => None,
-        }
-    }
-
     fn literal(literal: &KernelMachineLiteral) -> Self {
         let (format, bits) = literal.written_bits();
         Self::Constant(format, bits)
+    }
+
+    pub(in crate::kernel) fn cmp_word_binary(&self) -> Ordering {
+        self.rank().cmp(&WORD_BINARY_RANK)
     }
 
     fn rank(&self) -> u8 {
@@ -205,29 +161,19 @@ impl ArrayReadStateKey {
 }
 
 impl ArgumentKey {
-    /// A typed machine word argument keys as the program value it denotes, the
-    /// same key a `Value` argument holding that word gets.
-    ///
-    /// Transitional: integer words have two argument forms, `Value` and
-    /// `SharedMachine`, while `SharedMachine` cannot carry exact producer
-    /// payloads. This keys both forms alike and goes when `Value` stops
-    /// carrying machine-integer words (roadmap/kernel-term-split.md).
-    pub(in crate::kernel) fn shared_machine(value: &SharedMachineIntegerTerm) -> Self {
-        let memo = SHARED_MACHINE_KEYS.with(|keys| keys.borrow().get(&value.id()).cloned());
-        let key = memo.unwrap_or_else(|| {
-            let key = match value.operand_view() {
-                MachineOperandView::Old(word) => ScalarStorageKey::native(word),
-                MachineOperandView::Shared(root) => root.scalar_storage_key(),
-            };
-            SHARED_MACHINE_KEYS.with(|keys| keys.borrow_mut().insert(value.id(), key.clone()));
-            key
-        });
-        Self::Program(ProgramStorageKey::Scalar(value.ty().program_type(), key))
-    }
+    /// A machine argument uses the program storage key of its arithmetic
+    /// observation. The selected producer stays on the argument for replay.
     pub(in crate::kernel) fn native(value: &PureFunctionArgument) -> Self {
         match value {
-            PureFunctionArgument::Value(value) => Self::Program(ProgramStorageKey::native(value)),
-            PureFunctionArgument::SharedMachine(value) => Self::shared_machine(value),
+            crate::kernel::program_argument!(value) => {
+                Self::Program(ProgramStorageKey::native(value))
+            }
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+                Self::Program(ProgramStorageKey::machine(
+                    value.ty(),
+                    value.arithmetic_root(),
+                ))
+            }
             PureFunctionArgument::Integer(value) => Self::Integer(value.clone()),
             PureFunctionArgument::Algebraic(value) => {
                 Self::Algebraic(AlgebraicStorageKey::argument_native(value))
@@ -244,10 +190,16 @@ impl ArgumentKey {
         }
     }
 
-    fn matches_native(&self, value: &PureFunctionArgument) -> bool {
+    fn matches_argument(&self, input: ApplicationArgumentView<'_>) -> bool {
+        let value = match input {
+            ApplicationArgumentView::Scalar(producer) => {
+                return matches!(self, Self::Program(key) if key == producer.storage_key());
+            }
+            ApplicationArgumentView::Descriptor(value) => value,
+        };
         if let (
             Self::Program(ProgramStorageKey::Scalar(carrier, _)),
-            PureFunctionArgument::Value(value),
+            crate::kernel::program_argument!(value),
         ) = (self, value)
             && *carrier != value.program_type()
         {
@@ -265,14 +217,10 @@ impl ArgumentKey {
         }
         match root.node() {
             KernelTermNode::ObservedPointer(value) => Self::shared(value.source()),
-            KernelTermNode::ArrayReference {
-                point,
-                pointer,
-                element_type,
-            } => Self::Array(ArrayArgumentKey {
+            KernelTermNode::ArrayReference { point, pointer } => Self::Array(ArrayArgumentKey {
                 state: point.as_ref().map(ArrayReadStateKey::of),
                 pointer: ProgramStorageKey::shared(pointer),
-                element_type: *element_type,
+                element_type: root.ty().array_reference_element().expect("array argument"),
             }),
             _ => match root.ty() {
                 KernelType::Integer => Self::Integer(SharedIntegerTerm::from_root(root.clone())),
@@ -283,7 +231,7 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
-    pub(super) fn captured_call(application: &SharedPureApplication) -> Self {
+    pub(in crate::kernel) fn captured_call(application: &SharedPureApplication) -> Self {
         let keys = (0..application.arity())
             .map(|index| {
                 if let Some(value) = application.written_scalar_argument(index) {
@@ -310,10 +258,35 @@ impl ScalarStorageKey {
     }
 
     fn written_call_shape(name: &str, slots: &[WrittenWordSlot]) -> ScalarShape {
-        ScalarShape::Application(
-            name.to_owned(),
-            slots.iter().map(Self::for_written_slot).collect(),
-        )
+        // A word-only argument can itself be an unsized call. Build its
+        // complete key once, bottom up, without recursing on the call depth.
+        let mut pending = vec![(name, slots.iter(), Vec::with_capacity(slots.len()))];
+        loop {
+            let (_, inputs, keys) = pending.last_mut().expect("written call");
+            if let Some(input) = inputs.next() {
+                if let WrittenWordSlot::Call(call) = input {
+                    let (name, slots) = call.parts();
+                    pending.push((name, slots.iter(), Vec::with_capacity(slots.len())));
+                } else {
+                    keys.push(Self::for_written_slot(input));
+                }
+                continue;
+            }
+            let (name, _, keys) = pending.pop().expect("completed written call");
+            let shape = ScalarShape::Application(name.into(), keys);
+            let Some((_, _, parent)) = pending.last_mut() else {
+                return shape;
+            };
+            parent.push(Self::new(shape));
+        }
+    }
+
+    /// Follow the selected call's original arguments during exact substitution.
+    pub(in crate::kernel) fn word_call_arguments(&self) -> &[Self] {
+        let ScalarShape::Application(_, keys) = &self.0.shape else {
+            unreachable!("word-only call key")
+        };
+        keys
     }
 
     pub(in crate::kernel) fn for_written_call(name: &str, slots: &[WrittenWordSlot]) -> Self {
@@ -336,10 +309,7 @@ impl ScalarStorageKey {
                 });
                 Self::new(ScalarShape::Call(name.into(), keys.collect()))
             }
-            WrittenWordSlot::Leaf(leaf, _) => Self::written_leaf(leaf.leaf()),
-            WrittenWordSlot::Count(application, _) => {
-                Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))
-            }
+            WrittenWordSlot::Leaf(leaf, ..) => Self::written_leaf(leaf.leaf()),
             WrittenWordSlot::Read(read, _) => {
                 let (load, kind) = read.identity();
                 Self::from_atom(ScalarAtom::Read(load, kind))
@@ -348,9 +318,7 @@ impl ScalarStorageKey {
             WrittenWordSlot::IntegerConversion(value, destination, _) => {
                 Self::integer_conversion(value, *destination)
             }
-            WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
-            WrittenWordSlot::Binary(operation, _) => operation.key(),
-            WrittenWordSlot::Compound(operation) => Self::written_compound(operation.parts()),
+            WrittenWordSlot::Float(root) => root.scalar_storage_key(),
             WrittenWordSlot::BoolCast(to, value, _) => Self::new(ScalarShape::BoolCast(
                 *to,
                 ConditionStorageKey::stored(value),
@@ -364,6 +332,26 @@ impl ScalarStorageKey {
             atom.hash(state);
         } else {
             self.hash(state);
+        }
+    }
+
+    /// Hash a stored descriptor using its ordering key. A binary word
+    /// contributes its operator, format and the immediate child keys, so
+    /// sharing a deep subtree never expands its hash into a tree walk.
+    pub(in crate::kernel) fn hash_stored_word(&self, state: &mut impl Hasher) {
+        match &self.0.shape {
+            ScalarShape::WordBinary(op, format, [left, right]) => {
+                isize::from(WORD_BINARY_RANK).hash(state);
+                op.hash(state);
+                format.hash(state);
+                left.hash_word_operand(state);
+                right.hash_word_operand(state);
+            }
+            ScalarShape::WordUnary(..) => {
+                isize::from(self.written_rank()).hash(state);
+                self.hash(state);
+            }
+            _ => self.hash_word_operand(state),
         }
     }
 
@@ -401,17 +389,6 @@ impl ScalarStorageKey {
         root.scalar_storage_key()
     }
 
-    pub(in crate::kernel) fn word_unary(
-        format: MachineIntegerType,
-        op: MachineUnaryOp,
-        child: &KernelTerm,
-    ) -> Self {
-        Self::new(ScalarShape::WordUnary(
-            format,
-            op,
-            Self::written_arithmetic_child(child),
-        ))
-    }
     pub(in crate::kernel) fn float_arithmetic(
         format: KernelFloatType,
         node: &KernelTermNode,
@@ -434,70 +411,6 @@ impl ScalarStorageKey {
         Self::new(shape)
     }
 
-    fn written_compound(parts: &[WrittenCompoundPart]) -> Self {
-        use WrittenCompoundPart as Part;
-
-        let mut keys = Vec::new();
-        for part in parts.iter().rev() {
-            let key = match part {
-                Part::Cast(spelling, from, to) => Self::new(ScalarShape::Cast(
-                    *spelling,
-                    keys.pop().expect("cast operand"),
-                    *from,
-                    *to,
-                )),
-                Part::Choice(condition) => Self::new(ScalarShape::If(
-                    ConditionStorageKey::stored(condition),
-                    [
-                        keys.pop().expect("then branch"),
-                        keys.pop().expect("else branch"),
-                    ],
-                )),
-                Part::Fold(accumulator, item) => Self::new(ScalarShape::Fold(
-                    [
-                        keys.pop().expect("fold start"),
-                        keys.pop().expect("fold end"),
-                        keys.pop().expect("fold initial value"),
-                        keys.pop().expect("fold body"),
-                    ],
-                    *accumulator,
-                    *item,
-                )),
-                Part::Match(scrutinee, declarations) => {
-                    let arms = declarations
-                        .iter()
-                        .map(|arm| MatchArmKey {
-                            variant: arm.variant.clone(),
-                            bindings: arm.bindings.iter().map(|binding| binding.key()).collect(),
-                            body: keys.pop().expect("match arm"),
-                        })
-                        .collect();
-                    let scrutinee = scrutinee.root().map_or_else(
-                        || AlgebraicStorageKey::native(scrutinee.old_form()),
-                        algebraic_for_root,
-                    );
-                    Self::new(ScalarShape::Match(scrutinee, arms))
-                }
-                Part::Atom(leaf) => Self::written_leaf(leaf.leaf()),
-                Part::Leaf(slot) => Self::for_written_slot(slot),
-            };
-            keys.push(key);
-        }
-        keys.pop().expect("written compound key")
-    }
-
-    pub(in crate::kernel) fn word_binary_leaves(
-        op: MachineBinaryOp,
-        format: MachineIntegerType,
-        operands: [WrittenMachineLeaf; 2],
-    ) -> Self {
-        Self::new(ScalarShape::WordBinary(
-            op,
-            format,
-            operands.map(Self::written_leaf),
-        ))
-    }
-
     pub(in crate::kernel) fn hash_written_binary(
         op: MachineBinaryOp,
         format: MachineIntegerType,
@@ -517,19 +430,6 @@ impl ScalarStorageKey {
 
     pub(in crate::kernel) fn from_atom(atom: ScalarAtom) -> Self {
         Self::new(ScalarShape::Atom(atom))
-    }
-
-    pub(in crate::kernel) fn mixed_call(application: &SharedPureApplication) -> Self {
-        let slots = (0..application.arity())
-            .map(|index| {
-                if let Some(value) = application.written_scalar_argument(index) {
-                    ArgumentKey::Program(value.storage_key().clone())
-                } else {
-                    ArgumentKey::native(application.argument(index))
-                }
-            })
-            .collect();
-        Self::new(ScalarShape::Call(application.name().to_owned(), slots))
     }
 
     pub(in crate::kernel) fn integer_conversion(
@@ -554,13 +454,12 @@ impl ScalarStorageKey {
         self.0.fingerprint
     }
 
-    /// Compare a compound word to a leaf using native variant order.
+    /// Compare with a borrowed atom without interning a key for it.
     pub(in crate::kernel) fn cmp_atom(&self, atom: &ScalarAtom) -> Ordering {
-        self.0
-            .shape
-            .rank()
-            .cmp(&atom.rank())
-            .then(Ordering::Greater)
+        match self.atom() {
+            Some(value) => value.cmp(atom),
+            None => self.0.shape.rank().cmp(&atom.rank()),
+        }
     }
 
     /// Hash-conses `shape` in the current session's interner. Its children
@@ -612,312 +511,76 @@ impl ScalarStorageKey {
             if actual == load && *actual_kind == kind)
     }
 
-    /// Check a bucket entry against a borrowed native word. Only the selected
-    /// syntax is read, and common shapes need no second storage key.
-    pub(in crate::kernel) fn matches_native(&self, word: &OldMachineTerm) -> bool {
-        let mut pending = vec![(self, word)];
-        while let Some((key, word)) = pending.pop() {
-            match (&key.0.shape, word) {
-                (ScalarShape::Atom(atom), word) => {
-                    if ScalarAtom::native(word).as_ref() != Some(atom) {
-                        return false;
-                    }
-                }
-                (
-                    ScalarShape::WordBinary(op, format, children),
-                    OldMachineTerm::RetainedBinary {
-                        op: written_op,
-                        format: written_format,
-                        left,
-                        right,
-                    },
-                ) if op == written_op && format == written_format => {
-                    if &children[0] != left.key() || &children[1] != right.key() {
-                        return false;
-                    }
-                }
-                (ScalarShape::WordUnary(..), OldMachineTerm::RetainedUnary(unary)) => {
-                    if key != unary.storage_key() {
-                        return false;
-                    }
-                }
-                (
-                    ScalarShape::Cast(spelling, child, from, to),
-                    OldMachineTerm::Cast {
-                        spelling: written_spelling,
-                        value,
-                        from: written_from,
-                        to: written_to,
-                    },
-                ) if (spelling, from, to) == (written_spelling, written_from, written_to) => {
-                    pending.push((child, value));
-                }
-                (
-                    ScalarShape::Match(scrutinee, arms),
-                    OldMachineTerm::AlgebraicMatch {
-                        scrutinee: written,
-                        arms: written_arms,
-                    },
-                ) if arms.len() == written_arms.len() => {
-                    if !scrutinee.matches_native_term(written) {
-                        return false;
-                    }
-                    for (arm, written_arm) in arms.iter().zip(written_arms).rev() {
-                        if arm.variant != written_arm.variant
-                            || arm.bindings.len() != written_arm.bindings.len()
-                            || !arm
-                                .bindings
-                                .iter()
-                                .zip(&written_arm.bindings)
-                                .all(|(binding, word)| binding.matches_native_field(word))
-                        {
-                            return false;
-                        }
-                        pending.push((&arm.body, &written_arm.body));
-                    }
-                }
-                (
-                    ScalarShape::Fold(children, acc, index),
-                    OldMachineTerm::RangeFold {
-                        start,
-                        end,
-                        initial,
-                        accumulator,
-                        item,
-                        body,
-                    },
-                ) if (acc, index) == (accumulator, item) => {
-                    pending.extend(
-                        children
-                            .iter()
-                            .zip([start, end, initial, body].map(Box::as_ref))
-                            .rev(),
-                    );
-                }
-                (
-                    ScalarShape::If(condition, children),
-                    OldMachineTerm::If {
-                        condition: written,
-                        then_term,
-                        else_term,
-                    },
-                ) if *condition == ConditionStorageKey::stored(written) => {
-                    pending.extend([
-                        (&children[1], else_term.as_ref()),
-                        (&children[0], then_term.as_ref()),
-                    ]);
-                }
-                (
-                    ScalarShape::Application(name, keys),
-                    OldMachineTerm::PureFunctionApplication {
-                        name: written,
-                        arguments,
-                    },
-                ) if name == written && keys.len() == arguments.len() => {
-                    pending.extend(keys.iter().zip(arguments).rev());
-                }
-                (
-                    ScalarShape::Call(name, keys),
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: written,
-                        arguments,
-                        ..
-                    },
-                ) if name == written && keys.len() == arguments.len() => {
-                    if !keys
-                        .iter()
-                        .zip(arguments)
-                        .rev()
-                        .all(|(key, arg)| key.matches_native(arg))
-                    {
-                        return false;
-                    }
-                }
-                _ => {
-                    if *key != Self::native(word) {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
+    pub(in crate::kernel) fn matches_call<'a>(
+        &self,
+        name: &str,
+        arguments: impl ExactSizeIterator<Item = ApplicationArgumentView<'a>> + DoubleEndedIterator,
+    ) -> bool {
+        let ScalarShape::Call(stored, keys) = &self.0.shape else {
+            return false;
+        };
+        stored == name
+            && keys.len() == arguments.len()
+            && keys
+                .iter()
+                .zip(arguments)
+                .rev()
+                .all(|(key, arg)| key.matches_argument(arg))
     }
 
-    pub(in crate::kernel) fn native(value: &OldMachineTerm) -> Self {
-        #[derive(Clone, Copy)]
-        enum Task<'a> {
-            Term(&'a OldMachineTerm),
-            Argument(&'a PureFunctionArgument),
-            Application(&'a str, usize),
-            Call(&'a str, usize),
-            If(&'a crate::kernel::StoredConditionTerm),
-            Fold(Variable, Variable),
-            Match(&'a AlgebraicTerm, &'a [AlgebraicBitvectorMatchArm]),
-            Cast(MachineCastSpelling, MachineIntegerType, MachineIntegerType),
-        }
-        let mut pending = vec![Task::Term(value)];
-        let mut values = Vec::new();
-        let mut arguments = Vec::new();
-        while let Some(task) = pending.pop() {
-            match task {
-                Task::Term(OldMachineTerm::RetainedBinary {
-                    op,
-                    format,
-                    left,
-                    right,
-                }) => {
-                    values.push(Self::new(ScalarShape::WordBinary(
-                        *op,
-                        *format,
-                        [left.key().clone(), right.key().clone()],
-                    )));
+    fn word_arguments(&self, name: &str, arity: usize) -> Option<&[Self]> {
+        let ScalarShape::Application(stored, keys) = &self.0.shape else {
+            return None;
+        };
+        (stored == name && keys.len() == arity).then_some(keys)
+    }
+
+    /// Compare a prepared source to the supplied slots in argument order.
+    /// Keep only the outstanding siblings at each level. A mismatch never
+    /// builds a key for the remaining subtrees.
+    pub(in crate::kernel) fn matches_written_call(
+        &self,
+        name: &str,
+        slots: &[WrittenWordSlot],
+    ) -> Option<bool> {
+        let Some(keys) = self.word_arguments(name, slots.len()) else {
+            return Some(false);
+        };
+        let mut pending = vec![keys.iter().zip(slots)];
+        while let Some(frame) = pending.last_mut() {
+            let Some((key, slot)) = frame.next() else {
+                pending.pop();
+                continue;
+            };
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                return None;
+            }
+            match slot {
+                WrittenWordSlot::Call(call) => {
+                    let (name, slots) = call.parts();
+                    let Some(keys) = key.word_arguments(name, slots.len()) else {
+                        return Some(false);
+                    };
+                    pending.push(keys.iter().zip(slots));
                 }
-                Task::Term(OldMachineTerm::RetainedUnary(unary)) => {
-                    values.push(unary.storage_key().clone());
+                WrittenWordSlot::MixedCall(call) => {
+                    let (name, slots) = call.parts();
+                    if !key.matches_call(name, slots.iter().map(ApplicationSlot::view)) {
+                        return Some(false);
+                    }
                 }
-                Task::Term(OldMachineTerm::If {
-                    condition,
-                    then_term,
-                    else_term,
-                }) => {
-                    pending.extend([
-                        Task::If(condition),
-                        Task::Term(else_term),
-                        Task::Term(then_term),
-                    ]);
-                }
-                Task::Term(OldMachineTerm::RangeFold {
-                    start,
-                    end,
-                    initial,
-                    accumulator,
-                    item,
-                    body,
-                }) => {
-                    pending.push(Task::Fold(*accumulator, *item));
-                    pending.extend([body, initial, end, start].map(|term| Task::Term(term)));
-                }
-                Task::Term(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) => {
-                    pending.push(Task::Match(scrutinee, arms));
-                    pending.extend(arms.iter().rev().map(|arm| Task::Term(&arm.body)));
-                }
-                Task::Term(OldMachineTerm::IntegerAddress(address, _)) => {
-                    values.push(Self::integer_address(address));
-                }
-                Task::Term(OldMachineTerm::IntegerToMachine { value, destination }) => {
-                    values.push(Self::new(ScalarShape::IntegerConversion(
-                        value.clone(),
-                        *destination,
-                    )));
-                }
-                Task::Term(OldMachineTerm::Cast {
-                    spelling,
-                    value,
-                    from,
-                    to,
-                }) => {
-                    pending.extend([Task::Cast(*spelling, *from, *to), Task::Term(value)]);
-                }
-                Task::Term(OldMachineTerm::BoolCast { to, value }) => {
-                    values.push(Self::new(ScalarShape::BoolCast(
-                        *to,
-                        ConditionStorageKey::stored(value),
-                    )));
-                }
-                Task::Term(OldMachineTerm::FloatArithmetic(operation)) => {
-                    values.push(operation.storage_key().clone());
-                }
-                Task::Term(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
-                    pending.push(Task::Application(name, arguments.len()));
-                    pending.extend(arguments.iter().rev().map(Task::Term));
-                }
-                Task::Term(OldMachineTerm::ClickFunctionApplication {
-                    name, arguments, ..
-                }) => {
-                    pending.push(Task::Call(name, arguments.len()));
-                    pending.extend(arguments.iter().rev().map(Task::Argument));
-                }
-                Task::Term(OldMachineTerm::RetainedVariable(variable)) => {
-                    let variable = variable.variable();
-                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::Variable(
-                        *variable,
-                    ))));
-                }
-                Task::Term(
-                    OldMachineTerm::SharedLeaf(leaf) | OldMachineTerm::RetainedLiteral(leaf),
-                ) => {
-                    values.push(Self::written_leaf(leaf.written()));
-                }
-                Task::Term(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
-                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::Read(
-                        cell.load().clone(),
-                        *kind,
-                    ))));
-                }
-                Task::Term(OldMachineTerm::PureApplicationCount(application)) => {
-                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::ApplicationCount(
-                        application.identity(),
-                    ))));
-                }
-                Task::Argument(value) => arguments.push(ArgumentKey::native(value)),
-                Task::If(guard) => {
-                    let no = values.pop().unwrap();
-                    let yes = values.pop().unwrap();
-                    values.push(Self::new(ScalarShape::If(
-                        ConditionStorageKey::stored(guard),
-                        [yes, no],
-                    )));
-                }
-                Task::Fold(accumulator, item) => {
-                    let children = values
-                        .split_off(values.len() - 4)
-                        .try_into()
-                        .expect("fold children");
-                    values.push(Self::new(ScalarShape::Fold(children, accumulator, item)));
-                }
-                Task::Match(scrutinee, arms) => {
-                    let bodies = values.split_off(values.len() - arms.len());
-                    let arms = arms
-                        .iter()
-                        .zip(bodies)
-                        .map(|(arm, body)| MatchArmKey {
-                            variant: arm.variant.clone(),
-                            bindings: arm
-                                .bindings
-                                .iter()
-                                .map(AlgebraicStorageKey::native_field)
-                                .collect(),
-                            body,
-                        })
-                        .collect();
-                    values.push(Self::new(ScalarShape::Match(
-                        AlgebraicStorageKey::native(scrutinee),
-                        arms,
-                    )));
-                }
-                Task::Cast(spelling, source, destination) => {
-                    let child = values.pop().unwrap();
-                    values.push(Self::new(ScalarShape::Cast(
-                        spelling,
-                        child,
-                        source,
-                        destination,
-                    )));
-                }
-                Task::Application(name, n) => {
-                    let children = values.split_off(values.len() - n);
-                    values.push(Self::new(ScalarShape::Application(name.into(), children)));
-                }
-                Task::Call(name, n) => {
-                    let children = arguments.split_off(arguments.len() - n);
-                    values.push(Self::new(ScalarShape::Call(name.into(), children)));
-                }
+                _ if key != &Self::for_written_slot(slot) => return Some(false),
+                _ => {}
             }
         }
-        values.pop().expect("scalar key")
+        Some(true)
     }
+
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
-        if root.ty() == &KernelType::Bool {
+        if root.ty() == &KernelType::Bool
+            || (root.ty() == &KernelType::Program(ProgramType::Bool)
+                && root.written_argument().is_some())
+        {
             return match BooleanStorageKey::shared(root).0 {
                 BooleanKeyKind::Word(word) => word,
                 BooleanKeyKind::Cast(to, condition) => {
@@ -951,7 +614,7 @@ impl ScalarStorageKey {
             } => {
                 ScalarShape::WordUnary(*format, *operator, Self::written_arithmetic_child(operand))
             }
-            KernelTermNode::MachineIf {
+            KernelTermNode::If {
                 arguments: [guard, yes, no],
             } => ScalarShape::If(
                 guard.condition_storage_key(),
@@ -992,6 +655,11 @@ impl ScalarStorageKey {
                     Load::at(point.clone(), &cell)
                 });
                 ScalarShape::Atom(ScalarAtom::Read(load, *kind))
+            }
+            KernelTermNode::FloatRead(read) => {
+                let kind = float.expect("floating read").format().load_kind();
+                let (load, kind) = read.written_read(kind).identity();
+                ScalarShape::Atom(ScalarAtom::Read(load, kind))
             }
             KernelTermNode::IntegerAddress { address, .. } => {
                 ScalarShape::Address(AddressKey::shared(address))
@@ -1042,7 +710,10 @@ impl ScalarStorageKey {
                     .iter()
                     .zip(&call.shared_machine_arguments)
                     .map(|(root, carrier)| match carrier {
-                        Some(carrier) => ArgumentKey::shared_machine(carrier),
+                        Some(carrier) => ArgumentKey::Program(ProgramStorageKey::machine(
+                            carrier.ty(),
+                            carrier.arithmetic_root(),
+                        )),
                         None => ArgumentKey::shared(root),
                     })
                     .collect(),
@@ -1077,21 +748,25 @@ impl ScalarStorageKey {
             node if let Some((name, slots)) = node.written_word_slots() => {
                 Self::written_call_shape(name, slots)
             }
+            KernelTermNode::MachineObservationInput { observation, .. }
+                if let Some((name, slots)) = observation.written_call_parts() =>
+            {
+                Self::written_call_shape(name, slots)
+            }
             KernelTermNode::ImportedScalar(input) => {
-                return input
-                    .stored_word_key()
-                    .unwrap_or_else(|| Self::native(input.value()));
+                return input.stored_word_key();
             }
-            _ => {
-                if let Some(view) = float {
-                    return Self::native(view.old_form().expect("float atom key"));
-                }
-                if let Some(value) = root.retained_machine_input() {
-                    return Self::native(value);
-                }
-                // Selected shapes without a key projection keep their written order.
-                return Self::native(&KernelTermExport::machine(root).expect("machine key"));
+            KernelTermNode::MachineObservationInput { observation, .. }
+                if let Some(application) = observation.captured_machine_application() =>
+            {
+                return Self::captured_call(application);
             }
+            _ if float.is_some() => {
+                return FloatOperandView::argument_root(root)
+                    .expect("float argument producer")
+                    .scalar_storage_key();
+            }
+            _ => unreachable!("scalar storage needs a selected producer"),
         })
     }
 }
@@ -1138,13 +813,35 @@ impl PartialOrd for ScalarStorageKey {
 }
 impl Ord for ScalarStorageKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        if let (Some(left), Some(right)) = (self.atom(), other.atom())
-            && matches!(left, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
-            && matches!(right, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
-        {
-            // The native leaf comparison is fixed-width. Only compound
-            // operands need the bounded traversal below.
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return Ordering::Equal;
+        }
+        let rank = self.0.shape.rank().cmp(&other.0.shape.rank());
+        if !rank.is_eq() {
+            return rank;
+        }
+        if let (Some(left), Some(right)) = (self.atom(), other.atom()) {
             return left.cmp(right);
+        }
+        // A range endpoint such as i + 1 has a fixed-size native key.
+        // Compare its fields in exactly the same order as the worklist,
+        // without allocating a traversal stack and a visited set for
+        // each comparison in the ordered range indexes.
+        fn leaf_pair(
+            key: &ScalarStorageKey,
+        ) -> Option<(
+            MachineBinaryOp,
+            MachineIntegerType,
+            &ScalarAtom,
+            &ScalarAtom,
+        )> {
+            let ScalarShape::WordBinary(op, format, [left, right]) = &key.0.shape else {
+                return None;
+            };
+            Some((*op, *format, left.atom()?, right.atom()?))
+        }
+        if let (Some(left), Some(right)) = (leaf_pair(self), leaf_pair(other)) {
+            return left.cmp(&right);
         }
         enum Task<'a> {
             Term(&'a ScalarStorageKey, &'a ScalarStorageKey),
@@ -1350,7 +1047,6 @@ thread_local! {
 }
 pub(super) fn clear_session_key_memos() {
     SCALAR_KEYS.with(|keys| keys.borrow_mut().clear());
-    SHARED_MACHINE_KEYS.with(|keys| keys.borrow_mut().clear());
     let previous = INTERNED.with(|interned| std::mem::take(&mut *interned.borrow_mut()));
     drop(previous);
 }
@@ -1375,9 +1071,6 @@ impl Default for Interner {
 
 thread_local! {
     static INTERNED: std::cell::RefCell<Interner> = Default::default();
-    /// Scalar keys of typed machine arguments, by observation id, for this session.
-    static SHARED_MACHINE_KEYS: std::cell::RefCell<crate::id_hash::U64Map<ScalarStorageKey>> =
-        Default::default();
 }
 
 impl ScalarShape {
@@ -1482,7 +1175,7 @@ fn scalar_key_children(root: &KernelTerm) -> Vec<&KernelTerm> {
         | KernelTermNode::FloatConvert { operand, .. } => vec![operand],
         KernelTermNode::FloatBinary { arguments, .. }
         | KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+        KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
         KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
         KernelTermNode::Match(matched) => matched.arguments[1..].iter().collect(),
         KernelTermNode::FloatCall(call) => call
@@ -1511,24 +1204,22 @@ pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
                 MemoCharge::hit(&charge);
                 continue;
             }
-            if let KernelTermNode::MachineObservationInput { .. } = root.node() {
-                let producer = root.retained_observation_producer();
-                if matches!(
-                    producer.node(),
-                    KernelTermNode::Fold(_)
-                        | KernelTermNode::ApplicationCount(_)
-                        | KernelTermNode::MemoryLoad { .. }
-                        | KernelTermNode::IntegerAddress { .. }
-                ) {
-                    let entry = keys.borrow().get(&producer.id()).cloned();
-                    if let Some(entry) = entry {
-                        MemoCharge::hit(&entry.1);
-                        keys.borrow_mut().insert(root.id(), entry);
-                    } else {
-                        pending.extend([(root, true), (producer, false)]);
-                    }
-                    continue;
+            // Preserve a supplied spelling even when the arithmetic identity
+            // also has a canonical producer. Captured applications and word
+            // calls supply their own selected argument slots below.
+            if let KernelTermNode::MachineObservationInput { observation, .. } = root.node()
+                && observation.written_call_parts().is_none()
+                && observation.captured_machine_application().is_none()
+            {
+                let producer = observation.written_producer();
+                let entry = keys.borrow().get(&producer.id()).cloned();
+                if let Some(entry) = entry {
+                    MemoCharge::hit(&entry.1);
+                    keys.borrow_mut().insert(root.id(), entry);
+                } else {
+                    pending.extend([(root, true), (producer, false)]);
                 }
+                continue;
             }
             let children = scalar_key_children(root);
             if !finish && !children.is_empty() {

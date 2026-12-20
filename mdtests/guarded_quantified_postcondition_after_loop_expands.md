@@ -70,11 +70,11 @@ int fill(int32* occ, int32 cap) {
                                 deduce(at(iteration, separate(memory(occ[i]), memory(occ[k]))));
                             }
                             have at(loop(0).statement(0).exit, occ[k]) == at(iteration, occ[k]) by {
-                                preserve(memory(occ[k]), loop(0).statement(0));
+                                close();
                             }
                             have separate(loop(0).statement(1).footprint, memory(occ[k])) by { deduce(); }
                             have occ[k] == at(loop(0).statement(1).entry, occ[k]) by {
-                                preserve(memory(occ[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         } else {

@@ -68,10 +68,11 @@ fail for missing read permission
 (`mdtests/rb_augment_callbacks_helper_rejects_changed_cell.md` and
 `mdtests/rb_augment_callbacks_helper_consumes_suite.md`).
 
-Inside a `with(resource)` scope, a named resource fold at function exit uses
-the returned path's state before the scope closes, just as a fold at function
-exit outside the scope does. A proposed field value must still match
-that returned state (`mdtests/resource_instance_fold_after_return_in_open.md`).
+At function exit, `fold`, `unfold` and `with` use the resources still held
+on the selected return or throw. A proposed field value must match the
+state there. This also holds when execution reached that outcome inside
+the scope. See `mdtests/resource_instance_fold_after_return_in_open.md`
+and `mdtests/fold_at_either_outcome.md`.
 
 ## Smart and simple tactics
 
@@ -248,12 +249,36 @@ match c.model {
 }
 ```
 
-Where the arms end depends on what is written after the `match`. With
-nothing after it, each arm runs to the end of its region, function exit or
-the loop's back edge, on its own path. With tactics after it, those tactics
-are checked once: the live arms rejoin where they end, on their own when they
-end in one state and through `ensuring { ... }` when they do not, and arms
-that cannot rejoin are refused instead of each running the rest. See
+In a proposition proof, `match`, `if` and `cases` check the continuation once.
+Arms that prove the goal leave the join. The remaining arms contribute the
+facts they share. With `ensuring`, each continuing arm must also establish the
+listed facts. An arm can use `finish()` to prove the enclosing goal instead.
+The same rules apply inside a `have` before and after a function returns
+(`mdtests/proposition_joins_before_return.md`).
+
+In an execution proof, continuing arms must reach the same program point.
+A live arm can still change the program state. Its `ensuring` facts are
+obligations at the join. To prove one at the current point, focus it with
+`have P by { ... }`. For example,
+`have exists (i: int32) { i == n } by { witness(n); }` makes the existential
+available immediately. After a return or throw the program state is
+fixed, so an arm with an existential `ensuring` goal can use
+`witness(n);` directly.
+
+`finish()` switches the arm to the nearest enclosing active goal. Suppose
+the contract asks for a witness equal to 0 and an outer `ensuring` asks
+for one equal to 1. After return, `finish(); witness(1);` in an inner arm
+establishes the outer fact for that path. The contract still needs its own witness
+after the outer join. A `with` between the two splits introduces no goal
+(`mdtests/finish_establishes_the_enclosing_interface.md`).
+
+If an arm finishes privately, the steps after the split run only on arms
+that rejoin. Learning a fact that rules out the only continuing arm makes
+those steps unnecessary. The finishing arm still owes its proof. If all
+arms explicitly finish and none is ruled out, a written continuation is
+an error.
+
+See
 [Opening a binder's model inside the body](loops-and-invariants.md#opening-a-binders-model-inside-the-body).
 
 The constructor equation is an entry assumption of the whole function only when

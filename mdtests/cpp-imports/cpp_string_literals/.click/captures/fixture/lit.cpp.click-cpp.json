@@ -1,0 +1,605 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "kind": "value",
+            "value": {
+              "bytes": [
+                111,
+                107
+              ],
+              "kind": "string_literal",
+              "span": {
+                "end_column": 28,
+                "end_line": 2,
+                "file": "lit.cpp",
+                "start_column": 21,
+                "start_line": 2
+              },
+              "value_type": {
+                "kind": "pointer",
+                "pointee": {
+                  "bits": 8,
+                  "is_const": true,
+                  "kind": "integer",
+                  "signed": false,
+                  "source_aliases": []
+                }
+              }
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:lit.cpp@34@F@read_literal#@p",
+            "name": "p",
+            "span": {
+              "end_column": 28,
+              "end_line": 2,
+              "file": "lit.cpp",
+              "start_column": 5,
+              "start_line": 2
+            },
+            "value_type": {
+              "kind": "pointer",
+              "pointee": {
+                "bits": 8,
+                "is_const": true,
+                "kind": "integer",
+                "signed": false,
+                "source_aliases": []
+              }
+            }
+          },
+          "span": {
+            "end_column": 29,
+            "end_line": 2,
+            "file": "lit.cpp",
+            "start_column": 5,
+            "start_line": 2
+          }
+        },
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 38,
+            "end_line": 3,
+            "file": "lit.cpp",
+            "start_column": 5,
+            "start_line": 3
+          },
+          "value": {
+            "kind": "binary",
+            "left": {
+              "kind": "binary",
+              "left": {
+                "kind": "binary",
+                "left": {
+                  "kind": "integral_cast",
+                  "span": {
+                    "end_column": 16,
+                    "end_line": 3,
+                    "file": "lit.cpp",
+                    "start_column": 12,
+                    "start_line": 3
+                  },
+                  "value": {
+                    "kind": "dereference",
+                    "pointer": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "load",
+                        "place": {
+                          "declaration_id": "c:lit.cpp@34@F@read_literal#@p",
+                          "name": "p",
+                          "span": {
+                            "end_column": 13,
+                            "end_line": 3,
+                            "file": "lit.cpp",
+                            "start_column": 12,
+                            "start_line": 3
+                          }
+                        },
+                        "span": {
+                          "end_column": 13,
+                          "end_line": 3,
+                          "file": "lit.cpp",
+                          "start_column": 12,
+                          "start_line": 3
+                        },
+                        "value_type": {
+                          "kind": "pointer",
+                          "pointee": {
+                            "bits": 8,
+                            "is_const": true,
+                            "kind": "integer",
+                            "signed": false,
+                            "source_aliases": []
+                          }
+                        }
+                      },
+                      "operator": "add",
+                      "right": {
+                        "kind": "integer_literal",
+                        "span": {
+                          "end_column": 15,
+                          "end_line": 3,
+                          "file": "lit.cpp",
+                          "start_column": 14,
+                          "start_line": 3
+                        },
+                        "value": "0",
+                        "value_type": {
+                          "bits": 32,
+                          "is_const": false,
+                          "kind": "integer",
+                          "signed": true,
+                          "source_aliases": []
+                        }
+                      },
+                      "span": {
+                        "end_column": 16,
+                        "end_line": 3,
+                        "file": "lit.cpp",
+                        "start_column": 12,
+                        "start_line": 3
+                      },
+                      "value_type": {
+                        "kind": "pointer",
+                        "pointee": {
+                          "bits": 8,
+                          "is_const": true,
+                          "kind": "integer",
+                          "signed": false,
+                          "source_aliases": []
+                        }
+                      }
+                    },
+                    "span": {
+                      "end_column": 16,
+                      "end_line": 3,
+                      "file": "lit.cpp",
+                      "start_column": 12,
+                      "start_line": 3
+                    },
+                    "value_type": {
+                      "bits": 8,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": false,
+                      "source_aliases": []
+                    }
+                  },
+                  "value_type": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                },
+                "operator": "add",
+                "right": {
+                  "kind": "integral_cast",
+                  "span": {
+                    "end_column": 23,
+                    "end_line": 3,
+                    "file": "lit.cpp",
+                    "start_column": 19,
+                    "start_line": 3
+                  },
+                  "value": {
+                    "kind": "dereference",
+                    "pointer": {
+                      "kind": "binary",
+                      "left": {
+                        "kind": "load",
+                        "place": {
+                          "declaration_id": "c:lit.cpp@34@F@read_literal#@p",
+                          "name": "p",
+                          "span": {
+                            "end_column": 20,
+                            "end_line": 3,
+                            "file": "lit.cpp",
+                            "start_column": 19,
+                            "start_line": 3
+                          }
+                        },
+                        "span": {
+                          "end_column": 20,
+                          "end_line": 3,
+                          "file": "lit.cpp",
+                          "start_column": 19,
+                          "start_line": 3
+                        },
+                        "value_type": {
+                          "kind": "pointer",
+                          "pointee": {
+                            "bits": 8,
+                            "is_const": true,
+                            "kind": "integer",
+                            "signed": false,
+                            "source_aliases": []
+                          }
+                        }
+                      },
+                      "operator": "add",
+                      "right": {
+                        "kind": "integer_literal",
+                        "span": {
+                          "end_column": 22,
+                          "end_line": 3,
+                          "file": "lit.cpp",
+                          "start_column": 21,
+                          "start_line": 3
+                        },
+                        "value": "1",
+                        "value_type": {
+                          "bits": 32,
+                          "is_const": false,
+                          "kind": "integer",
+                          "signed": true,
+                          "source_aliases": []
+                        }
+                      },
+                      "span": {
+                        "end_column": 23,
+                        "end_line": 3,
+                        "file": "lit.cpp",
+                        "start_column": 19,
+                        "start_line": 3
+                      },
+                      "value_type": {
+                        "kind": "pointer",
+                        "pointee": {
+                          "bits": 8,
+                          "is_const": true,
+                          "kind": "integer",
+                          "signed": false,
+                          "source_aliases": []
+                        }
+                      }
+                    },
+                    "span": {
+                      "end_column": 23,
+                      "end_line": 3,
+                      "file": "lit.cpp",
+                      "start_column": 19,
+                      "start_line": 3
+                    },
+                    "value_type": {
+                      "bits": 8,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": false,
+                      "source_aliases": []
+                    }
+                  },
+                  "value_type": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                },
+                "span": {
+                  "end_column": 23,
+                  "end_line": 3,
+                  "file": "lit.cpp",
+                  "start_column": 12,
+                  "start_line": 3
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              },
+              "operator": "add",
+              "right": {
+                "kind": "integral_cast",
+                "span": {
+                  "end_column": 30,
+                  "end_line": 3,
+                  "file": "lit.cpp",
+                  "start_column": 26,
+                  "start_line": 3
+                },
+                "value": {
+                  "kind": "dereference",
+                  "pointer": {
+                    "kind": "binary",
+                    "left": {
+                      "kind": "load",
+                      "place": {
+                        "declaration_id": "c:lit.cpp@34@F@read_literal#@p",
+                        "name": "p",
+                        "span": {
+                          "end_column": 27,
+                          "end_line": 3,
+                          "file": "lit.cpp",
+                          "start_column": 26,
+                          "start_line": 3
+                        }
+                      },
+                      "span": {
+                        "end_column": 27,
+                        "end_line": 3,
+                        "file": "lit.cpp",
+                        "start_column": 26,
+                        "start_line": 3
+                      },
+                      "value_type": {
+                        "kind": "pointer",
+                        "pointee": {
+                          "bits": 8,
+                          "is_const": true,
+                          "kind": "integer",
+                          "signed": false,
+                          "source_aliases": []
+                        }
+                      }
+                    },
+                    "operator": "add",
+                    "right": {
+                      "kind": "integer_literal",
+                      "span": {
+                        "end_column": 29,
+                        "end_line": 3,
+                        "file": "lit.cpp",
+                        "start_column": 28,
+                        "start_line": 3
+                      },
+                      "value": "2",
+                      "value_type": {
+                        "bits": 32,
+                        "is_const": false,
+                        "kind": "integer",
+                        "signed": true,
+                        "source_aliases": []
+                      }
+                    },
+                    "span": {
+                      "end_column": 30,
+                      "end_line": 3,
+                      "file": "lit.cpp",
+                      "start_column": 26,
+                      "start_line": 3
+                    },
+                    "value_type": {
+                      "kind": "pointer",
+                      "pointee": {
+                        "bits": 8,
+                        "is_const": true,
+                        "kind": "integer",
+                        "signed": false,
+                        "source_aliases": []
+                      }
+                    }
+                  },
+                  "span": {
+                    "end_column": 30,
+                    "end_line": 3,
+                    "file": "lit.cpp",
+                    "start_column": 26,
+                    "start_line": 3
+                  },
+                  "value_type": {
+                    "bits": 8,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": false,
+                    "source_aliases": []
+                  }
+                },
+                "value_type": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              },
+              "span": {
+                "end_column": 30,
+                "end_line": 3,
+                "file": "lit.cpp",
+                "start_column": 12,
+                "start_line": 3
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "operator": "add",
+            "right": {
+              "kind": "integral_cast",
+              "span": {
+                "end_column": 38,
+                "end_line": 3,
+                "file": "lit.cpp",
+                "start_column": 33,
+                "start_line": 3
+              },
+              "value": {
+                "kind": "dereference",
+                "pointer": {
+                  "kind": "binary",
+                  "left": {
+                    "bytes": [],
+                    "kind": "string_literal",
+                    "span": {
+                      "end_column": 35,
+                      "end_line": 3,
+                      "file": "lit.cpp",
+                      "start_column": 33,
+                      "start_line": 3
+                    },
+                    "value_type": {
+                      "kind": "pointer",
+                      "pointee": {
+                        "bits": 8,
+                        "is_const": true,
+                        "kind": "integer",
+                        "signed": false,
+                        "source_aliases": []
+                      }
+                    }
+                  },
+                  "operator": "add",
+                  "right": {
+                    "kind": "integer_literal",
+                    "span": {
+                      "end_column": 37,
+                      "end_line": 3,
+                      "file": "lit.cpp",
+                      "start_column": 36,
+                      "start_line": 3
+                    },
+                    "value": "0",
+                    "value_type": {
+                      "bits": 32,
+                      "is_const": false,
+                      "kind": "integer",
+                      "signed": true,
+                      "source_aliases": []
+                    }
+                  },
+                  "span": {
+                    "end_column": 38,
+                    "end_line": 3,
+                    "file": "lit.cpp",
+                    "start_column": 33,
+                    "start_line": 3
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "bits": 8,
+                      "is_const": true,
+                      "kind": "integer",
+                      "signed": false,
+                      "source_aliases": []
+                    }
+                  }
+                },
+                "span": {
+                  "end_column": 38,
+                  "end_line": 3,
+                  "file": "lit.cpp",
+                  "start_column": 33,
+                  "start_line": 3
+                },
+                "value_type": {
+                  "bits": 8,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": false,
+                  "source_aliases": []
+                }
+              },
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            },
+            "span": {
+              "end_column": 38,
+              "end_line": 3,
+              "file": "lit.cpp",
+              "start_column": 12,
+              "start_line": 3
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@read_literal#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "name": "read_literal",
+      "parameter_type_spellings": [],
+      "parameters": [],
+      "path": [
+        "read_literal"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 4,
+        "file": "lit.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "lit.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/lit.cpp",
+      "canonical_path": "$unit/lit.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "lit.cpp",
+      "-o",
+      "lit.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "lit.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [],
+  "records": [],
+  "schema": 62
+}

@@ -18,14 +18,11 @@ pub(super) fn decide_zero(
         if operator == MachineBinaryOp::BitwiseXor {
             crate::instrumentation::record_deterministic_work(1);
             for (operand, literal) in [(left, right), (right, left)] {
-                let Some(literal) = literal.literal() else {
+                if literal.written_literal_bits().is_none() {
                     continue;
-                };
-                let equal = condition_for_operand_views(
-                    format,
-                    CompareRelation::Equal,
-                    [operand, MachineOperandView::Old(&literal)],
-                );
+                }
+                let equal =
+                    condition_for_operand_views(format, CompareRelation::Equal, [operand, literal]);
                 if let Some(value) = indexed_condition_value(assumptions, facts, &equal) {
                     return Some(value);
                 }
@@ -48,26 +45,6 @@ fn bitwise_excludes(
         minus_one,
         |condition, truth| indexed_condition_value(assumptions, facts, &condition) == Some(truth),
     )
-}
-
-pub(super) fn apply_nonzero(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
-) -> Vec<ExpressionPath> {
-    let domain = SignedDivision::check(
-        MachineIntegerType::Int32,
-        (&left).into(),
-        (&right).into(),
-        assumptions,
-        &facts,
-    );
-    domain.paths(facts, obligations, assumptions, || {
-        int32(result(left, right))
-    })
 }
 
 struct SignedDivision {
@@ -196,7 +173,7 @@ pub(in crate::kernel::eval) fn retained_paths(
     let equal =
         |a, b| StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [a, b]);
     let zero_divisor = equal(right, zero_view);
-    if !format.format().is_signed() {
+    if !format.is_signed() {
         unsigned_requirement(
             &facts,
             zero_divisor,
@@ -309,31 +286,47 @@ pub(super) fn split_zero<V>(
 mod tests {
     use super::*;
 
-    fn terms() -> (OldMachineTerm, OldMachineTerm) {
-        (
-            OldMachineTerm::var(Variable(970_001)),
-            OldMachineTerm::var(Variable(970_002)),
-        )
+    use crate::kernel::test_terms::{int32_literal, int32_variable};
+
+    fn terms() -> (KernelTerm, KernelTerm) {
+        (int32_variable(970_001), int32_variable(970_002))
     }
-    fn result(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        OldMachineTerm::written_binary(
+    fn result(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        KernelTerm::machine_binary_shared(
             MachineIntegerType::Int32,
             MachineBinaryOp::Divide,
-            left,
-            right,
+            [left, right],
+        )
+    }
+    fn views<'a>(left: &'a KernelTerm, right: &'a KernelTerm) -> [MachineOperandView<'a>; 2] {
+        [left, right].map(MachineOperandView::Shared)
+    }
+
+    /// The paths of `left / right` at `int32` once its divisor is nonzero.
+    fn apply_nonzero(
+        left: KernelTerm,
+        right: KernelTerm,
+        facts: ExecutionFacts,
+        obligations: Vec<ProofObligation>,
+        assumptions: &PureFactContext,
+        result: fn(KernelTerm, KernelTerm) -> KernelTerm,
+    ) -> Vec<ExpressionPath> {
+        let [l, r] = views(&left, &right);
+        SignedDivision::check(MachineIntegerType::Int32, l, r, assumptions, &facts).paths(
+            facts,
+            obligations,
+            assumptions,
+            || word32_value(result(left.clone(), right.clone())),
         )
     }
 
     #[test]
     fn execution_records_an_ordinary_exclusion_and_exception_pair() {
         let (left, right) = terms();
-        let domain =
-            Proposition::signed_division_exclusion(MachineIntegerType::Int32, &left, &right);
-        let [minimum, minus_one] = StoredConditionTerm::signed_division_exception_tests(
-            MachineIntegerType::Int32,
-            &left,
-            &right,
-        );
+        let [l, r] = views(&left, &right);
+        let domain = Proposition::signed_division_exclusion_views(MachineIntegerType::Int32, l, r);
+        let [minimum, minus_one] =
+            StoredConditionTerm::signed_division_exception_views(MachineIntegerType::Int32, l, r);
         let exceptional = Proposition::And(
             Box::new(Proposition::condition_is(minimum, true)),
             Box::new(Proposition::condition_is(minus_one, true)),
@@ -361,12 +354,59 @@ mod tests {
     }
 
     #[test]
+    fn unsigned_divisor_checks_only_the_two_zero_bounds_without_exporting_the_guard() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as T, test_terms as t};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, spelling) in [(T::UInt32, T::Int32), (T::UInt64, T::UInt64)] {
+            let divisor = t::machine_variable(format, crate::kernel::Variable(970_012));
+            let zero = KernelTerm::machine_word(spelling, 0);
+            for operands in [views(&divisor, &zero), views(&zero, &divisor)] {
+                let field = StoredConditionTerm::written_machine_comparison(
+                    format,
+                    CompareRelation::Equal,
+                    operands,
+                );
+                let obligation = ProofObligation::nonzero_unsigned_divisor(field.clone());
+                let exports = KernelTermExport::machine_export_count();
+                assert!(!obligation.has_known_zero_divisor(&PureFactContext::new()));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                for (relation, bits, expected) in [
+                    (CompareRelation::LessEqual, 0, true),
+                    (CompareRelation::LessThan, 1, true),
+                    (CompareRelation::LessEqual, 1, false),
+                    (CompareRelation::LessThan, 2, false),
+                ] {
+                    let endpoint = KernelTerm::machine_word(spelling, bits);
+                    let bound = StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        views(&divisor, &endpoint),
+                    );
+                    let facts = PureFactContext::new().assume_condition(bound, true);
+                    let exports = KernelTermExport::machine_export_count();
+                    assert_eq!(
+                        obligation.has_known_zero_divisor(&facts),
+                        expected,
+                        "{format:?} {relation:?} {bits}"
+                    );
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                }
+                assert!(!field.root().unwrap().has_cached_machine_leaf());
+            }
+        }
+    }
+
+    #[test]
     fn written_division_domain_keeps_the_original_divisor_when_it_is_known() {
         let _session = crate::kernel::VerificationSession::enter();
         let (left, right) = terms();
         let entry = PureFactContext::new().retaining_written_statement_domains();
         let known = entry.clone().assume_condition(
-            StoredConditionTerm::int32_equal(right.clone(), OldMachineTerm::constant(2)),
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                views(&right, &int32_literal(2)),
+            ),
             true,
         );
         let prepare = |context| {
@@ -388,36 +428,68 @@ mod tests {
         assert_eq!(before.obligations, after.obligations);
         assert_eq!(
             before.obligations[0].proposition(),
-            &Proposition::signed_division_defined(MachineIntegerType::Int32, &left, &right),
+            &written_division_domain(MachineIntegerType::Int32, &left, &right),
         );
+    }
+
+    /// The written domain of `left / right`: a nonzero divisor and a
+    /// representable quotient.
+    fn written_division_domain(
+        format: MachineIntegerType,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> Proposition {
+        let zero = KernelTerm::machine_word(format, 0);
+        let zero_divisor = StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::Equal,
+            views(right, &zero),
+        );
+        let [l, r] = views(left, right);
+        Proposition::And(
+            Box::new(Proposition::condition_is(zero_divisor, false)),
+            Box::new(Proposition::signed_division_exclusion_views(format, l, r)),
+        )
     }
 
     #[test]
     fn division_and_remainder_domains_are_ordinary_fact_stable_propositions() {
+        let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let (left, right) = terms();
-            let wrap = |word| match format {
-                MachineIntegerType::Int32 => crate::kernel::int32(word),
-                _ => ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word)),
+            let [left, right] = [970_001, 970_002]
+                .map(|id| crate::kernel::test_terms::machine_variable(format, Variable(id)));
+            let wrap = |word: &KernelTerm| match format {
+                MachineIntegerType::Int32 => word32_value(word.clone()),
+                _ => ProgramValue::Int64(
+                    crate::kernel::RetainedInt64::from_operator_result(word.clone()).unwrap(),
+                ),
             };
+            let [l, r] = views(&left, &right);
+            let exclusion = Proposition::signed_division_exclusion_views(format, l, r);
+            let zero = KernelTerm::machine_word(format, 0);
+            let defined = Proposition::And(
+                Box::new(Proposition::condition_is(
+                    StoredConditionTerm::machine_compare(
+                        format,
+                        CompareRelation::Equal,
+                        views(&right, &zero),
+                    ),
+                    false,
+                )),
+                Box::new(exclusion.clone()),
+            );
             for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
                 for (mode, expected) in [
-                    (
-                        SpecDivision::CDefined,
-                        Proposition::signed_division_defined(format, &left, &right),
-                    ),
+                    (SpecDivision::CDefined, defined.clone()),
                     // Specification division is total at zero; `MIN / -1`
                     // still overflows the format.
-                    (
-                        SpecDivision::Total,
-                        Proposition::signed_division_exclusion(format, &left, &right),
-                    ),
+                    (SpecDivision::Total, exclusion.clone()),
                 ] {
                     let path = apply_spec_machine_arithmetic(
                         op,
                         mode,
-                        &wrap(left.clone()),
-                        &wrap(right.clone()),
+                        &wrap(&left),
+                        &wrap(&right),
                         &ExecutionFacts::new(),
                         &[],
                     )

@@ -48,7 +48,7 @@ void mark(int32 *next, int32 *visited, int32 n, int32 cur) {
                     deduce(separate(memory(visited[cur]), memory(next[k])));
                 }
                 have next[k] == at(statement(0).entry, next[k]) by {
-                    preserve(memory(next[k]), statement(0));
+                    close();
                 }
                 instantiate(at(statement(0).entry, forall (j: int32) { 0 <= j and j < n implies 0 <= next[j] and next[j] < n }), k);
                 rewrite(next[k], at(statement(0).entry, next[k]));

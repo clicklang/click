@@ -44,6 +44,14 @@ function checked_add(a: uint8, b: uint8) -> Option<uint8> {
     }
 }
 
+function checked_mul(a: uint8, b: uint8) -> Option<uint8> {
+    if to_integer(a) * to_integer(b) <= 255 {
+        Option<uint8>::Some((a * b) as uint8)
+    } else {
+        Option<uint8>::None
+    }
+}
+
 function checked_sub(a: uint8, b: uint8) -> Option<uint8> {
     if b <= a { Option<uint8>::Some((a - b) as uint8) } else { Option<uint8>::None }
 }

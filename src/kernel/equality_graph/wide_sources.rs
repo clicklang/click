@@ -368,7 +368,7 @@ impl WideEqualitySources {
         let Some(view) = comparison_field_view(condition.producer_view(), truth) else {
             return;
         };
-        if view.relation != Relation::Equal || view.format.format().bits() != 64 {
+        if view.relation != Relation::Equal || view.format.bits() != 64 {
             return;
         }
         let keys = view
@@ -379,7 +379,7 @@ impl WideEqualitySources {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let citations = WideCitation::directions(view.format, operands, source);
+        let citations = WideCitation::directions(operands, source);
         for (side, citation) in citations.into_iter().enumerate() {
             let mut neighbors = self.endpoints.get(&keys[side]).cloned().unwrap_or_default();
             neighbors.insert(&keys[1 - side], citation);

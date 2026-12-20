@@ -10,7 +10,8 @@ fn held_values::shrink(o: &mut Option<u32>) {
     ensures size(*o) + 1 <= size(old(*o));
 } by {
     step_until(function.exit);
-    reveal(size(*o));
+    have *o == Option<u32>::None() by { close(); }
+    have size(*o) == 0u32 by { rewrite(*o, Option<u32>::None()); reveal(size(Option<u32>::None())); close(); }
     close();
 }
 
@@ -40,7 +41,8 @@ fn held_values::make(x: u32) -> Option<u32> {
     ensures size(result) == x;
 } by {
     step_until(function.exit);
-    reveal(size(result));
+    rewrite(result, Option<u32>::Some(x));
+    reveal(size(Option<u32>::Some(x)));
     close();
 }
 

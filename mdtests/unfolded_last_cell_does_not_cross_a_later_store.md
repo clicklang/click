@@ -1,8 +1,7 @@
-# an unfolded last cell is about the state it was unfolded at
+# The last cell belongs to the state in which it was read
 
-`apply(integer_range_fold_append(icount(a, 0, i)))` reads the written cell out of the
-state the store produced, so its equation is about that state. A second
-store to the same cell makes a new one, and the equation does not carry over.
+The first equation reads the cell after the first store. A second store
+to the same cell changes the sum.
 
 ```c filename=unfolded_last_cell_does_not_cross_a_later_store.c
 void mark_twice(int32 a[], int32 n, int32 i) {
@@ -30,7 +29,9 @@ void mark_twice(int32 a[], int32 n, int32 i) {
         deduce(i < n, n <= 1073741823);
     }
     have icount(a, 0, i + 1) == icount(a, 0, i) + 1 by {
-        apply(integer_range_fold_append(icount(a, 0, i)));
+        reveal(icount(a, 0, i + 1));
+        reveal(icount(a, 0, i));
+        apply(click::fold::int32_append(0, i, 0, |acc: Integer, k: int32| -> Integer { acc + to_integer(a[k]) }));
         close();
     }
     step();

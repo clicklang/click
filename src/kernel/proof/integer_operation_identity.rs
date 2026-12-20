@@ -4,9 +4,7 @@
 //! bounds on the mathematical result.
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use super::integer_product_bounds::order;
-#[cfg(test)]
-use crate::kernel::binary_node;
+use super::integer_interval_bounds::order;
 use crate::kernel::machine_integer::{identity::mathematical, range};
 use crate::kernel::{IntegerComparisonOperator, Proposition};
 
@@ -76,9 +74,9 @@ mod tests {
     }
 
     use super::*;
-    use crate::kernel::machine_integer::{Operation, representation};
+    use crate::kernel::{MachineBinaryOp as Operation, test_terms as roots};
 
-    use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, Variable};
+    use crate::kernel::{IntegerTerm, KernelTerm, MachineIntegerType, Variable};
     use MachineIntegerType as Ty;
     use num_bigint::BigInt;
 
@@ -95,19 +93,14 @@ mod tests {
         )
     }
 
-    fn operation(
-        ty: Ty,
-        subtract: bool,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> OldMachineTerm {
+    fn operation(ty: Ty, subtract: bool, left: KernelTerm, right: KernelTerm) -> KernelTerm {
         let operation = if subtract {
             Operation::Subtract
         } else {
             Operation::Add
         };
-        representation::operation_word(ty, operation, Box::new(left), Box::new(right))
-            .expect("the format has ring operations")
+        let format = if ty == Ty::UInt32 { Ty::Int32 } else { ty };
+        roots::binary(format, operation, left, right)
     }
     /// Premises bounding the mathematical result by `[lo, hi]`, and the
     /// identity `to_integer(a op b) == to_integer(a) op to_integer(b)`.
@@ -117,18 +110,26 @@ mod tests {
         lo: BigInt,
         hi: BigInt,
     ) -> (Vec<Proposition>, Proposition, IntegerTerm) {
-        let left = OldMachineTerm::var(Variable(171_001));
-        let right = OldMachineTerm::var(Variable(171_002));
-        let observe =
-            |value: &OldMachineTerm| IntegerTerm::from_machine(ty, value.clone()).unwrap();
+        let left = roots::int32_variable(171_001);
+        let right = roots::int32_variable(171_002);
+        let observe = |value: &KernelTerm| {
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(value)).unwrap()
+        };
         let value = if subtract {
             IntegerTerm::subtract(observe(&left), observe(&right))
         } else {
             IntegerTerm::add(observe(&left), observe(&right))
         };
-        let observed =
-            IntegerTerm::from_machine(ty, operation(ty, subtract, left.clone(), right.clone()))
-                .unwrap();
+        let observed = IntegerTerm::from_machine(
+            ty,
+            crate::kernel::MachineOperandView::Shared(&operation(
+                ty,
+                subtract,
+                left.clone(),
+                right.clone(),
+            )),
+        )
+        .unwrap();
         (
             vec![
                 le(IntegerTerm::constant(lo), value.clone()),
@@ -151,7 +152,7 @@ mod tests {
             Ty::Int64,
             Ty::UInt64,
         ] {
-            let (min, max) = ty.format().bounds();
+            let (min, max) = ty.bounds();
             for subtract in [false, true] {
                 let (premises, goal, _) = inputs(ty, subtract, min.clone(), max.clone());
                 assert!(check_rule(vec![0, 1], &goal, &premises).is_ok());
@@ -171,7 +172,7 @@ mod tests {
     #[test]
     fn integer_operation_identity_refuses_missing_wrong_and_out_of_range_bounds() {
         for ty in [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64] {
-            let (min, max) = ty.format().bounds();
+            let (min, max) = ty.bounds();
             let (premises, goal, value) = inputs(ty, true, min.clone(), max.clone());
             for bounds in [
                 vec![],
@@ -219,22 +220,25 @@ mod tests {
 
     #[test]
     fn integer_operation_identity_refuses_mismatched_operations_types_and_polarity() {
-        let left = OldMachineTerm::var(Variable(171_001));
-        let right = OldMachineTerm::var(Variable(171_002));
-        let (premises, goal, value) = inputs(
-            Ty::Int32,
-            false,
-            Ty::Int32.format().bounds().0,
-            Ty::Int32.format().bounds().1,
-        );
+        let left = roots::int32_variable(171_001);
+        let right = roots::int32_variable(171_002);
+        let (premises, goal, value) =
+            inputs(Ty::Int32, false, Ty::Int32.bounds().0, Ty::Int32.bounds().1);
         // The stated value must be the operation's own: a sum is not a difference.
         let difference = IntegerTerm::subtract(
-            IntegerTerm::from_machine(Ty::Int32, left.clone()).unwrap(),
-            IntegerTerm::from_machine(Ty::Int32, right.clone()).unwrap(),
+            IntegerTerm::from_machine(Ty::Int32, crate::kernel::MachineOperandView::Shared(&left))
+                .unwrap(),
+            IntegerTerm::from_machine(Ty::Int32, crate::kernel::MachineOperandView::Shared(&right))
+                .unwrap(),
         );
         let observed = IntegerTerm::from_machine(
             Ty::Int32,
-            operation(Ty::Int32, false, left.clone(), right.clone()),
+            crate::kernel::MachineOperandView::Shared(&operation(
+                Ty::Int32,
+                false,
+                left.clone(),
+                right.clone(),
+            )),
         )
         .unwrap();
         let wrong = equal(observed.clone(), difference);
@@ -245,21 +249,31 @@ mod tests {
             (Ty::UInt32, Ty::Int64),
             (Ty::UInt64, Ty::Int64),
         ] {
-            let Some(observed) =
-                IntegerTerm::from_machine(ty, operation(other, false, left.clone(), right.clone()))
-            else {
+            let Some(observed) = IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Shared(&operation(
+                    other,
+                    false,
+                    left.clone(),
+                    right.clone(),
+                )),
+            ) else {
                 continue;
             };
             let forged = equal(observed, value.clone());
             assert!(check_rule(vec![0, 1], &forged, &premises).is_err());
         }
         // Unsigned bounds do not license a signed identity's wider range.
-        let (unsigned, _, _) = inputs(Ty::UInt32, false, 0.into(), Ty::UInt32.format().bounds().1);
+        let (unsigned, _, _) = inputs(Ty::UInt32, false, 0.into(), Ty::UInt32.bounds().1);
         assert!(check_rule(vec![0, 1], &goal, &unsigned).is_err());
         // A multiplication is not an addition.
-        let product =
-            IntegerTerm::from_machine(Ty::Int32, binary_node!(Int32, Multiply, left, right))
-                .unwrap();
+        let product = IntegerTerm::from_machine(
+            Ty::Int32,
+            crate::kernel::MachineOperandView::Shared(&roots::binary_root!(
+                Int32, Multiply, left, right
+            )),
+        )
+        .unwrap();
         let forged = equal(product, value);
         assert!(check_rule(vec![0, 1], &forged, &premises).is_err());
         let Proposition::ConditionIs(condition, true) = goal.clone() else {

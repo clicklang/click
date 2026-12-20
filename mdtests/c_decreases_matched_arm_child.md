@@ -77,17 +77,17 @@ int32 tree_depth_ok(struct node* root) {
             apply(separation::contains_refl(memory((&root->value)[0..1])));
             apply(separation::separate_restrict(at(statement(1).entry, l), memory((&root->value)[0..1]), statement(1).call(tree_depth_ok, 0).footprint, memory((&root->value)[0..1])));
             have root->value == at(statement(1).entry, root->value) by {
-                preserve(memory((&root->value)[0..1]), statement(1).call(tree_depth_ok, 0));
+                close();
             }
             apply(separation::contains_refl(memory(root->left)));
             apply(separation::separate_restrict(at(statement(1).entry, l), memory(root->left), statement(1).call(tree_depth_ok, 0).footprint, memory(root->left)));
             have root->left == at(statement(1).entry, root->left) by {
-                preserve(memory(root->left), statement(1).call(tree_depth_ok, 0));
+                close();
             }
             apply(separation::contains_refl(memory(root->right)));
             apply(separation::separate_restrict(at(statement(1).entry, l), memory(root->right), statement(1).call(tree_depth_ok, 0).footprint, memory(root->right)));
             have root->right == at(statement(1).entry, root->right) by {
-                preserve(memory(root->right), statement(1).call(tree_depth_ok, 0));
+                close();
             }
             branch {
                 true => {
@@ -110,17 +110,17 @@ int32 tree_depth_ok(struct node* root) {
             apply(separation::contains_refl(memory(root->left)));
             apply(separation::separate_restrict(at(statement(2).entry, r), memory(root->left), statement(2).call(tree_depth_ok, 0).footprint, memory(root->left)));
             have root->left == at(statement(2).entry, root->left) by {
-                preserve(memory(root->left), statement(2).call(tree_depth_ok, 0));
+                close();
             }
             apply(separation::contains_refl(memory(root->right)));
             apply(separation::separate_restrict(at(statement(2).entry, r), memory(root->right), statement(2).call(tree_depth_ok, 0).footprint, memory(root->right)));
             have root->right == at(statement(2).entry, root->right) by {
-                preserve(memory(root->right), statement(2).call(tree_depth_ok, 0));
+                close();
             }
             apply(separation::contains_refl(memory((&root->value)[0..1])));
             apply(separation::separate_restrict(at(statement(2).entry, r), memory((&root->value)[0..1]), statement(2).call(tree_depth_ok, 0).footprint, memory((&root->value)[0..1])));
             have root->value == at(statement(2).entry, root->value) by {
-                preserve(memory((&root->value)[0..1]), statement(2).call(tree_depth_ok, 0));
+                close();
             }
             step();
             have root->left == old(root->left) by { close(); }

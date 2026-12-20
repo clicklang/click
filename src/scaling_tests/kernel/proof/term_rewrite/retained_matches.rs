@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_value, int32_var};
 
 #[test]
 fn integer_comparison_match_shape_scales_with_explicit_fields() {
@@ -69,9 +70,9 @@ fn common_match_rewrite_shares_arm_bodies_without_machine_exports() {
             })
             .collect();
         let matched =
-            KernelMatch::new(KernelType::Program(ProgramType::Int32), scrutinee, arms).unwrap();
-        let from = OldMachineTerm::var(Variable(991922));
-        let to = OldMachineTerm::var(Variable(991923));
+            KernelMatch::fixture(KernelType::Program(ProgramType::Int32), scrutinee, arms).unwrap();
+        let from = int32_var(Variable(991922));
+        let to = int32_var(Variable(991923));
         let mut rewrite = TermRewrite::for_bits(&from, &to);
         let exports = KernelTermExport::machine_export_count();
         let (result, work) =
@@ -90,9 +91,9 @@ fn common_match_reduction_retains_shared_machine_body() {
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
         scrutinee.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::var(Variable(991924)),
-            ))],
+            fields: vec![AlgebraicValue::Program(int32_value(int32_var(Variable(
+                991924,
+            ))))],
         };
         let mut body =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991921));
@@ -103,7 +104,7 @@ fn common_match_reduction_retains_shared_machine_body() {
                 [body.clone(), body],
             );
         }
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee)),
             vec![(
@@ -161,10 +162,11 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
             },
         ]
         .into();
-        native.algebraic_type.variants = variants.clone();
-        native.algebraic_type.schemas = std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from(
-            [(native.algebraic_type.value_type(), variants)],
-        )));
+        native.algebraic_type = native.algebraic_type.with_test_variants(variants.clone());
+        native.algebraic_type.schemas = AlgebraicSchemas::new(BTreeMap::from([(
+            native.algebraic_type.value_type(),
+            variants,
+        )]));
         let ty = KernelType::Algebraic(native.algebraic_type.clone());
         let leaf = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(native));
         let mut root = leaf.clone();
@@ -176,7 +178,7 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
             };
             let mut other = arm.clone();
             other.variant = "Other".into();
-            root = KernelMatch::new(
+            root = KernelMatch::fixture(
                 ty.clone(),
                 leaf.clone(),
                 vec![(arm, root.clone()), (other, root)],
@@ -187,8 +189,8 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
         let KernelTermNode::Match(matched) = root.node() else {
             unreachable!()
         };
-        let from = OldMachineTerm::var(Variable(991995));
-        let to = OldMachineTerm::constant(7);
+        let from = int32_var(Variable(991995));
+        let to = int32_literal(7);
         let mut rewrite = TermRewrite::for_bits(&from, &to);
         let exports = KernelTermExport::algebraic_export_count();
         let (result, work) =
@@ -225,12 +227,9 @@ fn machine_match_guard_carriers_keep_both_reads_and_visit_shared_bodies_once() {
             });
             let datatype =
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
-            let scrutinee = KernelConstructor {
-                algebraic_type: datatype.algebraic_type,
-                variant: "Arm".into(),
-                fields: vec![first],
-            }
-            .into_term();
+            let scrutinee =
+                KernelConstructor::fixture(datatype.algebraic_type, "Arm".into(), vec![first])
+                    .into_term();
             let binding = Variable(992072);
             for _ in 0..depth {
                 body = KernelTerm::machine_binary_shared(
@@ -239,7 +238,7 @@ fn machine_match_guard_carriers_keep_both_reads_and_visit_shared_bodies_once() {
                     [body.clone(), body],
                 );
             }
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 ty.clone(),
                 scrutinee,
                 vec![(
@@ -343,10 +342,7 @@ fn substituting_a_large_integer_field_costs_the_same_per_use_at_any_field_size()
 /// `match Arm(field) { Arm(x) => Pair(x, Pair(x, .. x)) }` with `uses`
 /// occurrences of `x`, where `field` is `Node` nested `size` deep.
 fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
-    let chain_key = AlgebraicValueType::Algebraic {
-        name: "Chain".into(),
-        arguments: vec![],
-    };
+    let chain_key = AlgebraicValueType::application("Chain".into(), vec![]);
     let chain_variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),
@@ -366,17 +362,11 @@ fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
     let mut schemas = BTreeMap::from([(chain_key.clone(), chain_variants.clone())]);
     schemas.insert(
         outer.algebraic_type.value_type(),
-        outer.algebraic_type.variants.clone(),
+        outer.algebraic_type.shared_variants(),
     );
-    let schemas = std::sync::Arc::new(AlgebraicSchemas::new(schemas));
-    outer.algebraic_type.schemas = schemas.clone();
-    let chain = AlgebraicType {
-        rigid: false,
-        name: "Chain".into(),
-        arguments: vec![],
-        variants: chain_variants,
-        schemas,
-    };
+    let schemas = AlgebraicSchemas::new(schemas);
+    outer.algebraic_type = schemas.resolve(&outer.algebraic_type.value_type()).unwrap();
+    let chain = AlgebraicType::fixture("Chain".into(), vec![], chain_variants, schemas);
     let constructor = |variant: &str, fields: Vec<AlgebraicTerm>| AlgebraicTerm {
         algebraic_type: chain.clone(),
         node: AlgebraicTermNode::Constructor {
@@ -402,7 +392,7 @@ fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
     }
     let mut import = KernelTermImport::default();
     let ty = KernelType::Algebraic(chain);
-    KernelMatch::new(
+    KernelMatch::fixture(
         ty.clone(),
         import.algebraic(&outer),
         vec![(

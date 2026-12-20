@@ -1,8 +1,6 @@
 //! Logical/execution/outcome splits, joins, and `have`/`with` scopes.
 
 use super::*;
-use crate::kernel::constant_u64;
-use crate::kernel::{CompareRelation, MachineIntegerType};
 
 pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
     surface: Option<SyntaxProposition>,
@@ -10,31 +8,56 @@ pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
 }
 
 impl<'a> Proof<'a> {
-    fn recorded_surface_matches(&self, surface: &SyntaxProposition, target: &Proposition) -> bool {
-        let matches = |map: &SurfacePropositionMap| {
-            map.available_kernel_matching(surface, |kernel| {
-                crate::kernel::proof::propositions_are_alpha_equal(kernel, target)
-            })
-            .is_some()
-        };
-        match self.context.as_ref() {
-            ProofContext::Pure(context) => matches(&context.theorem_context.surface_requirements),
-            ProofContext::FixedState(context) => matches(context.surface_propositions),
-            ProofContext::Execution(_) => self
-                .execution()
-                .is_some_and(|execution| matches(&execution.presentation.surface_propositions)),
+    /// The arm's checked facts already include the contradiction. Retire
+    /// its proposition on that evidence without adding a written close.
+    pub(in crate::surface::proof) fn retire_refuted_proposition(
+        &mut self,
+    ) -> Result<(), ClickError> {
+        if self.goal().is_some() {
+            *self = self.with_kernel_state(self.apply_close_by_fact()?);
         }
+        Ok(())
     }
 
-    /// Recovers a written body when the kernel obligation has a checked
-    /// lowering guard in front of it. The generated display can re-lower a
-    /// state expression at the current state, so its wrapper's consequent
-    /// is not itself evidence. The obligation's recorded head chain proves
-    /// the wrapper, while invariant-body assembly supplies the one declared
-    /// Surface body whose lowering is exactly the guarded consequent.
+    /// Run one resource step on the outcome borrowed by this proposition.
+    /// Keep the updated outcome local to the arm for subsequent steps.
+    /// The driver requires a refutation before leaving this scope.
+    pub(in crate::surface::proof) fn check_return_arm_resource_step(
+        &self,
+        check: impl FnOnce(Self) -> Result<Self, ClickError>,
+    ) -> Result<Self, ClickError> {
+        let data = self
+            .focused_outcome_data()
+            .ok_or_else(|| self.step_error("resource refutation requires a returned outcome"))?;
+        let Some(Obligation::Proposition(mut goal)) = self.focused_obligation().cloned() else {
+            return Err(self.step_error("expected a proposition in a returned arm"));
+        };
+        let local = self
+            .state
+            .replace_focused_obligation(Obligation::FunctionOutcome(OutcomeObligation::new(
+                0,
+                data.clone(),
+            )))
+            .map_err(|_| self.step_error("split arm is no longer open"))?;
+        let checked = check(self.with_kernel_state(local))?;
+        goal.outcome = Some(
+            checked
+                .focused_outcome_data()
+                .ok_or_else(|| checked.step_error("resource step lost its outcome"))?
+                .clone(),
+        );
+        let restored = checked
+            .state
+            .replace_focused_obligation(Obligation::Proposition(goal))
+            .map_err(|_| self.step_error("split arm lost its enclosing goal"))?;
+        Ok(checked.with_kernel_state(restored))
+    }
+
+    /// The recorded child of a lowering-inserted guard, when the lowering
+    /// recorded one for exactly this kernel child: its declared Surface
+    /// body and the guard introductions that raise the wrapper.
     fn recorded_guard_surface_child(
         &self,
-        surface: &SyntaxProposition,
         target: &Proposition,
         recorded: &BothChildPresentation,
     ) -> Option<CheckedBothSurfaceChild> {
@@ -42,47 +65,26 @@ impl<'a> Proof<'a> {
             return None;
         }
         let mut cursor = target;
-        let mut antecedent = None;
         for introduction in recorded.introductions.iter() {
             match introduction {
                 crate::kernel::LoweringIntroduction::PathFactGuard
                 | crate::kernel::LoweringIntroduction::ObligationGuard => {
-                    let Proposition::Implies(left, body) = cursor else {
+                    let Proposition::Implies(_, body) = cursor else {
                         return None;
                     };
-                    antecedent.get_or_insert(left.as_ref());
                     cursor = body;
                 }
                 // This adapter is specifically for a lowering-inserted
-                // wrapper. A written connective must be handled by the
-                // ordinary Surface structural presentation instead.
+                // wrapper; a written connective raises structurally.
                 crate::kernel::LoweringIntroduction::WrittenImplication
                 | crate::kernel::LoweringIntroduction::WrittenNegation
                 | crate::kernel::LoweringIntroduction::ComparisonNegation
                 | crate::kernel::LoweringIntroduction::WrittenUniversal { .. } => return None,
             }
         }
-        let antecedent = antecedent?;
-
-        match surface {
-            SyntaxProposition::Implies(surface_antecedent, _) => {
-                let lowered = self
-                    .lower_surface_proposition(surface_antecedent, "`all` guard antecedent")
-                    .ok()?;
-                if !crate::kernel::proof::propositions_are_alpha_equal(&lowered, antecedent) {
-                    return None;
-                }
-            }
-            _ => {
-                let lowered = self
-                    .lower_surface_proposition(surface, "`all` guarded body")
-                    .ok()?;
-                if !crate::kernel::proof::propositions_are_alpha_equal(&lowered, cursor) {
-                    return None;
-                }
-            }
+        if std::ptr::eq(cursor, target) {
+            return None;
         }
-
         let candidate = recorded.surface.as_ref()?.clone();
         let lowered = self
             .lower_surface_proposition(&candidate, "`all` recorded guarded body")
@@ -96,34 +98,6 @@ impl<'a> Proof<'a> {
         })
     }
 
-    /// The children of a split with no usable whole source form. A loop
-    /// bundle whose whole form could not be synthesized, or was synthesized
-    /// at the wrong state, such as one with a member at the loop entry
-    /// beside members at the iteration entry, still has one for each member
-    /// alone; the smart closer attaches the same form to each leaf it
-    /// closes. Only a member is spelled: a conjunction child is split
-    /// again, so spelling it here would synthesize the rest of the bundle
-    /// once per member. Anything else keeps its children unspelled.
-    fn bundle_member_surface_children(&self) -> [CheckedBothSurfaceChild; 2] {
-        // A loop bundle member keeps its synthesized form. Any other child,
-        // such as a conjunct of `defined(p->f + 1)` (the read's definedness
-        // and the sum's bounds), raises canonically: a child without a
-        // Surface goal cannot be searched as a goal of its own.
-        let child = |kernel: Option<&Proposition>| CheckedBothSurfaceChild {
-            surface: kernel.and_then(|kernel| {
-                (!matches!(kernel, Proposition::And(..)))
-                    .then(|| self.synthesized_bundle_member_surface(kernel))
-                    .flatten()
-                    .or_else(|| self.conjunct_goal_spelling(kernel))
-            }),
-            introductions: None,
-        };
-        match self.goal() {
-            Some(Proposition::And(left, right)) => [child(Some(left)), child(Some(right))],
-            _ => [child(None), child(None)],
-        }
-    }
-
     /// Whether the focused goal is a loop bundle, whose source form, if any,
     /// was synthesized by the closer rather than written.
     fn goal_is_synthesized_bundle(&self) -> bool {
@@ -131,298 +105,51 @@ impl<'a> Proof<'a> {
             .is_some_and(|context| context.constants.invariant_body_context.is_some())
     }
 
-    /// Computes the Surface spellings that may travel across a checked
-    /// `both` split.  Lowering can insert a conjunct (notably an existential
-    /// witness guard), so the written proposition is not necessarily shaped
-    /// like the kernel conjunction.  A child is retained only when its
-    /// candidate lowers alpha-equivalently to that actual kernel child.
+    /// The Surface spellings of the two children of a checked `both` split,
+    /// raised from the kernel children (`docs/internals/raise-lower-principle.md`):
+    /// a lowering-recorded guard child, else a loop bundle member's
+    /// synthesized form, a recorded fact that states the child, or its
+    /// structural raising. A conjunction member of a loop bundle stays
+    /// unspelled: it is split again, and spelling it here would synthesize
+    /// the rest of the bundle once per member. A child no route spells keeps
+    /// its kernel goal.
     ///
-    /// This is deliberately output-sized: there are at most two candidates
-    /// and two kernel children.  It never searches ambient facts or treats a
-    /// conjunct as a guard merely because it looks like one.
+    /// This is output-sized: two kernel children, each raised once.
     pub(in crate::surface::proof) fn checked_both_surface_children(
         &self,
-    ) -> Result<[CheckedBothSurfaceChild; 2], ClickError> {
-        let Some(surface) = self.surface_goal() else {
-            return Ok(self.bundle_member_surface_children());
+    ) -> [CheckedBothSurfaceChild; 2] {
+        let unspelled = || CheckedBothSurfaceChild {
+            surface: None,
+            introductions: None,
         };
         let goal = self.goal();
         let sequence = goal.and_then(crate::kernel::retained_sequence_equality_view);
         let Some(Proposition::And(left, right)) = sequence.as_ref().or(goal) else {
-            return Err(
-                self.step_error("`all` presentation correspondence requires a kernel conjunction")
-            );
+            return [unspelled(), unspelled()];
         };
-        if matches!(surface, SyntaxProposition::Defined { .. }) {
-            // `defined` names this entire ordinary domain. Its children are
-            // the kernel conjunction's propositions, not source operands.
-            return Ok(self.bundle_member_surface_children());
-        }
-        let witness_refinement_kernel = self
+        let records = self
             .proposition_obligation()
-            .and_then(|goal| goal.presentation.witness_refinement_kernel.as_ref());
-        let kernel_children = [left.as_ref(), right.as_ref()];
-        if let Some((surface_left, surface_right)) = surface_logical_children(surface, true) {
-            // A written conjunction has ordered Surface children.  Preserve
-            // that order even when the children are alpha-equal (and reject
-            // a reversal), rather than treating it as an unordered match.
-            let mut children = [None, None];
-            let mut lowered_children = [None, None];
-            for (index, candidate) in [&surface_left, &surface_right].into_iter().enumerate() {
-                let Ok(lowered) =
-                    self.lower_surface_proposition(candidate, "`all` presentation child")
-                else {
-                    continue;
-                };
-                lowered_children[index] = Some(lowered.clone());
-                if !crate::kernel::proof::propositions_are_alpha_equal(
-                    &lowered,
-                    kernel_children[index],
-                ) {
-                    continue;
-                }
-                children[index] = Some(candidate.clone());
-            }
-            if children.iter().all(Option::is_some) {
-                return Ok(children.map(|surface| CheckedBothSurfaceChild {
-                    surface,
-                    introductions: None,
-                }));
-            }
-            // A fully lowerable reversal is a definite correspondence error;
-            // do not let a set-like fallback silently swap written children.
-            if lowered_children.iter().all(Option::is_some)
-                && crate::kernel::proof::propositions_are_alpha_equal(
-                    lowered_children[0].as_ref().unwrap(),
-                    kernel_children[1],
-                )
-                && crate::kernel::proof::propositions_are_alpha_equal(
-                    lowered_children[1].as_ref().unwrap(),
-                    kernel_children[0],
-                )
+            .and_then(|goal| goal.presentation.both_children.as_deref());
+        let is_bundle = self.goal_is_synthesized_bundle();
+        let child = |index: usize, kernel: &Proposition| {
+            if let Some(recorded) = records
+                .and_then(|records| self.recorded_guard_surface_child(kernel, &records[index]))
             {
-                return Err(self.step_error(
-                    "`all` cannot preserve its written conjunction: child order does not match",
-                ));
+                return recorded;
             }
-            if let Some(records) = self
-                .proposition_obligation()
-                .and_then(|goal| goal.presentation.both_children.as_deref())
-            {
-                let mut checked = [
-                    children[0].clone().map(|surface| CheckedBothSurfaceChild {
-                        surface: Some(surface),
-                        introductions: None,
-                    }),
-                    children[1].clone().map(|surface| CheckedBothSurfaceChild {
-                        surface: Some(surface),
-                        introductions: None,
-                    }),
-                ];
-                for index in 0..2 {
-                    if checked[index].is_none() {
-                        let surface_child = if index == 0 {
-                            &surface_left
-                        } else {
-                            &surface_right
-                        };
-                        checked[index] = self.recorded_guard_surface_child(
-                            surface_child,
-                            kernel_children[index],
-                            &records[index],
-                        );
-                    }
-                }
-                if checked.iter().all(|child| child.is_some()) {
-                    return Ok(checked.map(Option::unwrap));
-                }
+            if matches!(kernel, Proposition::And(..)) && is_bundle {
+                return unspelled();
             }
-            if let Ok(children) = self.checked_whole_surface_child(surface, kernel_children) {
-                return Ok(children.map(|surface| CheckedBothSurfaceChild {
-                    surface,
-                    introductions: None,
-                }));
+            CheckedBothSurfaceChild {
+                surface: (is_bundle && !matches!(kernel, Proposition::And(..)))
+                    .then(|| self.synthesized_bundle_member_surface(kernel))
+                    .flatten()
+                    .or_else(|| self.spelled_goal(kernel))
+                    .or_else(|| self.conjunct_goal_spelling(kernel)),
+                introductions: None,
             }
-            if witness_refinement_kernel.is_some_and(|recorded| {
-                crate::kernel::proof::propositions_are_alpha_equal(
-                    recorded,
-                    &Proposition::And(
-                        Box::new(kernel_children[0].clone()),
-                        Box::new(kernel_children[1].clone()),
-                    ),
-                )
-            }) {
-                return Ok([
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                ]);
-            }
-            // Refinement obligations are assembled by the kernel producer.
-            // A generated child can lower to a reduced form (for example a
-            // reflexive address comparison becomes true). Keep matching
-            // spellings and let unspelled children retain their kernel goals.
-            if self
-                .proposition_obligation()
-                .is_some_and(|goal| goal.generated_surface)
-            {
-                return Ok(children.map(|surface| CheckedBothSurfaceChild {
-                    surface,
-                    introductions: None,
-                }));
-            }
-            // A synthesized bundle form that does not mean the goal is a
-            // spelling miss, not a written claim; spell the members alone.
-            if self.goal_is_synthesized_bundle() {
-                return Ok(self.bundle_member_surface_children());
-            }
-            // The refusal is right whenever it fires: the text does not mean
-            // the goal. What it must say is which text, since a smart closer
-            // renders a bundle the user never wrote, and where the text and
-            // the goal part, since a wrong rendering and a comparison that
-            // misses are repaired in different places.
-            let rendered = crate::surface::printing::source_click_proposition(surface);
-            let mismatch = (0..2)
-                .filter(|index| children[*index].is_none())
-                .map(|index| {
-                    let side = if index == 0 { "left" } else { "right" };
-                    match &lowered_children[index] {
-                        Some(lowered) => format!(
-                            "its {side} conjunct lowers to `{}` but the goal's is `{}`",
-                            self.render_diagnostic_proposition(lowered),
-                            self.render_diagnostic_proposition(kernel_children[index])
-                        ),
-                        None => format!("its {side} conjunct does not lower here"),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            return Err(self.step_error(format!(
-                "`all` cannot split this goal: its source form, `{rendered}`, does not lower back to it; {mismatch}"
-            )));
-        }
-
-        // A non-conjunct written body can be the semantic child of a
-        // lowering-inserted guard.  It must match exactly one child: duplicate
-        // kernel children are intentionally rejected as ambiguous.
-        let Ok(lowered) = self.lower_surface_proposition(surface, "`all` presentation child")
-        else {
-            let parent = Proposition::And(
-                Box::new(kernel_children[0].clone()),
-                Box::new(kernel_children[1].clone()),
-            );
-            if self.recorded_surface_matches(surface, &parent) {
-                return Ok([
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                ]);
-            }
-            if witness_refinement_kernel.is_some_and(|recorded| {
-                crate::kernel::proof::propositions_are_alpha_equal(
-                    recorded,
-                    &Proposition::And(
-                        Box::new(kernel_children[0].clone()),
-                        Box::new(kernel_children[1].clone()),
-                    ),
-                )
-            }) {
-                return Ok([
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                ]);
-            }
-            return Err(self.step_error(
-                "`all` cannot preserve its written goal: the candidate did not lower",
-            ));
         };
-        let matches = kernel_children
-            .iter()
-            .enumerate()
-            .filter(|(_, child)| {
-                crate::kernel::proof::propositions_are_alpha_equal(&lowered, child)
-            })
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        if matches.len() != 1 {
-            if crate::kernel::proof::propositions_are_alpha_equal(
-                &lowered,
-                &Proposition::And(
-                    Box::new(kernel_children[0].clone()),
-                    Box::new(kernel_children[1].clone()),
-                ),
-            ) {
-                // The written proposition accounts for the complete
-                // conjunction, not either child.  The checked split still
-                // proves both kernel obligations; no child spelling can be
-                // installed without changing the written claim.
-                return Ok([
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                ]);
-            }
-            if witness_refinement_kernel.is_some_and(|recorded| {
-                crate::kernel::proof::propositions_are_alpha_equal(
-                    recorded,
-                    &Proposition::And(
-                        Box::new(kernel_children[0].clone()),
-                        Box::new(kernel_children[1].clone()),
-                    ),
-                )
-            }) {
-                // Substituting a witness can simplify arithmetic guards in
-                // the surface spelling without changing the recorded kernel
-                // goal. Keep that checked goal and omit a misleading child
-                // spelling, just as when re-lowering the body fails above.
-                return Ok([
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                    CheckedBothSurfaceChild {
-                        surface: None,
-                        introductions: None,
-                    },
-                ]);
-            }
-            return Err(self.step_error(
-                "`all` cannot preserve its written goal: the kernel child correspondence is ambiguous",
-            ));
-        }
-        let mut children = [
-            CheckedBothSurfaceChild {
-                surface: None,
-                introductions: None,
-            },
-            CheckedBothSurfaceChild {
-                surface: None,
-                introductions: None,
-            },
-        ];
-        children[matches[0]].surface = Some(surface.clone());
-        Ok(children)
+        [child(0, left), child(1, right)]
     }
 
     pub(in crate::surface::proof) fn has_conjunctive_goal(&self) -> bool {
@@ -435,50 +162,10 @@ impl<'a> Proof<'a> {
         })
     }
 
-    fn checked_whole_surface_child(
-        &self,
-        surface: &SyntaxProposition,
-        kernel_children: [&Proposition; 2],
-    ) -> Result<[Option<SyntaxProposition>; 2], ClickError> {
-        let lowered =
-            match self.lower_surface_proposition(surface, "`all` presentation conjunction") {
-                Ok(lowered) => lowered,
-                Err(_) => {
-                    let parent = Proposition::And(
-                        Box::new(kernel_children[0].clone()),
-                        Box::new(kernel_children[1].clone()),
-                    );
-                    if self.recorded_surface_matches(surface, &parent) {
-                        return Ok([None, None]);
-                    }
-                    return Err(self.step_error(format!(
-                        "`all` cannot split this goal: its source form, `{}`, does not lower here",
-                        crate::surface::printing::source_click_proposition(surface)
-                    )));
-                }
-            };
-        let matches = kernel_children
-            .iter()
-            .enumerate()
-            .filter(|(_, child)| {
-                crate::kernel::proof::propositions_are_alpha_equal(&lowered, child)
-            })
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        if matches.len() != 1 {
-            return Err(self.step_error(
-                "`all` cannot preserve its written conjunction: child order does not match",
-            ));
-        }
-        let mut children = [None, None];
-        children[matches[0]] = Some(surface.clone());
-        Ok(children)
-    }
-
     pub(in crate::surface::proof) fn split_focused_both(
         &self,
     ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
-        let surface_children = self.checked_both_surface_children()?;
+        let surface_children = self.checked_both_surface_children();
         let (state, split, ids) = self
             .state
             .split_proposition_both(|parent, left| {
@@ -490,6 +177,7 @@ impl<'a> Proof<'a> {
                     .clone()
                     .map_or_else(GoalIntroductions::default, GoalIntroductions::recorded);
                 child.both_children = None;
+                child.loop_entry = None;
                 child
             })
             .map_err(|message| self.step_error(message))?
@@ -517,12 +205,10 @@ impl<'a> Proof<'a> {
         let mut marker = self.checkpoint();
         for (slot, id) in marker.conjuncts.iter_mut().zip(ids) {
             let focused = self.focus_branch(id)?;
-            *slot = focused
-                .proposition_obligation()
-                .and_then(|goal| goal.presentation.surface.clone());
-            if slot.is_none()
-                && let Some(kernel) = focused.goal()
-            {
+            // The expanded `both` labels each arm with its goal raised from
+            // the kernel conjunct; the author's text of that half is kept
+            // for messages only.
+            if let Some(kernel) = focused.goal() {
                 if matches!(kernel, Proposition::And(..)) {
                     // Raise this subtree only if its certificate keeps the
                     // whole child as one arm. Flat certificates name leaves.
@@ -700,23 +386,11 @@ impl<'a> Proof<'a> {
         &self,
         condition: SyntaxProposition,
     ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
-        self.split_focused_execution_if_with_surface_condition(condition.clone(), condition)
-    }
-
-    /// The source-successor adapter has already checked that its written
-    /// condition names the current C branch. Keep that checked logical case
-    /// and its frozen C spelling separate, and retain the spelling before
-    /// either arm executes instead of changing it after history is recorded.
-    fn split_focused_execution_if_with_surface_condition(
-        &self,
-        condition: SyntaxProposition,
-        surface_condition: SyntaxProposition,
-    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
         let else_surface = SyntaxProposition::Not(Box::new(condition.clone()));
         self.split_focused_execution_case_partition(
             [condition.clone(), else_surface],
             None,
-            ProofCaseCondition::If(surface_condition),
+            ProofCaseCondition::If(condition),
             "proof `if`",
             None,
         )
@@ -866,6 +540,30 @@ impl<'a> Proof<'a> {
             arm_presentation(then_surface.clone(), &then_fact, true)?,
             arm_presentation(else_surface, &else_fact, false)?,
         ];
+        self.split_presented_cases(
+            then_surface,
+            [then_fact, else_fact],
+            presentations,
+            case_condition,
+            tactic,
+            route,
+        )
+    }
+
+    pub(super) fn split_presented_cases(
+        &self,
+        then_surface: SyntaxProposition,
+        [then_fact, else_fact]: [Proposition; 2],
+        presentations: [ExecutionProofPresentation; 2],
+        case_condition: ProofCaseCondition,
+        tactic: &str,
+        route: usize,
+    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
+        let branch_state = &self.focused_branch().expect("focused branch exists").state;
+        let parent_execution = branch_state
+            .execution
+            .as_ref()
+            .expect("an execution frontier owns its checked state");
         let (state, split, ids, path_facts) = self
             .state
             .split_frontier_if(then_fact, else_fact, presentations)
@@ -1154,84 +852,6 @@ impl<'a> Proof<'a> {
         Ok(successor)
     }
 
-    /// Selects the exact entry goal produced for one loop invariant. Known
-    /// leading antecedents are consumed by exact lookup; all other connectives
-    /// remain for the written body. The scope shares its phase's persistent
-    /// facts and publishes only the goal its completed body actually proved.
-    pub(in crate::surface::proof) fn begin_loop_entry_goal(
-        &self,
-        proposition: SyntaxProposition,
-        obligation: &crate::kernel::ProofObligation,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        let mut kernel = obligation.proposition();
-        let mut stripped = 0;
-        while let Proposition::Implies(antecedent, body) = kernel {
-            if !self.facts().contains(antecedent) {
-                break;
-            }
-            kernel = body;
-            stripped += 1;
-        }
-        let introductions = obligation
-            .introductions()
-            .map(|record| record.get(stripped..).unwrap_or_default().to_vec());
-        let mut body_surface = proposition.clone();
-        // A range declaration also owes its native span bound. That goal
-        // is the count comparison, not the loadability predicate; retaining
-        // a theorem application must use a source spelling of the judgment
-        // it actually checked. Build it from this declaration's endpoints
-        // and validate it against the producer's exact obligation.
-        if let SyntaxProposition::Loadable { segment } = &body_surface
-            && let Some((_, start, end)) = segment.surface_range()
-            && let Some((MachineIntegerType::UInt64, CompareRelation::LessEqual, [_, limit], true)) =
-                kernel.written_machine_comparison()
-            && let Some((crate::kernel::MachineIntegerType::UInt64, limit)) =
-                &limit.written_literal_bits()
-        {
-            // A zero-based span is stored as its end. Its spelling must
-            // name that term, rather than introduce a new subtraction node.
-            let starts_at_zero = matches!(
-                start,
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64), word)) if matches!(word.written_input_view().written_leaf(), Some(crate::kernel::WrittenMachineLeaf::Literal(written,0)) if format == written))
-            ) || matches!(start, SyntaxTerm::IntegerLiteral(value) if value == "0");
-            let candidate = SyntaxProposition::Comparison {
-                left: if starts_at_zero {
-                    end.clone()
-                } else {
-                    SyntaxTerm::Subtract(Box::new(end.clone()), Box::new(start.clone()))
-                },
-                operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::ProgramExpression(
-                    crate::kernel::program_expression::uint64_literal(constant_u64(*limit)),
-                ),
-            };
-            if self
-                .lower_surface_proposition(&candidate, "loop span bound")
-                .is_ok_and(|lowered| {
-                    crate::kernel::proof::propositions_are_alpha_equal(&lowered, kernel)
-                })
-            {
-                // Keep the machine span's Integer observation explicit when
-                // a retained application prints this goal as a nested `have`.
-                body_surface = crate::surface::proof::smart_closures::observed_native_arithmetic(
-                    kernel, &candidate,
-                );
-            }
-        }
-        let body = self.focus_fixed_state_goal_with_surface(kernel.clone(), Some(body_surface))?;
-        let scope = ProofScope {
-            root: self.clone(),
-            structure: Box::new(ProofScopeStructure::Have {
-                proposition,
-                kernel: kernel.clone(),
-            }),
-            body,
-            introduced_facts: Vec::new(),
-            loop_entry_goal: Some((Arc::new(obligation.clone()), stripped)),
-        };
-        scope.with_reported_goal_introductions(kernel, introductions)
-    }
-
     /// Open a nested proposition scope, reporting unmet lowering requirements
     /// through the ordinary obligation channel. This operation never schedules
     /// their proofs; the driver handles them at the original frontier.
@@ -1296,10 +916,39 @@ impl<'a> Proof<'a> {
         }
         let spelling =
             crate::surface::proof::smart_closures::observed_native_arithmetic(&kernel, &spelling);
-        self.begin_have_of(spelling, kernel, None)
+        // Expansion prints this generated universal as a range. Record
+        // its binder here, before raising can turn it into a plain forall.
+        // Both the generated certificate and its replay then scope the
+        // membership implication under the same introduction.
+        let range = match (&kernel, &spelling) {
+            (
+                Proposition::ForAll {
+                    var, sort, body, ..
+                },
+                SyntaxProposition::RangeAll { item, .. },
+            ) if matches!(body.as_ref(), Proposition::Implies(..)) => {
+                Some(crate::kernel::LoweringIntroduction::WrittenUniversal {
+                    name: item.kernel_name(),
+                    variable: **var,
+                    pointer: false,
+                    integer: matches!(sort, crate::kernel::Sort::Integer),
+                    range: true,
+                })
+            }
+            _ => None,
+        };
+        let mut scope = self.begin_have_of(spelling, kernel, None)?;
+        if let Some(binder) = range {
+            scope.body = scope
+                .body
+                .with_recorded_goal_introductions(Some(vec![binder]));
+        }
+        Ok(scope)
     }
 
-    fn begin_have_of(
+    /// Open a member using the proposition and head chain already produced
+    /// by its lowering. The same operation serves written and generated facts.
+    pub(in crate::surface::proof) fn begin_have_of(
         &self,
         proposition: SyntaxProposition,
         kernel: Proposition,
@@ -1366,7 +1015,7 @@ impl<'a> Proof<'a> {
             && let Some(Obligation::Proposition(parent)) = self.focused_obligation()
         {
             body.surface_bindings = parent.surface_bindings.clone();
-            body.introduced_antecedents = parent.introduced_antecedents.clone();
+            body.introduced_antecedents = parent.introduced_antecedents;
         }
         let selected_obligation = retain_outcome_root.then(|| body_goal.obligation.clone());
         let body_state = KernelProofObject::root(self.state().locals().clone(), body_goal);
@@ -1406,12 +1055,12 @@ impl<'a> Proof<'a> {
         let scope = ProofScope {
             root: self.clone(),
             structure: Box::new(ProofScopeStructure::Have {
+                name: None,
                 proposition,
                 kernel,
             }),
             body,
             introduced_facts: Vec::new(),
-            loop_entry_goal: None,
         };
         // The lowering result is also the checked report used by the
         // presentation adapter. Validate it against the fresh body's actual
@@ -1471,31 +1120,13 @@ impl<'a> Proof<'a> {
                     context.claim_label.printed(),
                     context.tactic_index,
                 )?;
-                let successor = if let Some(opening) = &checked.opening {
-                    execution.core.record_resource_opening(
-                        context.function,
-                        context.arguments,
-                        &before_facts,
-                        opening,
-                        checked.state.resources(),
-                        &checked.facts,
-                    )
-                } else {
-                    execution.core.record_resource_rewrite(
-                        context.function,
-                        context.arguments,
-                        &before_facts,
-                        &checked.selected,
-                        &checked.state,
-                        &checked.facts,
-                    )
-                }
-                .map_err(|message| {
-                    self.step_error(format!(
-                        "kernel rejected checked resource `with`: {message}"
-                    ))
-                })?;
-                execution.core.state = successor.into();
+                self.record_checked_unfold(
+                    &mut execution,
+                    context,
+                    &before_facts,
+                    &checked,
+                    "with",
+                )?;
                 let introduced_facts = checked.added_facts.clone();
                 let state = self
                     .state
@@ -1537,7 +1168,6 @@ impl<'a> Proof<'a> {
             }),
             body,
             introduced_facts,
-            loop_entry_goal: None,
         })
     }
 }

@@ -36,15 +36,10 @@ pub(in crate::surface::proof) fn binder_name(
 
 /// The element type of the slice the program binder `variable` names, when
 /// it names one.
-pub(in crate::surface::proof) fn slice_binder_element(
+pub(in crate::surface::proof) fn slice_binder_type(
     variable: Variable,
 ) -> Option<crate::kernel::ProgramType> {
-    match pointer_binder_type(variable)? {
-        element @ ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
-            Some(element)
-        }
-        _ => None,
-    }
+    pointer_binder_type(variable).filter(|ty| ty.is_slice_pointer())
 }
 
 pub(super) fn pointer_binder_type(variable: Variable) -> Option<ProgramType> {
@@ -235,18 +230,28 @@ fn raise_parts<T>(
             );
             recurse(body)?
         };
-        let (start, end, bounds) = if index == KernelFoldIndex::Integer {
-            let start_name = marker();
-            let end_name = marker();
-            (
-                start_name.reference(),
-                end_name.reference(),
-                Some((start_name, start, end_name, end)),
-            )
-        } else {
-            (start, end, None)
+        // An Integer range is typed by its endpoints. A literal endpoint
+        // would elaborate at `int32`, so it is bound at `Integer` first; any
+        // other endpoint already has the type the kernel index gives it.
+        let literal = |term: &SyntaxTerm| match term {
+            SyntaxTerm::IntegerLiteral(_) => true,
+            SyntaxTerm::Negate(inner) => matches!(**inner, SyntaxTerm::IntegerLiteral(_)),
+            _ => false,
         };
-        let expression = SyntaxTerm::RangeFold {
+        let mut bounds = Vec::new();
+        let mut bind = |endpoint: SyntaxTerm| {
+            if index == KernelFoldIndex::Integer && literal(&endpoint) {
+                let name = marker();
+                let reference = name.reference();
+                bounds.push((name, endpoint));
+                reference
+            } else {
+                endpoint
+            }
+        };
+        let start = bind(start);
+        let end = bind(end);
+        let mut expression = SyntaxTerm::RangeFold {
             start: Box::new(start),
             end: Box::new(end),
             initial: Box::new(initial),
@@ -254,21 +259,14 @@ fn raise_parts<T>(
             item,
             body: Box::new(body),
         };
-        let expression = if let Some((start_name, start, end_name, end)) = bounds {
-            SyntaxTerm::Let {
-                name: start_name,
+        for (name, value) in bounds.into_iter().rev() {
+            expression = SyntaxTerm::Let {
+                name,
                 click_type: Some(ClickType::Integer),
-                value: Box::new(start),
-                body: Box::new(SyntaxTerm::Let {
-                    name: end_name,
-                    click_type: Some(ClickType::Integer),
-                    value: Box::new(end),
-                    body: Box::new(expression),
-                }),
-            }
-        } else {
-            expression
-        };
+                value: Box::new(value),
+                body: Box::new(expression),
+            };
+        }
         Some(expression)
     })
 }

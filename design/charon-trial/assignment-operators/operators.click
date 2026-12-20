@@ -145,19 +145,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(0).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(0).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(0).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(0).region(13));
+            close();
         }
         have separate(statement(0).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(0).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(0).region(13));
+            close();
         }
         have separate(statement(0).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(0).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(0).region(13));
+            close();
         }
         have separate(statement(0).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(0).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(0).region(13));
+            close();
         }
         step_until(statement(1).region(8).entry);
         have statement(1).region(3).result == old(self.0[1]);
@@ -176,19 +176,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(1).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(1).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(1).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(1).region(13));
+            close();
         }
         have separate(statement(1).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(1).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(1).region(13));
+            close();
         }
         have separate(statement(1).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(1).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(1).region(13));
+            close();
         }
         have separate(statement(1).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(1).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(1).region(13));
+            close();
         }
         step_until(statement(2).region(8).entry);
         have statement(2).region(3).result == old(self.0[2]);
@@ -207,19 +207,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(2).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(2).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(2).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(2).region(13));
+            close();
         }
         have separate(statement(2).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(2).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(2).region(13));
+            close();
         }
         have separate(statement(2).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(2).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(2).region(13));
+            close();
         }
         have separate(statement(2).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(2).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(2).region(13));
+            close();
         }
         step_until(statement(3).region(8).entry);
         have statement(3).region(3).result == old(self.0[3]);
@@ -238,19 +238,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(3).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(3).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(3).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(3).region(13));
+            close();
         }
         have separate(statement(3).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(3).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(3).region(13));
+            close();
         }
         have separate(statement(3).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(3).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(3).region(13));
+            close();
         }
         have separate(statement(3).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(3).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(3).region(13));
+            close();
         }
         step_until(function.exit);
         have to_integer(self.0[0]) == to_integer(old(self.0[0]) + old(other.0[0]));
@@ -287,4 +287,21 @@ fn added(words: &mut U32X4, other: &U32X4) {
     ensures other.0[3] == old(other.0[3]);
 }
 
-fn local(a: u32, b: u32) -> u32 { requires a <= 1000u32; requires b <= 1000u32; ensures result == ((a * 2u32 % 7u32) ^ (b * 2u32 % 7u32)); }
+theorem xor_lanes(x: uint32, y: uint32, a: uint32, b: uint32) {
+    requires x == a;
+    requires y == b;
+    ensures (x ^ y) == (a ^ b) by {
+        rewrite(x, a);
+        rewrite(y, b);
+        close();
+    }
+}
+
+fn local(a: u32, b: u32) -> u32 { requires a <= 1000u32; requires b <= 1000u32; ensures result == ((a * 2u32 % 7u32) ^ (b * 2u32 % 7u32)); } by {
+    step_until(function.exit);
+    let lanes = region(37).effect;
+    have at(lanes, words.0[0]) == a * 2u32 % 7u32 by { close(); }
+    have at(lanes, words.0[1]) == b * 2u32 % 7u32 by { close(); }
+    apply(xor_lanes(at(lanes, words.0[0]), at(lanes, words.0[1]), a * 2u32 % 7u32, b * 2u32 % 7u32));
+    close();
+}

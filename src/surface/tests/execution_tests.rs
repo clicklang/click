@@ -1186,16 +1186,7 @@ fn applied_user_theorem_completes_without_a_body_rerun() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn verified_loop_summary_completes_without_a_body_rerun() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
@@ -1232,7 +1223,8 @@ fn verified_loop_summary_completes_without_a_body_rerun() {
 fn linear_execute_checks_the_branch_arm_refusal_program() {
     let markdown =
         include_str!("../../../mdtests/execute_branch_arm_stops_at_shared_continuation.md");
-    let mdtest = crate::cli::parse_mdtest(std::path::Path::new("branch-arm.md"), markdown).unwrap();
+    let mdtest =
+        crate::inputs::parse_mdtest(std::path::Path::new("branch-arm.md"), markdown).unwrap();
     let source = mdtest.click_source.as_deref().unwrap();
     let linear = source.replace(
         "    branch {\n        true => {\n            step();\n            step();\n        }\n        false => {}\n    }\n",
@@ -1242,11 +1234,7 @@ fn linear_execute_checks_the_branch_arm_refusal_program() {
         linear, source,
         "the control must replace the explicit branch"
     );
-    let sources = mdtest
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&mdtest.c_sources);
     verify_c_sources(&linear, &sources)
         .expect("the implicit tail may follow the same C arms into their continuation");
 }
@@ -1324,21 +1312,15 @@ fn bounded_execute_resumes_and_explores_symbolic_branches() {
                 theorem.expansion_blocker()
             )
         });
-        let proof_if = expanded
+        let branch = expanded
             .iter()
             .find_map(|tactic| match tactic {
-                ProofTactic::If(proof_if) => Some(proof_if),
+                ProofTactic::Branch(branch) => Some(branch),
                 _ => None,
             })
             .expect("bounded branch execution should retain its surface branch");
-        assert_eq!(
-            proof_if.then_tactics.last(),
-            Some(&ProofTactic::CloseByFact)
-        );
-        assert_eq!(
-            proof_if.else_tactics.last(),
-            Some(&ProofTactic::CloseByFact)
-        );
+        assert_eq!(branch.then_tactics.last(), Some(&ProofTactic::CloseByFact));
+        assert_eq!(branch.else_tactics.last(), Some(&ProofTactic::CloseByFact));
         ProofCertificate::from_proof_tactics(&expanded)
             .expect("bounded branch expansion should be a surface certificate");
     }
@@ -1357,8 +1339,8 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
     };
     let base = argument.address().clone();
     let first = base.clone();
-    let second = offset_pointer_by_int32_elements(base.clone(), OldMachineTerm::constant(1));
-    let third = offset_pointer_by_int32_elements(base.clone(), OldMachineTerm::constant(2));
+    let second = offset_pointer_by_constant_elements(base.clone(), 1, 4);
+    let third = offset_pointer_by_constant_elements(base.clone(), 2, 4);
     let local_i_block = crate::kernel::AddressBase::AutomaticLocal {
         binding: crate::kernel::LocalBindingId::new(
             crate::kernel::LocalFunctionId::new(Some("fill3.c".into()), "fill3".into()),
@@ -1833,7 +1815,7 @@ fn explicit_store_step_with_unfolded_resource_facts_verifies() {
                 );
             }
             have owner->data[owner->len] == at(before_write, owner->data[owner->len]) by {
-                preserve(memory(owner->data[owner->len]), statement(0));
+                close();
             }
             have owner->data[owner->len] == 0 by {
                 rewrite(owner->data[owner->len], at(before_write, owner->data[owner->len]));
@@ -1949,17 +1931,7 @@ fn expanded_read_step_uses_contextual_range_separation() {
     let execute_offset = click_source
         .find("step_until(function.exit)")
         .expect("proof should contain execute_rest");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let (expanded, _events) = crate::instrumentation::collect(|| {
         expand_c_tactic_source_at(
             click_source,
@@ -2466,7 +2438,7 @@ fn solve_keeps_valid_integer_offset_function_goals() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn a_read_retained_across_a_call_through_a_loop_alias_keeps_its_name() {
-    let mdtest = crate::cli::parse_mdtest(
+    let mdtest = crate::inputs::parse_mdtest(
         std::path::Path::new("a_retained_pointer_field_fact_transports_through_a_loop_alias.md"),
         include_str!(
             "../../../mdtests/a_retained_pointer_field_fact_transports_through_a_loop_alias.md"
@@ -2474,29 +2446,25 @@ fn a_read_retained_across_a_call_through_a_loop_alias_keeps_its_name() {
     )
     .unwrap();
     let click = mdtest.click_source.as_deref().unwrap();
-    let sources = mdtest
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&mdtest.c_sources);
     let duplicates = crate::kernel::duplicate_read_names::capture(|| {
         verify_c_sources(click, &sources).unwrap();
     });
     assert!(duplicates.is_empty(), "{duplicates:?}");
 }
 
-/// One cell, one kind of name, over the whole mdtest corpus: every C mdtest
-/// is verified under [`crate::kernel::mixed_read_names::capture`], which
-/// lists each integer read the equality graph saw named both by a selected
-/// program point and by its memory, with the line that built the
-/// memory-named one. It prints the list and its count rather than failing:
-/// the program-point migration (`roadmap/smart-tactics.md`) is to drive it to
-/// zero. Nightly: it verifies the corpus once more, serially.
+/// Check both read-name invariants on the same verification, including
+/// refusal fixtures. A cell cannot have both point and memory names, and
+/// assumption-free load equality must not identify two distinct names.
+/// Collect all failures before failing so one run identifies every producer.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: verifies every C mdtest again under the mixed-read-name audit"]
-fn every_mdtest_reports_its_mixed_read_names() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
+#[ignore = "nightly: audits read names across every C mdtest"]
+fn every_mdtest_names_each_read_once() {
+    let report_facts = std::env::var_os("CLICK_REPORT_LOAD_VARIABLE_FACTS").is_some();
+    let mut totals = std::collections::BTreeMap::<String, (usize, usize, String)>::new();
+    let mut duplicates = Vec::new();
+    let directory = crate::workspace_root().join("mdtests");
     let only = std::env::var("CLICK_MIXED_READ_NAMES_ONLY").ok();
     let mut paths = std::fs::read_dir(&directory)
         .unwrap()
@@ -2510,48 +2478,58 @@ fn every_mdtest_reports_its_mixed_read_names() {
         })
         .collect::<Vec<_>>();
     paths.sort();
+    let mut audited = 0;
     let mut total = 0;
     let mut by_origin = std::collections::BTreeMap::<String, usize>::new();
     for path in paths {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let Ok(mdtest) = crate::cli::read_mdtest(&path) else {
+        let Ok(mdtest) = crate::inputs::read_mdtest(&path) else {
             continue;
         };
         let (Some(click), Ok(inputs)) = (
             mdtest.click_source.as_deref(),
-            crate::cli::prepare_mdtest_inputs(&mdtest),
+            crate::inputs::prepare_mdtest_inputs(&mdtest),
         ) else {
             continue;
         };
-        let crate::cli::VerificationInput::Bundle(sources) = &inputs else {
+        let crate::inputs::VerificationInput::Bundle(sources) = &inputs else {
             continue;
         };
-        let sources = sources
-            .iter()
-            .map(|(file, source)| (file.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
+        let sources = crate::source::source_refs(sources);
+        let project = crate::inputs::read_mdtest_project_if_needed(&path, click, &inputs)
             .ok()
             .flatten();
-        // Each fixture on a thread of its own with the harness's stack, as
-        // the mdtest harness runs it; the census is per thread.
-        let reports = std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(64 * 1024 * 1024)
-                .spawn_scoped(scope, || {
-                    crate::kernel::mixed_read_names::capture(|| {
-                        let _ = match &project {
-                            Some(project) => {
-                                crate::surface::verify_c_project(project, &sources).map(|_| ())
-                            }
-                            None => verify_c_sources(click, &sources).map(|_| ()),
-                        };
-                    })
-                })
-                .expect("a verifier thread")
-                .join()
-                .unwrap_or_default()
+        let (reports, repeated, counts) = on_mdtest_verifier_stack(|| {
+            let verify = || {
+                let _ = match &project {
+                    Some(project) => {
+                        crate::surface::verify_c_project(project, &sources).map(|_| ())
+                    }
+                    None => verify_c_sources(click, &sources).map(|_| ()),
+                };
+            };
+            let mut repeated = Vec::new();
+            let mut counts = std::collections::BTreeMap::new();
+            let reports = crate::kernel::mixed_read_names::capture(|| {
+                repeated = crate::kernel::duplicate_read_names::capture(|| {
+                    if report_facts {
+                        counts = crate::kernel::load_variable_fact_census::capture(verify);
+                    } else {
+                        verify();
+                    }
+                });
+            });
+            (reports, repeated, counts)
         });
+        if !repeated.is_empty() {
+            duplicates.push(format!("{name}: {repeated:?}"));
+        }
+        for (kind, (count, example)) in counts {
+            let total = totals.entry(kind).or_insert((0, 0, example));
+            total.0 += count;
+            total.1 += 1;
+        }
+        audited += 1;
         for report in &reports {
             let origin = report.rsplit("built at ").next().unwrap_or("").to_string();
             *by_origin.entry(origin).or_default() += 1;
@@ -2559,13 +2537,29 @@ fn every_mdtest_reports_its_mixed_read_names() {
         }
         total += reports.len();
     }
-    eprintln!("mixed read names: {total}; by the line that built the memory-named read:");
+    eprintln!(
+        "mixed read names: {total} in {audited} mdtests; by the line that built the memory-named read:"
+    );
     for (origin, count) in &by_origin {
         eprintln!("  {count:6} {origin}");
     }
+    if report_facts {
+        eprintln!("LOAD-VARIABLE FACTS over {audited} C mdtests:");
+        for (kind, (count, files, example)) in &totals {
+            eprintln!(
+                "  {count:>8} facts in {files:>5} mdtests  {kind}\n           e.g. {example}"
+            );
+        }
+    }
+    assert!(audited > 0, "no mdtests audited (filter: {only:?})");
+    assert!(
+        total == 0 && duplicates.is_empty(),
+        "{total} mixed read names; duplicate read names: {duplicates:#?}"
+    );
 }
 
 /// Match the mdtest harness's verifier stack for each audited proof.
+#[cfg(not(feature = "fast-gate"))]
 fn on_mdtest_verifier_stack<T: Send>(verify: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -2575,121 +2569,6 @@ fn on_mdtest_verifier_stack<T: Send>(verify: impl FnOnce() -> T + Send) -> T {
             .join()
             .expect("the audited verification completed")
     })
-}
-
-/// One read, one name, over the whole mdtest corpus: every C mdtest is
-/// verified under [`crate::kernel::duplicate_read_names::capture`], and no
-/// read may be named twice for a version the assumption-free load equality
-/// proves the same. Nightly: it verifies the corpus once more, serially.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: verifies every C mdtest again under the read-name audit"]
-fn every_mdtest_names_each_read_once() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
-    let mut paths = std::fs::read_dir(&directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
-        .collect::<Vec<_>>();
-    paths.sort();
-    let mut duplicates = Vec::new();
-    for path in paths {
-        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let Ok(mdtest) = crate::cli::read_mdtest(&path) else {
-            continue;
-        };
-        let (Some(click), Ok(inputs)) = (
-            mdtest.click_source.as_deref(),
-            crate::cli::prepare_mdtest_inputs(&mdtest),
-        ) else {
-            continue;
-        };
-        let crate::cli::VerificationInput::Bundle(sources) = &inputs else {
-            continue;
-        };
-        let sources = sources
-            .iter()
-            .map(|(file, source)| (file.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
-            .ok()
-            .flatten();
-        let reports = on_mdtest_verifier_stack(|| {
-            crate::kernel::duplicate_read_names::capture(|| {
-                let _ = match &project {
-                    Some(project) => {
-                        crate::surface::verify_c_project(project, &sources).map(|_| ())
-                    }
-                    None => verify_c_sources(click, &sources).map(|_| ()),
-                };
-            })
-        });
-        if reports.is_empty() {
-            continue;
-        }
-        duplicates.push(format!("{name}: {reports:?}"));
-    }
-    assert!(duplicates.is_empty(), "{duplicates:#?}");
-}
-
-/// Where load variables still reach facts: every C mdtest is verified under
-/// [`crate::kernel::load_variable_fact_census::capture`], and the facts that
-/// entered a context holding a load variable are printed by kind, with the
-/// mdtests that produced the most. A report, not a check: run it by name to
-/// see what removing load variables from facts still has to change.
-#[test]
-#[ignore = "report: verifies every C mdtest under the load-variable fact census"]
-fn report_load_variables_in_facts() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
-    let mut paths = std::fs::read_dir(&directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
-        .collect::<Vec<_>>();
-    paths.sort();
-    let mut totals = std::collections::BTreeMap::<String, (usize, usize, String)>::new();
-    let mut verified = 0;
-    for path in paths {
-        let Ok(mdtest) = crate::cli::read_mdtest(&path) else {
-            continue;
-        };
-        let (Some(click), Ok(inputs)) = (
-            mdtest.click_source.as_deref(),
-            crate::cli::prepare_mdtest_inputs(&mdtest),
-        ) else {
-            continue;
-        };
-        let crate::cli::VerificationInput::Bundle(sources) = &inputs else {
-            continue;
-        };
-        let sources = sources
-            .iter()
-            .map(|(file, source)| (file.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
-            .ok()
-            .flatten();
-        let counts = on_mdtest_verifier_stack(|| {
-            crate::kernel::load_variable_fact_census::capture(|| {
-                let _ = match &project {
-                    Some(project) => {
-                        crate::surface::verify_c_project(project, &sources).map(|_| ())
-                    }
-                    None => verify_c_sources(click, &sources).map(|_| ()),
-                };
-            })
-        });
-        verified += 1;
-        for (kind, (count, example)) in counts {
-            let total = totals.entry(kind).or_insert((0, 0, example));
-            total.0 += count;
-            total.1 += 1;
-        }
-    }
-    eprintln!("LOAD-VARIABLE FACTS over {verified} C mdtests:");
-    for (kind, (count, files, example)) in &totals {
-        eprintln!("  {count:>8} facts in {files:>5} mdtests  {kind}\n           e.g. {example}");
-    }
 }
 
 #[cfg(feature = "fast-gate")]

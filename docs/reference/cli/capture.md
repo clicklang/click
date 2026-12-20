@@ -18,9 +18,16 @@ can sit beside sources or in a separate tree under the project.
 The manifest is `.click/captures/manifest.json`. Captures live beside it,
 grouped by unit, with their source paths preserved.
 
-Ordinary `click verify` refreshes the missing or stale captures it needs.
+Ordinary `click verify` refreshes missing or stale captures except Cargo manifest units.
 Use `click capture` to force a fresh capture or to produce files for later
 compiler-free verification with `click verify --locked`.
+
+For [project interfaces](../../concepts/library-interfaces.md), use
+`click capture caller.click` so the C++ or Rust frontend sees the imports
+and body selections. A project or source path alone gives it no sidecar
+and requests full bodies. A full capture can serve a caller that trusts
+a helper. If you add `verify g;` after capturing only its signature,
+refresh the capture before using `--locked`.
 
 ## Interface boundary
 
@@ -89,10 +96,14 @@ requires no layout or file names in it, and never writes into it.
 - `root` is relative to the project directory and defaults to `.`. It is the
   compiler's working directory, so `-I` paths and source keys are relative to
   it. Source keys are relative paths inside the root, without `..`.
-- `compiler` is required, relative to the project directory or absolute. Plain
-  C that Click preprocesses itself needs no unit.
-- `env` holds the only variables the compiler runs with; every other
-  variable is cleared. `option_profile` names an
+- `compiler` selects a system GCC profile by exact spelling. Use
+  `/usr/bin/gcc` or `/usr/bin/x86_64-linux-gnu-gcc-13`. A project cannot
+  supply a wrapper. Replay checks the selection without needing GCC installed.
+  Plain C that Click preprocesses itself needs no unit.
+- `env` holds the only variables the compiler runs with. The optional entries
+  are `PATH` set to `/usr/bin:/bin`, `LC_ALL` and `LANG` set to `C` or `POSIX`,
+  and `SOURCE_DATE_EPOCH` as an unsigned decimal integer. All other variables
+  are cleared. `option_profile` names an
   [option profile](#option-profile-linux-68-x86_64-kbuild) that admits more
   than the preprocessor flags, and a source's `projection` selects the
   [dependency-closure projection](#dependency-closure-projection).
@@ -112,9 +123,15 @@ requires no layout or file names in it, and never writes into it.
   [Optimization level](#optimization-level). A unit argument that names
   another level, or defines `__OPTIMIZE__`, is refused.
 
-A Rust unit is one crate or one single-file program; it takes no `compiler`,
-`env`, `option_profile` or `args`, and `sources` lists exactly one
-source with no arguments. Without a `crate` object the source is a lone Rust
+A Rust unit is one crate or one single-file program. It takes no `compiler`,
+`env`, `option_profile` or `args`. A [Cargo manifest unit](../rust.md#cargo-registry-dependencies)
+uses `manifest` and `roots` to infer the library and its inputs. Optional
+`features` and `default_features` select the Cargo build. Capture
+for a manifest unit runs separately via `cargo click capture <sidecar.click>`
+in a trusted checkout. Install it with `click add rust`. Neither `click capture`
+nor automatic refresh starts Cargo.
+
+For an explicit unit, `sources` lists exactly one source with no arguments. Without a `crate` object the source is a lone Rust
 2024 file read from its own directory, as `examples/basic-rust` does. With
 one, the source is the crate root and `crate` gives the crate description (see
 the [Rust reference](../rust.md#locked-crates-and-qualified-declarations)):
@@ -185,6 +202,10 @@ was packaged. Every exporter that passes the handshake therefore writes the
 same lock and artifacts for the same inputs, on any machine.
 
 ### C++ unit arguments
+
+For both C and C++, a separate option value or translation unit name must
+be nonempty, cannot begin with `-` or `@` and cannot contain NUL or line
+breaks. The same checks apply when verification refreshes a stale capture.
 
 Click sets the standard, target, exception and RTTI modes, the project's
 [optimization level](#optimization-level), and at an optimizing level

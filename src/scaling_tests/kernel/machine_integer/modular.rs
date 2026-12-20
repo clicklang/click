@@ -16,8 +16,5 @@ fn residue_projection_reuses_cold_shared_dags_without_export() {
         assert_eq!(KernelTermExport::machine_export_count(), before);
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

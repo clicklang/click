@@ -74,25 +74,25 @@ mod tests {
     use super::*;
     #[test]
     fn permission_updates_are_indexed_and_branch_local() {
-        let a = ResourceFact::view_memory(MemoryRange::new(
+        let a = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(8_910_001)),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
         ));
-        let b = ResourceFact::view_memory(MemoryRange::new(
+        let b = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(8_910_002)),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
         ));
         let parent: PermittedDescriptions = vec![a.clone()].into();
         let mut child = parent.clone();
         child.push(b.clone());
         assert_eq!(parent.candidate(&b), Some(&a));
         assert_eq!(child.candidate(&b), Some(&b));
-        let missing = ResourceFact::view_memory(MemoryRange::new(
+        let missing = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(8_910_003)),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
         ));
         assert!(child.candidate(&missing).is_none());
         assert_eq!(parent.candidate(&missing), Some(&a));

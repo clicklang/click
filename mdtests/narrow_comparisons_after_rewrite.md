@@ -40,7 +40,7 @@ theorem selected_byte_preserves_bound(flag: int32, value: uint64) {
         have (48 as uint8) <= (48u64 + value % 10u64) as uint8 by {
             deduce();
         }
-        rewrite(flag, 0); close();
+        rewrite(flag, 0);
         close();
     }
 }

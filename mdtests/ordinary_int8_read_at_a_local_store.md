@@ -29,7 +29,7 @@ int8 read(int8 value) {
         deduce(separate(memory(*q), memory(*p)));
     }
     have *p == at(statement(5).entry, *p) by {
-        preserve(memory(*p), statement(5));
+        close();
     }
     step_until(function.exit);
     close();

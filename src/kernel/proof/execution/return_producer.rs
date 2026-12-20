@@ -1,4 +1,4 @@
-//! Incremental successors of an already checked C return.
+//! Incremental successors of a checked return or throw.
 
 use super::*;
 
@@ -129,16 +129,37 @@ impl ReturnRewriteProducer {
         Ok(())
     }
 
+    /// Apply a checked exchange to the retained frame and, when it also
+    /// has a public presentation, to that same outcome's visible state.
+    /// Keep the value and outcome kind fixed throughout the proof.
+    fn advance_exchange(
+        &mut self,
+        retained: &ExecutionState,
+        presented: Option<&ExecutionState>,
+    ) -> Result<(), String> {
+        match (&mut self.completion, &mut self.visible) {
+            (
+                StatementOutcome::Return { state, .. } | StatementOutcome::Normal(state),
+                FunctionOutcome::Return { state: visible, .. },
+            )
+            | (
+                StatementOutcome::Throw { state, .. },
+                FunctionOutcome::Throw { state: visible, .. },
+            ) => {
+                **state = retained.clone();
+                if let Some(presented) = presented {
+                    **visible = presented.clone();
+                }
+                Ok(())
+            }
+            _ => Err("resource exchange requires matching completed and visible outcomes".into()),
+        }
+    }
+
     /// The exchange has already constructed these outputs under the retained
     /// input context. Do not select or prove its resource body a second time.
     fn accept_rewrite(&mut self, rewrite: &CheckedResourceRewrite) -> Result<(), String> {
         self.accept_facts(&rewrite.before_facts)?;
-        match &mut self.completion {
-            StatementOutcome::Return { state, .. } | StatementOutcome::Normal(state) => {
-                **state = rewrite.after_state.clone();
-            }
-            _ => return Err("return exchange requires a returning path".into()),
-        }
         let visible = rewrite
             .return_observation
             .as_ref()
@@ -149,11 +170,7 @@ impl ReturnRewriteProducer {
                     .as_ref()
                     .map(|presentation| &presentation.rewrite.after_state)
             });
-        if let (Some(state), FunctionOutcome::Return { state: current, .. }) =
-            (visible, &mut self.visible)
-        {
-            **current = state.clone();
-        }
+        self.advance_exchange(&rewrite.after_state, visible)?;
         for fact in rewrite
             .after_facts
             .introduced_since(&rewrite.before_facts)
@@ -242,19 +259,7 @@ impl ReturnRewriteProducer {
 }
 
 impl ExecutionProofCore {
-    pub(crate) fn open_return_outcome(
-        &mut self,
-        index: usize,
-        outcome: &super::super::OutcomeProofCore,
-        facts: &PureFactStore,
-    ) {
-        if outcome.is_exceptional {
-            return;
-        }
-        self.open_outcome_rewrite_producer(index, outcome, facts);
-    }
-
-    fn open_outcome_rewrite_producer(
+    pub fn open_return_outcome(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -290,22 +295,7 @@ impl ExecutionProofCore {
             .is_some_and(|producer| producer.outcome.same_as(outcome))
     }
 
-    pub(super) fn ensure_outcome_rewrite_producer(
-        &mut self,
-        index: usize,
-        outcome: &super::super::OutcomeProofCore,
-        facts: &PureFactStore,
-    ) -> bool {
-        if !self.evidence_completed {
-            return false;
-        }
-        if outcome.is_exceptional && self.return_producers.get(&index).is_none() {
-            self.open_outcome_rewrite_producer(index, outcome, facts);
-        }
-        self.has_return_producer(index, &outcome.identity)
-    }
-
-    pub(crate) fn retain_return_tactic_dependencies(
+    pub fn retain_return_tactic_dependencies(
         &self,
         path: usize,
         owner: &mut crate::kernel::ContractExecutionOwner,
@@ -315,7 +305,7 @@ impl ExecutionProofCore {
         }
     }
 
-    pub(crate) fn finish_prepared_return_tactic_application(
+    pub fn finish_prepared_return_tactic_application(
         &mut self,
         proved: &Self,
         proved_facts: &PureFactStore,
@@ -325,18 +315,17 @@ impl ExecutionProofCore {
                 .take()
                 .expect("a prepared return tactic"),
         );
-        let (path, semantic_facts) = prepared.return_path.expect("a checked return path");
-        let mut producer = proved
-            .return_producers
-            .get(&path)
-            .or_else(|| self.return_producers.get(&path))
-            .ok_or("return tactic lost its outcome")?
-            .clone();
-        producer.accept_facts(proved_facts)?;
-        let mut trace = proved
+        let PreparedTacticReturn {
+            path,
+            published,
+            semantic_facts,
+        } = prepared.return_path.expect("a checked return path");
+        self.inherit_return_proofs(proved, path);
+        self.flush_return_propositions(path)?;
+        let mut trace = self
             .return_resource_rewrites
             .get(&path)
-            .unwrap_or(&proved.execution_evidence[path])
+            .unwrap_or(&self.execution_evidence[path])
             .clone();
         let before = trace.retained_state()?;
         let resources = before.resources().clone().with_constructed_exchange(
@@ -351,28 +340,28 @@ impl ExecutionProofCore {
         retained.locals = before.locals().clone();
         retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
 
-        let (StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. }) =
-            &mut producer.completion
-        else {
-            return Err("an outcome tactic application requires a completed statement".into());
-        };
-        **state = retained.clone();
-        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
-            &mut producer.visible
-        else {
-            return Err("an outcome tactic application requires a visible outcome".into());
-        };
-        **state = prepared.after_state.clone();
         let facts = semantic_facts
             .iter()
             .fold(proved_facts.clone(), |facts, fact| {
-                producer.retain_fact(fact.clone());
                 facts.with_kernel_checked_fact(fact.clone())
             });
-        producer.base = facts.clone();
-        producer.applied_tactics.insert(prepared.name.clone(), ());
-        self.return_producers.insert(path, producer);
-
+        // The checked event below is common to both cursors. Only an
+        // already published path also has a contract producer to advance.
+        if published {
+            let mut producer = self
+                .return_producers
+                .get(&path)
+                .ok_or("return tactic lost its outcome")?
+                .clone();
+            producer.accept_facts(proved_facts)?;
+            producer.advance_exchange(&retained, Some(&prepared.after_state))?;
+            for fact in &semantic_facts {
+                producer.retain_fact(fact.clone());
+            }
+            producer.base = facts.clone();
+            producer.applied_tactics.insert(prepared.name.clone(), ());
+            self.return_producers.insert(path, producer);
+        }
         let application = CheckedTacticApplication {
             name: prepared.name,
             before_state: before.clone(),
@@ -404,7 +393,7 @@ impl ExecutionProofCore {
 
     /// Retain a checked projection on the logical return. The observation
     /// changes the permissions and fact presentation at exit, not the C trace.
-    pub(crate) fn retain_return_resource_observation(
+    pub fn retain_return_resource_observation(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -412,7 +401,7 @@ impl ExecutionProofCore {
         facts: &PureFactStore,
     ) -> Result<(), String> {
         let Some(producer) = self.return_producers.get(&index) else {
-            // Exceptional and refinement outcomes have no normal-return producer.
+            // A pending arm has no published outcome yet.
             return Ok(());
         };
         if !producer.outcome.same_as(&outcome.identity) {
@@ -434,7 +423,7 @@ impl ExecutionProofCore {
     /// Apply the same checked ownership operation used at a live frontier
     /// to the selected return presentation. Carry its resource delta to the
     /// execution publication without applying the operation a second time.
-    pub(crate) fn record_return_iterated_step(
+    pub fn record_return_iterated_step(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -449,14 +438,35 @@ impl ExecutionProofCore {
         Ok(after)
     }
 
-    pub(crate) fn record_outcome_view_release(
+    /// Retire the selected empty population on this return only. The
+    /// ordinary exchange checks authority ownership, count and custody.
+    pub fn record_return_authority_retirement(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        facts: &PureFactStore,
+        selected: &ResourceFact,
+    ) -> Result<ExecutionState, String> {
+        if outcome.is_exceptional || !self.has_return_producer(index, &outcome.identity) {
+            return Err("authority retirement requires a checked return outcome".into());
+        }
+        let (after, _) = outcome.state.checked_population_authority_exchange(
+            selected,
+            false,
+            facts.assumptions(),
+        )?;
+        self.retain_return_resource_exchange(index, outcome, &after, facts)?;
+        Ok(after)
+    }
+
+    pub fn record_outcome_view_release(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
         facts: &PureFactStore,
         view: &ResourceFact,
     ) -> Result<ExecutionState, String> {
-        if !self.ensure_outcome_rewrite_producer(index, outcome, facts) {
+        if !self.evidence_completed || !self.has_return_producer(index, &outcome.identity) {
             return Err("release_view requires a checked function outcome".into());
         }
         let after = outcome
@@ -469,7 +479,7 @@ impl ExecutionProofCore {
     /// Check the exchange against the visible outcome, including any facts
     /// released by destruction. It changes the return presentation without
     /// adding a live-frontier event after C execution has completed.
-    pub(crate) fn record_return_member_exchange(
+    pub fn record_return_member_exchange(
         &mut self,
         function: &ProgramFunction,
         index: usize,
@@ -523,19 +533,7 @@ impl ExecutionProofCore {
             .clone();
         let before = trace.retained_state()?;
         let retained = retain_resource_delta(before, &outcome.state, after)?;
-        let state = match &mut producer.completion {
-            StatementOutcome::Return { state, .. }
-            | StatementOutcome::Throw { state, .. }
-            | StatementOutcome::Normal(state) => state,
-            _ => return Err("resource exchange requires a completed path".into()),
-        };
-        **state = retained.clone();
-        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
-            &mut producer.visible
-        else {
-            return Err("resource exchange requires a visible outcome".into());
-        };
-        **state = after.clone();
+        producer.advance_exchange(&retained, Some(after))?;
         trace.retained = Some(Arc::new(retained));
         trace.presented = Some(Arc::new(after.clone()));
         self.return_resource_rewrites.insert(index, trace);
@@ -587,7 +585,7 @@ pub(super) fn retain_resource_delta(
         Arc::make_mut(&mut retained.population_effects).creation =
             before_state.population_effects.creation.clone();
     } else {
-        // Creating or destroying a member constructs a birth/death
+        // Member exchanges and authority retirement produce a ledger
         // receipt. Keep that receipt and restore only the retained
         // environment identity, not the old ledger contents.
         retained.restore_population_creation_after_call(

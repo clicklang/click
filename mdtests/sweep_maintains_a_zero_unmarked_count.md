@@ -13,10 +13,10 @@ a local, which is what a block epoch gives it.
 
 The prefix is preserved by ordinary proof steps. For each `k < i`,
 `separate_elements` separates `visited[k]` from the endpoint store, and
-`preserve` establishes its equality with the iteration-entry read. The existing
+`close()` establishes its equality with the iteration-entry read. The existing
 `unmarked_frame` lemma turns these cell equalities into equality of the prefix
 counts. Rewriting then reuses the entry invariant. The enlarged prefix after
-`i++` still needs the fold's append law, which `unfold` opens. The companion
+`i++` follows from `click::fold::int32_append`. The companion
 `sweep_prefix_survives_its_endpoint_store.md` also checks expansion
 with the imported lemma.
 
@@ -73,7 +73,7 @@ void sweep(int32 visited[], int32 n) {
                             have separate(loop(0).statement(0).footprint, memory(visited[k])) by {
                                 deduce(separate(memory(visited[i]), memory(visited[k])));
                             }
-                            preserve(memory(visited[k]), loop(0).statement(0));
+                            close();
                         }
                     }
                 }
@@ -85,7 +85,9 @@ void sweep(int32 visited[], int32 n) {
                 close();
             }
             have unmarked(visited, 0, i + 1) == 0 by {
+                reveal(unmarked(visited, 0, i));
                 reveal(unmarked(visited, 0, i + 1));
+                apply(click::fold::int32_append(0, i, 0, |acc: Integer, k: int32| -> Integer { acc + to_integer(if visited[k] == 0 { 1 } else { 0 }) }));
                 close();
             }
             step();

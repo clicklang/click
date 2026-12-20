@@ -73,6 +73,33 @@ updates and tests and ends when the loop exits.
 
 ## Repository map
 
+The four production libraries depend only on layers below them. A library
+can use a lower layer directly, for example when Surface constructs kernel
+terms.
+
+| Package | Crate root | Responsibility |
+| --- | --- | --- |
+| `clicklang` | `src/lib.rs` | Public `click::` paths, CLI orchestration, documentation and reporting. The package also builds `click` and `cargo-click`. |
+| `click-verifier` | `src/verifier_lib.rs` | Surface parsing, elaboration, verification, tactics, proof rendering and expansion. |
+| `click-program` | `src/program_lib.rs` | Project loading, source locations, C, C++ and Rust input, program lowering and the imported program interface. |
+| `click-kernel` | `kernel/lib.rs` | Proof checking, execution semantics, instrumentation, persistent collections and the allocator. |
+
+The facade re-exports `languages`, `project`, `surface`, `kernel` and
+`instrumentation`. A prepared program passes straight from its frontend to
+the verifier. When a program value needs a kernel representation that Surface
+also constructs, keep the shared definition in `src/program_types.rs`.
+This gives Rust lowering and Surface elaboration one tuple encoding and
+one registry of library primitive instances. Keep proof search and decisions
+about which obligations to generate in the verifier.
+
+`kernel/lib.rs` uses the existing `src/kernel/` and shared source files.
+This preserves the paths used by the build-time proof-operation inventory
+and the matching `src/scaling_tests/` hierarchy. Keep the kernel's raw proof
+state and authority constructors private. Surface regressions involving the kernel live
+in `src/kernel_integration_tests.rs`. The verifier owns the sidecar and
+markdown input loaders in `src/inputs.rs`. The CLI re-exports these entry
+points so existing callers can keep using `click::cli`.
+
 | Path | Responsibility |
 | --- | --- |
 | `src/languages.rs` | Select target languages and package prepared program execution. |
@@ -81,6 +108,7 @@ updates and tests and ends when the loop exits.
 | `src/languages/cpp/`, `src/languages/rust/` | Import native compiler artifacts and lower them to shared program execution. |
 | `src/surface.rs` | Define Surface Click forms and connect its checking, lowering, proof, and presentation modules. |
 | `src/surface/parser.rs` | Tokenize and parse Surface Click; share exact token spans with source tools. |
+| `src/surface/modules.rs` | Check each project module in its own import scope and link the entry. |
 | `src/surface/names.rs` | Resolve library imports and theorem shadowing; share those bindings with source printing. |
 | `src/surface/printing.rs` | Print Surface proof text and propositions with an explicit source or refusal mode. |
 | `src/surface/validation/` | Resolve declarations and enforce source-level type and form rules. |
@@ -156,6 +184,32 @@ produce distinct outcomes without a written C branch; certificate synthesis
 separates their different endings with a guard each outcome decides. Guards
 from conditional result claims retain their written field places when used as
 normalization premises.
+
+### Checking a module graph
+
+A `ClickProject` supplies one entry and its canonical source graph. The
+resolver checks modules serially in dependency order. Each call to
+`check_module` receives the program layouts, its source, and immutable
+results for its transitive imports in canonical order. A shared dependency
+appears once even when several paths reach it. Independent siblings can use
+the same result without seeing each other's declarations.
+
+Each `CheckedModule` publishes only its own expanded declarations and object
+models. A module checks its declaration bodies against the signatures visible
+in that module. Importers reuse those results. They still build the combined
+name and type tables, check for conflicts, and account for the selected
+built-in library. For example, callers need the pointer origins of all
+visible functions. Only the defining module checks each user function's
+body against its declared return class.
+
+The entry links the resource field variables in canonical order and selects
+proofs separately from declaration checking. Importing a theorem makes
+its statement available without executing its proof.
+
+Reuse lasts for one resolution. In particular, two entries can supply
+different program layouts for the same source path. The scaling test in
+`src/scaling_tests/surface/modules.rs` counts resource fact checks as both
+the number of definitions and the number of import paths grow.
 
 ### Fact-stable obligation generation
 

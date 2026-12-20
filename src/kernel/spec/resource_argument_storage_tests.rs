@@ -39,32 +39,34 @@ fn resource_argument_evaluation_keeps_the_existing_program_producer() {
 fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
     use std::hash::{Hash, Hasher};
     let _session = crate::kernel::VerificationSession::enter();
-    let word = OldMachineTerm::var(Variable(10993602));
+    use crate::kernel::test_terms as roots;
+    let word = roots::uint32_var(Variable(10993602));
     let call = |argument| {
-        AlgebraicValue::Program(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "argument_input".into(),
-                    arguments: vec![argument],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ),
-        ))
+        AlgebraicValue::Program(roots::uint32_value(roots::written_mixed_call(
+            MachineIntegerType::UInt32,
+            "argument_input",
+            vec![argument],
+            crate::kernel::DeclaredResultType::int32(),
+        )))
     };
     let inputs = vec![
-        call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+        call(PureFunctionArgument::from(roots::uint32_value(
+            word.clone(),
         ))),
-        call(PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
+        call(PureFunctionArgument::from(roots::shared_machine(
+            MachineIntegerType::UInt32,
+            word,
+        ))),
+        AlgebraicValue::Program(crate::kernel::test_terms::bool_literal_value(
+            crate::kernel::MachineIntegerType::Int32,
+            2,
         )),
-        AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::constant(2))),
-        AlgebraicValue::Program(crate::kernel::float32(OldMachineTerm::uint32_constant(
-            0x7fc00123,
-        ))),
-        AlgebraicValue::Program(crate::kernel::float64(OldMachineTerm::uint64_constant(
-            0x8000000000000000,
-        ))),
+        AlgebraicValue::Program(crate::kernel::float32(
+            crate::kernel::FloatWord::uint32_bits(0x7fc00123),
+        )),
+        AlgebraicValue::Program(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(0x8000000000000000),
+        )),
         AlgebraicValue::Integer(IntegerTerm::Variable(Variable(10993603))),
         AlgebraicValue::Program(ProgramValue::typed_pointer(
             Address::symbolic(Variable(10993604)),

@@ -11,7 +11,7 @@ struct Binder {
     data: SpecUniversalBinder,
 }
 
-fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
+fn binder(proposition: &SpecProposition) -> ExecutionResult<Option<(Binder, &SpecProposition)>> {
     use SpecProposition::*;
     let (universal, name, variable, sort, body) = match proposition {
         ForAllInteger {
@@ -52,6 +52,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             name,
             variable,
             body,
+            ..
         }
         | ExistsInt32 {
             name,
@@ -61,7 +62,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             matches!(proposition, ForAllInt32 { .. }),
             name,
             *variable,
-            Sort::ProgramInt32,
+            Sort::INT32,
             body,
         ),
         ForAllMachineInteger {
@@ -69,6 +70,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             variable,
             integer_type,
             body,
+            ..
         }
         | ExistsMachineInteger {
             name,
@@ -79,7 +81,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             matches!(proposition, ForAllMachineInteger { .. }),
             name,
             *variable,
-            Sort::machine_integer(*integer_type),
+            Sort::ProgramInteger(*integer_type),
             body,
         ),
         ForAllPointer {
@@ -97,26 +99,38 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             matches!(proposition, ForAllPointer { .. }),
             name,
             *variable,
-            Sort::ProgramPointer(*program_type),
+            Sort::for_pointer(*program_type, None).ok_or(ExecutionLimit::QuantifierDoesNotClose)?,
             body,
         ),
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some((
+    Ok(Some((
         Binder {
             universal,
             data: SpecUniversalBinder {
                 name: name.clone(),
                 variable,
-                pointer: matches!(&sort, Sort::ProgramPointer(_)),
-                integer: matches!(&sort, Sort::Integer),
+                range: matches!(
+                    proposition,
+                    ForAllInt32 {
+                        written_range: true,
+                        ..
+                    } | ForAllMachineInteger {
+                        written_range: true,
+                        ..
+                    }
+                ),
                 sort,
             },
         },
-        body,
-    ))
+        body.as_ref(),
+    )))
 }
 
+/// Collect the entire prefix iteratively. Bound occurrences already name
+/// their Variable. Installing binder spellings as locals would capture a
+/// same-named C argument substituted under the binder (see
+/// `mdtests/an_unfolded_quantifier_does_not_capture_a_same_named_argument.md`).
 pub(super) fn lower_prefix(
     scope: SpecScope<'_>,
     proposition: &SpecProposition,
@@ -126,62 +140,89 @@ pub(super) fn lower_prefix(
     let mut body = proposition;
     let mut negative = false;
     let mut binders = Vec::new();
-    let mut quantified_assumptions = assumptions.clone();
     loop {
         if let SpecProposition::Not(inner) = body {
             negative = !negative;
             body = inner;
             continue;
         }
-        let Some((mut binder, inner)) = binder(body) else {
+        let Some((mut binder, inner)) = binder(body)? else {
             break;
         };
         binder.universal ^= negative;
-        for fact in machine_quantifier_range_facts(&binder.data.sort, binder.data.variable) {
-            quantified_assumptions =
-                quantified_assumptions.assume_proposition(fact.proposition().clone());
-        }
         binders.push(binder);
         body = inner;
     }
     if binders.is_empty() {
         return Ok(None);
     }
+    // Machine binders carry their range in their format, so the body
+    // uses the incoming assumptions unchanged.
     let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
         body,
-        &quantified_assumptions,
+        assumptions,
         budget,
     )?;
     if negative {
         paths = paths.into_iter().map(wrap_spec_negation_path).collect();
     }
     for binder in binders.into_iter().rev() {
-        let Binder { universal, data } = binder;
-        if universal {
-            paths = paths
-                .into_iter()
-                .map(|path| {
-                    wrap_spec_universal_path(
-                        path,
-                        &data,
-                        assumptions,
-                        budget.budget.binder_obligation_facts.as_ref(),
-                    )
-                })
-                .collect::<ExecutionResult<_>>()?;
-        } else {
-            let range_facts = machine_quantifier_range_facts(&data.sort, data.variable);
-            for path in &mut paths {
-                let mut facts = range_facts.clone();
-                facts.append(&mut path.facts);
-                path.facts = facts;
-            }
-            paths = vec![
-                existential::ScopedExistential::new(data.name, data.variable, data.sort, paths)
-                    .into_checked_path()?,
-            ];
-        }
+        paths = binder.wrap(
+            paths,
+            &[
+                Some(assumptions),
+                budget.budget.binder_obligation_facts.as_ref(),
+            ],
+        )?;
     }
     Ok(Some(paths))
+}
+
+/// The simple implication route lowers just the outer binder before
+/// processing the body's prefix. Only its machine universals discharge
+/// requirements against the incoming context at this step.
+pub(super) fn lower_single(
+    scope: SpecScope<'_>,
+    proposition: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Vec<SpecPropositionPath>> {
+    let (binder, body) = binder(proposition)?.expect("quantified proposition");
+    let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
+        scope,
+        body,
+        assumptions,
+        budget,
+    )?;
+    let known = [
+        Some(assumptions),
+        budget.budget.binder_obligation_facts.as_ref(),
+    ];
+    let machine_universal = matches!(
+        proposition,
+        SpecProposition::ForAllMachineInteger { .. } | SpecProposition::ForAllInt32 { .. }
+    );
+    binder.wrap(paths, if machine_universal { &known } else { &[] })
+}
+
+impl Binder {
+    fn wrap(
+        self,
+        paths: Vec<SpecPropositionPath>,
+        known: &[Option<&PureFactContext>],
+    ) -> ExecutionResult<Vec<SpecPropositionPath>> {
+        let data = self.data;
+        if self.universal {
+            paths
+                .into_iter()
+                .map(|path| wrap_spec_universal_path(path, &data, known))
+                .collect()
+        } else {
+            Ok(vec![
+                existential::ScopedExistential::new(data.name, data.variable, data.sort, paths)
+                    .into_checked_path()?,
+            ])
+        }
+    }
 }

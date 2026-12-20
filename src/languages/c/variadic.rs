@@ -13,18 +13,16 @@
 //! `List<VarArg>` are the same type.
 
 use crate::kernel::{
-    AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramExpression,
-    TypeParameterName,
+    AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramExpression, TypeParameterName,
 };
 use crate::languages::interface::InterfaceType;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The name of the `spec enum` one variable argument is a value of.
 pub(crate) const VARIABLE_ARGUMENT_TYPE: &str = "VarArg";
 
 /// The library module that declares [`VARIABLE_ARGUMENT_TYPE`].
-pub(crate) const STDARG_MODULE: &str = "library/c/stdarg.click";
+pub const STDARG_MODULE: &str = "library/c/stdarg.click";
 
 /// The `VarArg` variant that holds an argument of each promoted type.
 static VARIANTS: std::sync::LazyLock<[(&str, InterfaceType); 5]> = std::sync::LazyLock::new(|| {
@@ -43,13 +41,6 @@ static VARIANTS: std::sync::LazyLock<[(&str, InterfaceType); 5]> = std::sync::La
     ]
 });
 
-fn variable_argument_value_type() -> AlgebraicValueType {
-    AlgebraicValueType::Algebraic {
-        name: VARIABLE_ARGUMENT_TYPE.to_string(),
-        arguments: Vec::new(),
-    }
-}
-
 fn variable_argument_variants() -> Arc<[AlgebraicVariantType]> {
     VARIANTS
         .iter()
@@ -60,62 +51,40 @@ fn variable_argument_variants() -> Arc<[AlgebraicVariantType]> {
         .collect()
 }
 
-fn schemas() -> (
-    Arc<[AlgebraicVariantType]>,
-    Arc<[AlgebraicVariantType]>,
-    Arc<AlgebraicSchemas>,
-) {
-    let argument = variable_argument_value_type();
-    let list = AlgebraicValueType::Algebraic {
-        name: "List".to_string(),
-        arguments: vec![argument.clone()],
-    };
-    let argument_variants = variable_argument_variants();
-    let list_variants: Arc<[AlgebraicVariantType]> = vec![
-        AlgebraicVariantType {
-            name: "Nil".to_string(),
-            fields: Vec::new(),
-        },
-        AlgebraicVariantType {
-            name: "Cons".to_string(),
-            fields: vec![argument.clone(), list.clone()],
-        },
-    ]
-    .into();
-    let schemas = AlgebraicSchemas::new(BTreeMap::from([
-        (argument, argument_variants.clone()),
-        (list, list_variants.clone()),
-    ]));
-    (argument_variants, list_variants, Arc::new(schemas))
-}
-
 /// The kernel type of one variable argument, `VarArg`.
 pub(crate) fn variable_argument_type() -> TypeParameterName {
     static TYPE: std::sync::OnceLock<TypeParameterName> = std::sync::OnceLock::new();
     *TYPE.get_or_init(|| {
-        let (variants, _, schemas) = schemas();
-        TypeParameterName::of(&AlgebraicType {
-            rigid: false,
-            name: VARIABLE_ARGUMENT_TYPE.to_string(),
-            arguments: Vec::new(),
-            variants,
-            schemas,
-        })
+        let ty = AlgebraicType::single(
+            VARIABLE_ARGUMENT_TYPE.into(),
+            vec![],
+            variable_argument_variants(),
+        )
+        .expect("VarArg definition");
+        TypeParameterName::of(&ty)
     })
 }
 
 /// The kernel type of a call's variable arguments, `List<VarArg>`.
-pub(crate) fn variable_arguments_type() -> TypeParameterName {
+pub fn variable_arguments_type() -> TypeParameterName {
     static TYPE: std::sync::OnceLock<TypeParameterName> = std::sync::OnceLock::new();
     *TYPE.get_or_init(|| {
-        let (_, variants, schemas) = schemas();
-        TypeParameterName::of(&AlgebraicType {
-            rigid: false,
-            name: "List".to_string(),
-            arguments: vec![variable_argument_value_type()],
-            variants,
-            schemas,
-        })
+        let argument = variable_argument_type().algebraic_type();
+        let arguments = vec![argument.value_type()];
+        let list = AlgebraicValueType::application("List".into(), arguments.clone());
+        let variants = Arc::from([
+            AlgebraicVariantType {
+                name: "Nil".into(),
+                fields: vec![],
+            },
+            AlgebraicVariantType {
+                name: "Cons".into(),
+                fields: vec![argument.value_type(), list],
+            },
+        ]);
+        let ty = AlgebraicType::with_imports("List".into(), arguments, variants, [argument])
+            .expect("List<VarArg> definition");
+        TypeParameterName::of(&ty)
     })
 }
 

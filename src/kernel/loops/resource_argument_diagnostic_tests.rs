@@ -11,7 +11,7 @@ fn missing_argument_read_retains_the_actual_state_and_permission() {
     let assumptions = PureFactContext::new();
     let mut budget = ExecutionBudget::default();
     let mut diagnostic = None;
-    let captured = evaluate_resource_argument_value(
+    let captured = evaluate_resource_argument_value_retained(
         &state,
         &expression,
         &assumptions,
@@ -19,7 +19,8 @@ fn missing_argument_read_retains_the_actual_state_and_permission() {
         &mut budget,
         &mut diagnostic,
     )
-    .unwrap();
+    .unwrap()
+    .map(ExecutionValue::into_native);
     let ordinary = evaluate_loop_effect_segment_value(
         &state,
         &expression,

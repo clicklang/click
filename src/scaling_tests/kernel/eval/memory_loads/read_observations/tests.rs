@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::read_word;
 
 #[test]
 fn unobserved_read_inspection_is_indexed_and_leaves_no_record() {
@@ -16,20 +17,22 @@ fn unobserved_read_inspection_is_indexed_and_leaves_no_record() {
                 4,
             );
         }
-        let read = OldMachineTerm::read_named(
+        let read = read_word(
             ProgramPoint::at(&memory),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                for_operand(MachineOperandView::Old(&read)).unwrap().bytes,
+                for_operand(MachineOperandView::Shared(&read))
+                    .unwrap()
+                    .bytes,
                 8
             );
         });
         assert!(
             existing_at(
-                MachineOperandView::Old(&read).read_point().unwrap().0,
+                MachineOperandView::Shared(&read).read_point().unwrap().0,
                 &pointer,
                 LoadKind::Int32
             )
@@ -38,10 +41,7 @@ fn unobserved_read_inspection_is_indexed_and_leaves_no_record() {
         samples.push(work);
     }
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

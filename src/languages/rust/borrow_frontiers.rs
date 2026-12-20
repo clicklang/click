@@ -2,6 +2,7 @@
 //! This is source evidence for subsequent local authority integration; it
 //! neither grants memory authority nor ends a production borrow.
 
+use super::charon::expression_children;
 use super::schema::{
     Expression as E, Function, MirCallee, MirLocalId, MirStatement as S, MirTerminator as T, Type,
 };
@@ -287,34 +288,11 @@ pub(super) fn mir_expression_nodes(statement: &S) -> BTreeMap<usize, usize> {
     fn visit(expr: &E, nodes: &mut BTreeMap<usize, usize>) {
         crate::instrumentation::record_deterministic_work(1);
         nodes.insert(expr as *const E as usize, nodes.len());
-        let children: Vec<&E> = match expr {
-            E::Borrow { place, .. } => vec![place],
-            E::Deref { reference, .. } => vec![reference],
-            E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
-                vec![base]
-            }
-            E::Index { slice, index } => vec![slice, index],
-            E::IntegerFrom { value, .. }
-            | E::Not { value }
-            | E::BitwiseNot { value, .. }
-            | E::Cast { value, .. }
-            | E::Repeat { value, .. } => vec![value],
-            E::SliceLength { slice } | E::ArrayToSlice { array: slice, .. } => vec![slice],
-            E::Binary { left, right, .. } => vec![left, right],
-            E::Call { arguments, .. }
-            | E::Array {
-                elements: arguments,
-                ..
-            }
-            | E::EnumConstruct {
-                fields: arguments, ..
-            }
-            | E::TupleConstruct {
-                fields: arguments, ..
-            } => arguments.iter().collect(),
-            _ => vec![],
-        };
-        for child in children {
+        // Source numbering treats closure instances and variant tests as leaves.
+        if matches!(expr, E::ClosureInstance { .. } | E::VariantIs { .. }) {
+            return;
+        }
+        for child in expression_children(expr) {
             visit(child, nodes);
         }
     }
@@ -361,7 +339,7 @@ impl<'a> AccessCollector<'a, '_> {
     ) -> Result<bool, FrontierRefusal> {
         use ScalarReferenceAccessKind::Read;
         crate::instrumentation::record_deterministic_work(1);
-        let children: Vec<(&E, Option<ScalarReferenceAccessKind>)> = match expr {
+        match expr {
             E::Local { name } => return Ok(self.aliases.contains(name)),
             E::Borrow { place, .. } => return self.expression(place, None),
             E::Deref {
@@ -405,30 +383,24 @@ impl<'a> AccessCollector<'a, '_> {
                 }
                 return Ok(used);
             }
-            E::Field { base, .. } => vec![(base, None)],
-            E::Index { slice, index } => vec![(slice, Some(Read)), (index, Some(Read))],
-            E::ArrayToSlice { array, .. } => vec![(array, None)],
-            E::SliceLength { slice } => vec![(slice, Some(Read))],
-            E::IntegerFrom { value, .. }
-            | E::Not { value }
-            | E::BitwiseNot { value, .. }
-            | E::Cast { value, .. }
-            | E::Repeat { value, .. } => vec![(value, Some(Read))],
-            E::Binary { left, right, .. } => vec![(left, Some(Read)), (right, Some(Read))],
-            E::Call { arguments, .. }
-            | E::Array {
-                elements: arguments,
-                ..
-            }
-            | E::ClosureInstance {
-                captures: arguments,
-                ..
-            } => arguments.iter().map(|arg| (arg, Some(Read))).collect(),
+            E::Field { base, .. } | E::ArrayToSlice { array: base, .. } => return self.expression(base, None),
+            E::Index { .. }
+            | E::SliceLength { .. }
+            | E::IntegerFrom { .. }
+            | E::Not { .. }
+            | E::BitwiseNot { .. }
+            | E::Cast { .. }
+            | E::Repeat { .. }
+            | E::Binary { .. }
+            | E::Call { .. }
+            | E::Array { .. }
+            | E::ClosureInstance { .. } => {}
             E::FunctionAddress { .. }
             | E::Integer { .. }
             | E::UnsignedInteger { .. }
             | E::SignedInteger { .. }
             | E::UsizeInteger { .. }
+            | E::StringLiteral { .. }
             | E::Boolean { .. }
             // A call step's result is a scalar or enum value, which holds
             // no reference.
@@ -436,26 +408,26 @@ impl<'a> AccessCollector<'a, '_> {
             _ => return Err(FrontierRefusal::UnsupportedFlow),
         };
         let mut used = false;
-        for (child, kind) in children {
-            used |= self.expression(child, kind)?;
+        for child in expression_children(expr) {
+            used |= self.expression(child, Some(Read))?;
         }
         Ok(used)
     }
 }
 
+fn scalar(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool
+    )
+}
+
 fn scalar_reference(ty: &Type) -> bool {
-    matches!(ty, Type::Reference { pointee, .. }
-        if matches!(pointee.as_ref(), Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool))
+    matches!(ty, Type::Reference { pointee, .. } if scalar(pointee))
 }
 
 fn scalar_value(expr: &E, types: &BTreeMap<&MirLocalId, &Type>) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let scalar = |ty: &Type| {
-        matches!(
-            ty,
-            Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool
-        )
-    };
     match expr {
         E::Integer { .. }
         | E::UnsignedInteger { .. }
@@ -488,48 +460,10 @@ fn alias_effect(
     aliases: &BTreeSet<&MirLocalId>,
 ) -> Result<(bool, bool), FrontierRefusal> {
     crate::instrumentation::record_deterministic_work(1);
-    let children: Vec<&E> = match expr {
+    let captures = match expr {
         E::Local { name } => return Ok((aliases.contains(name), false)),
-        E::IntegerFrom { value, .. }
-        | E::Not { value }
-        | E::BitwiseNot { value, .. }
-        | E::Cast { value, .. }
-        | E::Repeat { value, .. } => vec![value],
-        E::Borrow { place, .. } => vec![place],
-        E::Deref { reference, .. } => vec![reference],
-        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
-                vec![base]
-            }
-        E::SliceLength { slice } | E::ArrayToSlice { array: slice, .. } => vec![slice],
-        E::Index { slice, index } => vec![slice, index],
-        E::Binary { left, right, .. } => vec![left, right],
-        E::Call { arguments, .. }
-        | E::Array {
-            elements: arguments,
-            ..
-        }
-        | E::ClosureInstance {
-            captures: arguments,
-            ..
-        }
-        | E::EnumConstruct {
-            fields: arguments, ..
-        }
-        | E::TupleConstruct {
-            fields: arguments, ..
-        } => arguments.iter().collect(),
-        E::FunctionAddress { .. }
-        | E::Integer { .. }
-        | E::UnsignedInteger { .. }
-        | E::SignedInteger { .. }
-        | E::UsizeInteger { .. }
-        | E::Boolean { .. }
-        | E::NoneBox
-        // A call step's result is a scalar or enum value, which holds no
-        // reference.
-        | E::CallResult { .. } => return Ok((false, false)),
-        E::VariantIs { value, .. } => vec![value],
         E::SharedArrayHasNext { .. }
+        | E::RangeBound { .. }
         | E::RangeHasNext { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }
@@ -537,10 +471,39 @@ fn alias_effect(
         | E::ChunkOptionSlice { .. }
         | E::ChunkOptionTag { .. }
         | E::ChunkRemainder { .. } => return Err(FrontierRefusal::UnsupportedFlow),
+        E::Call { .. }
+        | E::Array { .. }
+        | E::TupleConstruct { .. }
+        | E::Repeat { .. }
+        | E::Cast { .. }
+        | E::IntegerFrom { .. } => true,
+        E::Not { .. }
+        | E::BitwiseNot { .. }
+        | E::Borrow { .. }
+        | E::Deref { .. }
+        | E::Field { .. }
+        | E::EnumField { .. }
+        | E::TupleField { .. }
+        | E::SliceLength { .. }
+        | E::ArrayToSlice { .. }
+        | E::Index { .. }
+        | E::Binary { .. }
+        | E::ClosureInstance { .. }
+        | E::EnumConstruct { .. }
+        | E::VariantIs { .. }
+        | E::FunctionAddress { .. }
+        | E::Integer { .. }
+        | E::UnsignedInteger { .. }
+        | E::SignedInteger { .. }
+        | E::UsizeInteger { .. }
+        | E::StringLiteral { .. }
+        | E::Boolean { .. }
+        | E::NoneBox
+        | E::CallResult { .. } => false,
     };
     let mut used = false;
     let mut escaped = false;
-    for child in children {
+    for child in expression_children(expr) {
         let (child_used, child_escaped) = alias_effect(child, aliases)?;
         used |= child_used;
         escaped |= child_escaped;
@@ -548,16 +511,7 @@ fn alias_effect(
     // Conversion of a selected reference into a scalar must not hide its
     // identity. Conservatively refuse conversions even of loaded values;
     // distinguishing pointer transport from scalar reads is later coverage.
-    escaped |= used
-        && matches!(
-            expr,
-            E::Call { .. }
-                | E::Array { .. }
-                | E::TupleConstruct { .. }
-                | E::Repeat { .. }
-                | E::Cast { .. }
-                | E::IntegerFrom { .. }
-        );
+    escaped |= used && captures;
     Ok((used, escaped))
 }
 
@@ -603,12 +557,7 @@ fn transfer<'a>(
                     } else {
                         aliases.remove(name);
                     }
-                } else if source_uses
-                    && (!matches!(
-                        ty,
-                        Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool
-                    ) || !scalar_value(value, types))
-                {
+                } else if source_uses && (!scalar(ty) || !scalar_value(value, types)) {
                     // Do not lose an alias inside a record, array, cast or call.
                     return Err(FrontierRefusal::ReferenceEscape);
                 }
@@ -639,10 +588,7 @@ pub(super) fn certify_scalar_reference_end<'a>(
     borrow: MirPoint,
     end: MirPoint,
 ) -> Result<CheckedScalarReferenceEnd<'a>, FrontierRefusal> {
-    if !matches!(
-        function.return_type,
-        Type::Unit | Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Bool
-    ) {
+    if !matches!(function.return_type, Type::Unit) && !scalar(&function.return_type) {
         return Err(FrontierRefusal::UnsupportedFlow);
     }
     let mir = function.mir.as_ref().ok_or(FrontierRefusal::MissingMir)?;
@@ -795,7 +741,7 @@ pub(super) fn certify_scalar_reference_end<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::rust::schema::{MirBlock, MirBody, Place, Span};
+    use crate::languages::rust::schema::{MirBlock, Place, Span};
 
     fn local(name: &str) -> E {
         E::Local { name: name.into() }
@@ -829,44 +775,27 @@ mod tests {
         }
     }
     fn function() -> Function {
-        Function {
-            sites: Vec::new(),
-            name: "test::reuse".into(),
-            return_type: Type::Unit,
-            parameters: vec![
+        crate::languages::rust::test_support::mir_function(
+            "test::reuse",
+            vec![
                 place("parent", reference_type()),
                 place("other", reference_type()),
             ],
-            body: vec![],
-            external: false,
-            captures: 0,
-            implements: None,
-            instance_of: None,
-            core_method: None,
-            span: Span { line: 1, column: 1 },
-            mir: Some(MirBody {
-                object_bindings: Vec::new(),
-                return_place: "__rust_mir_0".into(),
-                spellings: Default::default(),
-                unnamed_locals: Default::default(),
-                compound_literals: Default::default(),
-                borrowed_scalars: Default::default(),
-                locals: vec![
-                    place("child", reference_type()),
-                    place("alias", reference_type()),
-                    place("x", Type::I32),
+            vec![
+                place("child", reference_type()),
+                place("alias", reference_type()),
+                place("x", Type::I32),
+            ],
+            vec![MirBlock {
+                terminator_site: None,
+                statements: vec![
+                    assign(local("child"), borrow_parent()),
+                    assign(deref("child"), E::Integer { value: 7 }),
+                    assign(deref("parent"), E::Integer { value: 8 }),
                 ],
-                blocks: vec![MirBlock {
-                    terminator_site: None,
-                    statements: vec![
-                        assign(local("child"), borrow_parent()),
-                        assign(deref("child"), E::Integer { value: 7 }),
-                        assign(deref("parent"), E::Integer { value: 8 }),
-                    ],
-                    terminator: T::Return,
-                }],
-            }),
-        }
+                terminator: T::Return,
+            }],
+        )
     }
     fn point(statement: usize) -> MirPoint {
         MirPoint {
@@ -1223,11 +1152,8 @@ mod tests {
             );
         let state = if owned {
             state.with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    pointer,
-                    0.into(),
-                    1.into(),
-                    4,
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    pointer, 0, 1,
                 )),
             ))
         } else {

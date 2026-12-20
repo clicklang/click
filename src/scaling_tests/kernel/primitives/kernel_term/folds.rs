@@ -114,21 +114,16 @@ fn empty_machine_fold_check_skips_growing_callback() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let ty = KernelType::Program(ProgramType::Int32);
-        let literal = |bits| {
-            KernelTerm::retained_machine_operand(
-                format,
-                MachineOperandView::Old(&OldMachineTerm::constant(bits)),
-            )
-        };
+        let literal = KernelTerm::int32_literal;
         let start = literal(1);
         let end = literal((-3i32) as u32);
         let initial = literal(5);
         let mut facts = PureFactContext::new();
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(990_000 + index)),
-                    OldMachineTerm::constant(13),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(990_000 + index)),
+                    crate::kernel::test_terms::int32_literal(13),
                 ),
                 true,
             );
@@ -160,8 +155,8 @@ fn empty_machine_fold_check_skips_growing_callback() {
                 )
             });
             assert_eq!(
-                result.operand_view().literal(),
-                Some(OldMachineTerm::constant(5))
+                result.operand_view().written_literal_bits(),
+                Some((format, 5))
             );
             assert_eq!(KernelTermExport::machine_export_count(), before);
             assert!(
@@ -176,9 +171,7 @@ fn empty_machine_fold_check_skips_growing_callback() {
 fn literal_range_projection_check_ignores_trip_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let literal = |value: i32| {
-        KernelTermImport::default().machine(format, &OldMachineTerm::constant(value as u32))
-    };
+    let literal = |value: i32| KernelTerm::int32_literal(value as u32);
     let [accumulator, item] = [Variable(981_200), Variable(981_201)];
     let variable = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), id);
     let seed = variable(Variable(981_202));
@@ -186,9 +179,9 @@ fn literal_range_projection_check_ignores_trip_count() {
         let mut facts = PureFactContext::new();
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(981_300 + index)),
-                    OldMachineTerm::constant(7),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(981_300 + index)),
+                    crate::kernel::test_terms::int32_literal(7),
                 ),
                 true,
             );
@@ -222,8 +215,6 @@ fn literal_range_projection_check_ignores_trip_count() {
 
 #[test]
 fn short_machine_fold_check_visits_shared_callback_once_per_step() {
-    use crate::kernel::MachineOperandView;
-
     for unrelated in [0, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
@@ -231,12 +222,7 @@ fn short_machine_fold_check_visits_shared_callback_once_per_step() {
         let _unrelated = (0..unrelated)
             .map(|index| KernelTerm::variable(ty.clone(), Variable(990_000 + index)))
             .collect::<Vec<_>>();
-        let literal = |bits| {
-            KernelTerm::retained_machine_operand(
-                format,
-                MachineOperandView::Old(&OldMachineTerm::constant(bits)),
-            )
-        };
+        let literal = KernelTerm::int32_literal;
         let start = literal(0);
         let initial = literal(0);
         for size in [16, 64, 256] {

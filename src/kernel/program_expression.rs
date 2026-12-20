@@ -1,6 +1,118 @@
-//! Constructors for the shared executable program-expression model.
+//! Constructors and traversal for the shared executable program-expression model.
 
 use super::*;
+
+/// Visit direct children in source order. Callers decide whether to descend
+/// further, e.g. to change how variables are collected under an address.
+pub fn for_each_child<'a>(
+    expression: &'a ProgramExpression,
+    mut visit: impl FnMut(&'a ProgramExpression),
+) {
+    any_child(expression, |child| {
+        visit(child);
+        false
+    });
+}
+
+/// Search direct children in source order, stopping at the first match.
+pub fn any_child<'a>(
+    expression: &'a ProgramExpression,
+    mut matches: impl FnMut(&'a ProgramExpression) -> bool,
+) -> bool {
+    try_for_each_child(
+        expression,
+        |child| {
+            if matches(child) { Err(()) } else { Ok(()) }
+        },
+    )
+    .is_err()
+}
+
+// Match ergonomics give each visitor the same children in the same order,
+// with the borrow type of its parent.
+macro_rules! child_visitor {
+    ($vis:vis $name:ident, $borrow:ty) => {
+        /// Visit direct children in source order up to and including the first error.
+        $vis fn $name<'a, E>(
+            expression: $borrow,
+            mut inner: impl FnMut($borrow) -> Result<(), E>,
+        ) -> Result<(), E> {
+            use ProgramExpression::*;
+            match expression {
+                StringLiteral(_)
+                | Value(_)
+                | Variable(_)
+                | FunctionAddress(_)
+                | StepResult { .. } => Ok(()),
+                Cast { expression, .. } => inner(expression),
+                Negate(expression)
+                | FloatNegate(expression)
+                | FloatClassification { expression, .. }
+                | EnumField {
+                    value: expression, ..
+                }
+                | EnumIs {
+                    value: expression, ..
+                }
+                | SliceLength(expression)
+                | SliceData(expression) => inner(expression),
+                EnumConstruct { fields, .. } => {
+                    for field in fields {
+                        inner(field)?;
+                    }
+                    Ok(())
+                }
+                Ternary {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    inner(condition)?;
+                    inner(then_branch)?;
+                    inner(else_branch)
+                }
+                AddressOf(body) | CheckedObjectAddress(_, body) => inner(body),
+                PointerOffsetBytes { pointer, .. }
+                | Subobject { pointer, .. }
+                | TypedLoad { pointer, .. } => inner(pointer),
+                Not(body) | BitwiseNot(body) | Load(body) => inner(body),
+                crate::kernel::binary_c_expression!(left, right)
+                | SliceFromRawParts {
+                    data: left,
+                    count: right,
+                } => {
+                    inner(left)?;
+                    inner(right)
+                }
+            }
+        }
+    };
+}
+
+child_visitor!(pub try_for_each_child, &'a ProgramExpression);
+child_visitor!(pub(crate) try_for_each_child_mut, &'a mut ProgramExpression);
+
+/// Visit direct children mutably in source order.
+pub(crate) fn for_each_child_mut(
+    expression: &mut ProgramExpression,
+    mut visit: impl FnMut(&mut ProgramExpression),
+) {
+    let Ok(()) = try_for_each_child_mut(expression, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
+}
+
+pub(super) fn collect_variables(
+    expression: &ProgramExpression,
+    names: &mut std::collections::BTreeSet<BindingName>,
+) {
+    if let ProgramExpression::Variable(name) = expression {
+        names.insert(name.clone());
+    } else {
+        for_each_child(expression, |child| collect_variables(child, names));
+    }
+}
 
 pub fn variable(name: impl Into<BindingName>) -> ProgramExpression {
     ProgramExpression::Variable(name.into())
@@ -15,7 +127,7 @@ pub fn cast(expression: ProgramExpression, target_type: ProgramType) -> ProgramE
 }
 
 /// Project an array address onto its elements without changing its bounds.
-pub(crate) fn array_data(expression: ProgramExpression, element: ProgramType) -> ProgramExpression {
+pub fn array_data(expression: ProgramExpression, element: ProgramType) -> ProgramExpression {
     ProgramExpression::Cast {
         expression: Box::new(expression),
         target_type: element.ptr(),
@@ -169,7 +281,7 @@ pub fn checked_object_address(lvalue: ProgramExpression) -> ProgramExpression {
 
 /// Bind a reference to a whole record without a read or a change to the
 /// source pointer's designation. Its complete extent must be live.
-pub(crate) fn checked_record_address(
+pub fn checked_record_address(
     pointer: ProgramExpression,
     record_type: ProgramType,
     bytes: u32,
@@ -195,18 +307,14 @@ pub fn pointer_offset_bytes(
     }
 }
 
-pub(crate) fn checked_integer_literal(value: MachineIntegerConstant) -> ProgramExpression {
+pub fn checked_integer_literal(value: MachineIntegerConstant) -> ProgramExpression {
     ProgramExpression::value(ExecutionValue::Shared(KernelMachineLiteral::constant_term(
         value,
     )))
 }
 
-pub(in crate::kernel) fn layout_query_value(name: String) -> ExecutionValue {
-    ExecutionValue::Shared(KernelTerm::machine_word_call(
-        MachineIntegerType::UInt64,
-        name,
-        Vec::new(),
-    ))
+pub(in crate::kernel) fn layout_query_root(name: String) -> KernelTerm {
+    KernelTerm::machine_word_call(MachineIntegerType::UInt64, name, Vec::new())
 }
 
 fn machine_literal(format: MachineIntegerType, bits: u128) -> ProgramExpression {
@@ -244,11 +352,11 @@ pub fn uint64_literal(value: u64) -> ProgramExpression {
 }
 
 pub fn float32_literal(bits: u32) -> ProgramExpression {
-    ProgramExpression::value(float32(OldMachineTerm::constant(bits)))
+    ProgramExpression::value(float32(crate::kernel::FloatWord::int32_bits(bits)))
 }
 
 pub fn float64_literal(bits: u64) -> ProgramExpression {
-    ProgramExpression::value(float64(OldMachineTerm::uint64_constant(bits)))
+    ProgramExpression::value(float64(crate::kernel::FloatWord::uint64_bits(bits)))
 }
 
 pub fn pointer_value(pointer: Address) -> ProgramExpression {
@@ -347,7 +455,7 @@ pub fn typed_load(pointer: ProgramExpression, value_type: ProgramType) -> Progra
     typed_load_with_source(pointer, value_type, None)
 }
 
-pub(crate) fn typed_load_with_source(
+pub fn typed_load_with_source(
     pointer: ProgramExpression,
     value_type: ProgramType,
     source: Option<crate::kernel::LoadSourceId>,
@@ -355,7 +463,7 @@ pub(crate) fn typed_load_with_source(
     qualified_typed_load_with_source(pointer, value_type, false, None, source)
 }
 
-pub(crate) fn qualified_typed_load_with_source(
+pub fn qualified_typed_load_with_source(
     pointer: ProgramExpression,
     value_type: ProgramType,
     pointee_constant: bool,
@@ -378,7 +486,7 @@ pub(crate) fn qualified_typed_load_with_source(
 /// give (`design/effective-types.md`).
 /// A C access of `value_type` through `pointer`, with the access class and
 /// volatility its lvalue's type gives (C11 6.5p7, 6.7.3p7).
-pub(crate) fn classed_load(
+pub fn classed_load(
     pointer: ProgramExpression,
     value_type: ProgramType,
     access_class: Option<crate::kernel::effective_type::CAccessClass>,
@@ -394,7 +502,7 @@ pub(crate) fn classed_load(
     }
 }
 
-pub(crate) fn qualified_volatile_typed_load(
+pub fn qualified_volatile_typed_load(
     pointer: ProgramExpression,
     value_type: ProgramType,
     pointee_constant: bool,
@@ -411,4 +519,24 @@ pub(crate) fn qualified_volatile_typed_load(
 
 pub fn index(base: ProgramExpression, index: ProgramExpression) -> ProgramExpression {
     ProgramExpression::Index(Box::new(base), Box::new(index))
+}
+
+#[test]
+fn fallible_child_walk_stops_at_the_first_error_in_source_order() {
+    let expression = ProgramExpression::Ternary {
+        condition: Box::new(variable("condition")),
+        then_branch: Box::new(variable("then")),
+        else_branch: Box::new(variable("else")),
+    };
+    let mut seen = Vec::new();
+    let result = try_for_each_child(&expression, |child| {
+        seen.push(child.clone());
+        if child == &variable("condition") {
+            Ok(())
+        } else {
+            Err(child.clone())
+        }
+    });
+    assert_eq!(result, Err(variable("then")));
+    assert_eq!(seen, [variable("condition"), variable("then")]);
 }

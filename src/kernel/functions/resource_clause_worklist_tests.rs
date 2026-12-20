@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn section_read_supply_preserves_zero_and_unknown_owned_quantities() {
@@ -6,11 +7,12 @@ fn section_read_supply_preserves_zero_and_unknown_owned_quantities() {
     let range = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let facts = PureFactContext::new();
     for (quantity, readable) in [
-        (OldMachineTerm::constant(0), false),
-        (OldMachineTerm::var(Variable(8_991_701)), false),
-        (OldMachineTerm::constant(1), true),
+        (roots::int32_literal(0), false),
+        (roots::int32_var(Variable(8_991_701)), false),
+        (roots::int32_literal(1), true),
     ] {
-        let supplied = ResourceFact::own_quantity(Resource::Memory(range.clone()), quantity);
+        let supplied =
+            ResourceFact::own_quantity(Resource::Memory(range.clone()), roots::stored(quantity));
         let supply =
             resource_clause_section_supply(&ExecutionState::new(), &[supplied], &[], &facts);
         assert_eq!(supply.permits_memory_read(&base, 4, &facts), readable);
@@ -167,10 +169,10 @@ fn concrete_memory_waiters_share_physical_byte_space_across_widths() {
         AddressBase::Concrete("resource-clause-byte-space".to_string()),
         AddressOffset::constant(0),
     );
-    let dependency = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+    let dependency = ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(
         base.clone(),
-        OldMachineTerm::constant(8),
-        OldMachineTerm::constant(12),
+        8,
+        12,
         1,
     ));
     let supplied =
@@ -307,13 +309,18 @@ fn retrying_a_composite_clause_keeps_the_point_of_its_nested_bound_read() {
         .facts()
         .iter()
         .find(|fact| {
-            fact.is_view() && fact.memory_range().is_some_and(|range| {
-                range.base() == &target
-                    && matches!(
-                        range.end(), OldMachineTerm::MemoryLoad(at, address, LoadKind::Int32)
-                            if **address == slot && at.read_version_id() == state.program_point_id()
-                    )
-            })
+            fact.is_view()
+                && fact.memory_range().is_some_and(|range| {
+                    range.base() == &target
+                        && crate::kernel::memory_history::with_atomic_read_parts(
+                            range.end_operand(),
+                            |(at, address, kind)| {
+                                kind == LoadKind::Int32
+                                    && address == &slot
+                                    && at.read_version_id() == state.program_point_id()
+                            },
+                        ) == Some(true)
+                })
         })
         .expect("the section supplies the nested child using the actual point");
     let (_, added) = resource_clause_supply_with_fact(

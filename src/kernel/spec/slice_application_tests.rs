@@ -4,29 +4,28 @@
 //! a pass that rewrites the application's arguments rewrites the count's.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms as roots;
 
 fn bytes() -> ProgramType {
     ProgramType::UInt8.slice().ptr()
 }
 
-fn int32(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
-}
-
 fn application(id: u64) -> SharedPureApplication {
     SharedPureApplication::intern(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(int32(id)))],
+        vec![PureFunctionArgument::from(roots::int32_variable_value(id))],
     )
 }
 
 fn call(result_type: ProgramType, id: u64) -> SpecExpression {
     SpecExpression::PureFunctionApplication {
-        name: "bytes_of".into(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            crate::kernel::int32(int32(id)),
-        ))],
-        result_type,
+        call: crate::kernel::SpecPureCall::fixture(
+            "bytes_of".into(),
+            crate::kernel::KernelType::Program(result_type),
+            vec![SpecPureFunctionArgument::Value(SpecExpression::value(
+                roots::int32_variable_value(id),
+            ))],
+        ),
         pointer_result: None,
         result_object_class: None,
     }
@@ -64,7 +63,11 @@ fn a_slice_application_names_both_components() {
         shared.shared().map(KernelTerm::node),
         Some(KernelTermNode::PointerCall { .. })
     ));
-    let Some(MachineOperandView::Shared(root)) = slice.shared().element_count_operand() else {
+    let Some(MachineOperandView::Shared(root)) = slice
+        .shared()
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)
+    else {
         panic!("typed slice count");
     };
     let KernelTermNode::ApplicationCount(count) = root.node() else {
@@ -101,12 +104,10 @@ fn a_slice_application_names_both_components() {
 fn count_observations_keep_each_producers_argument_descriptor() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    let word = int32(967_005);
-    let boxed = PureFunctionArgument::Value(crate::kernel::int32(word.clone()));
-    let retained = PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-        MachineIntegerType::Int32,
-        word,
-    ));
+    let word = roots::int32_variable(967_005);
+    let boxed = PureFunctionArgument::from(roots::int32_value(word.clone()));
+    let retained =
+        PureFunctionArgument::from(roots::shared_machine(MachineIntegerType::Int32, word));
     for args in [[boxed.clone(), retained.clone()], [retained, boxed]] {
         let [first, second] =
             args.map(|arg| SharedPureApplication::intern("bytes_of".into(), vec![arg]));
@@ -139,19 +140,18 @@ fn count_observations_keep_each_producers_argument_descriptor() {
         assert_eq!(values[0], values[1]);
         for (observed, root) in values.iter().zip(&roots) {
             assert_eq!(observed.shared_operand(), Some(root));
-            let MachineOperandView::Shared(written) = observed.operand_view() else {
-                panic!("typed count observation");
-            };
+            let MachineOperandView::Shared(written) = observed.operand_view();
             assert_eq!(written, root);
         }
         for (application, root) in [first, second].into_iter().zip(roots) {
-            let native = OldMachineTerm::PureApplicationCount(application.clone());
-            let observed = SharedMachineIntegerTerm::intern(format, native);
+            let observed = SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap();
             assert_eq!(observed, values[0]);
-            let OldMachineTerm::PureApplicationCount(written) = observed.structural_value() else {
+            let KernelTermNode::ApplicationCount(written) =
+                observed.shared_operand().unwrap().node()
+            else {
                 panic!("count observation")
             };
-            assert_eq!(written.payload_id(), application.payload_id());
+            assert_eq!(written.application.payload_id(), application.payload_id());
             let KernelTermNode::ApplicationCount(count) = root.node() else {
                 panic!("typed count")
             };
@@ -174,7 +174,7 @@ fn substituting_an_independent_slice_count_preserves_both_producers() {
             crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
                 &slice,
                 from,
-                &OldMachineTerm::var(target),
+                &crate::kernel::test_terms::int32_var(target),
             )
         else {
             panic!("a slice")
@@ -205,10 +205,10 @@ fn rewriting_a_count_rewrites_its_application() {
         &application(source_id),
         bytes(),
     ));
-    let source = OldMachineTerm::var(x);
-    let replacement = OldMachineTerm::var(y);
+    let replacement = crate::kernel::proof::term_rewrite::machine_variable_root(y);
+    let source_root = crate::kernel::proof::term_rewrite::machine_variable_root(x);
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, &replacement);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source_root, &replacement);
     let checked = rewrite
         .term(&Term::ProgramValue(slice.clone().into()))
         .into_program_value_native()
@@ -228,30 +228,38 @@ fn rewriting_a_count_rewrites_its_application() {
             .expect("data and count keep the rewritten producer");
         assert_eq!(producer.arguments(), application(target_id).arguments());
         assert!(matches!(
-            value.shared().element_count_operand(),
+            value
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared),
             Some(MachineOperandView::Shared(_))
         ));
     }
-    let count = |id| OldMachineTerm::PureApplicationCount(application(id));
-    assert_eq!(
-        crate::kernel::reasoning::substitute_bitvector_variable(
-            &count(967_010),
-            x,
-            &int32(967_011)
-        ),
-        count(967_011)
-    );
+    let count = |id| crate::kernel::KernelTerm::application_count(&application(id));
+    let result = crate::kernel::test_terms::substitute_word(&count(source_id), x, &replacement);
+    assert_eq!(result.ty(), count(source_id).ty());
+    let mapped = crate::kernel::MachineOperandView::Shared(&result)
+        .counted_application()
+        .expect("rewritten application count");
+    let target = application(target_id);
+    // A count holds its own argument descriptors. Compare the producer
+    // and all of its arguments independently of this allocation.
+    assert_eq!(mapped, &target);
+    assert_eq!(mapped.arguments(), target.arguments());
+    assert_ne!(mapped, &application(source_id));
     let fact = |id| {
         Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(count(id), OldMachineTerm::uint64_constant(7)),
+            crate::kernel::test_terms::conditions::uint64_equal(
+                count(id),
+                crate::kernel::test_terms::uint64_literal(7),
+            ),
             true,
         )
     };
-
     let closed = crate::kernel::quantifiers::close_forall(
         BinderName::default(),
         x,
-        Sort::ProgramInt32,
+        Sort::INT32,
         &fact(967_010),
     )
     .expect("an int32 quantifier closes");
@@ -264,7 +272,7 @@ fn rewriting_a_count_rewrites_its_application() {
         "closing rewrites the count's argument"
     );
     let renamed =
-        crate::kernel::quantifiers::rename_quantified_variable(body, **var, y, &Sort::ProgramInt32)
+        crate::kernel::quantifiers::rename_quantified_variable(body, **var, y, &Sort::INT32)
             .expect("renames");
     assert_eq!(renamed, fact(967_011));
 }

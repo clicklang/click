@@ -22,23 +22,17 @@ impl BooleanStorageKey {
         root.scalar_storage_key().into_boolean()
     }
 
-    pub(super) fn native(word: &OldMachineTerm) -> Self {
-        Self(match word {
-            OldMachineTerm::BoolCast { to, value } => {
-                BooleanKeyKind::Cast(*to, ConditionStorageKey::stored(value))
-            }
-            _ => BooleanKeyKind::Word(ScalarStorageKey::native(word)),
-        })
-    }
-
     pub(super) fn shared(root: &KernelTerm) -> Self {
         if root.ty() == &KernelType::Program(ProgramType::Bool) {
             return match root.node() {
                 KernelTermNode::Variable(_)
                 | KernelTermNode::ImportedScalar(_)
+                | KernelTermNode::If { .. }
                 | KernelTermNode::Match(_) => root.scalar_storage_key().into_boolean(),
-                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
+                KernelTermNode::NativeDescriptor(_)
+                | KernelTermNode::ObservedArgument(_)
+                | KernelTermNode::CallArgument(_) => {
+                    let Some(crate::kernel::program_argument!(ProgramValue::Bool(word))) =
                         root.written_argument()
                     else {
                         unreachable!("raw Boolean argument");
@@ -101,6 +95,7 @@ enum ConditionShape {
     Atom(AtomicConditionKey),
     If([ConditionStorageKey; 3]),
     Equal([ConditionStorageKey; 2]),
+    Pointer(PointerStorageKey),
 }
 impl ConditionStorageKey {
     fn new(shape: ConditionShape) -> Self {
@@ -114,25 +109,29 @@ impl ConditionStorageKey {
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
         match root.node() {
-            KernelTermNode::BoolIf { arguments } => Self::new(ConditionShape::If(
+            KernelTermNode::PointerTermEqual { arguments } => Self::new(ConditionShape::Atom(
+                AtomicConditionKey::PointerTermEquality(
+                    arguments.each_ref().map(KernelTerm::condition_storage_key),
+                ),
+            )),
+            // Both branches retain the full pointer domain, including
+            // provenance, bounds and any element count.
+            _ if root.pointer_payload().is_some() => {
+                Self::new(ConditionShape::Pointer(pointer_for_root(root)))
+            }
+            KernelTermNode::If { arguments } => Self::new(ConditionShape::If(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
             )),
             KernelTermNode::BoolEqual { arguments } => Self::new(ConditionShape::Equal(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
             )),
-            KernelTermNode::Call { name, arguments } => {
-                let identity = if let Some(identity) = root.cached_boolean_call_identity() {
-                    identity
-                } else if let Some(application) = root.written_boolean_application() {
-                    application.identity()
-                } else {
-                    let identity =
-                        SharedPureApplication::identity_for_boolean_call(name, arguments, |arg| {
-                            uses_nested_call_key(arg)
-                                .then(|| arg.condition_storage_key().call_identity())
-                        });
-                    root.retain_boolean_call_identity(identity)
-                };
+            KernelTermNode::Call { .. } => {
+                // The logical arguments are keyed in postorder. The call
+                // owns one identity, including for a written application.
+                let identity = root
+                    .call_application_identity()
+                    .expect("Boolean call")
+                    .clone();
                 Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
             }
             KernelTermNode::BoolLiteral(value) => {
@@ -182,6 +181,7 @@ impl ConditionShape {
             Self::Atom(_) => 0,
             Self::If(_) => 1,
             Self::Equal(_) => 2,
+            Self::Pointer(_) => 3,
         }
     }
 }
@@ -227,6 +227,12 @@ impl Ord for ConditionStorageKey {
                 (ConditionShape::Equal(a), ConditionShape::Equal(b)) => {
                     pending.extend(a.iter().zip(b).rev())
                 }
+                (ConditionShape::Pointer(a), ConditionShape::Pointer(b)) => {
+                    let order = a.cmp(b);
+                    if !order.is_eq() {
+                        return order;
+                    }
+                }
                 _ => unreachable!("same condition key rank"),
             }
         }
@@ -246,6 +252,9 @@ pub(in crate::kernel) enum ProgramStorageKey {
     Algebraic(AlgebraicStorageKey),
     Void,
     PointerInteger(Arc<PointerIntegerStorageKey>),
+    /// Guarded pointer arguments have no selected address. Reuse the
+    /// typed comparison's iterative key for both arms and their guard.
+    PointerChoice(ProgramType, ConditionStorageKey),
 }
 
 /// The complete word keeps the C numeric carrier, pointer identity, and tag.
@@ -257,37 +266,41 @@ pub(in crate::kernel) struct PointerIntegerStorageKey {
     kind: PointerIntegerKind,
 }
 
+impl KernelTerm {
+    /// A field holding a machine call retains the argument carriers of the
+    /// captured application. An uncaptured call already has its typed inputs.
+    pub fn machine_call_result_key(&self) -> ScalarStorageKey {
+        match self.captured_machine_application() {
+            Some(application) => ScalarStorageKey::captured_call(application),
+            None => self.scalar_storage_key(),
+        }
+    }
+}
+
 impl ProgramStorageKey {
     pub(in crate::kernel) fn for_value(value: &ExecutionValue) -> Self {
         match value {
             ExecutionValue::Native(value) => Self::native(value),
             ExecutionValue::Shared(root) => {
-                // The execution handoff borrows the call's written carrier.
-                // Nested call arguments instead follow structural export.
                 if matches!(root.node(), KernelTermNode::Call { .. })
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
                 {
-                    if let Some(application) = root.captured_machine_application() {
-                        return Self::Scalar(
-                            value.program_type(),
-                            ScalarStorageKey::captured_call(application),
-                        );
-                    }
-                    let word = root.machine_conversion_leaf().expect("machine result call");
-                    return Self::Scalar(value.program_type(), ScalarStorageKey::native(word));
+                    return Self::Scalar(value.program_type(), root.machine_call_result_key());
                 }
                 Self::shared(root)
             }
         }
     }
 
+    /// The argument supplies its carrier. Its observed root supplies the
+    /// scalar key, including any exact inputs of a captured application.
+    pub(in crate::kernel) fn machine(format: MachineIntegerType, root: &KernelTerm) -> Self {
+        Self::Scalar(format.program_type(), root.scalar_storage_key())
+    }
+
     pub(in crate::kernel) fn native(value: &ProgramValue) -> Self {
-        if let Some((format, operand)) = value.written_integer_operand() {
-            let key = match operand {
-                MachineOperandView::Old(word) => ScalarStorageKey::native(word),
-                MachineOperandView::Shared(root) => root.scalar_storage_key(),
-            };
-            return Self::Scalar(format.program_type(), key);
+        if let Some((format, root)) = value.written_integer_root() {
+            return Self::machine(format, root);
         }
         match value {
             crate::kernel::integer_c_value!(_) => unreachable!("handled machine integer"),
@@ -320,10 +333,10 @@ impl ProgramStorageKey {
     }
 
     pub(super) fn shared(root: &KernelTerm) -> Self {
-        if let Some(producer) = root.written_machine_slot() {
+        if let Some(producer) = root.written_scalar_slot() {
             return producer.storage_key().clone();
         }
-        if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
+        if let Some(value) = root.written_program_argument() {
             return Self::native(value);
         }
         if root.pointer_payload().is_some() {
@@ -331,6 +344,9 @@ impl ProgramStorageKey {
         }
         match (root.ty(), root.node()) {
             (KernelType::Algebraic(_), _) => Self::Algebraic(algebraic_for_root(root)),
+            _ if let Some(ty) = root.pointer_choice_type() => {
+                Self::PointerChoice(ty, root.condition_storage_key())
+            }
             (_, KernelTermNode::ProgramParameter { operand }) => {
                 Self::Algebraic(algebraic_for_root(operand))
             }
@@ -348,8 +364,9 @@ impl ProgramStorageKey {
                 Self::Scalar(*ty, root.scalar_storage_key())
             }
             _ => Self::native(
-                root.program_value_native_compat()
-                    .expect("program storage key"),
+                root.program_value_output()
+                    .expect("program storage key")
+                    .as_ref(),
             ),
         }
     }
@@ -379,6 +396,7 @@ impl ProgramStorageKey {
             Self::Boolean(_) => 2,
             Self::Pointer(_) => 15,
             Self::Algebraic(_) => 16,
+            Self::PointerChoice(..) => 17,
             Self::Scalar(ty, _) => scalar_carrier_rank(*ty),
             Self::PointerInteger(_) => 0,
             Self::Void => 1,
@@ -413,6 +431,7 @@ impl Hash for ProgramStorageKey {
             Self::Pointer(key) => key.hash(state),
             Self::Algebraic(key) => key.hash(state),
             Self::PointerInteger(word) => word.hash(state),
+            Self::PointerChoice(ty, choice) => (ty, choice).hash(state),
             Self::Void => (),
         }
     }
@@ -434,6 +453,7 @@ impl Ord for ProgramStorageKey {
                 (Self::Pointer(a), Self::Pointer(b)) => a.cmp(b),
                 (Self::Algebraic(a), Self::Algebraic(b)) => a.cmp(b),
                 (Self::PointerInteger(a), Self::PointerInteger(b)) => a.cmp(b),
+                (Self::PointerChoice(at, a), Self::PointerChoice(bt, b)) => (at, a).cmp(&(bt, b)),
                 (Self::Void, Self::Void) => Ordering::Equal,
                 _ => unreachable!("same program value rank"),
             })
@@ -449,8 +469,11 @@ impl Drop for ConditionStorageKey {
                     ConditionShape::Atom(AtomicConditionKey::Constant(false)),
                 ) {
                     ConditionShape::If(children) => pending.extend(children),
-                    ConditionShape::Equal(children) => pending.extend(children),
-                    ConditionShape::Atom(_) => {}
+                    ConditionShape::Equal(children)
+                    | ConditionShape::Atom(AtomicConditionKey::PointerTermEquality(children)) => {
+                        pending.extend(children)
+                    }
+                    ConditionShape::Pointer(_) | ConditionShape::Atom(_) => {}
                 }
             }
         }
@@ -471,10 +494,8 @@ pub(in crate::kernel) use algebraic::AlgebraicStorageKey;
 pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
-pub(crate) use scalar::ScalarStorageKey;
-pub(in crate::kernel) use scalar::{
-    ArgumentKey, ArrayArgumentKey, ArrayReadStateKey, ScalarAtom, ScalarLookupKey,
-};
+pub use scalar::ScalarStorageKey;
+pub(in crate::kernel) use scalar::{ArgumentKey, ArrayArgumentKey, ArrayReadStateKey, ScalarAtom};
 
 thread_local! {
     // Syntax is immutable across state restores, but a fresh verification must
@@ -487,51 +508,45 @@ pub(in crate::kernel) fn clear_session_key_memos() {
     algebraic::clear_session_key_memos();
     pointer::clear_session_key_memos();
 }
-// A previously supplied Boolean word can carry the producer's exact spelling.
-// Only a call that would produce its own word takes the direct identity path.
-fn uses_nested_call_key(root: &KernelTerm) -> bool {
-    root.ty() == &KernelType::Bool && matches!(root.node(), KernelTermNode::Call { .. })
-}
 
+/// Intern the Boolean and pointer-choice part of a condition in postorder.
+/// Numeric arguments and exact descriptors supply their own storage keys.
+/// A logical call can itself take a choice or equality as an argument.
 pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionStorageKey {
+    use crate::kernel::primitives::structure::Head;
     CONDITION_KEYS.with(|keys| {
-        let mut pending = vec![(source, false)];
-        while let Some((root, finish)) = pending.pop() {
-            if keys.borrow().contains_key(&root.id()) {
-                continue;
-            }
-            if !finish {
-                match root.node() {
-                    KernelTermNode::BoolIf { arguments } => {
-                        pending.push((root, true));
-                        pending.extend(arguments.iter().rev().map(|child| (child, false)));
-                        continue;
-                    }
-                    KernelTermNode::BoolEqual { arguments } => {
-                        pending.push((root, true));
-                        pending.extend(arguments.iter().rev().map(|child| (child, false)));
-                        continue;
-                    }
-                    KernelTermNode::Call { arguments, .. }
-                        if root.cached_boolean_call_identity().is_none()
-                            && root.written_boolean_application().is_none() =>
-                    {
-                        pending.push((root, true));
-                        pending.extend(
-                            arguments
-                                .iter()
-                                .rev()
-                                .filter(|arg| uses_nested_call_key(arg))
-                                .map(|child| (child, false)),
-                        );
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-            let key = ConditionStorageKey::shared(root);
-            keys.borrow_mut().insert(root.id(), key);
+        if let Some(key) = keys.borrow().get(&source.id()) {
+            return key.clone();
         }
+        let store = |term: &KernelTerm| {
+            let key = ConditionStorageKey::shared(term);
+            keys.borrow_mut().insert(term.id(), key);
+            Ok::<(), std::convert::Infallible>(())
+        };
+        source
+            .fold_selected(
+                |term| {
+                    // Only logical inputs and the full arms of a pointer
+                    // choice have a condition key. Other arguments retain
+                    // their own representation, even inside a Boolean call.
+                    (keys.borrow().contains_key(&term.id())
+                        || (term.ty() != &KernelType::Bool
+                            && term.pointer_choice_type().is_none()
+                            && term.pointer_payload().is_none()))
+                    .then_some(())
+                },
+                |term| match term.node().layer().head {
+                    Head::If | Head::PointerTermEqual | Head::BoolEqual => true,
+                    Head::Call(_) => {
+                        term.cached_call_identity().is_none()
+                            && term.written_boolean_application().is_none()
+                    }
+                    _ => false,
+                },
+                store,
+                |term, _| store(term),
+            )
+            .expect("infallible condition storage");
         keys.borrow()
             .get(&source.id())
             .expect("condition storage key")

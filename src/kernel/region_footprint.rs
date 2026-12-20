@@ -29,21 +29,22 @@ fn recorded_store_footprint_matches_only_the_same_written_literal() {
     let _session = VerificationSession::enter();
     let base = Address::symbolic(Variable(102_731));
     let store = MemoryRange::of_access(&base, AccessExtent::Bytes(12));
-    let named = MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 3u32.into(), 4);
-    let unknown = MemoryRange::new_with_element_width(
+    let named = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 3);
+    let unknown = crate::kernel::test_terms::int32_width_range(
         base.clone(),
-        0u32.into(),
-        OldMachineTerm::var(Variable(102_732)),
+        0,
+        crate::kernel::test_terms::int32_var(Variable(102_732)),
         4,
     );
-    let wide = MemoryRange::new_wide(
+    let wide = crate::kernel::test_terms::wide_range(
         base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(12),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::uint64_literal(12),
         1,
     );
 
-    assert_eq!(store.byte_footprint(), named.byte_footprint());
+    assert_eq!(store.start_pointer(), named.start_pointer());
+    assert_eq!(store.loadable_byte_count(), named.loadable_byte_count());
     assert_eq!(written_literal_footprint(&store), Some((base, 12)));
     assert_eq!(
         written_literal_footprint(&store),
@@ -58,17 +59,17 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone)]
 pub struct RegionFootprint {
     id: u64,
-    pub(crate) source: String,
-    pub(crate) before: SymbolicMemory,
-    pub(crate) after: SymbolicMemory,
-    pub(crate) before_point: ProgramPoint,
-    pub(crate) after_point: ProgramPoint,
-    pub(crate) before_resources: ResourceContext,
-    pub(crate) after_resources: ResourceContext,
-    pub(crate) members: imbl::Vector<Resource>,
-    pub(crate) complete: bool,
+    pub source: String,
+    pub before: SymbolicMemory,
+    pub after: SymbolicMemory,
+    pub before_point: ProgramPoint,
+    pub after_point: ProgramPoint,
+    pub before_resources: ResourceContext,
+    pub after_resources: ResourceContext,
+    pub members: imbl::Vector<Resource>,
+    pub complete: bool,
     pub(crate) resource_bound: Option<Resource>,
-    pub(crate) preserves_separate_viewability: bool,
+    pub preserves_separate_viewability: bool,
     is_sequence: bool,
     ends_with_return: bool,
 }
@@ -108,7 +109,7 @@ impl RegionFootprint {
         Self::from_transition(source, before, after, false, true, false)
     }
 
-    pub(crate) fn statement_transition(
+    pub fn statement_transition(
         source: String,
         statement: &ProgramStatement,
         before: &ExecutionState,
@@ -332,7 +333,7 @@ impl RegionFootprint {
     /// Finish one statement's footprint with its automatic scope cleanup.
     /// Both deltas are supplied by the executing producer; this does not select
     /// or traverse earlier statements. Their effect descriptors are shared.
-    pub(crate) fn with_scope_cleanup(statement: &Arc<Self>, cleanup: &Arc<Self>) -> Arc<Self> {
+    pub fn with_scope_cleanup(statement: &Arc<Self>, cleanup: &Arc<Self>) -> Arc<Self> {
         let mut members = statement.members.clone();
         members.append(cleanup.members.clone());
         Arc::new(Self {
@@ -356,7 +357,7 @@ impl RegionFootprint {
 
     /// A return's published outcome can retire locals after the statement
     /// snapshot. Check only the retirement suffix between those endpoints.
-    pub(crate) fn viewability_survives_return_cleanup(
+    pub fn viewability_survives_return_cleanup(
         &self,
         outcome: &SymbolicMemory,
         selected: &Address,
@@ -385,7 +386,7 @@ impl RegionFootprint {
         true
     }
 
-    pub(crate) fn sequence(
+    pub fn sequence(
         source: String,
         before: &ExecutionState,
         after: &ExecutionState,

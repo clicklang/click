@@ -1,22 +1,25 @@
 use super::*;
 use crate::kernel::VerificationSession;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms::{
+    binary_root, conditions, folded_add, int32_index, int32_literal, int32_value, int32_var,
+    root_condition, scale_int32_root, scale_int64_root, shared_machine, uint64_literal, uint64_var,
+};
 
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn var(id: u64) -> KernelTerm {
+    int32_var(Variable(id))
 }
-fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> OldMachineTerm {
-    OldMachineTerm::ClickFunctionApplication {
-        name: name.into(),
+fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> KernelTerm {
+    crate::kernel::test_terms::click_call(
+        name,
         arguments,
-        declared: crate::kernel::DeclaredResultType::int32(),
-    }
+        crate::kernel::DeclaredResultType::int32(),
+    )
 }
-fn scalar(term: OldMachineTerm) -> PureFunctionArgument {
-    PureFunctionArgument::Value(crate::kernel::int32(term))
+fn scalar(term: KernelTerm) -> PureFunctionArgument {
+    PureFunctionArgument::from(int32_index(term))
 }
-fn eq(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(StoredConditionTerm::int32_equal(a, b), true)
+fn eq(a: KernelTerm, b: KernelTerm) -> Proposition {
+    Proposition::condition_is(root_condition::int32_equal(a, b), true)
 }
 fn pointer(name: &str) -> Address {
     Address::new(name.into(), AddressOffset::constant(0))
@@ -37,28 +40,47 @@ fn overflow_congruence_reads_exact_scalar_arguments_in_written_order() {
     let _session = VerificationSession::enter();
     let [left, right] = [998_974, 998_975].map(var);
     let format = MachineIntegerType::Int32;
-    let application = SharedPureApplication::intern(
-        "written_overflow_operand".into(),
-        vec![scalar(left.clone()), scalar(right.clone())],
+    let name = "written_overflow_operand";
+    let values = [int32_value(left.clone()), int32_value(right.clone())];
+    let scalar = crate::kernel::test_terms::retained_scalar_application(name, values.clone());
+    let shared = SharedPureApplication::intern(
+        name.into(),
+        values.into_iter().map(PureFunctionArgument::from).collect(),
     );
-    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
-    let [a, b] = call.children() else {
-        panic!("both scalar inputs are retained");
-    };
-    assert!(!a.is_shared_machine_operand());
-    assert!(!b.is_shared_machine_operand());
-    let written =
-        KernelTerm::boolean_overflow_raw(format, OverflowOperation::Add, [a.clone(), b.clone()]);
-    let reversed =
-        KernelTerm::boolean_overflow_raw(format, OverflowOperation::Add, [b.clone(), a.clone()]);
-    let mut graph = EqualityGraph::default();
-    assert!(graph.add_condition(
-        &StoredConditionTerm::signed_add_overflows(left, right),
-        false
-    ));
-    assert!(graph.knows_bool_value(BooleanOperandView::Shared(&written), false));
-    assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&written), true));
-    assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&reversed), false));
+    for (application, retained) in [(scalar, true), (shared, false)] {
+        let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+        let [a, b] = call.children() else {
+            panic!("both scalar inputs are retained");
+        };
+        assert!(!a.is_shared_machine_operand());
+        assert!(!b.is_shared_machine_operand());
+        let written = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [a.clone(), b.clone()],
+        );
+        let reversed = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [b.clone(), a.clone()],
+        );
+        let mut graph = EqualityGraph::default();
+        assert!(graph.add_condition(
+            &conditions::signed_add_overflows(left.clone(), right.clone()),
+            false
+        ));
+        assert!(graph.knows_bool_value(BooleanOperandView::Shared(&written), false));
+        assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&written), true));
+        assert!(!graph.knows_bool_value(BooleanOperandView::Shared(&reversed), false));
+        for index in 0..2 {
+            assert_eq!(
+                application.written_machine_argument(index).is_some(),
+                retained
+            );
+            assert!(!application.has_written_scalar_argument_output(index));
+        }
+        assert!(!application.has_native_call_output());
+    }
 }
 
 #[test]
@@ -80,39 +102,30 @@ fn fact_lookup_uses_late_equalities_through_nested_applications() {
 
 #[test]
 fn fact_lookup_transports_comparisons_and_negative_facts_without_arithmetic_search() {
-    let held = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(var(10), var(11)),
-        false,
-    );
-    let required = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(var(12), var(13)),
-        false,
-    );
+    let held = Proposition::condition_is(root_condition::signed_less_than(var(10), var(11)), false);
+    let required =
+        Proposition::condition_is(root_condition::signed_less_than(var(12), var(13)), false);
     let context = PureFactContext::new()
         .assume_proposition(held)
         .assume_proposition(eq(var(10), var(12)))
         .assume_proposition(eq(var(11), var(13)));
     assert!(context.contains_known(&required));
     assert!(!context.contains_known(&Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(var(12), var(13)),
+        root_condition::signed_less_than(var(12), var(13)),
         true
     )));
     assert!(!context.contains_known(&Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(var(12), var(13)),
+        root_condition::signed_less_equal(var(12), var(13)),
         false
     )));
 }
 
 #[test]
 fn fact_lookup_preserves_branch_restriction_and_contradiction() {
-    let source = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(var(20), var(21)),
-        true,
-    );
-    let target = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(var(22), var(21)),
-        true,
-    );
+    let source =
+        Proposition::condition_is(root_condition::signed_less_than(var(20), var(21)), true);
+    let target =
+        Proposition::condition_is(root_condition::signed_less_than(var(22), var(21)), true);
     let alias = eq(var(20), var(22));
     let parent = PureFactContext::new().assume_proposition(source.clone());
     let child = parent.clone().assume_proposition(alias.clone());
@@ -126,18 +139,13 @@ fn fact_lookup_preserves_branch_restriction_and_contradiction() {
     assert!(
         !child
             .restricted_to_stored_facts(
-                &[(
-                    StoredConditionTerm::signed_less_than(var(20), var(21)),
-                    true
-                )],
+                &[(root_condition::signed_less_than(var(20), var(21)), true)],
                 &[]
             )
             .contains_known(&target)
     );
-    let replaced = child.assume_condition_field(
-        StoredConditionTerm::signed_less_than(var(20), var(21)),
-        false,
-    );
+    let replaced =
+        child.assume_condition_field(root_condition::signed_less_than(var(20), var(21)), false);
     assert!(replaced.is_inconsistent());
     assert!(replaced.contains_known(&source));
     assert!(replaced.contains_known(&target));
@@ -147,9 +155,7 @@ fn fact_lookup_preserves_branch_restriction_and_contradiction() {
 fn pure_application_arguments_keep_states_types_and_argument_order() {
     let _session = VerificationSession::enter();
     let memory = SymbolicMemory::new().with_block("p", 4).with_block("q", 4);
-    let changed = memory
-        .clone()
-        .store(pointer("p"), crate::kernel::int32(var(34)));
+    let changed = memory.clone().store(pointer("p"), int32_value(var(34)));
     let f = |memory: &SymbolicMemory, p, ty| call("f", vec![array(memory, p, ty)]);
     let held = eq(f(&memory, pointer("p"), ProgramType::Int32), var(30));
     let context = PureFactContext::new()
@@ -177,36 +183,33 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
 #[test]
 fn fact_congruence_keeps_predicate_truth_out_of_resource_equality_history() {
     let mut base = EqualityGraph::default();
-    let condition = StoredConditionTerm::signed_less_than(var(40), var(41));
+    let condition = root_condition::signed_less_than(var(40), var(41));
     base.add_condition(&condition, true);
     let mut derived = base.clone();
     let mut child = base.clone();
     child.add_int32_equality(&var(40), &var(42));
     let value_checkpoint = child.input_key();
-    child.add_condition(
-        &StoredConditionTerm::signed_less_than(var(42), var(43)),
-        false,
-    );
+    child.add_condition(&root_condition::signed_less_than(var(42), var(43)), false);
     assert!(value_checkpoint == child.input_key());
     assert!(child.knows_bool_value(
-        StoredConditionTerm::signed_less_than(var(40), var(43)).producer_view(),
+        root_condition::signed_less_than(var(40), var(43)).producer_view(),
         false
     ));
     assert!(derived.append_inputs_from(&child));
     assert!(!derived.knows_bool_value(
-        StoredConditionTerm::signed_less_than(var(40), var(43)).producer_view(),
+        root_condition::signed_less_than(var(40), var(43)).producer_view(),
         false
     ));
     assert!(!base.knows_bool_value(
-        StoredConditionTerm::signed_less_than(var(40), var(43)).producer_view(),
+        root_condition::signed_less_than(var(40), var(43)).producer_view(),
         false
     ));
     assert!(derived.knows_bool_value(
-        StoredConditionTerm::signed_less_than(var(42), var(41)).producer_view(),
+        root_condition::signed_less_than(var(42), var(41)).producer_view(),
         true
     ));
     assert!(!base.knows_bool_value(
-        StoredConditionTerm::signed_less_than(var(42), var(41)).producer_view(),
+        root_condition::signed_less_than(var(42), var(41)).producer_view(),
         true
     ));
 }
@@ -220,7 +223,7 @@ fn fact_lookup_uses_pointer_read_congruence_after_a_late_address_alias() {
     let f = |address: &Address| {
         call(
             "tag",
-            vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+            vec![PureFunctionArgument::from(ProgramValue::Pointer(
                 Pointer::new(
                     Address::loaded_value(&memory, address),
                     ProgramType::Int32.ptr(),
@@ -244,8 +247,8 @@ fn fact_lookup_uses_pointer_read_congruence_after_a_late_address_alias() {
 
 #[test]
 fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
-    let source = StoredConditionTerm::signed_add_overflows(var(60000), var(60001));
-    let target = StoredConditionTerm::signed_add_overflows(var(60002), var(60003));
+    let source = conditions::signed_add_overflows(var(60000), var(60001));
+    let target = conditions::signed_add_overflows(var(60002), var(60003));
     let aliases = [eq(var(60000), var(60002)), eq(var(60001), var(60003))];
     for early in [false, true] {
         for truth in [false, true] {
@@ -268,8 +271,7 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
             );
             assert_eq!(
                 facts.decide_boolean_operand(
-                    StoredConditionTerm::signed_add_overflows(var(60003), var(60002))
-                        .producer_view()
+                    conditions::signed_add_overflows(var(60003), var(60002)).producer_view()
                 ),
                 Some(truth)
             );
@@ -277,15 +279,19 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
             assert!(!facts.contains_known(&Proposition::condition_is(target.clone(), !truth)));
             assert_eq!(
                 facts.decide_boolean_operand(
-                    StoredConditionTerm::signed_subtract_overflows(var(60002), var(60003))
-                        .producer_view()
+                    conditions::signed_subtract_overflows(var(60002), var(60003)).producer_view()
                 ),
                 None
             );
             assert_eq!(
                 facts.decide_boolean_operand(
-                    StoredConditionTerm::int64_signed_add_overflows(var(60002), var(60003))
-                        .producer_view()
+                    conditions::overflows(
+                        MachineIntegerType::Int64,
+                        crate::kernel::OverflowOperation::Add,
+                        &var(60002).with_machine_observation_type(MachineIntegerType::Int64),
+                        &var(60003).with_machine_observation_type(MachineIntegerType::Int64),
+                    )
+                    .producer_view()
                 ),
                 None
             );
@@ -296,10 +302,10 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
 #[test]
 fn signed_addition_definedness_stays_scoped() {
     let source = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(var(60100), var(60101)),
+        conditions::signed_add_overflows(var(60100), var(60101)),
         false,
     );
-    let target = StoredConditionTerm::signed_add_overflows(var(60102), var(60101));
+    let target = conditions::signed_add_overflows(var(60102), var(60101));
     let alias = eq(var(60100), var(60102));
     let parent = PureFactContext::new().assume_proposition(source.clone());
     let child = parent.clone().assume_proposition(alias.clone());
@@ -514,39 +520,29 @@ fn pointer_comparison_preserves_base_evidence_through_aliases_and_scopes() {
 // Reduced from the expanded zlib cursor join: two symbolic loop values meet
 // a native C argument through signed prefix counts and a native length.
 fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
-    let total = OldMachineTerm::var(Variable(2));
-    let remaining = OldMachineTerm::var(Variable(1_000_002));
-    let after = OldMachineTerm::written_binary(
-        MachineIntegerType::UInt64,
-        MachineBinaryOp::Subtract,
-        remaining.clone(),
-        OldMachineTerm::uint64_constant(5552),
-    );
-    let prefix = |remaining: OldMachineTerm| OldMachineTerm::ClickFunctionApplication {
-        name: "prefix".into(),
-        arguments: vec![
-            PureFunctionArgument::Value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(total.clone()),
-            )),
-            PureFunctionArgument::Value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(remaining),
-            )),
-        ],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let total = uint64_var(Variable(2));
+    let remaining = uint64_var(Variable(1_000_002));
+    let after = binary_root!(UInt64, Subtract, remaining.clone(), uint64_literal(5552));
+    let prefix = |remaining: KernelTerm| {
+        call(
+            "prefix",
+            vec![
+                PureFunctionArgument::from(shared_machine(
+                    MachineIntegerType::UInt64,
+                    total.clone(),
+                )),
+                PureFunctionArgument::from(shared_machine(MachineIntegerType::UInt64, remaining)),
+            ],
+        )
     };
     let first = prefix(remaining);
     let count = prefix(after.clone());
-    let sum = binary_node!(Int32, Add, first.clone(), OldMachineTerm::constant(5552),);
-    let difference = OldMachineTerm::written_binary(
-        MachineIntegerType::UInt64,
-        MachineBinaryOp::Subtract,
-        total.clone(),
-        after,
-    );
+    let sum = binary_root!(Int32, Add, first.clone(), int32_literal(5552));
+    let difference = binary_root!(UInt64, Subtract, total.clone(), after);
     let original = Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100_001)), 1),
+            scale_int32_root(int32_var(Variable(100_001)), 1),
         ),
         ProgramType::UInt8.ptr(),
     );
@@ -565,21 +561,21 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
         .clone()
         .with_address(original.address().with_offset(AddressOffset::add(
             original.address().offset.clone(),
-            AddressOffset::scale_int32(first.clone(), 1),
+            scale_int32_root(first.clone(), 1),
         )));
     let at_sum = original.address().with_offset(AddressOffset::add(
         original.address().offset.clone(),
-        AddressOffset::scale_int32(sum.clone(), 1),
+        scale_int32_root(sum.clone(), 1),
     ));
     let at_count = original.address().with_offset(AddressOffset::add(
         original.address().offset.clone(),
-        AddressOffset::scale_int32(count.clone(), 1),
+        scale_int32_root(count.clone(), 1),
     ));
     let target = original
         .clone()
         .with_address(original.address().with_offset(AddressOffset::add(
             original.address().offset.clone(),
-            AddressOffset::scale_int64(difference, 1, true),
+            scale_int64_root(difference, 1, true),
         )));
     let full = |left: Pointer, right: Pointer| {
         Proposition::condition_is(
@@ -602,7 +598,7 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
         ),
         full(batch, at_first.clone()),
         address(at_first.address().offset_by_bytes(5552), at_sum),
-        Proposition::condition_is(StoredConditionTerm::int32_equal(count, sum), true),
+        Proposition::condition_is(root_condition::int32_equal(count, sum), true),
         address(target.address().clone(), at_count),
     ];
     let goal = full(cursor, target);
@@ -703,7 +699,7 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
     let original = Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100_001)), 1),
+            scale_int32_root(int32_var(Variable(100_001)), 1),
         ),
         ProgramType::UInt8.ptr(),
     );
@@ -718,40 +714,30 @@ fn selected_native_cursor_normalization_is_stable_across_context_orders() {
     let cursor = root
         .clone()
         .with_address(root.address().offset_by_bytes(16));
-    let first = OldMachineTerm::var(Variable(10));
-    let second = OldMachineTerm::var(Variable(11));
+    let first = uint64_var(Variable(10));
+    let second = uint64_var(Variable(11));
     let at_first = original
         .clone()
         .with_address(original.address().with_offset(AddressOffset::add(
             original.address().offset.clone(),
-            AddressOffset::scale_int64(first.clone(), 1, true),
+            scale_int64_root(first.clone(), 1, true),
         )));
-    let at_second =
-        batch
-            .clone()
-            .with_address(batch.address().with_offset(AddressOffset::scale_int64(
-                second.clone(),
-                1,
-                true,
-            )));
+    let at_second = batch
+        .clone()
+        .with_address(
+            batch
+                .address()
+                .with_offset(scale_int64_root(second.clone(), 1, true)),
+        );
     let sequential = original.address().with_offset(AddressOffset::add(
         at_first.address().offset.clone(),
-        AddressOffset::scale_int64(second.clone(), 1, true),
+        scale_int64_root(second.clone(), 1, true),
     ));
     let target = original
         .clone()
         .with_address(original.address().with_offset(AddressOffset::add(
             original.address().offset.clone(),
-            AddressOffset::scale_int64(
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
-                    MachineBinaryOp::Add,
-                    first,
-                    second,
-                ),
-                1,
-                true,
-            ),
+            scale_int64_root(binary_root!(UInt64, Add, first, second), 1, true),
         )));
     let full = |left: Pointer, right: Pointer| {
         Proposition::condition_is(
@@ -850,36 +836,50 @@ fn a_fact_retained_pointer_cache_is_not_an_unconditional_read_definition() {
 #[test]
 fn native_and_shared_word_arguments_have_the_same_typed_call_congruence() {
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::add(var(998_730), OldMachineTerm::constant(3));
-    let root = crate::kernel::KernelTermImport::default()
-        .machine(crate::kernel::MachineIntegerType::Int32, &word);
-    let shared = PureFunctionArgument::SharedMachine(
+    let word = folded_add(var(998_730), int32_literal(3));
+    let root = word.clone();
+    let shared = PureFunctionArgument::from(
         crate::kernel::SharedMachineIntegerTerm::from_shared(
             crate::kernel::MachineIntegerType::Int32,
             root.clone(),
         )
         .unwrap(),
     );
-    let native = scalar(word);
+    let native = PureFunctionArgument::from(int32_value(word));
     assert_eq!(native.machine_identity(), shared.machine_identity());
     let native_application =
         crate::kernel::SharedPureApplication::intern("typed_call".into(), vec![native.clone()]);
     let shared_application =
         crate::kernel::SharedPureApplication::intern("typed_call".into(), vec![shared.clone()]);
     assert_eq!(native_application, shared_application);
-    assert!(matches!(
-        native_application.arguments()[0],
-        PureFunctionArgument::Value(_)
-    ));
-    assert!(matches!(
-        shared_application.arguments()[0],
-        PureFunctionArgument::SharedMachine(_)
-    ));
+    assert!(native_application.written_machine_argument(0).is_none());
+    assert!(shared_application.written_machine_argument(0).is_none());
+    let retained = crate::kernel::SharedPureApplication::retained_slot_fixture(
+        "typed_call".into(),
+        &[crate::kernel::ApplicationSlot::scalar_fixture(int32_value(
+            root.clone(),
+        ))],
+        crate::kernel::DeclaredResultType::none(),
+    );
+    assert_eq!(retained, shared_application);
+    assert_eq!(
+        retained
+            .written_machine_argument(0)
+            .unwrap()
+            .written_operand_root(),
+        Some(&root)
+    );
+    assert!(!retained.has_written_scalar_argument_output(0));
+    for application in [&native_application, &shared_application, &retained] {
+        let input = application.arguments()[0].machine_input().unwrap();
+        assert_eq!(input.producer().id(), root.id());
+    }
+    assert!(retained.has_written_scalar_argument_output(0));
     let held = eq(call("typed_call", vec![native]), var(998_731));
     let context = PureFactContext::new().assume_proposition(held);
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     assert!(context.contains_known(&eq(call("typed_call", vec![shared]), var(998_731))));
-    let unsigned = PureFunctionArgument::SharedMachine(
+    let unsigned = PureFunctionArgument::from(
         crate::kernel::SharedMachineIntegerTerm::from_shared(
             crate::kernel::MachineIntegerType::UInt32,
             root.with_machine_observation_type(crate::kernel::MachineIntegerType::UInt32),

@@ -71,7 +71,7 @@ pub(super) fn needs_distribution(goal: &SyntaxProposition) -> bool {
         if distribution(left).is_some() || distribution(right).is_some())
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn apply_specialized_composition(
         proof: &Proof<'a>,
         plan: &SpecializedCompositionPlan,
@@ -223,6 +223,26 @@ mod tests {
         without_implicit_solve(|| verify_c_sources(source, &[]))
             .unwrap_or_else(|e| panic!("{}", e.message()));
     }
+    #[test]
+    fn an_opaque_record_address_expands_without_a_layout() {
+        let source = r#"
+            theorem tagged(p: struct node*, word: uint64) {
+                requires aligned(p, 8);
+                ensures (((word & 1) | address(p)) & 1) == (word & 1) by {
+                    deduce(aligned(p, 8));
+                }
+            }
+        "#;
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
+        assert!(!expanded.contains("byte_offset(p, 0)"), "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
+    }
+
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 1.2s in the parallel gate"]

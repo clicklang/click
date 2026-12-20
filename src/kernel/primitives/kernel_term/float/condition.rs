@@ -10,31 +10,7 @@ impl KernelFloatType {
         }
     }
 
-    /// Evaluate closed scalar inputs at their written width and otherwise retain
-    /// the exact operand producers in a Boolean root.
-    #[cfg(test)]
-    pub(crate) fn comparison(
-        self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-        operator: ComparisonOperator,
-    ) -> StoredConditionTerm {
-        let root = FloatOperandView::Native(self, &left)
-            .program_comparison(operator, FloatOperandView::Native(self, &right))
-            .expect("both comparison operands have the selected format");
-        StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
-    }
-
-    pub(crate) fn classification(
-        self,
-        value: OldMachineTerm,
-        classification: FloatClassification,
-    ) -> StoredConditionTerm {
-        let root = FloatOperandView::Native(self, &value).evaluated_classification(classification);
-        StoredConditionTerm::from_root(root).expect("float classification is Boolean")
-    }
-
-    pub(crate) fn classify_bits(self, bits: u64, classification: FloatClassification) -> bool {
+    pub fn classify_bits(self, bits: u64, classification: FloatClassification) -> bool {
         let (exponent_bits, fraction_bits) = self.exponent_and_fraction_widths();
         let exponent_mask = (1u64 << exponent_bits) - 1;
         let exponent = (bits >> fraction_bits) & exponent_mask;
@@ -196,7 +172,7 @@ impl KernelTerm {
         Self::float_identity(*format, [right.clone(), left.clone()]).ok()
     }
 
-    pub(crate) fn float_compare(
+    pub fn float_compare(
         format: KernelFloatType,
         operator: ComparisonOperator,
         arguments: [Self; 2],
@@ -217,7 +193,7 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn float_classify(
+    pub fn float_classify(
         format: KernelFloatType,
         classification: FloatClassification,
         operand: Self,
@@ -237,51 +213,11 @@ impl KernelTerm {
 }
 
 #[cfg(test)]
-impl KernelTermImport {
-    pub(in crate::kernel::primitives::kernel_term) fn float_condition(
-        &mut self,
-        format: KernelFloatType,
-        value: &FloatCondition,
-    ) -> KernelTerm {
-        match value {
-            FloatCondition::Identity { left, right } => KernelTerm::float_identity(
-                format,
-                [self.float(format, left), self.float(format, right)],
-            ),
-            FloatCondition::Comparison {
-                operator,
-                left,
-                right,
-            } => KernelTerm::float_compare(
-                format,
-                *operator,
-                [self.float(format, left), self.float(format, right)],
-            ),
-            FloatCondition::Classification {
-                classification,
-                value,
-            } => KernelTerm::float_classify(format, *classification, self.float(format, value)),
-        }
-        .expect("imported float predicate operands")
-    }
-}
-
-#[cfg(test)]
-impl KernelFloatType {
-    pub(crate) fn written_predicate(self, predicate: &FloatCondition) -> StoredConditionTerm {
-        let root = KernelTermImport::for_exact_field_inputs().float_condition(self, predicate);
-        StoredConditionTerm::from_root(root).expect("float predicate")
-    }
-}
-
-#[cfg(test)]
 impl StoredConditionTerm {
     pub(crate) fn export_float_predicate(&self) -> Self {
         let root = self.root().expect("stored float predicate");
         for operand in root.children() {
-            FloatOperandView::Shared(operand)
-                .written_operand()
-                .expect("exported float operand");
+            round_trip_float(operand);
         }
         KernelTermExport::stored_condition(root).expect("stored float predicate")
     }
@@ -292,7 +228,6 @@ impl FloatOperandView<'_> {
     /// roots fold only closed arithmetic.
     fn evaluated_bits(self) -> Option<u64> {
         match self {
-            Self::Native(..) => self.constant_bits(),
             Self::Shared(_) => self.closed_arithmetic_bits(),
         }
     }
@@ -402,7 +337,14 @@ impl<'a> BooleanOperandView<'a> {
         Some(format.classify_bits(operand.closed_arithmetic_bits()?, classification))
     }
 
-    pub(crate) fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
+    pub(in crate::kernel) fn float_operand_roots(
+        self,
+    ) -> Option<impl DoubleEndedIterator<Item = &'a KernelTerm>> {
+        let (_, predicate) = self.root().read_float_condition(Ok).ok()?;
+        Some(predicate.operands())
+    }
+
+    pub fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
         match self {
             Self::Shared(root) => root
                 .read_float_condition(|operand| Ok(FloatOperandView::Shared(operand)))
@@ -411,14 +353,14 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn float_identity_operands(self) -> Option<[FloatOperandView<'a>; 2]> {
+    pub fn float_identity_operands(self) -> Option<[FloatOperandView<'a>; 2]> {
         let FloatCondition::Identity { left, right } = self.float_predicate()? else {
             return None;
         };
         Some([left, right])
     }
 
-    pub(crate) fn float_comparison(
+    pub fn float_comparison(
         self,
     ) -> Option<(
         KernelFloatType,
@@ -436,7 +378,7 @@ impl<'a> BooleanOperandView<'a> {
         Some((left.format(), operator, [left, right]))
     }
 
-    pub(crate) fn float_classification(
+    pub fn float_classification(
         self,
     ) -> Option<(KernelFloatType, FloatClassification, FloatOperandView<'a>)> {
         let FloatCondition::Classification {
@@ -450,8 +392,8 @@ impl<'a> BooleanOperandView<'a> {
     }
 }
 
-impl<'a> FloatCondition<FloatOperandView<'a>> {
-    pub(crate) fn operands(self) -> impl DoubleEndedIterator<Item = FloatOperandView<'a>> {
+impl<T> FloatCondition<T> {
+    pub fn operands(self) -> impl DoubleEndedIterator<Item = T> {
         let (first, second) = match self {
             Self::Identity { left, right } | Self::Comparison { left, right, .. } => {
                 (left, Some(right))
@@ -460,7 +402,9 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
         };
         std::iter::once(first).chain(second)
     }
+}
 
+impl<'a> FloatCondition<FloatOperandView<'a>> {
     /// Rebuild the written predicate, even when both mapped operands are literals.
     pub(in crate::kernel) fn try_rewrite(
         self,
@@ -482,23 +426,11 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
         }
     }
 
-    /// Substitute the selected scalar operands, then apply the executable
-    /// predicate's closed-value rule. Symbolic operands retain their spelling.
-    pub(in crate::kernel) fn map_evaluated(
+    pub(in crate::kernel) fn map_evaluated_operands(
         self,
-        mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let root = self
-            .try_rewrite(|operand| {
-                let written = operand.written_operand()?;
-                let mapped = map(written);
-                Some(if &mapped == written {
-                    operand.retained_operand()
-                } else {
-                    FloatOperandView::Native(operand.format(), &mapped).retained_operand()
-                })
-            })
-            .expect("rewriting preserves both float operand types");
+        map: impl FnMut(FloatOperandView<'a>) -> Option<KernelTerm>,
+    ) -> Option<StoredConditionTerm> {
+        let root = self.try_rewrite(map)?;
         let predicate = BooleanOperandView::Shared(&root)
             .float_predicate()
             .expect("float predicate");
@@ -522,33 +454,17 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
                 .map(|bits| value.format().classify_bits(bits, classification)),
         };
         if let Some(value) = result {
-            return StoredConditionTerm::constant(value);
+            return Some(StoredConditionTerm::constant(value));
         }
-        StoredConditionTerm::from_root(root).expect("float predicate is Boolean")
-    }
-
-    /// A scalar worklist visits the written operands left to right and leaves
-    /// their results in that order above its saved stack position.
-    pub(in crate::kernel) fn rebuild_written(
-        self,
-        mut results: impl Iterator<Item = OldMachineTerm>,
-    ) -> StoredConditionTerm {
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let root = self
-            .try_rewrite(|operand| Some(import.float(operand.format(), &results.next()?)))
-            .expect("one rewritten term per float predicate operand");
-        StoredConditionTerm::from_root(root).expect("float predicate is Boolean")
+        StoredConditionTerm::from_root(root)
     }
 }
 
 impl<'a> FloatOperandView<'a> {
-    pub(crate) fn written_operand(self) -> Option<&'a OldMachineTerm> {
-        self.old_form().or_else(|| {
-            let Self::Shared(root) = self else {
-                return None;
-            };
-            root.float_written_word()
-        })
+    pub(in crate::kernel) fn written_storage_key(self) -> crate::kernel::ScalarStorageKey {
+        match self {
+            Self::Shared(root) => root.scalar_storage_key(),
+        }
     }
 
     pub(crate) fn same_written_operand(self, other: Self) -> bool {
@@ -557,9 +473,7 @@ impl<'a> FloatOperandView<'a> {
         {
             return true;
         }
-        self.written_operand()
-            .zip(other.written_operand())
-            .is_some_and(|(left, right)| left == right)
+        self.written_storage_key() == other.written_storage_key()
     }
 }
 
@@ -580,7 +494,6 @@ impl FloatOperandView<'_> {
         }
         let root = |view| match view {
             Self::Shared(root) => root.clone(),
-            Self::Native(format, value) => KernelTermImport::default().float(format, value),
         };
         let a = root(self);
         let b = root(other);
@@ -598,27 +511,23 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let empty_context = crate::kernel::PureFactContext::new();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let mut values = match format {
-                KernelFloatType::Float32 => [
-                    OldMachineTerm::constant(0x7fc01234),
-                    OldMachineTerm::constant(0x80000000),
-                    OldMachineTerm::constant(0),
-                ],
-                KernelFloatType::Float64 => [
-                    OldMachineTerm::uint64_constant(0x7ff8000000001234),
-                    OldMachineTerm::uint64_constant(0x8000000000000000),
-                    OldMachineTerm::uint64_constant(0),
-                ],
-            }
-            .to_vec();
-            values.push(OldMachineTerm::var(Variable(999978)));
-            values.push(OldMachineTerm::opaque_conversion(
-                match format {
-                    KernelFloatType::Float32 => "c_int32_to_float32",
-                    KernelFloatType::Float64 => "c_int32_to_float64",
-                },
-                OldMachineTerm::var(Variable(999979)),
+            let bits = match format {
+                KernelFloatType::Float32 => [0x7fc01234, 0x80000000, 0],
+                KernelFloatType::Float64 => [0x7ff8000000001234, 0x8000000000000000, 0],
+            };
+            let mut values = bits.map(|bits| format.literal_from_bits(bits)).to_vec();
+            values.push(KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(999978),
             ));
+            values.push(
+                KernelTerm::float_convert(
+                    format,
+                    ProgramType::Int32,
+                    crate::kernel::test_terms::int32_variable(999979),
+                )
+                .unwrap(),
+            );
             for value in values {
                 let mut predicates = vec![];
                 for operator in [
@@ -631,8 +540,8 @@ mod tests {
                 ] {
                     predicates.push(FloatCondition::Comparison {
                         operator,
-                        left: Box::new(value.clone()),
-                        right: Box::new(value.clone()),
+                        left: value.clone(),
+                        right: value.clone(),
                     });
                 }
                 for classification in [
@@ -644,11 +553,15 @@ mod tests {
                 ] {
                     predicates.push(FloatCondition::Classification {
                         classification,
-                        value: Box::new(value.clone()),
+                        value: value.clone(),
                     });
                 }
                 for predicate in predicates {
-                    let query = format.written_predicate(&predicate);
+                    let root = predicate
+                        .map_operands(FloatOperandView::Shared)
+                        .try_rewrite(|operand| Some(operand.retained_operand()))
+                        .unwrap();
+                    let query = StoredConditionTerm::from_root(root).unwrap();
                     let root = query.root().unwrap();
                     let nested = StoredConditionTerm::boolean_equal_raw(
                         query.clone(),
@@ -670,8 +583,8 @@ mod tests {
                     assert!(round_trip.operand_view().syntax_equal(query.operand_view()));
                     let written = round_trip.operand_view().float_predicate().unwrap();
                     assert_eq!(
-                        written.map_operands(|operand| operand.written_operand().unwrap()),
-                        predicate.map_operands(Box::as_ref)
+                        written.map_operands(|operand| operand.retained_operand()),
+                        predicate
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), before);
                 }
@@ -682,21 +595,17 @@ mod tests {
     #[test]
     fn float_predicate_syntax_keeps_width_operator_and_zero_bits() {
         let _session = crate::kernel::VerificationSession::enter();
-        let predicate = |format, value| {
-            KernelTermImport::default().float_condition(
+        let predicate = |format: KernelFloatType, bits| {
+            KernelTerm::float_classify(
                 format,
-                &FloatCondition::Classification {
-                    classification: FloatClassification::Zero,
-                    value: Box::new(value),
-                },
+                FloatClassification::Zero,
+                format.literal_from_bits(bits),
             )
+            .unwrap()
         };
-        let positive = predicate(KernelFloatType::Float32, OldMachineTerm::constant(0));
-        let negative = predicate(
-            KernelFloatType::Float32,
-            OldMachineTerm::constant(0x80000000),
-        );
-        let wide = predicate(KernelFloatType::Float64, OldMachineTerm::uint64_constant(0));
+        let positive = predicate(KernelFloatType::Float32, 0);
+        let negative = predicate(KernelFloatType::Float32, 0x80000000);
+        let wide = predicate(KernelFloatType::Float64, 0);
         assert!(
             !BooleanOperandView::Shared(&positive)
                 .syntax_equal(BooleanOperandView::Shared(&negative))

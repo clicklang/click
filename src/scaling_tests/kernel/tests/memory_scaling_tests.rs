@@ -7,7 +7,13 @@
 //! numbers in its assertion messages.
 
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::test_terms::{
+    folded_add, int32_literal, int32_var, int64_literal, machine_arithmetic, machine_variable,
+    read_root, read_word, retained_int32, retained_int64, retained_uint32, retained_uint64,
+    root_condition, scale_int32_root, scale_int64_root, scaled_int32_root, stored_at,
+    uint64_literal, uint64_var,
+};
+use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
 
 const SIZES: [usize; 5] = [64, 128, 256, 512, 1024];
 
@@ -21,9 +27,7 @@ fn symbolic_stores_into_compact_arrays_scale_with_represented_cells() {
             let beside = scaling_cell("local:compact-symbolic-store", 0);
             let after = source.offset_by_bytes(count * 4);
             let separate = scaling_cell("local:compact-symbolic-separate", 0);
-            let value = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                7u32.into(),
-            ));
+            let value = ProgramValue::UInt32(retained_uint32(int32_literal(7)));
             let memory = SymbolicMemory::new()
                 .with_block(source.base.clone(), (count + 2) * 4)
                 .with_block(separate.base.clone(), 4)
@@ -40,7 +44,7 @@ fn symbolic_stores_into_compact_arrays_scale_with_represented_cells() {
                 .store(beside.clone(), value.clone())
                 .store(after.clone(), value.clone())
                 .store(separate.clone(), value.clone());
-            let index = OldMachineTerm::var(Variable(925_002));
+            let index = int32_var(Variable(925_002));
             let assumptions = if bounded {
                 let range = |base: &Address, elements: u32| {
                     ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
@@ -55,18 +59,19 @@ fn symbolic_stores_into_compact_arrays_scale_with_represented_cells() {
                     .unchecked_with_fact(range(&after, 1));
                 PureFactContext::new()
                     .assume_condition_field(
-                        StoredConditionTerm::signed_less_equal(1u32.into(), index.clone()),
+                        root_condition::signed_less_equal(int32_literal(1), index.clone()),
                         true,
                     )
                     .assume_condition_field(
-                        StoredConditionTerm::signed_less_than(index.clone(), (count - 1).into()),
+                        root_condition::signed_less_than(index.clone(), int32_literal(count - 1)),
                         true,
                     )
                     .assume_proposition(Proposition::ResourceComposition(composition))
             } else {
                 PureFactContext::new()
             };
-            let write = source.offset_by_elements(index, 4);
+            let write =
+                source.offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
             let (forgotten, work) = crate::instrumentation::measure_deterministic_work(|| {
                 memory.without_possible_aliasing_cells(&write, 4, &assumptions)
             });
@@ -120,9 +125,7 @@ fn whole_and_partial_stores_into_compact_arrays_visit_live_intervals() {
                     &source,
                     ProgramType::UInt32,
                     count,
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                        7u32.into(),
-                    )),
+                    ProgramValue::UInt32(retained_uint32(int32_literal(7))),
                     false,
                     false,
                     &PureFactContext::new(),
@@ -156,9 +159,7 @@ fn scaling_cell(block: &str, index: usize) -> Address {
 }
 
 fn scaling_value(index: usize) -> ProgramValue {
-    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-        OldMachineTerm::constant(index as u32),
-    ))
+    ProgramValue::UInt32(retained_uint32(int32_literal(index as u32)))
 }
 
 /// A memory holding one cell in each of `count` unrelated blocks.
@@ -195,10 +196,7 @@ fn sequential_stores_scale_as_n_log_n() {
             "{size} sequential stores charged {work} units, more than 64·N·log2(N): {samples:?}"
         );
     }
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let allowed = (*large as f64 * log2(*large)) / (*small as f64 * log2(*small)) * 1.25;
         let ratio = *large_work as f64 / *small_work as f64;
         assert!(
@@ -366,10 +364,7 @@ fn normalizing_allocation_tokens_in_distinct_heap_blocks_is_linear() {
         samples.push((size, work));
     }
     eprintln!("normalizing N allocation tokens (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         assert!(
             *large_work <= small_work * (large / small) + 16,
             "normalization work grew from {small_work} to {large_work} units between \
@@ -386,7 +381,7 @@ fn normalizing_64_bit_allocation_tokens_in_distinct_heap_blocks_is_linear() {
     for size in SIZES {
         let _session = crate::kernel::VerificationSession::enter();
         let resources = (0..size as u64).fold(ResourceContext::new(), |resources, identity| {
-            let count = OldMachineTerm::var(Variable((1 << 30) + identity));
+            let count = uint64_var(Variable((1 << 30) + identity));
             resources.unchecked_with_fact(ResourceFact::own_heap_allocation(
                 heap_cell(identity, 0),
                 &wide_allocation_size(&count),
@@ -400,10 +395,7 @@ fn normalizing_64_bit_allocation_tokens_in_distinct_heap_blocks_is_linear() {
         samples.push((size, work));
     }
     eprintln!("normalizing N 64-bit allocation tokens (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         assert!(
             *large_work <= small_work * (large / small) + 16,
             "normalization work grew from {small_work} to {large_work} units between \
@@ -447,9 +439,7 @@ fn with_initialized_allocation(
     assert_eq!(base, heap_cell(identity, 0));
     memory.store(
         base,
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::constant(value),
-        )),
+        ProgramValue::UInt32(retained_uint32(int32_literal(value))),
     )
 }
 
@@ -495,9 +485,9 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
                 heap_cell(TARGET_HEAP, 4),
                 ProgramType::UInt32.ptr(),
             )),
-            value: ProgramExpression::value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(9)),
-            )),
+            value: ProgramExpression::value(ProgramValue::UInt32(retained_uint32(int32_literal(
+                9,
+            )))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -525,21 +515,21 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
 
 /// `n * 4` bytes for a symbolic `size_t` count `n`: a 64-bit size
 /// (`design/heap-allocation-sizes.md`, stage 2).
-fn wide_allocation_size(count: &OldMachineTerm) -> AllocationSize {
-    AllocationSize::new(
-        OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4)),
-        AllocationSizeKind::UInt64,
-    )
+fn wide_allocation_size(count: &KernelTerm) -> AllocationSize {
+    AllocationSize::uint64(stored_at(
+        MachineIntegerType::UInt64,
+        machine_arithmetic(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Multiply,
+            count.clone(),
+            uint64_literal(4),
+        ),
+    ))
 }
 
 /// The wide owned range `base[0..count]` of `uint32` elements.
-fn wide_heap_range(identity: u64, count: &OldMachineTerm) -> MemoryRange {
-    MemoryRange::new_wide(
-        heap_cell(identity, 0),
-        OldMachineTerm::uint64_constant(0),
-        count.clone(),
-        4,
-    )
+fn wide_heap_range(identity: u64, count: &KernelTerm) -> MemoryRange {
+    MemoryRange::new_wide(heap_cell(identity, 0), &uint64_literal(0), count, 4)
 }
 
 /// [`one_heap_store_is_logarithmic_in_unrelated_allocations`] over 64-bit
@@ -555,19 +545,19 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 30) + identity));
-        let index = OldMachineTerm::var(Variable(1 << 41));
+        let count = |identity: u64| uint64_var(Variable((1 << 30) + identity));
+        let index = uint64_var(Variable(1 << 41));
         // The allocation's admission bound and the store's index bound.
         let assumptions = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(
+                root_condition::uint64_less_equal(
                     count(TARGET_HEAP),
-                    OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
+                    uint64_literal(i64::MAX as u64 / 4),
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
+                root_condition::uint64_less_than(index.clone(), count(TARGET_HEAP)),
                 true,
             );
         let allocate = |(memory, resources): (SymbolicMemory, ResourceContext), identity: u64| {
@@ -608,10 +598,10 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
                     ProgramType::UInt32.ptr(),
                 ))),
                 Box::new(ProgramExpression::value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(index.clone()),
+                    retained_uint64(index.clone()),
                 ))),
             ),
-            value: ProgramExpression::value(crate::kernel::uint32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(crate::kernel::uint32(9)),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -647,21 +637,26 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 30) + identity));
+        let count = |identity: u64| uint64_var(Variable((1 << 30) + identity));
         let bytes = |identity: u64| {
-            OldMachineTerm::uint64_multiply(count(identity), OldMachineTerm::uint64_constant(8))
+            machine_arithmetic(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Multiply,
+                count(identity),
+                uint64_literal(8),
+            )
         };
-        let index = OldMachineTerm::var(Variable(1 << 41));
+        let index = uint64_var(Variable(1 << 41));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(
+                root_condition::uint64_less_equal(
                     count(TARGET_HEAP),
-                    OldMachineTerm::uint64_constant(i64::MAX as u64 / 8),
+                    uint64_literal(i64::MAX as u64 / 8),
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
+                root_condition::uint64_less_than(index.clone(), count(TARGET_HEAP)),
                 true,
             );
         let allocate = |(memory, resources): (SymbolicMemory, ResourceContext), identity: u64| {
@@ -672,7 +667,7 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             let (memory, _, base) = memory
                 .with_pending_heap_allocation(
                     pending.clone(),
-                    AllocationSize::new(bytes(identity), AllocationSizeKind::UInt64),
+                    AllocationSize::uint64(stored_at(MachineIntegerType::UInt64, bytes(identity))),
                     false,
                 )
                 .resolve_pending_heap_allocation(&pending, true)
@@ -681,8 +676,8 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             let resources =
                 resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new_wide(
                     heap_cell(identity, 0),
-                    OldMachineTerm::uint64_constant(0),
-                    bytes(identity),
+                    &uint64_literal(0),
+                    &bytes(identity),
                     1,
                 )));
             (memory, resources)
@@ -704,9 +699,11 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
                 ProgramType::UInt8.ptr(),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_multiply(
-                    index.clone(),
-                    OldMachineTerm::int64_constant(8),
+                retained_int64(machine_arithmetic(
+                    MachineIntegerType::Int64,
+                    MachineBinaryOp::Multiply,
+                    index.with_machine_observation_type(MachineIntegerType::Int64),
+                    int64_literal(8),
                 )),
             ))),
         );
@@ -716,9 +713,9 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
                 pointer: Box::new(element),
                 bytes: 4.into(),
             },
-            value: ProgramExpression::value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(9)),
-            )),
+            value: ProgramExpression::value(ProgramValue::UInt32(retained_uint32(int32_literal(
+                9,
+            )))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -761,9 +758,7 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
         let mut memory = memory_with_unrelated_allocations(size);
         for index in 0..size {
             let cell = heap_cell(index as u64 + 1, 0);
-            let value = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::constant(index as u32),
-            ));
+            let value = ProgramValue::UInt32(retained_uint32(int32_literal(index as u32)));
             memory = memory.with_heap_effective_type(&cell, 4, Some(INT), &value);
         }
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
@@ -779,9 +774,9 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
         let store = ProgramStatement::TypedStore {
             access_class: Some(INT),
             pointer: pointer.clone(),
-            value: ProgramExpression::value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(9)),
-            )),
+            value: ProgramExpression::value(ProgramValue::UInt32(retained_uint32(int32_literal(
+                9,
+            )))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -834,8 +829,8 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
 fn target_range() -> MemoryRange {
     MemoryRange::new_with_element_width(
         heap_cell(TARGET_HEAP, 0),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(16),
+        &int32_literal(0),
+        &int32_literal(16),
         1,
     )
 }
@@ -919,9 +914,7 @@ fn one_heap_load_is_logarithmic_in_unrelated_allocations() {
                 .expect("the claim registers")
                 .store(
                     heap_cell(TARGET_HEAP, 0),
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                        OldMachineTerm::constant(7),
-                    )),
+                    ProgramValue::UInt32(retained_uint32(int32_literal(7))),
                 )
         };
         let _session = crate::kernel::VerificationSession::enter();
@@ -946,9 +939,7 @@ fn one_heap_load_is_logarithmic_in_unrelated_allocations() {
         assert_eq!(paths.len(), 1);
         assert_eq!(
             paths[0].outcome,
-            ExpressionOutcome::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(7))
-            ))
+            ExpressionOutcome::Value(ProgramValue::UInt32(retained_uint32(int32_literal(7))))
         );
         known.push((size, work));
         let (paths, work) = load(8);
@@ -977,7 +968,7 @@ fn owned_parameter_objects_and_a_region_store(
     let parameter = |id: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            scale_int32_root(int32_var(Variable(id)), 4),
         )
     };
     let objects = (0..count)
@@ -985,9 +976,14 @@ fn owned_parameter_objects_and_a_region_store(
         .collect::<Vec<_>>();
     let region = parameter(97_900);
     let data = parameter(97_901);
-    let length = OldMachineTerm::var(Variable(97_902));
-    let index = OldMachineTerm::var(Variable(97_903));
-    let field = |object: &Address| object.offset_by_elements(OldMachineTerm::constant(1), 4);
+    let length = int32_var(Variable(97_902));
+    let index = int32_var(Variable(97_903));
+    let field = |object: &Address| {
+        object.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&int32_literal(1)),
+            4,
+        )
+    };
     let mut cells = objects.iter().map(field).collect::<Vec<_>>();
     cells.push(field(&region));
     let memory = cells
@@ -1004,24 +1000,20 @@ fn owned_parameter_objects_and_a_region_store(
         .map(|object| ResourceFact::own_memory(object_range(object, 2)))
         .chain([
             ResourceFact::own_memory(object_range(&region, 3)),
-            ResourceFact::own_memory(MemoryRange::new(
-                data.clone(),
-                OldMachineTerm::constant(0),
-                length.clone(),
-            )),
+            ResourceFact::own_memory(MemoryRange::new(data.clone(), &int32_literal(0), &length)),
         ])
         .fold(ResourceContext::new(), ResourceContext::unchecked_with_fact);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            root_condition::signed_less_equal(int32_literal(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(index.clone(), length),
+            root_condition::signed_less_than(index.clone(), length),
             true,
         )
         .assume_proposition(Proposition::ResourceComposition(composition));
-    let write = data.offset_by_elements(index, 4);
+    let write = data.offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
     (memory, assumptions, write, cells)
 }
 
@@ -1060,10 +1052,7 @@ fn a_store_beside_owned_parameter_fields_is_linear_in_the_cached_cells() {
              above 20·N + 100: {samples:?}"
         );
     }
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let ratio = *large_work as f64 / *small_work as f64;
         assert!(
             ratio <= 2.25,
@@ -1125,13 +1114,13 @@ fn consecutive_reallocating_calls_cost_the_same_each() {
     let external = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            scaled_int32_root(int32_var(Variable(variable)), 4),
         )
     };
     let int32_range = |base: &Address, end: u32| {
         crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end)
     };
-    let bytes = OldMachineTerm::constant(4);
+    let bytes = int32_literal(4);
     let assumptions = PureFactContext::new();
     let mut last_call_samples = Vec::new();
     let mut total_samples = Vec::new();
@@ -1250,7 +1239,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
     let external = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            scaled_int32_root(int32_var(Variable(variable)), 4),
         )
     };
     let int32_range = |base: &Address, end: u32| {
@@ -1258,7 +1247,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
     };
     let data = external(5_300_000);
     let descriptor = external(5_300_001);
-    let bytes = OldMachineTerm::constant(8);
+    let bytes = int32_literal(8);
     let assumptions = PureFactContext::new();
     let lent =
         ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(int32_range(&data, 2)));
@@ -1312,19 +1301,13 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
 /// accumulates about objects a query does not name.
 fn unrelated_condition_facts(count: usize) -> PureFactContext {
     (0..count as u64).fold(PureFactContext::new(), |facts, index| {
-        let variable = |offset: u64| OldMachineTerm::var(Variable(96_000 + 3 * index + offset));
+        let variable = |offset: u64| int32_var(Variable(96_000 + 3 * index + offset));
         facts
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    variable(0),
-                    OldMachineTerm::constant(1_000),
-                ),
+                root_condition::signed_less_equal(variable(0), int32_literal(1_000)),
                 true,
             )
-            .assume_condition_field(
-                StoredConditionTerm::int32_equal(variable(1), variable(2)),
-                true,
-            )
+            .assume_condition_field(root_condition::int32_equal(variable(1), variable(2)), true)
     })
 }
 
@@ -1339,9 +1322,9 @@ fn unrelated_condition_facts(count: usize) -> PureFactContext {
 #[test]
 fn condition_fact_queries_ignore_unrelated_facts() {
     let (low, high, alias) = (
-        OldMachineTerm::var(Variable(95_001)),
-        OldMachineTerm::var(Variable(95_002)),
-        OldMachineTerm::var(Variable(95_003)),
+        int32_var(Variable(95_001)),
+        int32_var(Variable(95_002)),
+        int32_var(Variable(95_003)),
     );
     let symbolic = Address::new(
         AddressBase::Symbolic(Variable(95_004)),
@@ -1349,17 +1332,17 @@ fn condition_fact_queries_ignore_unrelated_facts() {
     );
     let argument = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_005)), 4),
+        scale_int32_root(int32_var(Variable(95_005)), 4),
     );
     let mut samples = Vec::new();
     for size in [8, 16, 32, 64] {
         let facts = unrelated_condition_facts(size)
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(low.clone(), high.clone()),
+                root_condition::signed_less_than(low.clone(), high.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(alias.clone(), low.clone()),
+                root_condition::int32_equal(alias.clone(), low.clone()),
                 true,
             )
             .assume_condition_field(
@@ -1374,7 +1357,7 @@ fn condition_fact_queries_ignore_unrelated_facts() {
         let exact = visits(
             &|| {
                 facts.has_condition_fact(
-                    StoredConditionTerm::signed_less_than(low.clone(), high.clone()),
+                    root_condition::signed_less_than(low.clone(), high.clone()),
                     true,
                 )
             },
@@ -1383,7 +1366,7 @@ fn condition_fact_queries_ignore_unrelated_facts() {
         let through_class = visits(
             &|| {
                 facts.has_condition_fact(
-                    StoredConditionTerm::signed_less_than(alias.clone(), high.clone()),
+                    root_condition::signed_less_than(alias.clone(), high.clone()),
                     true,
                 )
             },
@@ -1392,7 +1375,7 @@ fn condition_fact_queries_ignore_unrelated_facts() {
         let miss = visits(
             &|| {
                 facts.has_condition_fact(
-                    StoredConditionTerm::signed_less_than(high.clone(), low.clone()),
+                    root_condition::signed_less_than(high.clone(), low.clone()),
                     true,
                 )
             },
@@ -1401,8 +1384,7 @@ fn condition_fact_queries_ignore_unrelated_facts() {
         let canonical = visits(
             &|| {
                 facts.exact_ordering_modulo_canonical_atoms(
-                    StoredConditionTerm::signed_less_than(low.clone(), high.clone())
-                        .producer_view(),
+                    root_condition::signed_less_than(low.clone(), high.clone()).producer_view(),
                 )
             },
             true,
@@ -1412,8 +1394,8 @@ fn condition_fact_queries_ignore_unrelated_facts() {
                 facts.pointer_in_range_with_width(
                     &symbolic,
                     &argument,
-                    &OldMachineTerm::constant(0),
-                    &OldMachineTerm::constant(1),
+                    crate::kernel::assumptions::RangeBound::View((&int32_literal(0)).into()),
+                    crate::kernel::assumptions::RangeBound::View((&int32_literal(1)).into()),
                     4,
                 )
             },
@@ -1436,7 +1418,7 @@ fn condition_fact_queries_ignore_unrelated_facts() {
 fn external_object(identity: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity)), 4),
+        scale_int32_root(int32_var(Variable(identity)), 4),
     )
 }
 
@@ -1591,7 +1573,7 @@ fn a_call_rechecks_cached_members_after_ownership_withdrawal_or_width_change() {
     let full = ResourceContext::new().unchecked_with_fact(owned.clone());
     let memory = SymbolicMemory::new().store(
         pointer.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(5.into())),
+        ProgramValue::Int32(retained_int32(int32_literal(5))),
     );
     let assumptions = PureFactContext::new();
     memory.prepare_parameter_store_partition(&full, &assumptions);
@@ -1650,12 +1632,12 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
     let mut samples = Vec::new();
     for size in HEAP_SIZES {
         let _session = crate::kernel::VerificationSession::enter();
-        let data = |index: OldMachineTerm| {
+        let data = |index: KernelTerm| {
             Address::new(
                 AddressBase::ExternalArgument,
                 AddressOffset::raw_add(
                     external_object(DATA).offset.clone(),
-                    AddressOffset::scale_int32(index, 4),
+                    scale_int32_root(index, 4),
                 ),
             )
         };
@@ -1670,21 +1652,21 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
         );
         // The body facts: `region->start == start` and `size` unrelated ones.
         let premises = std::iter::once((
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(START_LOAD)),
-                    &OldMachineTerm::var(Variable(START_FIELD)),
+                    &int32_var(Variable(START_LOAD)),
+                    &int32_var(Variable(START_FIELD)),
                 ],
             ),
             true,
         ))
         .chain((0..size).map(|index| {
             (
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::var(Variable(REGION + 1 + index as u64)),
+                root_condition::signed_less_equal(
+                    int32_literal(0),
+                    int32_var(Variable(REGION + 1 + index as u64)),
                 ),
                 true,
             )
@@ -1696,7 +1678,7 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
             None,
         );
         let assumptions = PureFactContext::new();
-        let cell = data(OldMachineTerm::var(Variable(START_LOAD)));
+        let cell = data(int32_var(Variable(START_LOAD)));
         let (held, work) = crate::instrumentation::measure_deterministic_work(|| {
             kept.holds_access(&cell, 4, &assumptions)
         });
@@ -1708,10 +1690,7 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
         samples.push((size, work));
     }
     eprintln!("placing a cell in an opened residual range (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         assert!(
             (*large_work as f64) <= 1.5 * (*large as f64 / *small as f64) * *small_work as f64,
             "placement work grew faster than the instance body: {samples:?}"
@@ -1725,36 +1704,34 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
     for size in [16, 32, 64, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(94_100));
-        let index = OldMachineTerm::var(Variable(94_101));
-        let end = OldMachineTerm::var(Variable(94_102));
+        let index = int32_var(Variable(94_101));
+        let end = int32_var(Variable(94_102));
         let range = memory_range(base.clone(), 0, end.clone());
-        let pointer = base.offset_by_int32_elements(index.clone());
+        let pointer =
+            base.offset_by_int32_elements(crate::kernel::MachineOperandView::Shared(&index));
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0.into(), index.clone()),
+                root_condition::signed_less_equal(int32_literal(0), index.clone()),
+                true,
+            )
+            .assume_condition_field(root_condition::signed_less_than(index, end.clone()), true)
+            .assume_condition_field(
+                root_condition::signed_less_equal(int32_literal(0), end.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(index, end.clone()),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0.into(), end.clone()),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(end.clone(), 1_073_741_823.into()),
+                root_condition::signed_less_equal(end.clone(), int32_literal(1_073_741_823)),
                 true,
             );
         for i in 0..size {
-            let unrelated = OldMachineTerm::var(Variable(95_000 + i));
+            let unrelated = int32_var(Variable(95_000 + i));
             facts = facts
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(0.into(), unrelated.clone()),
+                    root_condition::signed_less_equal(int32_literal(0), unrelated.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_than(unrelated, end.clone()),
+                    root_condition::signed_less_than(unrelated, end.clone()),
                     true,
                 );
         }
@@ -1766,7 +1743,9 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
             };
             (
                 contains(&pointer),
-                contains(&base.offset_by_int32_elements(OldMachineTerm::var(Variable(99_999)))),
+                contains(&base.offset_by_int32_elements(
+                    crate::kernel::MachineOperandView::Shared(&int32_var(Variable(99_999))),
+                )),
             )
         });
         assert_eq!(verdicts, (true, false));
@@ -1791,31 +1770,30 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
     for size in [64, 128, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(96_100));
-        let index = OldMachineTerm::var(Variable(96_101));
-        let end = OldMachineTerm::var(Variable(96_102));
-        let range = MemoryRange::new_wide(
-            base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            end.clone(),
-            4,
-        );
-        let at = |index: OldMachineTerm| base.offset_by_typed_elements(index, 4, true, true);
+        let index = uint64_var(Variable(96_101));
+        let end = uint64_var(Variable(96_102));
+        let range = MemoryRange::new_wide(base.clone(), &uint64_literal(0), &end, 4);
+        let at = |index: KernelTerm| {
+            base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Shared(&index),
+                4,
+                true,
+                true,
+            )
+        };
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_than(index.clone(), end.clone()),
+                root_condition::uint64_less_than(index.clone(), end.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(
-                    end.clone(),
-                    OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
-                ),
+                root_condition::uint64_less_equal(end.clone(), uint64_literal(i64::MAX as u64 / 4)),
                 true,
             );
         for i in 0..size {
-            let unrelated = OldMachineTerm::var(Variable(97_000 + i));
+            let unrelated = uint64_var(Variable(97_000 + i));
             facts = facts.assume_condition_field(
-                StoredConditionTerm::uint64_less_than(unrelated, end.clone()),
+                root_condition::uint64_less_than(unrelated, end.clone()),
                 true,
             );
         }
@@ -1827,7 +1805,7 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
             };
             (
                 contains(&at(index.clone())),
-                contains(&at(OldMachineTerm::var(Variable(99_998)))),
+                contains(&at(uint64_var(Variable(99_998)))),
             )
         });
         assert_eq!(verdicts, (true, false));
@@ -1953,12 +1931,12 @@ fn extending_a_cloned_context_leaves_the_original_propositions() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
-    let variable = |id: u64| OldMachineTerm::var(Variable(97_600 + id));
+    let variable = |id: u64| uint64_var(Variable(97_600 + id));
     let (x, n) = (variable(0), variable(1));
-    let four = OldMachineTerm::uint64_constant(4);
-    let bounded = |facts: PureFactContext, index: &OldMachineTerm| {
+    let four = uint64_literal(4);
+    let bounded = |facts: PureFactContext, index: &KernelTerm| {
         facts.assume_condition_field(
-            StoredConditionTerm::uint64_less_than(index.clone(), n.clone()),
+            root_condition::uint64_less_than(index.clone(), n.clone()),
             true,
         )
     };
@@ -1967,7 +1945,7 @@ fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
         let facts = (0..size).fold(
             bounded(
                 PureFactContext::new().assume_condition_field(
-                    StoredConditionTerm::uint64_less_equal(n.clone(), four.clone()),
+                    root_condition::uint64_less_equal(n.clone(), four.clone()),
                     true,
                 ),
                 &x,
@@ -1976,7 +1954,7 @@ fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
         );
         let (answer, cost) = crate::instrumentation::measure_deterministic_work(|| {
             facts.decide_boolean_operand(
-                StoredConditionTerm::uint64_less_than(x.clone(), four.clone()).producer_view(),
+                root_condition::uint64_less_than(x.clone(), four.clone()).producer_view(),
             )
         });
         assert_eq!(answer, Some(true), "the wide chain at {size}");
@@ -1994,7 +1972,7 @@ fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
 /// covering query is one lookup whatever the array's size.
 #[test]
 fn an_unplaced_store_records_a_local_array_as_one_run() {
-    let index = OldMachineTerm::var(Variable(7_001));
+    let index = int32_var(Variable(7_001));
     let mut samples = Vec::new();
     for size in SIZES {
         let _session = crate::kernel::VerificationSession::enter();
@@ -2003,10 +1981,7 @@ fn an_unplaced_store_records_a_local_array_as_one_run() {
             SymbolicMemory::new().with_block(block, u32::try_from(4 * size).unwrap()),
             |memory, element| memory.store(scaling_cell(block, element), scaling_value(element)),
         );
-        let unplaced = Address::new(
-            AddressBase::from(block),
-            AddressOffset::scale_int32(index.clone(), 4),
-        );
+        let unplaced = Address::new(AddressBase::from(block), scale_int32_root(index.clone(), 4));
         let (forgotten, work) = crate::instrumentation::measure_deterministic_work(|| {
             written.without_possible_aliasing_cells(&unplaced, 4, &PureFactContext::new())
         });
@@ -2033,10 +2008,7 @@ fn an_unplaced_store_records_a_local_array_as_one_run() {
         samples.push((size, work));
     }
     eprintln!("unplaced-store forget work (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let allowed = (*large as f64 * log2(*large)) / (*small as f64 * log2(*small)) * 1.25;
         let ratio = *large_work as f64 / *small_work as f64;
         assert!(
@@ -2053,49 +2025,53 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
     for size in [0, 64, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(983_300));
-        let n = OldMachineTerm::var(Variable(983_301));
-        let count = OldMachineTerm::var(Variable(983_302));
-        let available = MemoryRange::new_wide(
-            base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            n.clone(),
-            4,
-        );
+        let n = uint64_var(Variable(983_301));
+        let count = uint64_var(Variable(983_302));
+        let available = MemoryRange::new_wide(base.clone(), &uint64_literal(0), &n, 4);
         let required = MemoryRange::new_wide(
             base.offset_by_typed_elements(
-                OldMachineTerm::uint64_subtract(n.clone(), count.clone()),
+                crate::kernel::MachineOperandView::Shared(&machine_arithmetic(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Subtract,
+                    n.clone(),
+                    count.clone(),
+                )),
                 4,
                 true,
                 true,
             ),
-            OldMachineTerm::uint64_constant(0),
-            count.clone(),
+            &uint64_literal(0),
+            &count,
             4,
         );
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(
-                    n.clone(),
-                    OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
-                ),
+                root_condition::uint64_less_equal(n.clone(), uint64_literal(i64::MAX as u64 / 4)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(count.clone(), n.clone()),
+                root_condition::uint64_less_equal(count.clone(), n.clone()),
                 true,
             );
         let offset_suffix = MemoryRange::new_wide(
-            base.offset_by_typed_elements(count.clone(), 4, true, true),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_subtract(n.clone(), count),
+            base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Shared(&count),
+                4,
+                true,
+                true,
+            ),
+            &uint64_literal(0),
+            &machine_arithmetic(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Subtract,
+                n.clone(),
+                count,
+            ),
             4,
         );
         for i in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::uint64_less_equal(
-                    OldMachineTerm::var(Variable(984_000 + i)),
-                    n.clone(),
-                ),
+                root_condition::uint64_less_equal(uint64_var(Variable(984_000 + i)), n.clone()),
                 true,
             );
         }
@@ -2137,9 +2113,10 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             let memory =
                 SymbolicMemory::new().store(pointer.clone(), ProgramValue::uint64_literal(3));
             let load = |memory| {
-                OldMachineTerm::read_named(
+                read_root(
+                    MachineIntegerType::UInt64,
                     ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                    Box::new(pointer.clone()),
+                    pointer.clone(),
                     LoadKind::Bits64,
                 )
             };
@@ -2148,9 +2125,9 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
                 scaling_cell("global:beside-wide-observer", 0),
                 ProgramValue::uint64_literal(9),
             ));
-            let observer = OldMachineTerm::var(Variable(985_002));
+            let observer = uint64_var(Variable(985_002));
             let mut facts = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::uint64_equal(observer.clone(), before),
+                root_condition::uint64_equal(observer.clone(), before),
                 true,
             );
             // Structural read-over-write matching also files observer == 3.
@@ -2159,22 +2136,15 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             // same union-find root shape rather than its first class merge.
             if same_value_class {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::var(Variable(985_003)),
-                        OldMachineTerm::uint64_constant(3),
-                    ),
+                    root_condition::uint64_equal(uint64_var(Variable(985_003)), uint64_literal(3)),
                     true,
                 );
             }
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::var(Variable(986_000 + index)),
-                        OldMachineTerm::uint64_constant(if same_value_class {
-                            3
-                        } else {
-                            1000 + index
-                        }),
+                    root_condition::uint64_equal(
+                        uint64_var(Variable(986_000 + index)),
+                        uint64_literal(if same_value_class { 3 } else { 1000 + index }),
                     ),
                     true,
                 );
@@ -2183,7 +2153,10 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             // zero-extension sample the same cold cache as the larger ones.
             let facts = facts.clone();
             let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-                facts.uint64_values_equal_for_range_resolution(&observer, &after)
+                facts.uint64_values_equal_for_range_resolution_views(
+                    crate::kernel::MachineOperandView::Shared(&observer),
+                    crate::kernel::MachineOperandView::Shared(&after),
+                )
             });
             assert!(equal);
             samples.push(work);
@@ -2230,7 +2203,7 @@ fn hashing_a_memory_fact_is_constant_in_the_memory_size() {
             point: Default::default(),
             memory: after,
             base: Address::new("hashed".into(), AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let mut hasher = CountingHasher::default();
@@ -2258,10 +2231,7 @@ fn sequential_owned_parameter_stores_ignore_earlier_cached_fields() {
                 .map(|index| {
                     Address::new(
                         AddressBase::ExternalArgument,
-                        AddressOffset::scale_int32(
-                            OldMachineTerm::var(Variable(980_000 + index as u64)),
-                            4,
-                        ),
+                        scale_int32_root(int32_var(Variable(980_000 + index as u64)), 4),
                     )
                 })
                 .collect();
@@ -2272,15 +2242,15 @@ fn sequential_owned_parameter_stores_ignore_earlier_cached_fields() {
                         crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 4),
                     ))
                 });
-            let unrelated = OldMachineTerm::read_named(
+            let unrelated = read_word(
                 ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
-                Box::new(Address::symbolic(Variable(970_000))),
+                Address::symbolic(Variable(970_000)),
                 LoadKind::Int32,
             );
             let assumptions = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(composition))
                 .assume_condition_field(
-                    StoredConditionTerm::int32_equal(unrelated, OldMachineTerm::constant(7)),
+                    root_condition::int32_equal(unrelated, int32_literal(7)),
                     true,
                 );
             let mut memory = SymbolicMemory::new();
@@ -2365,20 +2335,20 @@ fn a_symbolic_store_skips_locals_whose_address_is_never_taken() {
 /// their recorded-equality classes, whatever the number of unrelated facts.
 #[test]
 fn open_sided_condition_queries_read_only_their_variables_facts() {
-    let variable = |id: u64| OldMachineTerm::var(Variable(96_000 + id));
-    let successor = |term: OldMachineTerm| OldMachineTerm::add(term, OldMachineTerm::constant(1));
+    let variable = |id: u64| int32_var(Variable(96_000 + id));
+    let successor = |term: KernelTerm| folded_add(term, int32_literal(1));
     let (a, x, y) = (variable(0), variable(1), variable(2));
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let mut facts = PureFactContext::new()
-            .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), x.clone()), true)
+            .assume_condition_field(root_condition::int32_equal(a.clone(), x.clone()), true)
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(successor(a.clone()), y.clone()),
+                root_condition::signed_less_than(successor(a.clone()), y.clone()),
                 true,
             );
         for index in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
+                root_condition::signed_less_than(
                     successor(variable(100 + 2 * index)),
                     variable(101 + 2 * index),
                 ),
@@ -2391,11 +2361,11 @@ fn open_sided_condition_queries_read_only_their_variables_facts() {
             PureFactContext::condition_fact_visits()
         };
         let through_class = visits(
-            StoredConditionTerm::signed_less_than(successor(x.clone()), y.clone()),
+            root_condition::signed_less_than(successor(x.clone()), y.clone()),
             true,
         );
         let miss = visits(
-            StoredConditionTerm::signed_less_than(successor(y.clone()), x.clone()),
+            root_condition::signed_less_than(successor(y.clone()), x.clone()),
             false,
         );
         samples.push((size, through_class, miss));
@@ -2415,7 +2385,7 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |i| OldMachineTerm::var(Variable(990_000 + i));
+            let var = |i| int32_var(Variable(990_000 + i));
             let mut facts = PureFactContext::new();
             for i in 1..=size {
                 let (a, b) = match shape {
@@ -2423,7 +2393,7 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                     "unrelated" => (var(2 * i), var(2 * i + 1)),
                     _ => (var(0), var(i)),
                 };
-                facts = facts.assume_condition_field(StoredConditionTerm::int32_equal(a, b), true);
+                facts = facts.assume_condition_field(root_condition::int32_equal(a, b), true);
             }
             if shape != "unpinned" {
                 let endpoint = if shape == "unrelated" {
@@ -2432,12 +2402,12 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                     var(size)
                 };
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(endpoint, 7u32.into()),
+                    root_condition::int32_equal(endpoint, int32_literal(7)),
                     true,
                 );
             }
             let query = if shape == "folded" {
-                OldMachineTerm::add(var(0), 1u32.into())
+                folded_add(var(0), int32_literal(1))
             } else {
                 var(0)
             };
@@ -2445,22 +2415,27 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
             let pointer = |index| {
                 Address::new(
                     Address::symbolic(Variable(995_000)).base.clone(),
-                    AddressOffset::scale_int32(index, 4),
+                    scale_int32_root(index, 4),
                 )
             };
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert_eq!(
-                        facts.bitvector_constant_from_direct_equalities(&query),
+                        facts.bitvector_constant_from_direct_equalities_view(
+                            crate::kernel::MachineOperandView::Shared(&query)
+                        ),
                         expected
                     );
-                    let _ = facts.decide_bitvector_equality_shallow(&query, &9u32.into());
+                    let _ = facts.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Shared(&query),
+                        crate::kernel::MachineOperandView::Shared(&int32_literal(9)),
+                    );
                     let _ = crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
-                        &pointer(query.clone()), &pointer(9u32.into()), &facts);
+                        &pointer(query.clone()), &pointer(int32_literal(9)), &facts);
                 }
             });
             let explicit = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(query.clone(), 7u32.into()),
+                root_condition::int32_equal(query.clone(), int32_literal(7)),
                 true,
             );
             // A folded term was already pinned to 8; do not use a contradictory
@@ -2469,15 +2444,20 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                 let (_, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
                     for _ in 0..4 {
                         assert_eq!(
-                            explicit.bitvector_constant_from_direct_equalities(&query),
+                            explicit.bitvector_constant_from_direct_equalities_view(
+                                crate::kernel::MachineOperandView::Shared(&query)
+                            ),
                             Some(7)
                         );
                         assert_eq!(
-                            explicit.decide_bitvector_equality_shallow(&query, &9u32.into()),
+                            explicit.decide_bitvector_equality_shallow_views(
+                                crate::kernel::MachineOperandView::Shared(&query),
+                                crate::kernel::MachineOperandView::Shared(&int32_literal(9))
+                            ),
                             Some(false)
                         );
                         assert!(crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
-                            &pointer(query.clone()), &pointer(9u32.into()), &explicit));
+                            &pointer(query.clone()), &pointer(int32_literal(9)), &explicit));
                     }
                 });
                 assert!(hit_work <= 300, "{shape} hit grew at {size}: {hit_work}");
@@ -2563,13 +2543,8 @@ fn store_preservation_ignores_unrelated_owned_members() {
 
 #[test]
 fn store_distinctness_does_not_search_same_block_range_candidates() {
-    let index = |i| OldMachineTerm::var(Variable(998_000 + i));
-    let pointer = |i| {
-        Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index(i), 4),
-        )
-    };
+    let index = |i| int32_var(Variable(998_000 + i));
+    let pointer = |i| Address::new(AddressBase::ExternalArgument, scale_int32_root(index(i), 4));
     let mut samples = Vec::new();
     for size in [4u64, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -2600,8 +2575,8 @@ fn store_distinctness_does_not_search_same_block_range_candidates() {
             )), "a store entered general distinctness or range search at size {size}");
             measured.push(work);
         }
-        let distinct = facts
-            .assume_condition_field(StoredConditionTerm::int32_equal(index(0), index(1)), false);
+        let distinct =
+            facts.assume_condition_field(root_condition::int32_equal(index(0), index(1)), false);
         assert!(
             memory
                 .without_possible_aliasing_cells(&pointer(0), 4, &distinct)
@@ -2638,15 +2613,22 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
         } else {
             MachineIntegerType::Int64
         };
-        let index = |i: u64| OldMachineTerm::var(Variable(999_100 + i));
+        let index = |i: u64| machine_variable(format, Variable(999_100 + i));
         let pointer = |i: u64| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int64(index(i), 4, unsigned),
+                scale_int64_root(index(i), 4, unsigned),
             )
         };
         let differ = |i: u64, j: u64| {
-            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, index(i), index(j))
+            StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                [
+                    crate::kernel::MachineOperandView::Shared(&index(i)),
+                    crate::kernel::MachineOperandView::Shared(&index(j)),
+                ],
+            )
         };
         let mut lookups = Vec::new();
         let mut stores = Vec::new();
@@ -2663,8 +2645,10 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessThan,
-                            index(3 * k + 5000),
-                            index(3 * k + 5001),
+                            [
+                                crate::kernel::MachineOperandView::Shared(&index(3 * k + 5000)),
+                                crate::kernel::MachineOperandView::Shared(&index(3 * k + 5001)),
+                            ],
                         ),
                         true,
                     )
@@ -2676,8 +2660,10 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
-                    index(1),
-                    index(0),
+                    [
+                        crate::kernel::MachineOperandView::Shared(&index(1)),
+                        crate::kernel::MachineOperandView::Shared(&index(0)),
+                    ],
                 ),
                 true,
             );
@@ -2726,12 +2712,9 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
             // The other signedness, and a 32-bit index, have no key.
             let other = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int64(index(1), 4, !unsigned),
+                scale_int64_root(index(1), 4, !unsigned),
             );
-            let narrow = Address::new(
-                AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(index(1), 4),
-            );
+            let narrow = Address::new(AddressBase::ExternalArgument, scale_int32_root(index(1), 4));
             for declined in [other, narrow] {
                 assert!(
                     !crate::kernel::reasoning::pointers_directly_distinct_for_store(
@@ -2873,17 +2856,13 @@ fn store_byte_gap_bounds_recorded_order_walks() {
         let mut samples = Vec::new();
         for size in [4u64, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let index = |i| OldMachineTerm::var(Variable(999_800 + i));
-            let pointer = |i| {
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(index(i), 4),
-                )
-            };
+            let index = |i| int32_var(Variable(999_800 + i));
+            let pointer =
+                |i| Address::new(AddressBase::ExternalArgument, scale_int32_root(index(i), 4));
             let mut facts = PureFactContext::new();
             for i in 0..size {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::signed_less_than(index(i), index(i + 1)),
+                    root_condition::signed_less_than(index(i), index(i + 1)),
                     true,
                 );
             }
@@ -2922,7 +2901,7 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
             &start,
             start.memory().clone().store(
                 field.offset_by_bytes(count * 8 + 16),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+                ProgramValue::Int32(retained_int32(int32_literal(7))),
             ),
         );
         // The seed reads the original source, not its immediate parent.
@@ -2980,9 +2959,7 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
                 !crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
                     &before,
                     &read_after(
-                        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                            9u32.into()
-                        )),
+                        ProgramValue::Int32(retained_int32(int32_literal(9))),
                         address
                     ),
                     &context,
@@ -3036,31 +3013,27 @@ fn cold_pointer_frame_refusals_do_not_scan_history() {
             if let Some(offset) = overwrite {
                 memory = memory.store(
                     field.offset_by_bytes(offset),
-                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                        9u32.into(),
-                    )),
+                    ProgramValue::Int32(retained_int32(int32_literal(9))),
                 );
             }
             for index in 0..size {
                 memory = memory.store(
                     write.clone(),
-                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                        index.into(),
-                    )),
+                    ProgramValue::Int32(retained_int32(int32_literal(index))),
                 );
             }
             let current = crate::kernel::intern_memory(memory);
             let facts = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     field.clone(),
-                    0u32.into(),
-                    8u32.into(),
+                    &int32_literal(0),
+                    &int32_literal(8),
                     1,
                 ))),
                 right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     write,
-                    0u32.into(),
-                    4u32.into(),
+                    &int32_literal(0),
+                    &int32_literal(4),
                     1,
                 ))),
             });
@@ -3268,21 +3241,22 @@ fn symbolic_store_into_loaded_run_bounds_logical_slot_work() {
                 .with_block(base.base.clone(), count * 4)
                 .with_seeded_cells(base.clone(), 4, ProgramType::Int32, 0, count, source);
             assert_eq!(memory.cells.runs_in_block(&base.base).count(), 1);
-            let index = OldMachineTerm::var(Variable(999_900));
+            let index = int32_var(Variable(999_900));
             let facts = if bounded {
                 PureFactContext::new()
                     .assume_condition_field(
-                        StoredConditionTerm::signed_less_equal(1u32.into(), index.clone()),
+                        root_condition::signed_less_equal(int32_literal(1), index.clone()),
                         true,
                     )
                     .assume_condition_field(
-                        StoredConditionTerm::signed_less_than(index.clone(), (count - 1).into()),
+                        root_condition::signed_less_than(index.clone(), int32_literal(count - 1)),
                         true,
                     )
             } else {
                 PureFactContext::new()
             };
-            let write = base.offset_by_elements(index, 4);
+            let write =
+                base.offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
             let mut work = Vec::new();
             for _ in 0..3 {
                 let (after, units) = crate::instrumentation::measure_deterministic_work(|| {
@@ -3382,8 +3356,8 @@ fn compact_run_store_declines_crowded_anchor_buckets() {
         let separate = |count| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new(
                 base.clone(),
-                0u32.into(),
-                count,
+                &int32_literal(0),
+                &count,
             ))),
             right: Box::new(Resource::Memory(
                 crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),
@@ -3391,7 +3365,7 @@ fn compact_run_store_declines_crowded_anchor_buckets() {
         };
         let mut facts = PureFactContext::new();
         for i in 0..size {
-            facts = facts.assume_proposition(separate((4 + i).into()));
+            facts = facts.assume_proposition(separate(int32_literal(4 + i)));
         }
         let mut work = Vec::new();
         for _ in 0..3 {
@@ -3402,7 +3376,7 @@ fn compact_run_store_declines_crowded_anchor_buckets() {
             work.push(units);
         }
         samples.push((size, work));
-        let selected = PureFactContext::new().assume_proposition(separate(4u32.into()));
+        let selected = PureFactContext::new().assume_proposition(separate(int32_literal(4)));
         assert!(
             memory
                 .without_possible_aliasing_cells(&write, 4, &selected)
@@ -3414,7 +3388,7 @@ fn compact_run_store_declines_crowded_anchor_buckets() {
                 .has_known_cell_at(&base),
             "stated write member must cover every written byte"
         );
-        let partial = PureFactContext::new().assume_proposition(separate(1u32.into()));
+        let partial = PureFactContext::new().assume_proposition(separate(int32_literal(1)));
         assert!(
             !memory
                 .without_possible_aliasing_cells(&write, 4, &partial)
@@ -3638,10 +3612,7 @@ fn wide_store_comparisons_keep_retained_arithmetic_and_exact_sources() {
                 KernelType::Program(format.program_type()),
                 Variable(999_300),
             );
-            let one = KernelTerm::retained_native_machine_operand(
-                format,
-                &OldMachineTerm::int64_constant(1),
-            );
+            let one = int64_literal(1).with_machine_observation_type(format);
             for _ in 0..size {
                 root = KernelTerm::machine_binary_shared(
                     format,
@@ -3660,7 +3631,7 @@ fn wide_store_comparisons_keep_retained_arithmetic_and_exact_sources() {
                 CompareRelation::Equal,
                 [
                     MachineOperandView::Shared(&root),
-                    MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+                    MachineOperandView::Shared(&int64_literal(0)),
                 ],
             );
             let empty = PureFactContext::new();
@@ -3814,11 +3785,16 @@ fn kept_call_scalar_read_equality_work(
         let version = point
             .unchanged_since(&cell, 4)
             .unwrap_or_else(|| point.for_exact_read());
-        crate::kernel::eval::scalar_read_for_exact_cell_at(&version, &cell, LoadKind::Int32, 4)
+        let read =
+            crate::kernel::eval::select_exact_scalar_cell(&version, &cell, LoadKind::Int32, 4);
+        KernelTerm::from_owned_machine_read(
+            MachineIntegerType::Int32,
+            read.written_read(LoadKind::Int32),
+        )
     };
     let (left, right) = (read(&before), read(&after));
     assert_ne!(left, right, "the call ends the read's version");
-    let equal = Proposition::condition_is(StoredConditionTerm::int32_equal(left, right), true);
+    let equal = Proposition::condition_is(root_condition::int32_equal(left, right), true);
     let context = unrelated_condition_facts(fact_count);
     crate::instrumentation::measure_deterministic_work(|| context.contains_known(&equal))
 }

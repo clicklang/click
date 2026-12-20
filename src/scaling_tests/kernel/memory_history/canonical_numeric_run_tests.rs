@@ -55,21 +55,9 @@ fn deep_canonicalization_preserves_numeric_load_and_copy_runs() {
                 assert_eq!(canonical, memory);
                 for index in [0, 1, size - 1] {
                     let value = run.value(index);
-                    let bits = match &value {
-                        ProgramValue::Float32(bits) => MachineOperandView::Old(bits.old_form()),
-                        ProgramValue::Float64(bits) => MachineOperandView::Old(bits.old_form()),
-                        value @ (ProgramValue::Int32(_)
-                        | ProgramValue::UInt32(_)
-                        | ProgramValue::Int8(_)
-                        | ProgramValue::UInt8(_)
-                        | ProgramValue::Int16(_)
-                        | ProgramValue::UInt16(_)
-                        | ProgramValue::Int64(_)
-                        | ProgramValue::UInt64(_)
-                        | ProgramValue::Int128(_)
-                        | ProgramValue::UInt128(_)) => value.written_integer_operand().unwrap().1,
-                        _ => unreachable!("numeric cell"),
-                    };
+                    assert_eq!(value.program_type(), element_type);
+                    let bits = crate::kernel::spec::program_value_bitvector_input(&value)
+                        .expect("numeric cell");
                     // Scalar run values retain the read even when checking
                     // can resolve its source to a stored literal.
                     assert!(bits.written_read_point().is_some() || bits.variable().is_some());
@@ -84,4 +72,32 @@ fn deep_canonicalization_preserves_numeric_load_and_copy_runs() {
             );
         }
     }
+}
+
+#[test]
+fn shared_float_expressions_are_canonicalized_once_per_node() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = KernelFloatType::Float64;
+    let exports = KernelTermExport::float_export_count();
+    let mut costs = Vec::new();
+    for size in [16, 64, 256] {
+        let mut root = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            crate::kernel::Variable(7_629_020 + size),
+        );
+        for _ in 0..size {
+            root = KernelTerm::float_binary(format, FloatBinaryOperator::Add, [root.clone(), root])
+                .unwrap();
+        }
+        let (canonical, work) =
+            crate::instrumentation::measure_deterministic_work(|| structural_root(&root));
+        assert_eq!(canonical, root);
+        assert!(!root.has_cached_machine_leaf());
+        costs.push(work);
+    }
+    assert!(
+        costs[0] > 0 && costs.windows(2).all(|pair| pair[1] <= 4 * pair[0] + 32),
+        "{costs:?}"
+    );
+    assert_eq!(KernelTermExport::float_export_count(), exports);
 }

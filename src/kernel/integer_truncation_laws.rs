@@ -3,7 +3,7 @@
 use super::prelude::*;
 use crate::kernel::IntegerComparisonOperator as Comparison;
 
-pub(crate) fn integer_truncation_law_requirements(name: &str) -> Option<usize> {
+pub fn integer_truncation_law_requirements(name: &str) -> Option<usize> {
     Some(match name {
         "click::integer::truncation_identity" => 1,
         "click::integer::quotient_negate_divisor" | "click::integer::remainder_negate_divisor" => 2,
@@ -15,7 +15,7 @@ pub(crate) fn integer_truncation_law_requirements(name: &str) -> Option<usize> {
     })
 }
 
-pub(crate) fn prove_integer_truncation_law(
+pub fn prove_integer_truncation_law(
     name: &str,
     n: SharedIntegerTerm,
     d: SharedIntegerTerm,

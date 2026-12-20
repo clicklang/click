@@ -1,16 +1,7 @@
 use super::*;
 use crate::kernel::VerificationSession;
 
-const FORMATS: [MachineIntegerType; 8] = [
-    MachineIntegerType::Int8,
-    MachineIntegerType::UInt8,
-    MachineIntegerType::Int16,
-    MachineIntegerType::UInt16,
-    MachineIntegerType::Int32,
-    MachineIntegerType::UInt32,
-    MachineIntegerType::Int64,
-    MachineIntegerType::UInt64,
-];
+use crate::kernel::machine_integer::FORMATS_THROUGH_64 as FORMATS;
 const OPS: [MachineBinaryOp; 5] = [
     MachineBinaryOp::Add,
     MachineBinaryOp::Subtract,
@@ -19,36 +10,25 @@ const OPS: [MachineBinaryOp; 5] = [
     MachineBinaryOp::Remainder,
 ];
 
-fn native(format: MachineIntegerType, term: OldMachineTerm) -> ProgramValue {
-    match format {
-        MachineIntegerType::Int8 => {
-            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(term))
-        }
-        MachineIntegerType::UInt8 => {
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(term))
-        }
-        MachineIntegerType::Int16 => {
-            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(term))
-        }
-        MachineIntegerType::UInt16 => {
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(term))
-        }
-        _ => wrap(format, term),
-    }
+fn native(format: MachineIntegerType, term: KernelTerm) -> ProgramValue {
+    value_of(format, term)
 }
-fn operand(format: MachineIntegerType, value: &OldMachineTerm, shared: bool) -> SpecValue {
+fn operand(format: MachineIntegerType, value: &KernelTerm, shared: bool) -> SpecValue {
     if shared {
-        KernelTerm::retained_machine_operand(format, MachineOperandView::Old(value)).into()
+        value.with_machine_observation_type(format).into()
     } else {
         native(format, value.clone()).into()
     }
 }
 
-// Materialize only in the oracle: shared observations deliberately keep an
-// opaque operand behind a retained cast rather than a boxed native tree.
+// Rebuild the oracle's integer observations from their typed operands.
+// A promoted operand can be observed in a wider domain without itself
+// being a program result of that width.
 pub(super) fn native_integer(value: &SharedIntegerTerm) -> IntegerTerm {
     match value.as_ref() {
-        IntegerTerm::Machine(m) => IntegerTerm::from_machine(m.ty(), m.value().clone()).unwrap(),
+        IntegerTerm::Machine(m) => {
+            IntegerTerm::from_machine(m.ty(), m.evidence_operand()).expect("integer conversion")
+        }
         IntegerTerm::Add(a, b) => IntegerTerm::add(native_integer(a), native_integer(b)),
         IntegerTerm::Subtract(a, b) => IntegerTerm::subtract(native_integer(a), native_integer(b)),
         IntegerTerm::Multiply(a, b) => IntegerTerm::multiply(native_integer(a), native_integer(b)),
@@ -93,28 +73,18 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                     budget.program_definedness = defined;
                     for case in 0..4 {
                         let term = |format: MachineIntegerType, id| match case {
-                            0 => OldMachineTerm::var(Variable(id)),
-                            1 => OldMachineTerm::opaque_conversion(
-                                "mixed_operand",
-                                OldMachineTerm::var(Variable(id)),
-                            ),
-                            2 => crate::kernel::machine_integer::range::constant_word(
-                                format,
-                                &0.into(),
-                            )
-                            .unwrap(),
+                            0 => roots::machine_variable(format, Variable(id)),
+                            1 => opaque(format, "mixed_operand", Variable(id)),
+                            2 => constant_word(format, &0.into()).unwrap(),
                             _ => {
                                 let high = num_bigint::BigInt::from(1u8)
-                                    << (format.format().bits()
-                                        - u32::from(format.format().is_signed()))
-                                        as usize;
-                                let n = if format.format().is_signed() {
+                                    << (format.bits() - u32::from(format.is_signed())) as usize;
+                                let n = if format.is_signed() {
                                     -high
                                 } else {
                                     high - 1u8
                                 };
-                                crate::kernel::machine_integer::range::constant_word(format, &n)
-                                    .unwrap()
+                                constant_word(format, &n).unwrap()
                             }
                         };
                         let left = term(a, 995450);
@@ -181,7 +151,7 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
         let leaf = |format, id| {
             Box::new(SpecExpression::value(native(
                 format,
-                OldMachineTerm::var(Variable(id)),
+                roots::machine_variable(format, Variable(id)),
             )))
         };
         let expression = SpecExpression::Add(
@@ -217,46 +187,129 @@ mod scaling_tests {
 }
 
 #[test]
-fn mixed_literal_arithmetic_preserves_native_identities_and_signed_refusals() {
+fn mixed_literal_arithmetic_preserves_operand_spellings_and_signed_refusals() {
     use MachineBinaryOp::{Add, Divide, Multiply, Remainder, Subtract};
     use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-
     let _session = VerificationSession::enter();
-    for (format, left_format, right_format) in [
-        (Int32, Int64, Int64),
-        (UInt32, UInt64, Int32),
-        (Int64, UInt64, UInt32),
-        (Int64, UInt64, Int64),
-        (Int64, Int64, UInt64),
-        (UInt64, Int64, UInt64),
-    ] {
-        for (a, b) in [
-            (0, 7),
-            (7, 0),
-            (1, 7),
-            (7, 1),
-            (7, 7),
-            (i64::MAX as u128, 2),
-            (1_u128 << 63, u64::MAX.into()),
+    let word = KernelTerm::machine_word;
+    let raw = |ty, op, a, b| KernelTerm::machine_binary_shared(ty, op, [a, b]);
+    let run = |ty, op, a, b, expected| {
+        let exports = KernelTermExport::machine_export_count();
+        let result = logical_binary(ty, op, a, b);
+        assert_eq!(result, expected, "{ty:?} {op:?}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    };
+    let seven = word(Int64, 7);
+    let unsigned = word(UInt64, 7);
+    let high = 1u128 << 63;
+    let mask = u128::from(u64::MAX);
+    // A wide operand in word32 arithmetic is not a word32 literal.
+    run(
+        Int32,
+        Subtract,
+        seven.clone(),
+        seven.clone(),
+        word(Int32, 0),
+    );
+    run(
+        Int32,
+        Add,
+        seven.clone(),
+        word(Int64, 0),
+        raw(Int32, Add, seven.clone(), word(Int64, 0)),
+    );
+    for (op, n) in [(Add, 0), (Subtract, 0), (Multiply, 1), (Divide, 1)] {
+        run(
+            UInt32,
+            op,
+            unsigned.clone(),
+            word(Int32, n),
+            unsigned.with_machine_observation_type(UInt32),
+        );
+    }
+    run(
+        UInt32,
+        Multiply,
+        unsigned.clone(),
+        word(Int32, 0),
+        word(UInt32, 0),
+    );
+    run(
+        UInt32,
+        Divide,
+        unsigned.clone(),
+        word(Int32, 0),
+        raw(UInt32, Divide, unsigned.clone(), word(UInt32, 0)),
+    );
+
+    // A signed wide operation reads both wide spellings as signed bits.
+    // Overflow and division by zero keep both signed literal operands.
+    for (left, right) in [(UInt64, Int64), (Int64, UInt64)] {
+        for (op, a, b, answer) in [
+            (Add, 0, 7, Some(7)),
+            (Subtract, 7, 7, Some(0)),
+            (Multiply, 7, 0, Some(0)),
+            (Divide, mask, 2, Some(0)),
+            (Remainder, mask, 2, Some(mask)),
+            (Add, high - 1, 2, None),
+            (Subtract, high, 1, None),
+            (Multiply, high - 1, 2, None),
+            (Divide, high, mask, None),
+            (Remainder, high, mask, None),
+            (Divide, 7, 0, None),
         ] {
-            let left = KernelTerm::machine_word(left_format, a);
-            let right = KernelTerm::machine_word(right_format, b);
-            for op in [Add, Subtract, Multiply, Divide, Remainder] {
-                let expected = OldMachineTerm::logical_machine_binary(
-                    format,
-                    op,
-                    left.machine_literal().unwrap().old_term(),
-                    right.machine_literal().unwrap().old_term(),
-                );
-                let exports = KernelTermExport::machine_export_count();
-                let result = logical_binary(format, op, left.clone(), right.clone());
-                assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert_eq!(
-                    KernelTermExport::machine(&result).unwrap(),
-                    expected,
-                    "{format:?} {left_format:?} {a} {op:?} {right_format:?} {b}"
-                );
-            }
+            let expected = answer
+                .map(|bits| word(Int64, bits))
+                .unwrap_or_else(|| raw(Int64, op, word(Int64, a), word(Int64, b)));
+            run(Int64, op, word(left, a), word(right, b), expected);
         }
     }
+    let narrow = word(UInt32, 7);
+    run(
+        Int64,
+        Multiply,
+        word(UInt64, 1),
+        narrow.clone(),
+        narrow.with_machine_observation_type(Int64),
+    );
+    run(
+        Int64,
+        Add,
+        unsigned.clone(),
+        narrow.clone(),
+        raw(
+            Int64,
+            Add,
+            unsigned.with_machine_observation_type(Int64),
+            narrow,
+        ),
+    );
+    for (op, n) in [(Add, 0), (Subtract, 0), (Multiply, 1)] {
+        run(
+            UInt64,
+            op,
+            seven.clone(),
+            word(UInt64, n),
+            seven.with_machine_observation_type(UInt64),
+        );
+    }
+    run(
+        UInt64,
+        Multiply,
+        seven.clone(),
+        word(UInt64, 0),
+        word(UInt64, 0),
+    );
+    run(
+        UInt64,
+        Divide,
+        seven.clone(),
+        word(UInt64, 1),
+        raw(
+            UInt64,
+            Divide,
+            seven.with_machine_observation_type(UInt64),
+            word(UInt64, 1),
+        ),
+    );
 }

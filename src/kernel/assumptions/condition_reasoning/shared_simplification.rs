@@ -1,12 +1,109 @@
-//! Checking-only simplification of retained machine operands. No lowering
+//! Checking-only simplification of retained numeric operands. No lowering
 //! path uses these fact-dependent readings.
 use super::*;
-use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::{
-    KernelTerm, KernelTermNode, KernelType, MachineOperandView as V, SharedMachineIntegerTerm as S,
+    FloatOperandView, KernelTerm, KernelTermNode, KernelType, MachineOperandView as V,
+    SharedMachineIntegerTerm as S, WrittenWordSlot,
 };
 
+/// A constant at `format`, as a retained machine literal.
+fn literal(format: MachineIntegerType, bits: u128) -> S {
+    S::from_shared(format, KernelTerm::machine_word(format, bits)).expect("machine literal")
+}
+
 impl PureFactContext {
+    /// Arithmetic can share both its operands at every level. Select a known
+    /// branch before descending, and simplify conversion inputs at their own
+    /// integer format. Calls and match binders stay opaque.
+    pub(super) fn simplify_float_operand_under_assumptions(
+        &self,
+        operand: FloatOperandView<'_>,
+    ) -> KernelTerm {
+        enum Step<'a> {
+            Enter,
+            Arithmetic,
+            Argument(&'a KernelTerm),
+            Selected(&'a KernelTerm),
+            Conditional(&'a [KernelTerm; 3]),
+        }
+        let root = operand.retained_operand();
+        let mut mapped = crate::id_hash::U64Map::<KernelTerm>::default();
+        let mut pending = vec![(&root, Step::Enter)];
+        while let Some((term, step)) = pending.pop() {
+            let result = match step {
+                Step::Enter => {
+                    if mapped.contains_key(&term.id()) {
+                        continue;
+                    }
+                    crate::instrumentation::record_deterministic_work(1);
+                    if let KernelType::Program(source) = term.ty()
+                        && let Some(format) = MachineIntegerType::from_program_type(*source)
+                    {
+                        let child = self
+                            .simplify_machine_operand_under_assumptions(V::Shared(term), format);
+                        mapped.insert(
+                            term.id(),
+                            child.producer().with_machine_observation_type(format),
+                        );
+                        continue;
+                    }
+                    match term.node() {
+                        KernelTermNode::FloatNegate { .. }
+                        | KernelTermNode::FloatBinary { .. }
+                        | KernelTermNode::FloatConvert { .. } => {
+                            pending.push((term, Step::Arithmetic));
+                            pending.extend(
+                                term.children()
+                                    .iter()
+                                    .rev()
+                                    .map(|child| (child, Step::Enter)),
+                            );
+                            continue;
+                        }
+                        KernelTermNode::If { arguments } => {
+                            let [guard, yes, no] = arguments;
+                            if let Some(take_yes) =
+                                self.decide_boolean_operand(BooleanOperandView::Shared(guard))
+                            {
+                                let arm = if take_yes { yes } else { no };
+                                pending.push((term, Step::Selected(arm)));
+                                pending.push((arm, Step::Enter));
+                            } else {
+                                pending.push((term, Step::Conditional(arguments)));
+                                pending.push((no, Step::Enter));
+                                pending.push((yes, Step::Enter));
+                            }
+                            continue;
+                        }
+                        KernelTermNode::ObservedArgument(_)
+                        | KernelTermNode::CallArgument(_)
+                        | KernelTermNode::NativeDescriptor(_) => {
+                            let child = FloatOperandView::argument_root(term)
+                                .expect("stored floating point argument");
+                            pending.push((term, Step::Argument(child)));
+                            pending.push((child, Step::Enter));
+                            continue;
+                        }
+                        _ => term.clone(),
+                    }
+                }
+                Step::Arithmetic => {
+                    term.rebuild_float_operation(|child| mapped[&child.id()].clone())
+                }
+                Step::Argument(child) if &mapped[&child.id()] == child => term.clone(),
+                Step::Argument(child) | Step::Selected(child) => mapped[&child.id()].clone(),
+                Step::Conditional([guard, yes, no]) => KernelTerm::conditional([
+                    guard.clone(),
+                    mapped[&yes.id()].clone(),
+                    mapped[&no.id()].clone(),
+                ])
+                .expect("typed conditional operands"),
+            };
+            mapped.insert(term.id(), result);
+        }
+        mapped.remove(&root.id()).expect("simplified float operand")
+    }
+
     /// The native simplifier's rules on a shared DAG. A query memo ensures that
     /// common children are inspected once under this fixed fact context.
     pub(in crate::kernel) fn simplify_machine_operand_under_assumptions(
@@ -16,17 +113,12 @@ impl PureFactContext {
     ) -> S {
         fn walk(
             facts: &PureFactContext,
-            operand: V<'_>,
+            root: &KernelTerm,
             format: MachineIntegerType,
             preserve_written: bool,
             memo: &mut BTreeMap<(u64, MachineIntegerType, bool), S>,
         ) -> S {
-            let V::Shared(root) = operand else {
-                let V::Old(term) = operand else {
-                    unreachable!()
-                };
-                return S::intern(format, facts.simplify_bitvector_under_assumptions(term));
-            };
+            let operand = V::Shared(root);
             let key = (root.id(), format, preserve_written);
             if let Some(value) = memo.get(&key) {
                 return value.clone();
@@ -35,7 +127,7 @@ impl PureFactContext {
             if let KernelTermNode::Fold(fold) = root.node()
                 && let Some(result) = fold.trivial_int32_result()
             {
-                let value = walk(facts, V::Shared(&result), format, preserve_written, memo);
+                let value = walk(facts, &result, format, preserve_written, memo);
                 memo.insert(key, value.clone());
                 return value;
             }
@@ -47,13 +139,20 @@ impl PureFactContext {
                     V::Shared(&root).retain(format)
                 }
             };
-            let node =
-                |value: &S| KernelTerm::retained_machine_operand(value.ty(), value.operand_view());
-            let result = if let Some(bits) = facts.equality_graph.direct_scalar_constant(operand) {
-                S::intern(format, OldMachineTerm::constant(bits))
+            let node = |value: &S| value.producer().with_machine_observation_type(value.ty());
+            // The scalar classes hold 32-bit words: their constant says nothing
+            // about the other bits of a wider or narrower observation.
+            let word32 = matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            );
+            let result = if word32
+                && let Some(bits) = facts.equality_graph.direct_scalar_constant(operand)
+            {
+                literal(format, u128::from(bits))
             } else if let KernelTermNode::BoolCast { operand, .. } = root.node() {
                 match facts.decide_boolean_operand(BooleanOperandView::Shared(operand)) {
-                    Some(truth) => S::intern(format, OldMachineTerm::constant(u32::from(truth))),
+                    Some(truth) => literal(format, u128::from(truth)),
                     None => retain(root.clone()),
                 }
             } else if matches!(
@@ -64,16 +163,41 @@ impl PureFactContext {
                 // Exact class substitution above may settle an opaque call.
                 // Otherwise its written application stays intact through checking.
                 retain(root.clone())
-            } else if let Some(native) = root.machine_conversion_leaf() {
-                S::intern(format, facts.simplify_bitvector_under_assumptions(native))
-            } else if let Some(carrier) = facts.narrowed_cast_carrier_view(operand) {
-                walk(
-                    facts,
-                    carrier.operand_view(),
-                    format,
-                    preserve_written,
-                    memo,
+            } else if let KernelTermNode::MachineObservationInput { observation, .. } = root.node()
+            {
+                let producer = observation.producer();
+                let simplified = walk(facts, producer, format, preserve_written, memo);
+                if simplified.producer() == producer {
+                    retain(root.clone())
+                } else {
+                    simplified
+                }
+            } else if let Some(slot @ WrittenWordSlot::BoolCast(..)) =
+                root.node().written_word_slot()
+            {
+                walk(facts, &slot.opened(format), format, preserve_written, memo)
+            } else if root.node().written_word_slots().is_some() {
+                // Preserve untyped calls, simplifying each typed argument at
+                // its own width. A conversion can fold after its child changes.
+                retain(
+                    root.map_word_slot_roots(|input| {
+                        if let Some(float) = FloatOperandView::from_shared(input) {
+                            return Some(facts.simplify_float_operand_under_assumptions(float));
+                        }
+                        let KernelType::Program(program) = input.ty() else {
+                            return None;
+                        };
+                        let ty = MachineIntegerType::from_program_type(*program)?;
+                        Some(node(&walk(facts, input, ty, true, memo)))
+                    })
+                    .expect("checking preserves numeric word arguments"),
                 )
+            } else if let KernelTermNode::FloatConvert { operand: child, .. } = root.node() {
+                let simplified =
+                    facts.simplify_float_operand_under_assumptions(FloatOperandView::Shared(child));
+                retain(root.rebuild_float_operation(|_| simplified.clone()))
+            } else if let Some(carrier) = facts.decided_narrowed_cast_carrier(operand) {
+                walk(facts, &carrier, format, preserve_written, memo)
             } else {
                 match root.node() {
                     KernelTermNode::Match(_) => retain(root.clone()),
@@ -86,13 +210,7 @@ impl PureFactContext {
                                 {
                                     // A numeric observation can normalize a read within
                                     // the argument. The call retains its written producer.
-                                    return node(&walk(
-                                        facts,
-                                        V::Shared(argument),
-                                        format,
-                                        true,
-                                        memo,
-                                    ));
+                                    return node(&walk(facts, argument, format, true, memo));
                                 }
                                 argument.clone()
                             })
@@ -110,29 +228,25 @@ impl PureFactContext {
                         let [start, end, initial] = [start, end, initial].map(|child| {
                             node(&walk(
                                 facts,
-                                V::Shared(child),
+                                child,
                                 MachineIntegerType::Int32,
                                 preserve_written,
                                 memo,
                             ))
                         });
                         let arguments = [start, end, initial, body.clone()];
-                        let fold = crate::kernel::KernelFold {
-                            index: fold.index,
-                            accumulator: fold.accumulator,
-                            item: fold.item,
-                            arguments,
-                            names: fold.names.clone(),
-                        };
+                        let fold = fold
+                            .with_arguments(arguments)
+                            .expect("Int32 fold simplification");
                         retain(fold.simplify_machine().unwrap_or_else(|| fold.into_term()))
                     }
-                    KernelTermNode::MachineIf { arguments } => {
+                    KernelTermNode::If { arguments } => {
                         match facts
                             .decide_boolean_operand(BooleanOperandView::Shared(&arguments[0]))
                         {
                             Some(value) => walk(
                                 facts,
-                                V::Shared(&arguments[if value { 1 } else { 2 }]),
+                                &arguments[if value { 1 } else { 2 }],
                                 format,
                                 preserve_written,
                                 memo,
@@ -140,14 +254,14 @@ impl PureFactContext {
                             None => {
                                 let left = node(&walk(
                                     facts,
-                                    V::Shared(&arguments[1]),
+                                    &arguments[1],
                                     format,
                                     preserve_written,
                                     memo,
                                 ));
                                 let right = node(&walk(
                                     facts,
-                                    V::Shared(&arguments[2]),
+                                    &arguments[2],
                                     format,
                                     preserve_written,
                                     memo,
@@ -170,9 +284,9 @@ impl PureFactContext {
                         operator,
                         arguments: [a, b],
                     } => {
-                        let a = walk(facts, V::Shared(a), *op_format, preserve_written, memo);
+                        let a = walk(facts, a, *op_format, preserve_written, memo);
                         let count_format = V::Shared(b).binary_right_format(*operator, *op_format);
-                        let b = walk(facts, V::Shared(b), count_format, preserve_written, memo);
+                        let b = walk(facts, b, count_format, preserve_written, memo);
                         let children = [node(&a), node(&b)];
                         let operator = KernelTerm::machine_binary_shared(
                             *op_format,
@@ -186,8 +300,7 @@ impl PureFactContext {
                         operator,
                         operand: child,
                     } => {
-                        let child =
-                            walk(facts, V::Shared(child), *op_format, preserve_written, memo);
+                        let child = walk(facts, child, *op_format, preserve_written, memo);
                         let child = node(&child);
                         let unary =
                             KernelTerm::machine_unary_shared(*op_format, *operator, child.clone());
@@ -205,10 +318,9 @@ impl PureFactContext {
                             && let Some(bits) =
                                 facts.wide_constant_from_equalities_view(V::Shared(child))
                         {
-                            S::intern(format, OldMachineTerm::constant(bits as u32))
+                            literal(format, u128::from(bits as u32))
                         } else {
-                            let child =
-                                walk(facts, V::Shared(child), *source, preserve_written, memo);
+                            let child = walk(facts, child, *source, preserve_written, memo);
                             let child = node(&child);
                             retain(if *encoding == MachineCastSpelling::Generic {
                                 child.checking_machine_cast(*source, *destination)
@@ -223,83 +335,8 @@ impl PureFactContext {
             memo.insert(key, result.clone());
             result
         }
-        walk(self, operand, format, false, &mut BTreeMap::new())
-    }
-
-    /// The same widened-narrowing rule as `narrowed_cast_carrier`, retaining
-    /// the selected carrier and expressing its existing bounds as views.
-    fn narrowed_cast_carrier_view(&self, term: V<'_>) -> Option<S> {
-        let (_, narrowed) = term.narrow_widening32_operand()?;
-        let (MachineCastSpelling::Generic, source, destination, value) = narrowed.cast()? else {
-            return None;
-        };
-        let bits = destination.format().bits();
-        let source_bits = source.format().bits();
-        if !matches!(bits, 8 | 16)
-            || destination.format().contains(source.format())
-            || source_bits > 64
-        {
-            return None;
-        }
-        let (lo, hi) = if destination.format().is_signed() {
-            (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1)
-        } else {
-            (0, (1i64 << bits) - 1)
-        };
-        let source_signed = source.format().is_signed();
-        let needs_lower = source_signed && -(1i128 << (source_bits - 1)) < i128::from(lo);
-        let source_max = if source_signed {
-            (1i128 << (source_bits - 1)) - 1
-        } else {
-            (1i128 << source_bits) - 1
-        };
-        let needs_upper = source_max > i128::from(hi);
-        let original = KernelTerm::retained_machine_operand(source, value);
-        let carrier = if source_bits < 32 {
-            original.checking_machine_cast(source, MachineIntegerType::Int32)
-        } else {
-            original
-        };
-        let bound = |format: MachineIntegerType, relation, n: i64| {
-            let literal = if format == MachineIntegerType::Int64 {
-                OldMachineTerm::int64_constant(n)
-            } else if format == MachineIntegerType::UInt64 {
-                OldMachineTerm::uint64_constant(n as u64)
-            } else {
-                OldMachineTerm::constant(n as u32)
-            };
-            self.decide_boolean_operand(
-                condition_for_operand_views(
-                    format,
-                    relation,
-                    [V::Shared(&carrier), V::Old(&literal)],
-                )
-                .producer_view(),
-            ) == Some(true)
-        };
-        let format = if source_bits < 32 {
-            MachineIntegerType::Int32
-        } else {
-            source
-        };
-        if needs_lower && !bound(format, CompareRelation::GreaterEqual, lo) {
-            return None;
-        }
-        if needs_upper
-            && !(bound(format, CompareRelation::LessEqual, hi)
-                || (matches!(
-                    source,
-                    MachineIntegerType::UInt8 | MachineIntegerType::UInt16
-                ) && bound(MachineIntegerType::UInt32, CompareRelation::LessEqual, hi)))
-        {
-            return None;
-        }
-        let carrier = if source_bits == 64 {
-            carrier.checking_legacy_machine_conversion(source, MachineIntegerType::UInt32)
-        } else {
-            carrier
-        };
-        Some(V::Shared(&carrier).retain(MachineIntegerType::Int32))
+        let V::Shared(root) = operand;
+        walk(self, root, format, false, &mut BTreeMap::new())
     }
 }
 
@@ -307,14 +344,135 @@ impl PureFactContext {
 mod tests {
     use super::*;
     use crate::kernel::{
-        KernelTermExport, MachineBinaryOp as B, MachineIntegerType as T, Variable,
+        FloatBinaryOperator, KernelFloatType, KernelTermExport, MachineBinaryOp as B,
+        MachineIntegerType as T, Variable,
     };
+
+    fn int32_variable(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(T::Int32.program_type()), Variable(id))
+    }
+
+    fn int32(bits: u32) -> KernelTerm {
+        KernelTerm::machine_word(T::Int32, u128::from(bits))
+    }
+
+    fn int32_relation(
+        relation: CompareRelation,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            T::Int32,
+            relation,
+            [V::Shared(left), V::Shared(right)],
+        )
+    }
+
+    fn int32_binary(op: B, left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
+        KernelTerm::machine_binary_shared(T::Int32, op, [left.clone(), right.clone()])
+    }
+
+    #[test]
+    fn float_conversion_checker_rebuild_matches_constant_evaluation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = int32_variable(999953);
+        let term = KernelTerm::float_convert(
+            KernelFloatType::Float32,
+            T::Int32.program_type(),
+            variable.clone(),
+        )
+        .unwrap();
+        let empty = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            empty.simplify_float_operand_under_assumptions(FloatOperandView::Shared(&term)),
+            term
+        );
+        let facts = empty.assume_condition_field(
+            int32_relation(CompareRelation::Equal, &variable, &int32(1)),
+            true,
+        );
+        let result =
+            facts.simplify_float_operand_under_assumptions(FloatOperandView::Shared(&term));
+        assert_eq!(
+            FloatOperandView::Shared(&result).literal_bits(),
+            Some(0x3f800000)
+        );
+        assert!(!variable.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn float_guard_selects_the_observed_sign_of_zero() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = KernelFloatType::Float64;
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1017113));
+        let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+        let zero = format.written_literal(T::UInt64, 0);
+        let negative = KernelTerm::float_negate(format, zero.clone()).unwrap();
+        let choice =
+            KernelTerm::conditional([guard, zero, negative]).expect("typed conditional operands");
+        let simplify = |facts: &PureFactContext| {
+            facts.simplify_float_operand_under_assumptions(FloatOperandView::Shared(&choice))
+        };
+        let empty = PureFactContext::new();
+        let unknown = simplify(&empty);
+        assert!(matches!(unknown.node(), KernelTermNode::If { .. }));
+        for (truth, expected) in [(true, 0), (false, 1u64 << 63)] {
+            let facts = empty
+                .clone()
+                .assume_condition_field(condition.clone(), truth);
+            let result = simplify(&facts);
+            assert_eq!(
+                FloatOperandView::Shared(&result).literal_bits(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn checking_a_nested_word_slot_rewrites_only_the_selected_argument() {
+        use crate::kernel::WrittenMachineLeaf;
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = int32_variable(1017114);
+        let leaf = WrittenWordSlot::rewritten_argument(variable.clone()).unwrap();
+        let nested = WrittenWordSlot::untyped_call("inner".into(), [leaf]);
+        let wide = KernelTerm::machine_word(T::UInt64, 1u128 << 44);
+        let root = KernelTerm::written_word_call(
+            T::UInt64,
+            "outer".into(),
+            [nested, WrittenWordSlot::rewritten_argument(wide).unwrap()],
+        );
+        let facts = PureFactContext::new().assume_condition_field(
+            int32_relation(CompareRelation::Equal, &variable, &int32(7)),
+            true,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let value = facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::UInt64);
+        let result = value.producer();
+        let Some(("outer", [WrittenWordSlot::Call(inner), wide])) =
+            result.node().written_word_slots()
+        else {
+            panic!("expected a retained nested word slot");
+        };
+        let ("inner", [argument]) = inner.parts() else {
+            panic!("expected the nested argument");
+        };
+        assert!(matches!(
+            argument.written_leaf(),
+            Some(WrittenMachineLeaf::Literal(T::Int32, 7))
+        ));
+        assert!(
+            matches!(wide.written_leaf(), Some(WrittenMachineLeaf::Literal(T::UInt64, bits)) if bits == 1u128 << 44)
+        );
+        assert!(!root.node().written_call_has_native_output());
+        assert!(!result.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn checking_an_opaque_mixed_call_keeps_its_original_application() {
-        use crate::kernel::{
-            ExecutionState, KernelTermExport, KernelTermImport, SharedPureApplication,
-        };
+        use crate::kernel::{ExecutionState, KernelTermImport, SharedPureApplication};
 
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
@@ -323,22 +481,28 @@ mod tests {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(995_764));
-        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
+        let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
+            .scalar_operand(MachineIntegerType::UInt16, LoadKind::UInt16);
         let arguments = [
-            PureFunctionArgument::SharedMachine(S::intern(
-                MachineIntegerType::UInt16,
-                read.clone(),
+            crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(
+                S::from_shared(MachineIntegerType::UInt16, read.clone()).expect("typed read"),
             )),
-            PureFunctionArgument::Value(ProgramValue::UInt16(
-                crate::kernel::RetainedUInt16::from_written_word(read),
+            crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt16(
+                crate::kernel::RetainedUInt16::from_read(
+                    crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
+                        .written_read(LoadKind::UInt16),
+                )
+                .expect("registered read"),
             )),
         ];
         for (argument, captured) in arguments.into_iter().zip([true, false]) {
-            let application = SharedPureApplication::intern_fixture(
+            let application = SharedPureApplication::slot_fixture(
                 "opaque_checked_scalar".into(),
-                vec![
+                &[
                     argument,
-                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                    crate::kernel::ApplicationSlot::new(PureFunctionArgument::Integer(
+                        IntegerTerm::constant_i64(4).into(),
+                    )),
                 ],
             );
             let root = KernelTermImport::default().machine_call(format, &application);
@@ -366,31 +530,33 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(1017103);
         let item = Variable(1017104);
-        let var = OldMachineTerm::var;
+        let var = |variable: Variable| {
+            KernelTerm::variable(KernelType::Program(T::Int32.program_type()), variable)
+        };
         let facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(accumulator), OldMachineTerm::constant(2)),
+                int32_relation(CompareRelation::Equal, &var(accumulator), &int32(2)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(item), OldMachineTerm::constant(3)),
+                int32_relation(CompareRelation::Equal, &var(item), &int32(3)),
                 true,
             );
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(var(accumulator)),
-            end: Box::new(var(item)),
-            initial: Box::new(var(item)),
+        let root = crate::kernel::KernelFold::new(
+            crate::kernel::KernelFoldIndex::Int32,
             accumulator,
             item,
-            body: Box::new(OldMachineTerm::subtract(var(accumulator), var(item))),
-        };
-        let root = crate::kernel::KernelFold::import_machine(&native)
-            .unwrap()
-            .into_term();
-        for view in [V::Old(&native), V::Shared(&root)] {
-            let value = facts.simplify_machine_operand_under_assumptions(view, T::Int32);
-            assert_eq!(value.structural_value(), &OldMachineTerm::constant(1));
-        }
+            [
+                var(accumulator),
+                var(item),
+                var(item),
+                int32_binary(B::Subtract, &var(accumulator), &var(item)),
+            ],
+        )
+        .unwrap()
+        .into_term();
+        let value = facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::Int32);
+        assert_eq!(value.operand_view().word32_constant(), Some(1));
     }
 
     #[test]
@@ -420,33 +586,33 @@ mod tests {
     }
 
     #[test]
-    fn simplifying_written_bitwise_operands_applies_the_checked_word_constructor() {
+    fn simplifying_bitwise_operands_with_zero_applies_the_checked_word_constructor() {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
-        let a = OldMachineTerm::var(Variable(1017191));
-        let zero = OldMachineTerm::constant(0);
+        let a = int32_variable(1017191);
+        let zero = int32(0);
         for (op, expected) in [
             (B::BitwiseAnd, zero.clone()),
             (B::BitwiseOr, a.clone()),
             (B::BitwiseXor, a.clone()),
         ] {
-            let written = OldMachineTerm::written_binary(T::Int32, op, a.clone(), zero.clone());
-            let root = KernelTerm::retained_machine_operand(T::Int32, (&written).into());
+            let root = int32_binary(op, &a, &zero);
             let exports = KernelTermExport::machine_export_count();
             let simplified =
                 facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::Int32);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(simplified.structural_value(), &expected);
-            assert_eq!(
-                facts.simplify_bitvector_under_assumptions(&written),
-                expected
+            assert!(
+                simplified
+                    .operand_view()
+                    .same_predicate_operand(V::Shared(&expected)),
+                "{op:?}"
             );
         }
     }
 
     #[test]
     fn checking_a_typed_word_call_simplifies_arguments_at_their_own_formats() {
-        use crate::kernel::{ExecutionState, KernelTermImport};
+        use crate::kernel::ExecutionState;
 
         let _session = crate::kernel::VerificationSession::enter();
         let x = Variable(1017182);
@@ -456,24 +622,23 @@ mod tests {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(1017183));
-        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
-        let sibling = KernelTermImport::default()
-            .machine_arithmetic(T::UInt16, &read)
-            .expect("typed machine read");
-        let nested = KernelTerm::machine_word_call(T::Int16, "inner".into(), vec![variable]);
+        let sibling = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
+            .scalar_operand(T::UInt16, LoadKind::UInt16);
+        let nested =
+            KernelTerm::machine_word_call(T::Int16, "inner".into(), vec![variable.clone()]);
         let root = KernelTerm::machine_word_call(
             T::UInt64,
             "outer".into(),
             vec![nested.clone(), sibling.clone()],
         );
         let facts = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(OldMachineTerm::var(x), OldMachineTerm::constant(7)),
+            int32_relation(CompareRelation::Equal, &variable, &int32(7)),
             true,
         );
 
         let exports = KernelTermExport::machine_export_count();
         let value = facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::UInt64);
-        let result = value.written_root().expect("retained written call");
+        let result = value.producer();
         let KernelTermNode::MachineWordCall { name, arguments } = result.node() else {
             panic!("expected a typed word call");
         };
@@ -537,78 +702,88 @@ mod tests {
         }
     }
 
+    /// Expected values are the native simplifier's answers for the same
+    /// cases and contexts before it was removed: `None` keeps the input.
     #[test]
-    fn shared_checking_simplification_matches_native_rules_and_sources() {
+    fn shared_checking_simplification_folds_operands_known_from_facts() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1017101));
-        let y = OldMachineTerm::var(Variable(1017102));
-        let narrow = OldMachineTerm::machine_integer_cast(
-            T::Int8,
-            T::Int32,
-            OldMachineTerm::machine_integer_cast(T::Int32, T::Int8, x.clone()),
-        );
-        let cases = vec![
-            OldMachineTerm::add(x.clone(), OldMachineTerm::constant(0)),
-            OldMachineTerm::add(x.clone(), y.clone()),
-            OldMachineTerm::multiply(
-                OldMachineTerm::add(x.clone(), OldMachineTerm::constant(2)),
-                y.clone(),
-            ),
-            OldMachineTerm::machine_binary(T::UInt32, B::Divide, x.clone(), y.clone()),
-            OldMachineTerm::machine_binary(
-                T::Int32,
-                B::ShiftLeft,
-                x.clone(),
-                OldMachineTerm::constant(1),
-            ),
-            OldMachineTerm::machine_unary(
+        let x = int32_variable(1017101);
+        let y = int32_variable(1017102);
+        let narrow = KernelTerm::retained_machine_operand(T::Int32, V::Shared(&x))
+            .checking_machine_cast(T::Int32, T::Int8)
+            .checking_machine_cast(T::Int8, T::Int32);
+        let sum = int32_binary(B::Add, &x, &y);
+        let guard = int32_relation(CompareRelation::Equal, &x, &int32(5));
+        let cases = [
+            int32_binary(B::Add, &x, &int32(0)),
+            sum.clone(),
+            int32_binary(B::Multiply, &int32_binary(B::Add, &x, &int32(2)), &y),
+            KernelTerm::machine_binary_shared(T::UInt32, B::Divide, [x.clone(), y.clone()]),
+            int32_binary(B::ShiftLeft, &x, &int32(1)),
+            KernelTerm::machine_unary_shared(
                 T::Int32,
                 crate::kernel::MachineUnaryOp::BitwiseNot,
                 x.clone(),
             ),
             narrow,
-            OldMachineTerm::if_then_else_stored(
-                StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(5)),
-                OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1)),
-                y.clone(),
+            KernelTerm::machine_if_shared(
+                T::Int32,
+                [
+                    guard.kernel_operand(),
+                    int32_binary(B::Add, &x, &int32(1)),
+                    y.clone(),
+                ],
             ),
         ];
+        #[derive(Clone, Copy)]
+        enum Expected {
+            Unchanged,
+            X,
+            Word(u32),
+        }
+        use Expected::{Unchanged as U, Word as W, X};
         let empty = PureFactContext::new();
         let exact = empty
             .clone()
-            .assume_condition_field(
-                StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(5)),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(3)),
-                true,
-            );
+            .assume_condition_field(guard.clone(), true)
+            .assume_condition_field(int32_relation(CompareRelation::Equal, &y, &int32(3)), true);
         let bounded = empty
             .clone()
             .assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    x.clone(),
-                    OldMachineTerm::constant((-128i32) as u32),
-                ),
+                int32_relation(CompareRelation::GreaterEqual, &x, &int32((-128i32) as u32)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(x, OldMachineTerm::constant(127)),
+                int32_relation(CompareRelation::LessEqual, &x, &int32(127)),
                 true,
             );
-        let compound = cases[1].clone();
-        let compound_fact = StoredConditionTerm::int32_equal(compound, OldMachineTerm::constant(9));
-        let compound_context = empty.clone().assume_condition_field(compound_fact, true);
-        for facts in [empty, exact, bounded, compound_context] {
-            for term in &cases {
-                let expected = facts.simplify_bitvector_under_assumptions(term);
-                let input = S::index(T::Int32, term.clone());
+        let compound = empty.clone().assume_condition_field(
+            int32_relation(CompareRelation::Equal, &sum, &int32(9)),
+            true,
+        );
+        let table: [(&str, PureFactContext, [Expected; 8]); 4] = [
+            ("empty", empty, [X, U, U, U, U, U, U, U]),
+            (
+                "exact",
+                exact,
+                [W(5), W(8), W(21), W(1), W(10), W(!5), W(5), W(6)],
+            ),
+            ("bounded", bounded, [X, U, U, U, U, U, X, U]),
+            ("compound", compound, [X, W(9), U, U, U, U, U, U]),
+        ];
+        for (name, facts, expected) in table {
+            for (index, (term, expected)) in cases.iter().zip(expected).enumerate() {
                 let exports = KernelTermExport::machine_export_count();
-                let actual = facts
-                    .simplify_machine_operand_under_assumptions(input.operand_view(), T::Int32);
+                let actual =
+                    facts.simplify_machine_operand_under_assumptions(V::Shared(term), T::Int32);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert_eq!(actual.structural_value(), &expected, "{term:?}");
+                let view = actual.operand_view();
+                let matches = match expected {
+                    U => view.same_predicate_operand(V::Shared(term)),
+                    X => view.same_predicate_operand(V::Shared(&x)),
+                    W(bits) => view.word32_constant() == Some(bits),
+                };
+                assert!(matches, "{name} case {index}: {term:?} => {actual:?}");
             }
         }
     }

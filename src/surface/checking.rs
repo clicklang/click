@@ -401,6 +401,7 @@ pub(super) fn evaluate_witness_tactic_value(
 pub(super) fn apply_witness_tactic(
     witness_value: crate::kernel::ExecutionValue,
     goal: Proposition,
+    range: bool,
     claim_label: &str,
     path_index: usize,
     tactic_index: usize,
@@ -431,15 +432,17 @@ pub(super) fn apply_witness_tactic(
         let Some((carrier, word)) = numeric.value().written_machine() else {
             return Err(wrong_type(expected, actual));
         };
-        if carrier != format || format.format().bits() == 128 && !format.accepts_wide_operand(word)
-        {
+        if carrier != format || format.bits() == 128 && !format.accepts_wide_operand(word) {
             return Err(wrong_type(expected, actual));
         }
         let witness = crate::kernel::StoredMachineTerm::from_value(numeric.into_value())
             .expect("checked machine witness");
         let closed_witness = witness.operand_view().written_literal().is_some();
         let instantiated = substitute_int32_variable_in_proposition(&body, *var, witness);
-        if closed_witness
+        // A range needs the bounds separately even if they or the body
+        // reduce to false. Its driver checks them before focusing the body.
+        if !range
+            && closed_witness
             && matches!(instantiated, Proposition::And(..))
             && has_false_closed_conjunct(&instantiated)
         {
@@ -450,18 +453,16 @@ pub(super) fn apply_witness_tactic(
         }
         return Ok(instantiated);
     }
-    if let Sort::ProgramPointer(expected) | Sort::ProgramObjectPointer(expected, _) = &sort {
+    if let Sort::Pointer(domain) = &sort {
+        let expected = domain.program_type();
         let Some(pointer) = witness_value.pointer() else {
-            return Err(wrong_type(*expected, witness_value.program_type()));
+            return Err(wrong_type(expected, witness_value.program_type()));
         };
         let value = ProgramValue::Pointer(pointer.clone());
         if !expected.accepts(&value) {
-            return Err(wrong_type(*expected, pointer.program_type()));
+            return Err(wrong_type(expected, pointer.program_type()));
         }
-        if let Sort::ProgramObjectPointer(ty, class) = &sort
-            && !crate::kernel::AlgebraicValueType::ObjectPointer(*ty, class.clone())
-                .accepts_program_value(&value)
-        {
+        if domain.object_class().is_some() && !domain.accepts(pointer) {
             return Err(ClickError::new(
                 "pointer witness lacks the required original object class",
             ));

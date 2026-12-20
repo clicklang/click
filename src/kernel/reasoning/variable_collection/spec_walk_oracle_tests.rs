@@ -26,7 +26,7 @@ fn old_collect_spec_expression_bitvector_variables(
             old_collect_spec_integer_variables(value, variables);
         }
         SpecExpression::Value(value) => {
-            collect_program_value_bitvector_variables(value.old_form(), variables)
+            collect_expression_value_bitvector_variables(value.value(), variables)
         }
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
             old_collect_spec_algebraic_expression_bitvector_variables(scrutinee, variables);
@@ -97,7 +97,8 @@ fn old_collect_spec_expression_bitvector_variables(
             old_collect_spec_expression_bitvector_variables(value, variables);
             old_collect_spec_expression_bitvector_variables(body, variables);
         }
-        SpecExpression::PureFunctionApplication { arguments, .. } => {
+        SpecExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 old_collect_spec_function_argument_bitvector_variables(argument, variables);
             }
@@ -254,7 +255,8 @@ fn old_collect_spec_integer_variables(
                 }
             }
             SpecIntegerExpression::Term(term) => collect_integer_variables(term, variables),
-            SpecIntegerExpression::PureFunctionApplication { arguments, .. } => {
+            SpecIntegerExpression::PureFunctionApplication { call, .. } => {
+                let arguments = call.arguments();
                 for argument in arguments {
                     match argument {
                         SpecPureFunctionArgument::ObjectPointer { argument, .. } => {
@@ -348,7 +350,8 @@ fn old_collect_spec_integer_bound_variables_inner(
                 old_collect_spec_integer_bound_variables_inner(&arm.body, variables, integer_seen);
             }
         }
-        SpecIntegerExpression::PureFunctionApplication { arguments, .. } => {
+        SpecIntegerExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 old_collect_spec_integer_bound_argument(argument, variables, integer_seen);
             }
@@ -502,7 +505,8 @@ fn old_collect_spec_integer_bound_expression(
             old_collect_spec_integer_bound_expression(value, variables, integer_seen);
             old_collect_spec_integer_bound_expression(body, variables, integer_seen);
         }
-        SpecExpression::PureFunctionApplication { arguments, .. } => {
+        SpecExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 old_collect_spec_integer_bound_argument(argument, variables, integer_seen);
             }
@@ -576,7 +580,8 @@ fn old_collect_spec_algebraic_bound_identities(
                 old_collect_spec_algebraic_bound_identities(&arm.body, variables, integer_seen);
             }
         }
-        SpecAlgebraicExpressionNode::PureFunctionApplication { arguments, .. } => {
+        SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 old_collect_spec_integer_bound_argument(argument, variables, integer_seen);
             }
@@ -793,7 +798,8 @@ fn old_collect_spec_algebraic_expression_bitvector_variables(
                 old_collect_spec_algebraic_expression_bitvector_variables(&arm.body, variables);
             }
         }
-        SpecAlgebraicExpressionNode::PureFunctionApplication { arguments, .. } => {
+        SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 old_collect_spec_function_argument_bitvector_variables(argument, variables);
             }

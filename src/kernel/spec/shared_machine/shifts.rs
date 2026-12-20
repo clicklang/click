@@ -15,8 +15,8 @@ fn convert(
 
 pub(super) fn apply(
     op: MachineBinaryOp,
-    left: (MachineIntegerType, MachineOperandView<'_>),
-    right: (MachineIntegerType, MachineOperandView<'_>),
+    left: (MachineIntegerType, &KernelTerm),
+    right: (MachineIntegerType, &KernelTerm),
 ) -> Option<PreparedExpression> {
     with_count_width(op, left, right, None)
 }
@@ -27,12 +27,8 @@ pub(super) fn rust(
     right: &SpecValue,
 ) -> Option<PreparedExpression> {
     rust_with_count(op, left, |format, operand_format, operand, bits| {
-        let mut result = with_count_width(
-            op,
-            (operand_format, MachineOperandView::Shared(&operand)),
-            right.machine()?,
-            Some(bits),
-        )?;
+        let mut result =
+            with_count_width(op, (operand_format, &operand), right.machine()?, Some(bits))?;
         // A narrow left shift by a 32-bit count uses the native frontend
         // constructor. Its count-range obligation is retained above.
         if op == MachineBinaryOp::ShiftLeft
@@ -70,7 +66,7 @@ fn rust_with_count(
     ) -> Option<PreparedExpression>,
 ) -> Option<PreparedExpression> {
     let (format, view) = left.machine()?;
-    let bits = format.format().bits();
+    let bits = format.bits();
     if bits > 64 {
         return None;
     }
@@ -83,7 +79,11 @@ fn rust_with_count(
     } else {
         format
     };
-    let operand = convert(format, retained_operand(format, view), operand_format)?;
+    let operand = convert(
+        format,
+        view.with_machine_observation_type(format),
+        operand_format,
+    )?;
     let mut result = shift(format, operand_format, operand, bits)?;
     let KernelType::Program(result_type) = result.value.ty() else {
         unreachable!()
@@ -95,11 +95,11 @@ fn rust_with_count(
 
 fn with_count_width(
     op: MachineBinaryOp,
-    (left_format, left): (MachineIntegerType, MachineOperandView<'_>),
-    (right_format, right): (MachineIntegerType, MachineOperandView<'_>),
+    (left_format, left): (MachineIntegerType, &KernelTerm),
+    (right_format, right): (MachineIntegerType, &KernelTerm),
     count_width: Option<u32>,
 ) -> Option<PreparedExpression> {
-    let operands = ShiftOperands::new(left_format, left, right_format, right)?;
+    let operands = ShiftOperands::new(left_format, left.into(), right_format, right.into())?;
     Some(logical_shift(op, operands, count_width))
 }
 
@@ -145,12 +145,12 @@ impl ShiftOperands {
             retained_operand(right_format, right),
             count_format,
         )?;
-        let wide = format.format().bits() == 64;
+        let wide = format.bits() == 64;
         let program_count_before_widening = (format == MachineIntegerType::UInt64
-            && count_format.format().bits() == 32)
+            && count_format.bits() == 32)
             .then(|| (count_format, count.clone()));
-        if wide && count_format.format().bits() == 32 {
-            let target = if count_format.format().is_signed() {
+        if wide && count_format.bits() == 32 {
+            let target = if count_format.is_signed() {
                 MachineIntegerType::Int64
             } else {
                 MachineIntegerType::UInt64
@@ -158,7 +158,7 @@ impl ShiftOperands {
             count = convert(count_format, count, target)?;
             count_format = target;
         }
-        let word_count = if !wide && count_format.format().bits() == 64 {
+        let word_count = if !wide && count_format.bits() == 64 {
             convert(count_format, count.clone(), MachineIntegerType::UInt32)?
         } else {
             count.clone()
@@ -169,7 +169,17 @@ impl ShiftOperands {
             left,
             checked_count: count,
             word_count,
-            exact_word_count_format: wide.then_some(count_format),
+            // The native operator imports both narrow operands at the
+            // result width. The checked count retains its own domain.
+            // A retained uint64 count follows the same low-word route
+            // as with_retained_uint64_count, including symbolic casts.
+            exact_word_count_format: if wide {
+                Some(count_format)
+            } else if right_format == MachineIntegerType::UInt64 {
+                None
+            } else {
+                Some(format)
+            },
             program_count_before_widening,
         })
     }
@@ -180,7 +190,7 @@ impl ShiftOperands {
         count: KernelTerm,
     ) -> Self {
         let left = retained_operand(format, left);
-        let (word_count, word_format) = if format.format().bits() == 32 {
+        let (word_count, word_format) = if format.bits() == 32 {
             (count.checking_low_word(), MachineIntegerType::UInt32)
         } else {
             (count.clone(), MachineIntegerType::UInt64)
@@ -213,8 +223,8 @@ impl ShiftOperands {
         if let Some(negative) = self.negative_count() {
             require_false(negative);
         }
-        require_false(self.count_too_large(count_width.unwrap_or(self.format.format().bits())));
-        if op == MachineBinaryOp::ShiftLeft && self.format.format().is_signed() {
+        require_false(self.count_too_large(count_width.unwrap_or(self.format.bits())));
+        if op == MachineBinaryOp::ShiftLeft && self.format.is_signed() {
             require_false(self.negative_left());
             domain.push(Proposition::condition_is(self.signed_result_fits(), true));
         }
@@ -250,7 +260,6 @@ impl ShiftOperands {
     pub(in crate::kernel) fn negative_count(&self) -> Option<StoredConditionTerm> {
         let (count_format, count) = self.checked_domain_count();
         count_format
-            .format()
             .is_signed()
             .then(|| Self::compare(count_format, count, CompareRelation::LessThan, 0))
     }
@@ -313,7 +322,7 @@ impl ShiftOperands {
             );
             if (relation == CompareRelation::GreaterEqual && remainder_within_width(bits))
                 || (self.format == MachineIntegerType::UInt64
-                    && count_format.format().is_signed()
+                    && count_format.is_signed()
                     && crate::kernel::proof::arithmetic_special::promoted_right_shift_bound(
                         &Proposition::condition_is(condition.clone(), false),
                     ) == Some(true))
@@ -325,13 +334,9 @@ impl ShiftOperands {
         };
         (
             self.count_format
-                .format()
                 .is_signed()
                 .then(|| check(CompareRelation::LessThan, 0)),
-            check(
-                CompareRelation::GreaterEqual,
-                self.format.format().bits().into(),
-            ),
+            check(CompareRelation::GreaterEqual, self.format.bits().into()),
         )
     }
 
@@ -369,7 +374,7 @@ impl ShiftOperands {
     }
 
     pub(in crate::kernel) fn unsigned_count(&self) -> bool {
-        !self.count_format.format().is_signed()
+        !self.count_format.is_signed()
     }
 
     pub(in crate::kernel) fn signed_result_fits(&self) -> StoredConditionTerm {

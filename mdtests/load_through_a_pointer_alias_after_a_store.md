@@ -54,7 +54,7 @@ void set_up_word(struct node* c) {
                 deduce(separate(memory(p->word), memory(c->up)));
             }
             have c->up == at(statement(2).entry, c->up) by {
-                preserve(memory(c->up), statement(2));
+                close();
             }
             have p == id;
             have p->word == 5;

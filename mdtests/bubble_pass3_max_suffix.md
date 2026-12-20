@@ -81,7 +81,7 @@ int32 bubble_pass3(int32 p[3]) {
                         deduce(separate(memory(p[j + 1]), memory(p[j])));
                     }
                     have p[j] == at(loop(0).statement(0).statement(1).exit, p[j]) by {
-                        preserve(memory(p[j]), loop(0).statement(0).statement(2));
+                        close();
                     }
                     have p[j] == at(before_swap, p[j + 1]) by close();
                     have p[j] <= p[j + 1];
@@ -103,13 +103,13 @@ int32 bubble_pass3(int32 p[3]) {
                                 close();
                             }
                             have at(loop(0).statement(0).statement(1).exit, p[0]) == at(loop(0).statement(0).statement(1).entry, p[0]) by {
-                                preserve(memory(p[0]), loop(0).statement(0).statement(1));
+                                close();
                             }
                             have at(loop(0).statement(0).statement(2).entry, separate(loop(0).statement(0).statement(2).footprint, memory(p[0]))) by {
                                 close();
                             }
                             have at(loop(0).statement(0).statement(2).exit, p[0]) == at(loop(0).statement(0).statement(2).entry, p[0]) by {
-                                preserve(memory(p[0]), loop(0).statement(0).statement(2));
+                                close();
                             }
                             reveal(all_le_range(p, 0, j, p[j + 1]));
                             have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] } by {
@@ -169,6 +169,20 @@ int32 bubble_pass3(int32 p[3]) {
                         }
                     }
                     reveal(all_le_range(p, 0, j, p[j + 1]));
+                }
+            }
+            have forall (m: int32) { 0 <= m and 0 <= m and m < j + 1 implies p[m] <= p[j + 1] } by {
+                intro() {
+                    intro() {
+                        if m == j {
+                            rewrite(m, j);
+                            close();
+                        } else {
+                            have m < j by close();
+                            instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] }, m);
+                            close();
+                        }
+                    }
                 }
             }
             step();

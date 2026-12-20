@@ -47,41 +47,18 @@ pub(super) fn check_function(function: &super::schema::CppFunction) -> Result<()
     use super::schema::CppStatement;
     let mut locals = 0;
     let mut scopes = 0;
-    let mut pending = vec![function.body.as_slice()];
-    while let Some(body) = pending.pop() {
-        for statement in body {
-            crate::instrumentation::record_deterministic_work(1);
-            match statement {
-                CppStatement::Declare { .. } => locals += 1,
-                CppStatement::Scope { body, .. } => {
-                    scopes += 1;
-                    pending.push(body);
-                }
-                CppStatement::TryCatchInt32 {
-                    try_body, handler, ..
-                } => {
-                    locals += 1;
-                    pending.push(try_body);
-                    pending.push(handler);
-                }
-                CppStatement::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                } => {
-                    pending.push(then_branch);
-                    pending.push(else_branch);
-                }
-                CppStatement::While { body, .. } => pending.push(body),
-                _ => {}
-            }
-            limit(
-                "local declarations per function",
-                locals,
-                MAX_LOCAL_DECLARATIONS,
-            )?;
-            limit("cleanup scopes per function", scopes, MAX_CLEANUP_SCOPES)?;
+    for statement in super::schema::inventory_statements(vec![&function.body]) {
+        match statement {
+            CppStatement::Declare { .. } | CppStatement::TryCatchInt32 { .. } => locals += 1,
+            CppStatement::Scope { .. } => scopes += 1,
+            _ => {}
         }
+        limit(
+            "local declarations per function",
+            locals,
+            MAX_LOCAL_DECLARATIONS,
+        )?;
+        limit("cleanup scopes per function", scopes, MAX_CLEANUP_SCOPES)?;
     }
     Ok(())
 }

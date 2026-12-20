@@ -82,7 +82,7 @@ void probe(struct node *p, struct root *root) {
    have separate(statement(2).footprint, memory(nid->right)) by {
        close();
    }
-   preserve(memory(nid->right), statement(2));
+   close();
   }
   have separate(c, memory(near->right));
   have nid == near;
@@ -93,7 +93,7 @@ void probe(struct node *p, struct root *root) {
   apply(separation::contains_refl(memory(nid->right)));
   apply(separation::separate_restrict(at(before_call, c), memory(nid->right), statement(3).footprint, memory(nid->right)));
   have nid->right == at(before_call, nid->right) by {
-   preserve(memory(nid->right), statement(3));
+   close();
   }
   step();
   have cursor == nid;

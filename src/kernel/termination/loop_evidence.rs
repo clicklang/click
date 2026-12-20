@@ -61,54 +61,10 @@ fn children_all(
     statement: &ProgramStatement,
     mut visit: impl FnMut(&ProgramStatement) -> bool,
 ) -> bool {
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => program_loop_regions(body, update.as_deref(), Some(loop_test)).all(visit),
-        ProgramStatement::Seq(statements) => statements.iter().all(|child| visit(child)),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => visit(then_branch) && visit(else_branch),
-        ProgramStatement::Switch { cases, .. } => cases.iter().all(|case| visit(&case.body)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => visit(try_body) && visit(handler),
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => true,
-    }
+    try_for_each_statement_child(statement, StatementOrder::Executable, |child| {
+        visit(child).then_some(()).ok_or(())
+    })
+    .is_ok()
 }
 
 impl LoopSourceIndex {
@@ -185,12 +141,12 @@ impl LoopSourceIndex {
 /// The constructor retains both the selected source identity and the exact
 /// annotated statement to execute. There is no API to retag a completed rule.
 #[derive(Clone, Debug)]
-pub(crate) struct StatementProofInput {
+pub struct StatementProofInput {
     pub(in crate::kernel) statement: ProgramStatement,
     pub(in crate::kernel) loop_evidence: Option<LoopEvidence>,
 }
 impl StatementProofInput {
-    pub(crate) fn statement(&self) -> &ProgramStatement {
+    pub fn statement(&self) -> &ProgramStatement {
         &self.statement
     }
 }
@@ -309,12 +265,12 @@ fn nested_loop_modes(
 
 impl ProgramFunction {
     /// Establish the source index once during function proof setup.
-    pub(crate) fn prepare_loop_proofs(&self) {
+    pub fn prepare_loop_proofs(&self) {
         self.loop_source_index
             .0
             .get_or_init(|| LoopSourceIndex::new(self));
     }
-    pub(crate) fn open_loop_proof(
+    pub fn open_loop_proof(
         &self,
         index: usize,
         statement: ProgramStatement,
@@ -871,46 +827,7 @@ pub(super) mod tests {
         execution: CheckedFunctionExecution,
         rules: Vec<VerifiedLoopRule>,
     ) -> crate::kernel::CompletedContractExecution {
-        use crate::kernel::proof::*;
-        let core = execution.open_outcome(0).unwrap();
-        let mut closing = crate::kernel::ContractClosingContext::new(&execution).open(0, &core);
-        for goal in [
-            ContractClosingGoal::ReturnedResources,
-            ContractClosingGoal::AllocationLifetime,
-            ContractClosingGoal::WriteFootprint,
-        ] {
-            closing = closing.fixture_close_goal(goal);
-        }
-        let mut outcome =
-            FunctionOutcomeObligation::new(0, Arc::new(OutcomeProofState::new(core, ())));
-        outcome.claims = Some(OutcomeClaimGoals::open([], false));
-        outcome.closing = Some(closing);
-        let proof: ProofObject<
-            (),
-            crate::kernel::proof::ProofObligation<(), Arc<OutcomeProofState<()>>>,
-            (),
-        > = ProofObject::root(
-            (),
-            ProofBranch::new(
-                crate::kernel::proof::ProofObligation::FunctionOutcome(outcome),
-                ProofBranchState {
-                    facts: PureFactStore::default(),
-                    execution: None,
-                },
-            ),
-        );
-        let mut owner = proof
-            .open_contract_execution(
-                execution,
-                Some(root),
-                std::iter::once(proof.focused_branch()),
-            )
-            .unwrap();
-        proof
-            .complete_function_outcome_in_execution(&proof, &mut owner)
-            .unwrap()
-            .finish_contract_execution(owner)
-            .unwrap()
+        crate::kernel::CompletedContractExecution::fixture_completed_execution(root, execution)
             .with_loop_rules(rules.into())
     }
 

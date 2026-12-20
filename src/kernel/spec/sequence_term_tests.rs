@@ -1,11 +1,12 @@
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms as roots;
 
 fn singleton(value: u32) -> SequenceTerm {
-    SequenceTerm {
-        element_type: Some(ProgramType::Int32),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(vec![int32(value)].into())),
-    }
+    SequenceTerm::fixture(
+        Some(ProgramType::Int32),
+        SequenceTermNode::Literal(vec![int32(value)].into()),
+    )
 }
 
 #[test]
@@ -13,17 +14,17 @@ fn integer_sequence_equality_has_linear_size_and_logarithmic_depth() {
     for size in [8usize, 32, 128, 512] {
         let mut left = singleton(0);
         for value in 1..size {
-            left = concatenate_sequence_terms(left, singleton(value as u32));
+            left = SequenceTerm::concatenate(left, singleton(value as u32), false).unwrap();
         }
-        let right = SequenceTerm {
-            element_type: Some(ProgramType::Int32),
-            node: std::sync::Arc::new(SequenceTermNode::Literal(
+        let right = SequenceTerm::fixture(
+            Some(ProgramType::Int32),
+            SequenceTermNode::Literal(
                 (0..size)
                     .map(|n| int32(n as u32))
                     .collect::<Vec<_>>()
                     .into(),
-            )),
-        };
+            ),
+        );
         let equality = finite_sequence_equality(&left, &right);
         let mut pending = vec![(&equality, 0)];
         let mut nodes = 0;
@@ -46,13 +47,13 @@ fn repeated_concatenation_shares_the_existing_root() {
     for size in [8usize, 64, 512] {
         let mut sequence = singleton(0);
         for value in 1..size {
-            let previous_root = sequence.node.clone();
-            sequence = concatenate_sequence_terms(sequence, singleton(value as u32));
-            let SequenceTermNode::Concat(left, _) = sequence.node.as_ref() else {
+            let previous_root = sequence.node().clone();
+            sequence = SequenceTerm::concatenate(sequence, singleton(value as u32), false).unwrap();
+            let SequenceTermNode::Concat(left, _) = sequence.node().as_ref() else {
                 panic!("nonempty concatenation should retain a rope node");
             };
             assert!(
-                std::sync::Arc::ptr_eq(&left.node, &previous_root),
+                std::sync::Arc::ptr_eq(left.node(), &previous_root),
                 "concatenating size {value} copied the existing sequence"
             );
         }
@@ -61,19 +62,20 @@ fn repeated_concatenation_shares_the_existing_root() {
 
 #[test]
 fn empty_concatenation_reuses_the_nonempty_root() {
-    let empty = SequenceTerm {
-        element_type: None,
-        node: std::sync::Arc::new(SequenceTermNode::Literal(Vec::new().into())),
-    };
+    let empty = SequenceTerm::fixture(None, SequenceTermNode::Literal(Vec::new().into()));
     let value = singleton(7);
-    let root = value.node.clone();
+    let root = value.node().clone();
 
     assert!(std::sync::Arc::ptr_eq(
-        &concatenate_sequence_terms(empty.clone(), value.clone()).node,
+        SequenceTerm::concatenate(empty.clone(), value.clone(), false)
+            .unwrap()
+            .node(),
         &root,
     ));
     assert!(std::sync::Arc::ptr_eq(
-        &concatenate_sequence_terms(value, empty).node,
+        SequenceTerm::concatenate(value, empty, false)
+            .unwrap()
+            .node(),
         &root,
     ));
 }
@@ -103,7 +105,7 @@ fn evaluated_sequence_keeps_the_existing_program_producer() {
     )
     .unwrap();
     assert_eq!(paths.len(), 1);
-    let SequenceTermNode::Literal(values) = paths[0].value.node.as_ref() else {
+    let SequenceTermNode::Literal(values) = paths[0].value.node().as_ref() else {
         panic!("literal sequence")
     };
     assert_eq!(values.retained_value(0).unwrap().shared(), Some(&root));
@@ -115,26 +117,25 @@ fn evaluated_sequence_keeps_the_existing_program_producer() {
 fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
     use std::hash::{Hash, Hasher};
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::var(Variable(10993402));
+    let word = roots::uint32_var(Variable(10993402));
     let call = |argument| {
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::ClickFunctionApplication {
-                name: "sequence_input".into(),
-                arguments: vec![argument],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+        roots::uint32_value(roots::click_call(
+            "sequence_input",
+            vec![argument],
+            crate::kernel::DeclaredResultType::int32(),
         ))
     };
     let inputs = vec![
-        call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+        call(PureFunctionArgument::from(ProgramValue::UInt32(
+            roots::retained_uint32(word.clone()),
         ))),
-        call(PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
-        )),
-        ProgramValue::from_written_bool(OldMachineTerm::constant(2)),
-        crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc00123)),
-        crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+        call(PureFunctionArgument::from(roots::shared_machine(
+            MachineIntegerType::UInt32,
+            word,
+        ))),
+        crate::kernel::test_terms::bool_literal_value(crate::kernel::MachineIntegerType::Int32, 2),
+        crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc00123)),
+        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
         ProgramValue::typed_pointer(
             Address::symbolic(Variable(10993403)),
             ProgramType::Int32.ptr(),
@@ -169,12 +170,12 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     let _session = VerificationSession::enter();
     let variable = Variable(10993404);
     let root = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), variable);
-    let value = Term::Sequence(SequenceTerm {
-        element_type: Some(ProgramType::UInt32),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
-            ExecutionValue::Shared(root.clone()),
-        ]))),
-    });
+    let value = Term::Sequence(SequenceTerm::fixture(
+        Some(ProgramType::UInt32),
+        SequenceTermNode::Literal(SequenceValues::from_values([ExecutionValue::Shared(
+            root.clone(),
+        )])),
+    ));
     let exports = KernelTermExport::machine_export_count();
     let mut variables = BTreeSet::new();
     crate::kernel::reasoning::collect_term_bitvector_variables(&value, &mut variables);
@@ -182,43 +183,43 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     let unchanged = crate::kernel::reasoning::substitute_bitvector_variable_in_term(
         &value,
         Variable(10993405),
-        &OldMachineTerm::constant(7),
+        &crate::kernel::test_terms::int32_literal(7),
     );
     let Term::Sequence(sequence) = unchanged else {
         panic!("sequence")
     };
-    let SequenceTermNode::Literal(values) = sequence.node.as_ref() else {
+    let SequenceTermNode::Literal(values) = sequence.node().as_ref() else {
         panic!("literal")
     };
     assert_eq!(values.retained_value(0).unwrap().shared(), Some(&root));
     let changed = crate::kernel::reasoning::substitute_bitvector_variable_in_term(
         &value,
         variable,
-        &OldMachineTerm::constant(7),
+        &crate::kernel::test_terms::int32_literal(7),
     );
     let Term::Sequence(sequence) = &changed else {
         panic!("sequence")
     };
-    let SequenceTermNode::Literal(values) = sequence.node.as_ref() else {
+    let SequenceTermNode::Literal(values) = sequence.node().as_ref() else {
         panic!("literal")
     };
     assert!(values.retained_value(0).unwrap().shared().is_some());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    let native = Term::Sequence(SequenceTerm {
-        element_type: Some(ProgramType::UInt32),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(
+    let native = Term::Sequence(SequenceTerm::fixture(
+        Some(ProgramType::UInt32),
+        SequenceTermNode::Literal(
             vec![ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+                crate::kernel::RetainedUInt32::variable(variable),
             )]
             .into(),
-        )),
-    });
+        ),
+    ));
     assert_eq!(
         changed,
         crate::kernel::reasoning::substitute_bitvector_variable_in_term(
             &native,
             variable,
-            &OldMachineTerm::constant(7)
+            &crate::kernel::test_terms::int32_literal(7)
         )
     );
 }
@@ -246,16 +247,15 @@ fn checked_wide_sequence_equality_keeps_the_selected_read_without_native_output(
         .expect("the selected store version");
     assert_eq!(exact.read_key(), indexed.read_key());
 
-    let sequence = |root| SequenceTerm {
-        element_type: Some(ProgramType::UInt64),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
-            ExecutionValue::Shared(root),
-        ]))),
+    let sequence = |root| {
+        SequenceTerm::fixture(
+            Some(ProgramType::UInt64),
+            SequenceTermNode::Literal(SequenceValues::from_values([ExecutionValue::Shared(root)])),
+        )
     };
     let zero = KernelTerm::machine_word(format, 0);
     for point in [exact, indexed] {
-        let read = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Bits64);
-        let root = KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&read));
+        let root = roots::read_root(format, point.clone(), address.clone(), LoadKind::Bits64);
         let exports = KernelTermExport::machine_export_count();
         let [component]: [Proposition; 1] =
             finite_sequence_equalities(&sequence(root.clone()), &sequence(zero.clone()))
@@ -297,7 +297,10 @@ fn checked_wide_sequence_equality_keeps_the_selected_read_without_native_output(
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(
             condition,
-            StoredConditionTerm::uint64_equal(read, OldMachineTerm::uint64_constant(0))
+            roots::root_condition::uint64_equal(
+                roots::read_root(format, point.clone(), address.clone(), LoadKind::Bits64),
+                roots::uint64_literal(0)
+            )
         );
     }
 }
@@ -307,8 +310,6 @@ fn checked_wide_sequence_equality_preserves_word64_constructor_reductions() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
     let address = Address::symbolic(Variable(10993413));
-    let old_address =
-        OldMachineTerm::IntegerAddress(Box::new(address.clone()), AddressObjectClass::NONE);
     let shared_address =
         KernelTerm::numeric_address_term(format, &address, AddressObjectClass::NONE);
     let mask = 7;
@@ -320,24 +321,25 @@ fn checked_wide_sequence_equality_preserves_word64_constructor_reductions() {
             KernelTerm::machine_word(format, mask),
         ],
     );
-    let old_masked = OldMachineTerm::uint64_bitwise_and(
-        old_address.clone(),
-        OldMachineTerm::uint64_constant(mask as u64),
+    let folded = roots::uint64_binary(
+        MachineBinaryOp::BitwiseAnd,
+        shared_address.clone(),
+        roots::uint64_literal(mask as u64),
     );
-    let sequence = |root| SequenceTerm {
-        element_type: Some(ProgramType::UInt64),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
-            ExecutionValue::Shared(root),
-        ]))),
+    let sequence = |root| {
+        SequenceTerm::fixture(
+            Some(ProgramType::UInt64),
+            SequenceTermNode::Literal(SequenceValues::from_values([ExecutionValue::Shared(root)])),
+        )
     };
     let zero = KernelTerm::machine_word(format, 0);
-    for (shared, old) in [
-        (shared_address, old_address),
-        (shared_masked, old_masked),
-        (zero.clone(), OldMachineTerm::uint64_constant(0)),
+    for (shared, expected_root) in [
+        (shared_address.clone(), shared_address),
+        (shared_masked, folded),
+        (zero.clone(), roots::uint64_literal(0)),
         (
             KernelTerm::machine_word(format, 1),
-            OldMachineTerm::uint64_constant(1),
+            roots::uint64_literal(1),
         ),
     ] {
         for reverse in [false, true] {
@@ -347,12 +349,12 @@ fn checked_wide_sequence_equality_preserves_word64_constructor_reductions() {
                 [shared.clone(), zero.clone()]
             };
             let [expected_left, expected_right] = if reverse {
-                [OldMachineTerm::uint64_constant(0), old.clone()]
+                [roots::uint64_literal(0), expected_root.clone()]
             } else {
-                [old.clone(), OldMachineTerm::uint64_constant(0)]
+                [expected_root.clone(), roots::uint64_literal(0)]
             };
             let expected = Proposition::condition_is(
-                StoredConditionTerm::uint64_equal(expected_left, expected_right),
+                roots::root_condition::uint64_equal(expected_left, expected_right),
                 true,
             );
             let exact = finite_sequence_equalities(&sequence(left), &sequence(right)).unwrap();
@@ -387,20 +389,12 @@ fn mixed_sequence_slots_keep_the_written_read_and_equality_reductions() {
         let kind = LoadKind::of_type(ty).unwrap();
         let root =
             crate::kernel::KernelMemoryRead::at(point.clone(), &base).scalar_operand(format, kind);
-        let native_read = crate::kernel::wrap_exact_machine_value(
+        let native_read = roots::machine_value(
             format,
-            OldMachineTerm::read_named(point.clone(), base.clone(), kind),
-        )
-        .expect("written test value");
-        let zero = crate::kernel::wrap_exact_machine_value(
-            format,
-            OldMachineTerm::narrow_constant(format, 0),
-        )
-        .expect("written test value");
-        let sequence = |values| SequenceTerm {
-            element_type: Some(ty),
-            node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
-        };
+            roots::read_root(format, point.clone(), base.clone(), kind),
+        );
+        let zero = roots::machine_value(format, roots::machine_literal(format, 0));
+        let sequence = |values| SequenceTerm::fixture(Some(ty), SequenceTermNode::Literal(values));
         let selected = sequence(SequenceValues::from_values([ExecutionValue::Shared(
             root.clone(),
         )]));
@@ -439,24 +433,17 @@ fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls()
         let read = KernelMemoryRead::at(point.clone(), &address)
             .scalar_operand(format, LoadKind::of_type(ty).unwrap());
         let member: StoredProgramValue = ExecutionValue::Shared(read.clone()).into();
-        let literal = crate::kernel::wrap_exact_machine_value(
+        let literal = roots::machine_value(format, roots::machine_literal(format, 27));
+        let sequence = |values| SequenceTerm::fixture(Some(ty), SequenceTermNode::Literal(values));
+        let native_read = roots::machine_value(
             format,
-            OldMachineTerm::narrow_constant(format, 27),
-        )
-        .expect("written test value");
-        let sequence = |values| SequenceTerm {
-            element_type: Some(ty),
-            node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
-        };
-        let native_read = crate::kernel::wrap_exact_machine_value(
-            format,
-            OldMachineTerm::read_named(
+            roots::read_root(
+                format,
                 point.clone(),
                 address.clone(),
                 LoadKind::of_type(ty).unwrap(),
             ),
-        )
-        .expect("written test value");
+        );
         let expected =
             program_value_comparison_proposition(&native_read, ComparisonOperator::Equal, &literal)
                 .unwrap();
@@ -498,10 +485,7 @@ fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusa
         )),
         kind: PointerIntegerKind::Tagged,
     });
-    let sequence = |values| SequenceTerm {
-        element_type: Some(ty),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
-    };
+    let sequence = |values| SequenceTerm::fixture(Some(ty), SequenceTermNode::Literal(values));
     let lhs = sequence(SequenceValues::from(vec![numeric.clone()]));
     let expected =
         program_value_comparison_proposition(&numeric, ComparisonOperator::Equal, &tagged).unwrap();
@@ -536,14 +520,16 @@ fn float_sequence_membership_preserves_read_points_and_exact_identity() {
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let ty = format.program_type();
         let word = |n| match format {
-            KernelFloatType::Float32 => OldMachineTerm::uint32_constant(n as u32),
-            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(n),
+            KernelFloatType::Float32 => {
+                format.written_literal(MachineIntegerType::UInt32, u128::from(n))
+            }
+            KernelFloatType::Float64 => format.literal_from_bits(n),
         };
         let (sign, nan) = match format {
             KernelFloatType::Float32 => (1 << 31, u64::from(f32::NAN.to_bits())),
             KernelFloatType::Float64 => (1 << 63, f64::NAN.to_bits()),
         };
-        let value = |n| format.value(word(n));
+        let value = |n| format.retain(word(n));
         let zero = value(0);
         let memory = SymbolicMemory::new();
         let selected = std::array::from_fn::<_, 2, _>(|_| {
@@ -552,10 +538,7 @@ fn float_sequence_membership_preserves_read_points_and_exact_identity() {
         });
         assert_ne!(selected[0], selected[1]);
         let compare = |element: ExecutionValue, values| {
-            let sequence = SequenceTerm {
-                element_type: Some(ty),
-                node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
-            };
+            let sequence = SequenceTerm::fixture(Some(ty), SequenceTermNode::Literal(values));
             sequence_membership_disjunction(&element.into(), &sequence)
         };
         let exports = KernelTermExport::float_export_count();
@@ -620,13 +603,13 @@ fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot()
         KernelTerm::algebraic_call(ty.clone(), "left_member".into(), vec![(word.clone(), None)]);
     let right = KernelTerm::algebraic_call(ty, "right_member".into(), vec![(word.clone(), None)]);
     let element = StoredProgramValue::from(ExecutionValue::Shared(left.clone()));
-    let sequence = SequenceTerm {
-        element_type: Some(element.program_type()),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+    let sequence = SequenceTerm::fixture(
+        Some(element.program_type()),
+        SequenceTermNode::Literal(SequenceValues::from_values([
             ExecutionValue::Native(int32(0)),
             ExecutionValue::Shared(right.clone()),
-        ]))),
-    };
+        ])),
+    );
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     let mut comparisons = sequence_member_comparisons(&element, &sequence);
     let Some(Proposition::Equal(Term::Algebraic(member), Term::Algebraic(candidate))) =
@@ -700,12 +683,10 @@ fn wide_pointer_membership_keeps_both_counts_cold() {
         .clone()
         .map(|pointer| ExecutionValue::Shared(KernelTerm::shared_pointer_value(pointer)));
     let element = StoredProgramValue::from(left);
-    let sequence = SequenceTerm {
-        element_type: Some(element.program_type()),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
-            right,
-        ]))),
-    };
+    let sequence = SequenceTerm::fixture(
+        Some(element.program_type()),
+        SequenceTermNode::Literal(SequenceValues::from_values([right])),
+    );
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     let mut comparisons = sequence_member_comparisons(&element, &sequence);
     let Some(Proposition::ConditionIs(condition, true)) = comparisons.next() else {
@@ -725,4 +706,40 @@ fn wide_pointer_membership_keeps_both_counts_cold() {
         crate::kernel::KernelTermExport::machine_export_count(),
         exports
     );
+}
+
+#[test]
+fn sequence_domains_resolve_at_a_use_and_reject_mixed_values_before_reduction() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let signed = crate::kernel::SequenceType::of(ProgramType::Int32).unwrap();
+    let unsigned = crate::kernel::SequenceType::of(ProgramType::UInt32).unwrap();
+    let empty = SequenceTerm::literal([]).unwrap();
+    assert_eq!(empty.ty(), crate::kernel::SequenceType::EMPTY);
+    assert!(crate::kernel::SequenceType::of(ProgramType::Void).is_none());
+    assert!(crate::kernel::SequenceType::of(ProgramType::Int32.array(2)).is_none());
+    let left = ExecutionValue::Shared(KernelTerm::int32_literal(0));
+    let right = ExecutionValue::Shared(
+        KernelTerm::int32_literal(1).with_machine_observation_type(MachineIntegerType::UInt32),
+    );
+    assert!(SequenceTerm::literal([left.clone(), right.clone()]).is_none());
+    let words = SequenceTerm::literal([left]).unwrap();
+    let combined = SequenceTerm::concatenate(empty.clone(), words.clone(), false).unwrap();
+    assert_eq!(combined.ty(), signed);
+    assert_eq!(
+        Term::Sequence(combined).value_type(),
+        Some(KernelType::Sequence(signed))
+    );
+    assert_eq!(empty.ty(), crate::kernel::SequenceType::EMPTY);
+    assert!(
+        SequenceTerm::concatenate(SequenceTerm::empty_at(unsigned), words.clone(), false).is_none()
+    );
+    assert!(
+        SequenceTerm::concatenate(
+            words.clone(),
+            SequenceTerm::literal([right.clone()]).unwrap(),
+            true
+        )
+        .is_none()
+    );
+    assert!(words.map_program_values(|_| right.clone()).is_none());
 }

@@ -123,7 +123,7 @@ void probe(struct node* g, struct node* n) {
                     apply(separation::separate_restrict(at(before_call, w), memory(n->right),
                         loop(0).statement(4).footprint, memory(n->right)));
                     have n->right == at(before_call, n->right) by {
-                        preserve(memory(n->right), loop(0).statement(4));
+                        close();
                     }
                     have n->right == saved by {
                         have n->right == saved by {

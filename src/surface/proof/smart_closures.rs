@@ -8,12 +8,12 @@ mod quotient_shifts;
 mod signed_intervals;
 mod signed_order;
 mod specialized;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{MachineCastSpelling, StoredConditionTerm};
 use crate::surface::planning::solve::{SolveEvidence, plan_solve_certificate};
 
 use super::selected_arithmetic::RewriteClosers;
+use super::wide_arithmetic::have;
 use super::*;
 use crate::kernel::proof::arithmetic_special::signed_definedness_operands;
 use crate::kernel::proof::integer_arithmetic::{
@@ -28,12 +28,26 @@ use crate::kernel::proof::{
     PropositionIdentityKey, proposition_identity_key, propositions_are_alpha_equal,
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::kernel::{MachineBinaryOp, MachineIntegerType};
+use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineOperandView};
 use crate::surface::checking::{ArithmeticEngine, ArithmeticPlan, plan_arithmetic};
 use crate::surface::checking::{IntegerRefutation, machine_observations, refute_integer_goal};
 use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use proof_object::{collect_surface_conjunct_leaves, frontier_premise_anchor};
+
+fn integer_application(
+    name: &str,
+    arguments: Vec<SyntaxTerm>,
+    premises: Vec<SyntaxProposition>,
+) -> ProofStep {
+    ProofStep::ApplyPlannedTheorem {
+        application: TheoremApplication {
+            name: format!("click::integer::{name}"),
+            arguments,
+        },
+        premises,
+    }
+}
 
 const MAX_SOLVE_SOURCE_PREMISES: usize = 64;
 
@@ -99,6 +113,10 @@ fn indexed_constant_arithmetic_premises(
     selected.into_iter().collect()
 }
 
+fn is_zero_word64(operand: MachineOperandView<'_>) -> bool {
+    operand.uint64_constant() == Some(0) || operand.int64_constant() == Some(0)
+}
+
 /// Equality of mathematical observations requires equality modulo the word
 /// width, even if an operation wraps. This is only a search refusal hint;
 /// it creates neither a kernel equality nor a definedness fact.
@@ -107,7 +125,9 @@ fn incompatible_machine_offsets(
     right: &crate::kernel::SharedIntegerTerm,
 ) -> bool {
     use crate::kernel::{IntegerNode, IntegerTerm, KernelIntegerOperator as Op, SharedIntegerTerm};
-    fn offset(term: &SharedIntegerTerm) -> Option<(MachineIntegerType, OldMachineTerm, BigInt)> {
+    fn offset(
+        term: &SharedIntegerTerm,
+    ) -> Option<(MachineIntegerType, crate::kernel::ScalarStorageKey, BigInt)> {
         match term.node() {
             IntegerNode::Binary(op @ (Op::Add | Op::Subtract), base, delta)
                 if delta.as_constant().is_some() =>
@@ -130,33 +150,31 @@ fn incompatible_machine_offsets(
             }
             IntegerNode::Machine(machine) => {
                 let format = machine.ty();
-                let mut base = machine.value();
+                let producer = machine.producer();
+                let mut base = MachineOperandView::Shared(producer);
                 let mut delta = BigInt::zero();
-                while let OldMachineTerm::RetainedBinary {
-                    format: operation_format,
-                    op,
-                    left,
-                    right,
-                } = base
+                while let Some((
+                    operation_format,
+                    op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+                    [left, right],
+                )) = base.binary()
                 {
-                    if *operation_format != format
-                        || !matches!(op, MachineBinaryOp::Add | MachineBinaryOp::Subtract)
-                    {
+                    if operation_format != format {
                         break;
                     }
-                    let Some(value) = IntegerTerm::from_machine(format, right.as_ref().clone())
+                    let Some(value) = IntegerTerm::from_machine(format, right)
                         .and_then(|term| term.as_const().cloned())
                     else {
                         break;
                     };
-                    delta += if *op == MachineBinaryOp::Subtract {
+                    delta += if op == MachineBinaryOp::Subtract {
                         -value
                     } else {
                         value
                     };
                     base = left;
                 }
-                Some((format, base.clone(), delta))
+                Some((format, base.written_scalar_key(), delta))
             }
             _ => None,
         }
@@ -168,7 +186,7 @@ fn incompatible_machine_offsets(
     };
     a_format == b_format
         && a_base == b_base
-        && !((a_delta - b_delta) % (BigInt::one() << a_format.format().bits())).is_zero()
+        && !((a_delta - b_delta) % (BigInt::one() << a_format.bits())).is_zero()
 }
 
 fn is_reflexive_pointer_equality(mut proposition: &Proposition) -> bool {
@@ -179,119 +197,6 @@ fn is_reflexive_pointer_equality(mut proposition: &Proposition) -> bool {
     }
     matches!(proposition, Proposition::ConditionIs(condition, value)
         if *value == positive && condition.is_reflexive_pointer_equality())
-}
-
-fn collect_signed_surface_terms<'a>(expression: &'a SyntaxTerm, terms: &mut Vec<&'a SyntaxTerm>) {
-    let mut pending = vec![expression];
-    while let Some(expression) = pending.pop() {
-        terms.push(expression);
-        match expression {
-            SyntaxTerm::IntegerContext(value) => pending.push(value),
-
-            SyntaxTerm::Proposition(proposition) => {
-                collect_signed_surface_proposition_terms(proposition, terms)
-            }
-            SyntaxTerm::Resource(_) => {}
-            SyntaxTerm::Lambda { .. } => {}
-            SyntaxTerm::Apply {
-                function,
-                arguments,
-            } => {
-                pending.push(function);
-                pending.extend(arguments);
-            }
-
-            SyntaxTerm::CUnary { operand: inner, .. }
-            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-            | SyntaxTerm::Negate(inner)
-            | SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            }
-            | SyntaxTerm::BitwiseNot(inner) => pending.push(inner),
-            SyntaxTerm::Add(left, right)
-            | SyntaxTerm::Subtract(left, right)
-            | SyntaxTerm::Multiply(left, right)
-            | SyntaxTerm::Divide(left, right)
-            | SyntaxTerm::Remainder(left, right)
-            | SyntaxTerm::ShiftLeft(left, right)
-            | SyntaxTerm::RustShiftLeft(left, right)
-            | SyntaxTerm::ShiftRight(left, right)
-            | SyntaxTerm::RustShiftRight(left, right)
-            | SyntaxTerm::BitwiseAnd(left, right)
-            | SyntaxTerm::BitwiseOr(left, right)
-            | SyntaxTerm::BitwiseXor(left, right)
-            | SyntaxTerm::SequenceConcat(left, right)
-            | SyntaxTerm::Index(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            SyntaxTerm::AlgebraicConstructor { arguments, .. }
-            | SyntaxTerm::Call { arguments, .. }
-            | SyntaxTerm::SequenceLiteral(arguments) => {
-                for argument in arguments {
-                    pending.push(argument);
-                }
-            }
-            SyntaxTerm::MethodCall {
-                receiver,
-                arguments,
-                ..
-            } => {
-                pending.push(receiver);
-                for argument in arguments {
-                    pending.push(argument);
-                }
-            }
-            SyntaxTerm::Field { base, .. } | SyntaxTerm::ArrayIndex { base, .. } => {
-                pending.push(base)
-            }
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                pending.push(then_branch);
-                pending.push(else_branch);
-                collect_signed_surface_proposition_terms(condition, terms);
-            }
-            SyntaxTerm::RangeFold {
-                start,
-                end,
-                initial,
-                body,
-                ..
-            } => {
-                pending.push(body);
-                pending.push(initial);
-                pending.push(end);
-                pending.push(start);
-            }
-            SyntaxTerm::Let { value, body, .. } => {
-                pending.push(body);
-                pending.push(value);
-            }
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                pending.push(scrutinee);
-                for arm in arms {
-                    pending.push(&arm.body);
-                }
-            }
-            SyntaxTerm::QualifiedC { .. }
-            | SyntaxTerm::ResourceField(_)
-            | SyntaxTerm::AlgebraicVariable { .. }
-            | SyntaxTerm::Binding(_)
-            | SyntaxTerm::ProgramExpression(_)
-            | SyntaxTerm::ProgramBinding(_)
-            | SyntaxTerm::RegionResult(_)
-            | SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionParameter { .. }
-            | SyntaxTerm::ResourceCount(_)
-            | SyntaxTerm::ResourceWildcard
-            | SyntaxTerm::IntegerLiteral(_) => {}
-        }
-    }
 }
 
 // Arithmetic combinations may mix states. Put each selector on its
@@ -325,15 +230,10 @@ fn surface_comparison_with_anchored_operands(proposition: &SyntaxProposition) ->
         return proposition.clone();
     };
     let operator = if negated {
-        match operator {
-            ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-            ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-            ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-            ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-            ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-            ComparisonOperator::NotEqual => ComparisonOperator::Equal,
-            ComparisonOperator::In => return proposition.clone(),
-        }
+        let Some(operator) = operator.complement() else {
+            return proposition.clone();
+        };
+        operator
     } else {
         *operator
     };
@@ -357,51 +257,45 @@ fn collect_signed_surface_proposition_terms<'a>(
     proposition: &'a SyntaxProposition,
     terms: &mut Vec<&'a SyntaxTerm>,
 ) {
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::Value(expression) => collect_signed_surface_terms(expression, terms),
-            SyntaxProposition::Comparison { left, right, .. } => {
-                collect_signed_surface_terms(left, terms);
-                collect_signed_surface_terms(right, terms);
+    use crate::surface::validation::AnalysisInput::{Proposition, Resource, Term};
+    let mut pending = vec![Proposition(proposition)];
+    while let Some(input) = pending.pop() {
+        if let Term(term) = input {
+            terms.push(term);
+        }
+        match input {
+            Term(SyntaxTerm::Lambda { .. } | SyntaxTerm::ResourceCount(_))
+            | Proposition(SyntaxProposition::PredicateCall { .. })
+            | Resource(_) => continue,
+            // The condition is visited first, then the else and then arms.
+            Term(SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            }) => {
+                pending.push(Term(then_branch));
+                pending.push(Term(else_branch));
+                pending.push(Proposition(condition));
+                continue;
             }
-            SyntaxProposition::Defined { expression }
-            | SyntaxProposition::IsA {
-                pointer: expression,
-                ..
-            }
-            | SyntaxProposition::FloatClassification { expression, .. } => {
-                collect_signed_surface_terms(expression, terms)
-            }
-            SyntaxProposition::At { proposition, .. }
-            | SyntaxProposition::Not(proposition)
-            | SyntaxProposition::ForAll {
-                body: proposition, ..
-            }
-            | SyntaxProposition::Exists {
-                body: proposition, ..
-            } => pending.push(proposition),
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            SyntaxProposition::RangeAll {
-                start, end, body, ..
-            }
-            | SyntaxProposition::RangeAny {
-                start, end, body, ..
-            } => {
-                collect_signed_surface_terms(start, terms);
-                collect_signed_surface_terms(end, terms);
-                pending.push(body);
-            }
-            SyntaxProposition::Separate { .. }
-            | SyntaxProposition::ResourceViewable { .. }
-            | SyntaxProposition::Contains { .. }
-            | SyntaxProposition::Loadable { .. }
-            | SyntaxProposition::PredicateCall { .. } => {}
+            _ => {}
+        }
+        let first = pending.len();
+        input.for_each_child(|child| pending.push(child));
+        // Argument lists and match arms have historically been popped
+        // last-to-first. Other inputs are visited in written order.
+        if !matches!(
+            input,
+            Term(
+                SyntaxTerm::Apply { .. }
+                    | SyntaxTerm::MethodCall { .. }
+                    | SyntaxTerm::Call { .. }
+                    | SyntaxTerm::SequenceLiteral(_)
+                    | SyntaxTerm::AlgebraicConstructor { .. }
+                    | SyntaxTerm::AlgebraicMatch { .. }
+            )
+        ) {
+            pending[first..].reverse();
         }
     }
 }
@@ -413,13 +307,13 @@ fn collect_signed_surface_proposition_terms<'a>(
 /// re-lower at its own width, not as the certificate's `int32` arithmetic.
 /// An expression that already is a cast to `int32` is kept.
 fn int32_widening_spelling(
-    term: &crate::kernel::OldMachineTerm,
+    term: crate::kernel::MachineOperandView<'_>,
     candidate: SyntaxTerm,
 ) -> SyntaxTerm {
     let widening = matches!(
-        crate::kernel::MachineOperandView::from(term).cast(),
+        term.cast(),
         Some((MachineCastSpelling::Generic, source, crate::kernel::MachineIntegerType::Int32, _))
-            if source.format().bits() < 32
+            if source.bits() < 32
     );
     let already_cast = matches!(
         &candidate,
@@ -1040,6 +934,28 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// `premises` with each fact cited by name spelled from its kernel term.
+    /// Arithmetic routes read a premise's comparison from its spelling, and
+    /// a name has none: `deduce(h)` and `deduce(x + 1 <= 10)` cite one fact
+    /// and must take the same route. The raised spelling is checked to lower
+    /// to that fact here, so it also names a fact proved at an earlier
+    /// program point. A name that does not raise stays a name.
+    pub(in crate::surface::proof) fn spelled_citations(
+        &self,
+        premises: &[CitedPremise],
+    ) -> Vec<CitedPremise> {
+        premises
+            .iter()
+            .map(|premise| CitedPremise {
+                kernel: premise.kernel.clone(),
+                spelling: self
+                    .named_fact(&premise.spelling)
+                    .and_then(|_| self.structural_goal_spelling(&premise.kernel))
+                    .unwrap_or_else(|| premise.spelling.clone()),
+            })
+            .collect()
+    }
+
     /// Pair written premises with the facts they lower to here.
     pub(in crate::surface::proof) fn cite_premises(
         &self,
@@ -1390,7 +1306,7 @@ fn operation_identities(
         std::collections::HashMap::<crate::kernel::SharedMachineIntegerTerm, Vec<_>>::new();
     for observation in &observations {
         if let crate::kernel::IntegerTerm::Machine(machine) = observation
-            && machine.ty().format().bits() < 32
+            && machine.ty().bits() < 32
         {
             narrow_by_word
                 .entry(
@@ -1738,14 +1654,17 @@ fn surface_upper_bound_direct_condition(
     }
 }
 
-fn surface_split_equality(proposition: &SyntaxProposition) -> Option<SyntaxProposition> {
+fn surface_split_comparison(
+    proposition: &SyntaxProposition,
+    operator: ComparisonOperator,
+) -> Option<SyntaxProposition> {
     match proposition {
         SyntaxProposition::At {
             selector,
             proposition,
         } => Some(SyntaxProposition::At {
             selector: selector.clone(),
-            proposition: Box::new(surface_split_equality(proposition)?),
+            proposition: Box::new(surface_split_comparison(proposition, operator)?),
         }),
         SyntaxProposition::Comparison {
             left,
@@ -1753,51 +1672,7 @@ fn surface_split_equality(proposition: &SyntaxProposition) -> Option<SyntaxPropo
             right,
         } => Some(SyntaxProposition::Comparison {
             left: left.clone(),
-            operator: ComparisonOperator::Equal,
-            right: right.clone(),
-        }),
-        _ => None,
-    }
-}
-
-fn surface_split_nonstrict_bound(proposition: &SyntaxProposition) -> Option<SyntaxProposition> {
-    match proposition {
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => Some(SyntaxProposition::At {
-            selector: selector.clone(),
-            proposition: Box::new(surface_split_nonstrict_bound(proposition)?),
-        }),
-        SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessThan,
-            right,
-        } => Some(SyntaxProposition::Comparison {
-            left: left.clone(),
-            operator: ComparisonOperator::LessEqual,
-            right: right.clone(),
-        }),
-        _ => None,
-    }
-}
-
-fn surface_split_disequality(proposition: &SyntaxProposition) -> Option<SyntaxProposition> {
-    match proposition {
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => Some(SyntaxProposition::At {
-            selector: selector.clone(),
-            proposition: Box::new(surface_split_disequality(proposition)?),
-        }),
-        SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessThan,
-            right,
-        } => Some(SyntaxProposition::Comparison {
-            left: left.clone(),
-            operator: ComparisonOperator::NotEqual,
+            operator,
             right: right.clone(),
         }),
         _ => None,
@@ -1819,60 +1694,21 @@ pub(in crate::surface::proof) enum LinearScriptDecline {
     UnsuccessfulSearch(usize),
 }
 
-/// A branch continuation is checked in each selected arm. Borrow terminal
-/// arms unchanged; copied source is proportional to the explicit branch proof
-/// being checked and serialized, rather than to ambient semantic state.
-/// One `cases` arm as the driver runs it: its assumption, its tactics
-/// followed by the rest of the script, and the source sites of those tactics.
-struct CaseArmScript<'s> {
-    assumption: &'s SyntaxProposition,
-    tactics: std::borrow::Cow<'s, [ProofTactic]>,
-    sites: Vec<ProofStepSite>,
-}
-
-fn script_finish_position(arm: &[ProofTactic]) -> Option<usize> {
-    arm.iter()
-        .position(|tactic| matches!(tactic, ProofTactic::Finish))
-}
-
-fn script_arm_with_continuation<'a>(
-    arm: &'a [ProofTactic],
-    continuation: &[ProofTactic],
-) -> std::borrow::Cow<'a, [ProofTactic]> {
-    if let Some(finish) = script_finish_position(arm) {
-        std::borrow::Cow::Owned(
-            arm[..finish]
-                .iter()
-                .chain(&arm[finish + 1..])
-                .cloned()
-                .collect(),
-        )
-    } else if continuation.is_empty() {
-        std::borrow::Cow::Borrowed(arm)
-    } else {
-        std::borrow::Cow::Owned(arm.iter().chain(continuation).cloned().collect())
-    }
-}
-
 impl<'a> Proof<'a> {
     fn signed_surface_term(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        root: &crate::kernel::KernelTerm,
         candidates: &[&SyntaxTerm],
     ) -> Option<SyntaxTerm> {
-        if let Some(value) = term.as_const() {
-            // Generated interval nodes can introduce a small machine
-            // constant (for example the `+ 1` in a bump function) that has no
-            // separate source occurrence. Retain its int32 type and bits;
-            // a negative decimal IntegerLiteral is not a native expression.
-            if crate::kernel::MachineOperandView::from(term)
-                .written_word32()
-                .is_some()
-            {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    int32(OldMachineTerm::constant(value)),
-                )));
-            }
+        let term = crate::kernel::MachineOperandView::Shared(root);
+        // Generated interval nodes can introduce a small machine constant
+        // (for example the `+ 1` in a bump function) that has no separate
+        // source occurrence. Retain its int32 type and bits; a negative
+        // decimal IntegerLiteral is not a native expression.
+        if let Some(value) = term.written_word32() {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(value),
+            )));
         }
         // Prefer the most local/int32 source occurrence.  A uint32 cast of
         // the same variable may lower to the same raw bitvector term, but is
@@ -1889,8 +1725,7 @@ impl<'a> Proof<'a> {
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::IntegerLiteral("0".into()),
             };
-            let Ok(lowered) =
-                self.lower_surface_proposition_direct(&probe, "signed arithmetic step term")
+            let Ok(lowered) = self.lower_surface_proposition(&probe, "signed arithmetic step term")
             else {
                 continue;
             };
@@ -1919,14 +1754,12 @@ impl<'a> Proof<'a> {
             let equal = |operand| {
                 use crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom as Atom;
                 Atom::from_canonical_operand(operand)
-                    .zip(Atom::from_canonical_operand(
-                        crate::kernel::MachineOperandView::Old(term),
-                    ))
+                    .zip(Atom::from_canonical_operand(term))
                     .is_some_and(|(left, right)| left == right)
             };
             let names_term = (right.word32_constant() == Some(0) && equal(left))
                 || (left.word32_constant() == Some(0) && equal(right));
-            if names_term && self.signed_surface_term_is_int32(candidate, term) {
+            if names_term && self.signed_surface_term_is_int32(candidate, root) {
                 return Some(int32_widening_spelling(term, (*candidate).clone()));
             }
         }
@@ -1942,7 +1775,7 @@ impl<'a> Proof<'a> {
     fn signed_surface_term_is_int32(
         &self,
         candidate: &SyntaxTerm,
-        term: &crate::kernel::OldMachineTerm,
+        term: &crate::kernel::KernelTerm,
     ) -> bool {
         let probe = SyntaxProposition::Comparison {
             left: candidate.clone(),
@@ -1950,7 +1783,7 @@ impl<'a> Proof<'a> {
             right: SyntaxTerm::IntegerLiteral("0".into()),
         };
         let Ok(Proposition::ConditionIs(condition, true)) =
-            self.lower_surface_proposition_direct(&probe, "signed arithmetic step term")
+            self.lower_surface_proposition(&probe, "signed arithmetic step term")
         else {
             return false;
         };
@@ -1971,7 +1804,7 @@ impl<'a> Proof<'a> {
         view.operands[1].operand_view().word32_constant() == Some(0)
             && Atom::from_canonical_operand(view.operands[0].operand_view())
                 .zip(Atom::from_canonical_operand(
-                    crate::kernel::MachineOperandView::Old(term),
+                    crate::kernel::MachineOperandView::Shared(term),
                 ))
                 .is_some_and(|(left, right)| left == right)
     }
@@ -2065,7 +1898,7 @@ impl<'a> Proof<'a> {
         for surface in &rendered_premises {
             collect_signed_surface_proposition_terms(surface, &mut terms);
         }
-        let term = |term: &crate::kernel::OldMachineTerm| self.signed_surface_term(term, &terms);
+        let term = |term: &crate::kernel::KernelTerm| self.signed_surface_term(term, &terms);
         let generated_goal;
         let surface_goal = if integer_surface_ordered_parts(
             &surface_comparison_with_anchored_operands(surface_goal),
@@ -2095,10 +1928,11 @@ impl<'a> Proof<'a> {
                 .operands
                 .each_ref()
                 .map(|operand| operand.operand_view().retain(view.format));
+            let [left, right] = operands.each_ref().map(|operand| operand.producer());
             generated_goal = Some(SyntaxProposition::Comparison {
-                left: native(term(operands[0].value())?),
+                left: native(term(left)?),
                 operator: ComparisonOperator::LessEqual,
-                right: native(term(operands[1].value())?),
+                right: native(term(right)?),
             });
             generated_goal.as_ref()?
         } else {
@@ -2273,7 +2107,10 @@ impl<'a> Proof<'a> {
                 SignedArithmeticNode::Trivial { result } => claim_surface(result),
                 SignedArithmeticNode::Int32Range { result } => {
                     let (atom, coefficient) = result.terms.iter().next()?;
-                    let atom = term(&crate::kernel::OldMachineTerm::var(atom.as_variable()?))?;
+                    let atom = term(&crate::kernel::KernelTerm::variable(
+                        crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                        atom.as_variable()?,
+                    ))?;
                     Some(observe_comparison(if coefficient.is_positive() {
                         SyntaxProposition::Comparison {
                             left: atom,
@@ -2656,31 +2493,13 @@ impl<'a> Proof<'a> {
         // A member is spelled as its loop head writes it, the way an
         // `ensures` is: each invariant guarded by the ones declared before
         // it, one pass on where it reads `iterations`, then the `decreases`
-        // members. A written form is kept only when it lowers back to its
+        // members, whose ranking forms are compared with the iteration's
+        // entry value. A written form is kept only when it lowers back to its
         // leaf. A leaf no written form matches, such as a guard lowering
-        // adds, takes the goal's own spelling when the goal has one, and is
-        // otherwise synthesized from the kernel goal; either is likewise
-        // kept only when it lowers back. Written text comes first because it
-        // prints as it was read, which a synthesized form need not.
-        let goal_surfaces = self.surface_goal().and_then(|surface| {
-            let mut pending = vec![surface];
-            let mut surfaces = Vec::new();
-            while let Some(surface) = pending.pop() {
-                if let SyntaxProposition::And(left, right) = surface {
-                    pending.push(right);
-                    pending.push(left);
-                } else {
-                    surfaces.push(surface.clone());
-                }
-            }
-            (surfaces.len() == leaves.len()).then_some(surfaces)
-        });
-        if self.surface_goal().is_some() && goal_surfaces.is_none() {
-            return None;
-        }
-        // A goal that carries its own spelling keeps it for the ranking
-        // members, which are compared with the iteration's entry value.
-        let need_ranking = goal_surfaces.is_none();
+        // adds, is raised from its kernel leaf and likewise kept only when it
+        // lowers back. Written text comes first because it prints as it was
+        // read, which a raised form need not.
+        let need_ranking = true;
         fn guards(proposition: &Proposition) -> usize {
             let mut depth = 0;
             let mut current = proposition;
@@ -2753,19 +2572,9 @@ impl<'a> Proof<'a> {
         let mut surfaces = vec![None; leaves.len()];
         for (position, goal) in leaves.iter().enumerate().rev() {
             let member = written_form(self, goal, need_ranking, cached_written, &mut matched);
-            surfaces[position] = Some(match (member, &goal_surfaces) {
-                (Some(surface), _) => surface,
-                (None, Some(goal_surfaces)) => {
-                    let surface = &goal_surfaces[position];
-                    let lowered = self
-                        .lower_surface_goal(surface, "conjunction certificate leaf")
-                        .ok()?;
-                    if !crate::kernel::proof::propositions_are_alpha_equal(&lowered, goal) {
-                        return None;
-                    }
-                    surface.clone()
-                }
-                (None, None) => self.synthesized_bundle_member_surface(goal)?,
+            surfaces[position] = Some(match member {
+                Some(surface) => surface,
+                None => self.synthesized_bundle_member_surface(goal)?,
             });
         }
         let surfaces = surfaces.into_iter().collect::<Option<Vec<_>>>()?;
@@ -2792,7 +2601,7 @@ impl<'a> Proof<'a> {
             if let Some(known) = spellings.borrow().get(fact) {
                 return known.clone();
             }
-            let resolved = crate::kernel::search::ProofSearch::resolve_solve_premises(
+            let resolved = crate::surface::proof::ProofSearch::resolve_solve_premises(
                 self,
                 std::slice::from_ref(fact),
                 &[],
@@ -2978,18 +2787,20 @@ impl<'a> Proof<'a> {
                     view.fixed_state.recorded_states,
                 );
             let unsigned = machine.ty() == crate::kernel::MachineIntegerType::UInt32;
+            let root = machine.producer();
             let value = if unsigned {
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    machine.value().clone(),
-                ))
+                crate::kernel::RetainedUInt32::from_exact_root(root).map(ProgramValue::UInt32)
             } else {
-                crate::kernel::int32(machine.value().clone())
+                crate::kernel::RetainedInt32::from_exact_root(root).map(ProgramValue::Int32)
             };
-            if let Some(value) = crate::surface::proof::surface_synthesis::synthesize_surface_value(
-                &value,
-                view.parameter_binding,
-                view.fixed_state.state,
-            ) {
+            if let Some(value) = value
+                && let Some(value) =
+                    crate::surface::proof::surface_synthesis::synthesize_surface_value(
+                        &value,
+                        view.parameter_binding,
+                        view.fixed_state.state,
+                    )
+            {
                 return Some(SyntaxTerm::Call {
                     name: "to_integer".into(),
                     arguments: vec![if unsigned {
@@ -3063,10 +2874,7 @@ impl<'a> Proof<'a> {
         // through: the observation the planner reads a native narrow
         // comparison by.
         let read = term.observation_value_reading()?;
-        if !read
-            .machine()
-            .is_some_and(|narrow| narrow.ty().format().bits() < 32)
-        {
+        if !read.machine().is_some_and(|narrow| narrow.ty().bits() < 32) {
             return None;
         }
         observed
@@ -3202,10 +3010,10 @@ impl<'a> Proof<'a> {
     /// `Proof::spelled_goal` spells a refined one, without its exemption for
     /// a smart tactic: the search writes a `have` of it.
     fn spelled_goal_for_search(&self, goal: &Proposition) -> Option<SyntaxProposition> {
-        let recorded = (self).premise_surface_facts()?;
-        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
+        let recorded = self.context_surface_propositions()?;
+        crate::surface::proof::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
             || {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     self.local_surface_facts(),
                     goal,
@@ -3264,14 +3072,14 @@ impl<'a> Proof<'a> {
         }
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     &context.theorem_context.surface_requirements,
                     kernel,
                 )
             }
             ProofContext::FixedState(context) => {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     context.surface_propositions,
                     kernel,
@@ -3279,14 +3087,14 @@ impl<'a> Proof<'a> {
             }
             ProofContext::Execution(_) => {
                 if let Some(data) = self.focused_outcome_data() {
-                    crate::kernel::search::ProofSearch::available_surface_fact(
+                    crate::surface::proof::ProofSearch::available_surface_fact(
                         self,
                         &data.surface_propositions,
                         kernel,
                     )
                 } else {
                     let execution = self.execution()?;
-                    crate::kernel::search::ProofSearch::available_surface_fact(
+                    crate::surface::proof::ProofSearch::available_surface_fact(
                         self,
                         &execution.presentation.surface_propositions,
                         kernel,
@@ -3312,8 +3120,8 @@ impl<'a> Proof<'a> {
         // spelling falls back to the kind of check it makes, and that kind is
         // what was asked for, never a value it was found to have.
         let goal = self
-            .surface_goal()
-            .map(crate::surface::printing::authored_click_proposition)
+            .written_goal()
+            .map(|written| written.authored_text())
             .filter(|source| !source.contains("__click_"))
             .map(|source| format!("`{source}`"))
             .or_else(|| {
@@ -3564,10 +3372,9 @@ impl<'a> Proof<'a> {
         if let Some(surface) = &requirement.surface {
             return Ok(self
                 .lower_surface_goal(surface, "tactic requirement")
-                .is_ok_and(|lowered| lowered_covers_recorded_requirement(&lowered, requirement))
-                .then(|| RequirementSpelling {
-                    surface: surface.clone(),
-                }));
+                .ok()
+                .filter(|lowered| lowered_covers_recorded_requirement(lowered, requirement))
+                .map(|lowered| RequirementSpelling::from_lowered(surface.clone(), lowered)));
         }
         // Reuse an exact recorded source by its proposition key. This keeps
         // proof-local binders and opaque function calls that structural
@@ -3608,7 +3415,7 @@ impl<'a> Proof<'a> {
                     crate::surface::printing::source_click_proposition(&surface),
                 )).with_kind(crate::surface::ClickErrorKind::Internal));
             }
-            return Ok(Some(RequirementSpelling { surface }));
+            return Ok(Some(RequirementSpelling::from_lowered(surface, lowered)));
         }
         if requirement.call_site.is_none()
             && let Some(spelling) = literal_requirement_spelling(requirement)
@@ -3677,7 +3484,7 @@ impl<'a> Proof<'a> {
                     crate::surface::printing::source_click_proposition(&surface),
                 )).with_kind(crate::surface::ClickErrorKind::Internal));
             }
-            return Ok(Some(RequirementSpelling { surface }));
+            return Ok(Some(RequirementSpelling::from_lowered(surface, lowered)));
         }
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Ok(None);
@@ -3694,11 +3501,11 @@ impl<'a> Proof<'a> {
         );
         let admit = |candidate: SyntaxProposition| {
             let candidate = self.anchor_shadowed_entry_slice_ranges(candidate, requirement);
-            let lowered = self.lower_surface_goal(&candidate, "step obligation");
-            match lowered {
-                Ok(lowered) if lowered_states_requirement(&lowered, requirement) => Some(candidate),
-                _ => None,
-            }
+            let lowered = self
+                .lower_surface_goal(&candidate, "step obligation")
+                .ok()?;
+            lowered_states_requirement(&lowered, requirement)
+                .then(|| RequirementSpelling::from_lowered(candidate, lowered))
         };
         // An `assert`'s false-path truthiness obligation (`0 == 1`) holds only
         // where that path is unreachable; at the pre-state, the requirement it
@@ -3706,11 +3513,11 @@ impl<'a> Proof<'a> {
         // Proving it there lets the step decide the assertion and prune the
         // false path; the step's own checking then confirms that it did.
         if let Some(condition) = &requirement.assertion_condition {
-            let surface = self.asserted_condition_given_context(condition);
+            let surface = asserted_condition_proposition(condition);
             return Ok(self
                 .lower_surface_goal(&surface, "asserted condition")
-                .is_ok()
-                .then_some(RequirementSpelling { surface }));
+                .ok()
+                .map(|lowered| RequirementSpelling::from_lowered(surface, lowered)));
         }
         if requirement.call_site.is_some() && !generated_separation {
             // A call requirement must retain its authoritative call source.
@@ -3736,8 +3543,8 @@ impl<'a> Proof<'a> {
                 None => registry_surface.proposition,
             };
 
-            if let Some(surface) = admit(candidate) {
-                return Ok(Some(RequirementSpelling { surface }));
+            if let Some(spelling) = admit(candidate) {
+                return Ok(Some(spelling));
             }
         }
         check_verification_deadline()?;
@@ -3762,22 +3569,20 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
             ),
         };
-        Ok(synthesized
-            .and_then(|surface| {
-                // Synthesis spells a conjunction conjunct by conjunct, but one
-                // conjunct's spelling can already state the whole requirement:
-                // `defined(owner->len + 1)` over a read through a resource lowers
-                // to the sum's overflow condition and the read's definedness, so
-                // spelling the read's definedness again changes the lowering.
-                let conjuncts = match &surface {
-                    SyntaxProposition::And(left, right) => {
-                        vec![left.as_ref().clone(), right.as_ref().clone()]
-                    }
-                    _ => Vec::new(),
-                };
-                admit(surface).or_else(|| conjuncts.into_iter().find_map(admit))
-            })
-            .map(|surface| RequirementSpelling { surface }))
+        Ok(synthesized.and_then(|surface| {
+            // Synthesis spells a conjunction conjunct by conjunct, but one
+            // conjunct's spelling can already state the whole requirement:
+            // `defined(owner->len + 1)` over a read through a resource lowers
+            // to the sum's overflow condition and the read's definedness, so
+            // spelling the read's definedness again changes the lowering.
+            let conjuncts = match &surface {
+                SyntaxProposition::And(left, right) => {
+                    vec![left.as_ref().clone(), right.as_ref().clone()]
+                }
+                _ => Vec::new(),
+            };
+            admit(surface).or_else(|| conjuncts.into_iter().find_map(admit))
+        }))
     }
 
     /// Keep an incoming slice descriptor at function entry when a local
@@ -4066,54 +3871,9 @@ fn quantified_external_range_goal(goal: &Proposition) -> bool {
 /// guards, which no Surface connective spells). Proving that consequent is
 /// enough for the retried step, whose kernel check still sees the guard.
 impl<'a> Proof<'a> {
-    /// An asserted condition as the pre-state proof states it: a disjunct
-    /// whose negation the context states exactly is dropped, so `rhs == 0 or
-    /// x <= MAX / rhs` under `rhs != 0` is `x <= MAX / rhs`. The step's false
-    /// path then carries the negation of what was proved, and is pruned by
-    /// the exact conflict check. Each disjunct is one exact lookup.
-    fn asserted_condition_given_context(&self, condition: &ProgramExpression) -> SyntaxProposition {
-        let surface = asserted_condition_proposition(condition);
-        let mut disjuncts = Vec::new();
-        let mut pending = vec![surface.clone()];
-        while let Some(next) = pending.pop() {
-            match next {
-                SyntaxProposition::Or(left, right) => {
-                    pending.push(*right);
-                    pending.push(*left);
-                }
-                other => disjuncts.push(other),
-            }
-        }
-        if disjuncts.len() < 2 {
-            return surface;
-        }
-        let assumptions = self.facts().assumptions();
-        let refuted = |disjunct: &SyntaxProposition| {
-            self.lower_surface_goal(disjunct, "asserted condition disjunct")
-                .ok()
-                .is_some_and(|lowered| {
-                    let negated = match lowered {
-                        Proposition::ConditionIs(condition, value) => {
-                            Proposition::condition_is(condition, !value)
-                        }
-                        other => Proposition::Not(Box::new(other)),
-                    };
-                    assumptions.states_required_goal(&negated)
-                })
-        };
-        let kept = disjuncts
-            .into_iter()
-            .filter(|disjunct| !refuted(disjunct))
-            .collect::<Vec<_>>();
-        kept.into_iter()
-            .reduce(|left, right| SyntaxProposition::Or(Box::new(left), Box::new(right)))
-            .unwrap_or(surface)
-    }
-
     /// Whether `lowered`, a written proposition, states `requirement`. An
-    /// `assert`'s truthiness obligation is stated by the asserted condition,
-    /// as written or as [`Self::asserted_condition_given_context`] narrows
-    /// it, which is how `requirement_surface` spells it.
+    /// `assert`'s truthiness obligation is stated by the asserted condition as
+    /// written, which is how `requirement_surface` spells it.
     pub(in crate::surface::proof) fn written_states_requirement(
         &self,
         lowered: &Proposition,
@@ -4122,15 +3882,9 @@ impl<'a> Proof<'a> {
         let Some(condition) = &requirement.assertion_condition else {
             return lowered_states_requirement(lowered, requirement);
         };
-        [
-            asserted_condition_proposition(condition),
-            self.asserted_condition_given_context(condition),
-        ]
-        .iter()
-        .any(|surface| {
-            self.lower_surface_goal(surface, "asserted condition")
-                .is_ok_and(|spelled| propositions_match_after_canonical_loads(&spelled, lowered))
-        })
+        let surface = asserted_condition_proposition(condition);
+        self.lower_surface_goal(&surface, "asserted condition")
+            .is_ok_and(|spelled| propositions_match_after_canonical_loads(&spelled, lowered))
     }
 }
 
@@ -4199,6 +3953,8 @@ fn literal_requirement_spelling(
     // comparison such as `0 == 1` is retained by lowering instead.
     let literal = SyntaxProposition::Value(crate::surface::bool_literal(value));
     Some(RequirementSpelling {
+        #[cfg(debug_assertions)]
+        lowered: None,
         surface: if polarity {
             literal
         } else {
@@ -4327,15 +4083,14 @@ fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bo
     ) else {
         return false;
     };
-    if a.format.format().bits() != 32 || b.format.format().bits() != 32 || a.relation != b.relation
-    {
+    if a.format.bits() != 32 || b.format.bits() != 32 || a.relation != b.relation {
         return false;
     }
     let equality = matches!(a.relation, Relation::Equal | Relation::NotEqual);
     if !equality && a.format != b.format {
         return false;
     }
-    let atoms = |view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>| {
+    let atoms = |view: &crate::kernel::machine_integer::comparison::NativeComparisonView| {
         view.operands
             .each_ref()
             .map(|v| Atom::from_canonical_operand(v.operand_view()))
@@ -4883,9 +4638,6 @@ fn source_backed_call_requirement_surface(
                 crate::kernel::MachineOperandView::Shared(root) => {
                     locals.names_holding_kernel_integer(root).find(same_carrier)
                 }
-                crate::kernel::MachineOperandView::Old(word) => {
-                    locals.names_holding_integer(word).find(same_carrier)
-                }
             };
             match local {
                 Some(local) => SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -5421,13 +5173,10 @@ fn mirrored_order_goal(goal: &Proposition) -> Option<Proposition> {
         ));
     }
     let (format, relation, [left, right]) = condition.producer_view().comparison()?;
-    let reversed = match relation {
-        CompareRelation::LessThan => CompareRelation::GreaterThan,
-        CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-        CompareRelation::GreaterThan => CompareRelation::LessThan,
-        CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-        CompareRelation::Equal => return None,
-    };
+    if relation == CompareRelation::Equal {
+        return None;
+    }
+    let reversed = relation.mirrored();
     Some(Proposition::condition_is(
         StoredConditionTerm::written_machine_comparison(format, reversed, [right, left]),
         *value,
@@ -5527,15 +5276,14 @@ mod native_observation_tests {
 #[cfg(test)]
 mod synthesized_literal_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn mirrored_machine_candidates_keep_the_written_operands_and_polarity() {
-        use crate::kernel::MachineOperandView;
         let _session = crate::kernel::VerificationSession::enter();
-        let a = OldMachineTerm::var(Variable(71233));
-        let b = OldMachineTerm::var(Variable(71234));
         for format in [MachineIntegerType::UInt16, MachineIntegerType::UInt32] {
+            let [a, b] = [71233, 71234].map(|id| t::machine_variable(format, Variable(id)));
             for (relation, reversed, candidate_format) in [
                 (
                     CompareRelation::GreaterThan,
@@ -5551,7 +5299,7 @@ mod synthesized_literal_tests {
                 let condition = StoredConditionTerm::written_machine_comparison(
                     format,
                     relation,
-                    [&a, &b].map(MachineOperandView::Old),
+                    [&a, &b].map(MachineOperandView::Shared),
                 );
                 let fact = Proposition::condition_is(condition.clone(), false);
                 let candidate = if relation == CompareRelation::Equal {
@@ -5560,10 +5308,14 @@ mod synthesized_literal_tests {
                     mirrored_order_goal(&fact)
                 }
                 .unwrap();
-                assert_eq!(
-                    candidate.written_machine_comparison(),
-                    Some((candidate_format, reversed, [&b, &a], false))
-                );
+                let Some((ty, op, [left, right], false)) = candidate.machine_comparison_operands()
+                else {
+                    panic!("expected a mirrored negative comparison");
+                };
+                assert_eq!((ty, op), (candidate_format, reversed));
+                assert_eq!(left.variable(), Some(&Variable(71234)));
+                assert_eq!(right.variable(), Some(&Variable(71233)));
+                assert!(rewrite_equality_sides(&candidate).is_none());
             }
         }
     }
@@ -5571,11 +5323,11 @@ mod synthesized_literal_tests {
     #[test]
     fn native_comparison_observation_preserves_synthesized_integer_alias() {
         let kernel = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &OldMachineTerm::var(Variable(991984)),
-                &OldMachineTerm::constant(10),
+                &t::int32_variable(991984),
+                &t::int32_literal(10),
             ),
             true,
         );
@@ -5615,16 +5367,17 @@ mod synthesized_literal_tests {
             surface: None,
         };
         let less_equal = |left, right| {
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 &left,
                 &right,
             )
         };
-        let trivial = Proposition::condition_is(less_equal(0u32.into(), 0u32.into()), true);
+        let trivial =
+            Proposition::condition_is(less_equal(t::int32_literal(0), t::int32_literal(0)), true);
         let bound = Proposition::condition_is(
-            less_equal(OldMachineTerm::var(Variable(71_229)), 10u32.into()),
+            less_equal(t::int32_variable(71_229), t::int32_literal(10)),
             true,
         );
         assert!(!lowered_states_requirement(
@@ -5655,72 +5408,56 @@ mod synthesized_literal_tests {
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value(1),
         ));
-        let read =
-            |memory, pointer, kind| OldMachineTerm::read_named(memory, Box::new(pointer), kind);
-        let value = read(
-            crate::kernel::ProgramPoint::at(&before),
-            pointer.clone(),
-            LoadKind::Int32,
-        );
-        let atom = |term: &OldMachineTerm| {
+        let point = crate::kernel::ProgramPoint::at(&before);
+        let value = t::int32_read(point.clone(), pointer.clone());
+        let atom = |term: &crate::kernel::KernelTerm| {
             crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_canonical_operand(
-                crate::kernel::MachineOperandView::Old(term),
+                crate::kernel::MachineOperandView::Shared(term),
             )
         };
-        assert_eq!(atom(&value), atom(&value));
+        let selected = atom(&value).expect("the selected read");
+        assert_eq!(
+            atom(&t::int32_read(point.clone(), pointer.clone())).as_ref(),
+            Some(&selected)
+        );
         for other in [
-            read(
-                crate::kernel::ProgramPoint::at(&after),
-                pointer.clone(),
-                LoadKind::Int32,
-            ),
-            read(
-                crate::kernel::ProgramPoint::at(&before),
-                pointer.offset_by_bytes(4),
-                LoadKind::Int32,
-            ),
-            read(
-                crate::kernel::ProgramPoint::at(&before),
-                pointer,
-                LoadKind::UInt32,
-            ),
+            t::int32_read(crate::kernel::ProgramPoint::at(&after), pointer.clone()),
+            t::int32_read(point.clone(), pointer.offset_by_bytes(4)),
+            t::machine_read(MachineIntegerType::UInt32, point, pointer, LoadKind::UInt32),
         ] {
-            assert_ne!(atom(&value), atom(&other));
+            assert_ne!(atom(&other).as_ref(), Some(&selected));
         }
     }
 
     #[test]
     fn retained_requirements_match_mirrored_orders_and_stored_read_sources() {
         use crate::kernel::{
-            Address, CompareRelation as R, KernelTerm, LoadKind, MachineBinaryOp as Op,
-            MachineOperandView as V, SymbolicMemory, intern_memory,
+            Address, CompareRelation as R, KernelTerm, MachineOperandView as V, SymbolicMemory,
+            intern_memory,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::var(Variable(71231));
-        let sum = OldMachineTerm::logical_machine_binary(ty, Op::Add, x, 1u32.into());
+        let sum = t::int32_add(t::int32_variable(71231), t::int32_literal(1));
         let pointer = Address::symbolic(Variable(71232));
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(
             before
                 .memory()
                 .clone()
-                .store(pointer.clone(), crate::kernel::int32(sum.clone())),
+                .store(pointer.clone(), t::int32_value(sum.clone())),
         );
-        let read =
-            |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
-        let retained = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
-            let roots = [left, right].map(|v| KernelTerm::retained_machine_operand(ty, V::Old(v)));
+        let read = |memory| t::int32_read(memory, pointer.clone());
+        let retained = |relation, left: &KernelTerm, right: &KernelTerm| {
             Proposition::condition_is(
                 crate::kernel::machine_integer::comparison::condition_for_operand_views(
                     ty,
                     relation,
-                    roots.each_ref().map(V::Shared),
+                    [left, right].map(V::Shared),
                 ),
                 true,
             )
         };
-        let zero = OldMachineTerm::constant(0);
+        let zero = t::int32_literal(0);
         let order = retained(R::GreaterEqual, &sum, &zero);
         let mirror = retained(R::LessEqual, &zero, &sum);
         let exports = crate::kernel::KernelTermExport::machine_export_count();
@@ -5729,19 +5466,10 @@ mod synthesized_literal_tests {
             &order,
             &retained(R::LessThan, &zero, &sum)
         ));
-        let native = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::written_machine_comparison(
-                ty,
-                R::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&sum),
-                    crate::kernel::MachineOperandView::Old(&sum),
-                ],
-            ),
-            true,
-        );
+        let equality =
+            Proposition::condition_is(raw_root_comparison(ty, R::Equal, &sum, &sum), true);
         assert!(propositions_match_after_canonical_loads(
-            &native,
+            &equality,
             &retained(
                 R::Equal,
                 &read(crate::kernel::ProgramPoint::at(&after)),
@@ -5749,7 +5477,7 @@ mod synthesized_literal_tests {
             )
         ));
         assert!(!propositions_match_after_canonical_loads(
-            &native,
+            &equality,
             &retained(
                 R::Equal,
                 &read(crate::kernel::ProgramPoint::at(&before)),
@@ -5766,19 +5494,16 @@ mod synthesized_literal_tests {
     fn upper_bound_split_reads_integer_observations_of_the_native_increment() {
         let _session = crate::kernel::VerificationSession::enter();
         let index = Variable(71_220);
-        let pivot = OldMachineTerm::var(Variable(71_221));
-        let observe = |value| {
-            crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, value).unwrap()
+        let pivot = t::int32_variable(71_221);
+        let observe = |value: &crate::kernel::KernelTerm| {
+            crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, value.into())
+                .unwrap()
         };
         let bound = |amount| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                    observe(OldMachineTerm::var(index)),
-                    observe(OldMachineTerm::add_at(
-                        MachineIntegerType::Int32,
-                        pivot.clone(),
-                        OldMachineTerm::constant(amount),
-                    )),
+                    observe(&t::int32_var(index)),
+                    observe(&t::int32_add(pivot.clone(), t::int32_literal(amount))),
                 ),
                 true,
             )
@@ -5788,13 +5513,7 @@ mod synthesized_literal_tests {
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         assert_eq!(
             kernel_upper_bound_split_candidate(&accepted),
-            Some((
-                index,
-                crate::kernel::SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    pivot.clone()
-                )
-            ))
+            Some((index, t::int32_index(pivot)))
         );
         assert!(kernel_upper_bound_split_candidate(&rejected).is_none());
         assert_eq!(
@@ -5925,9 +5644,9 @@ enum UnsignedOrder {
 /// A held `uint32` order and its operands.
 fn unsigned_order_parts(
     proposition: &Proposition,
-) -> Option<(UnsignedOrder, OldMachineTerm, OldMachineTerm)> {
-    let (MachineIntegerType::UInt32, relation, [left, right], true) =
-        proposition.written_machine_comparison()?
+) -> Option<(UnsignedOrder, [MachineOperandView<'_>; 2])> {
+    let (MachineIntegerType::UInt32, relation, operands, true) =
+        proposition.machine_comparison_operands()?
     else {
         return None;
     };
@@ -5938,12 +5657,53 @@ fn unsigned_order_parts(
         CompareRelation::GreaterEqual => UnsignedOrder::GreaterEqual,
         CompareRelation::Equal => return None,
     };
-    Some((order, left.clone(), right.clone()))
+    Some((order, operands))
 }
 
 /// A step requirement spelled in Surface syntax.
 pub(in crate::surface::proof) struct RequirementSpelling {
     pub(in crate::surface::proof) surface: SyntaxProposition,
+    // A literal is spelled directly. Every other spelling was lowered
+    // at selection, in the original pre-state. Only the debug check needs
+    // that result. Opening a have still lowers at the current frontier.
+    #[cfg(debug_assertions)]
+    lowered: Option<Box<Proposition>>,
+}
+
+impl RequirementSpelling {
+    fn from_lowered(surface: SyntaxProposition, _lowered: Proposition) -> Self {
+        Self {
+            surface,
+            #[cfg(debug_assertions)]
+            lowered: Some(Box::new(_lowered)),
+        }
+    }
+
+    /// Expansion writes this spelling in a requires entry. Check it against
+    /// the written-entry matcher using the lowering that selected it.
+    pub(in crate::surface::proof) fn into_implicit_goal(
+        self,
+        _proof: &Proof<'_>,
+        _requirement: &UnresolvedRequirement,
+    ) -> SyntaxProposition {
+        #[cfg(debug_assertions)]
+        crate::instrumentation::uncharged_debug_check(|| {
+            let lowered = match self.lowered {
+                Some(proposition) => Ok(*proposition),
+                None => _proof.lower_surface_goal(&self.surface, "requirement spelling"),
+            };
+            assert!(
+                lowered.as_ref().is_ok_and(
+                    |proposition| _proof.written_states_requirement(proposition, _requirement)
+                ),
+                "the spelling `{}` of requirement {:?} lowers to {:?}",
+                crate::surface::printing::source_click_proposition(&self.surface),
+                _requirement.proposition,
+                lowered.map_err(|error| error.to_string())
+            );
+        });
+        self.surface
+    }
 }
 
 /// The disjuncts of a disjunction, flattened.
@@ -5965,6 +5725,10 @@ fn flattened_disjuncts(proposition: &Proposition) -> Vec<&Proposition> {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/surface/proof/smart_closures/indexed_arithmetic_tests.rs");
+    #[cfg(debug_assertions)]
+    mod requirement_spelling {
+        include!("../../scaling_tests/surface/proof/smart_closures/requirement_spelling.rs");
+    }
     mod product_identity {
         include!("../../scaling_tests/surface/proof/smart_closures/product_identity_tests.rs");
     }
@@ -5986,13 +5750,15 @@ mod scaling_tests {
 /// The sides of a native machine equality fact a smart `rewrite` can cite:
 /// a 32- or 64-bit equality, or an 8- or 16-bit one, which is the same fact
 /// as the `int32` equality of its widenings (rule K8).
-fn rewrite_equality_sides(equality: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
+fn rewrite_equality_sides(
+    equality: &Proposition,
+) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>)> {
     let (format, CompareRelation::Equal, [left, right], true) =
-        equality.written_machine_comparison()?
+        equality.machine_comparison_operands()?
     else {
         return None;
     };
-    (format.format().bits() < 32
+    (format.bits() < 32
         || matches!(
             format,
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
@@ -6002,69 +5768,61 @@ fn rewrite_equality_sides(equality: &Proposition) -> Option<(&OldMachineTerm, &O
 
 /// A machine literal: a smart `rewrite` reduces operands to literals and
 /// never expands one.
-fn is_rewrite_literal(term: &OldMachineTerm) -> bool {
+fn is_rewrite_literal(term: MachineOperandView<'_>) -> bool {
     term.written_literal_bits().is_some()
 }
 
 #[test]
 fn machine_offset_refusal_respects_wraparound_and_word_width() {
-    use crate::kernel::IntegerTerm;
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
-        let base = OldMachineTerm::var(Variable(981_772));
-        let observe = |value| IntegerTerm::from_machine(format, value).unwrap();
-        let three =
-            crate::kernel::machine_integer::range::constant_word(format, &3.into()).unwrap();
-        let plus_three = observe(OldMachineTerm::logical_machine_binary(
-            format,
-            MachineBinaryOp::Add,
-            base.clone(),
-            three,
-        ));
-        let plus_three: crate::kernel::SharedIntegerTerm = plus_three.into();
-        let exact_three: crate::kernel::SharedIntegerTerm =
-            IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(3.into())).into();
-        let exact_four: crate::kernel::SharedIntegerTerm =
-            IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(4.into())).into();
+    use crate::kernel::{
+        IntegerTerm, KernelTerm, KernelTermExport, SharedIntegerTerm, test_terms as t,
+    };
+
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
+        let base = t::machine_variable(format, Variable(981_772));
+        let observe = |root: &KernelTerm| {
+            IntegerTerm::from_machine(format, MachineOperandView::Shared(root)).unwrap()
+        };
+        let shifted = |op, bits| {
+            observe(&t::machine_binary(
+                format,
+                op,
+                base.clone(),
+                KernelTerm::written_machine_literal(format, bits),
+            ))
+        };
+        let plus_three: SharedIntegerTerm = shifted(MachineBinaryOp::Add, 3).into();
+        let minus_three: SharedIntegerTerm = shifted(MachineBinaryOp::Subtract, 3).into();
+        let exports = KernelTermExport::machine_export_count();
+        let exact_three: SharedIntegerTerm =
+            IntegerTerm::add(observe(&base), IntegerTerm::constant(3.into())).into();
+        let exact_four: SharedIntegerTerm =
+            IntegerTerm::add(observe(&base), IntegerTerm::constant(4.into())).into();
         assert!(!incompatible_machine_offsets(&plus_three, &exact_three));
         assert!(incompatible_machine_offsets(&plus_three, &exact_four));
-        let modulo_three: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
-            observe(base),
-            IntegerTerm::constant(BigInt::from(3) + (BigInt::one() << format.format().bits())),
+        assert!(incompatible_machine_offsets(&minus_three, &plus_three));
+        let other: SharedIntegerTerm =
+            observe(&t::machine_variable(format, Variable(981_773))).into();
+        assert!(!incompatible_machine_offsets(&other, &plus_three));
+        let modulo_three: SharedIntegerTerm = IntegerTerm::add(
+            observe(&base),
+            IntegerTerm::constant(BigInt::from(3) + (BigInt::one() << format.bits())),
         )
         .into();
         assert!(
             !incompatible_machine_offsets(&plus_three, &modulo_three),
             "congruence alone must not reject equal residues"
         );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
 #[test]
 fn operation_identities_order_dependencies_with_multiple_roots() {
-    use crate::kernel::IntegerTerm;
-    let format = MachineIntegerType::Int32;
-    let inner = OldMachineTerm::logical_machine_binary(
-        format,
-        MachineBinaryOp::Add,
-        OldMachineTerm::var(Variable(989_776)),
-        OldMachineTerm::constant(1),
-    );
-    let outer = OldMachineTerm::logical_machine_binary(
-        format,
-        MachineBinaryOp::Add,
-        inner.clone(),
-        OldMachineTerm::constant(2),
-    );
-    let observe = |word| match IntegerTerm::from_machine(format, word).unwrap() {
-        IntegerTerm::Machine(machine) => machine,
-        _ => unreachable!("an observation"),
-    };
-    let (inner, outer) = (observe(inner), observe(outer));
+    use crate::kernel::{IntegerTerm, test_terms as t};
+    let inner = t::int32_add(t::int32_variable(989_776), t::int32_literal(1));
+    let outer = t::int32_add(inner.clone(), t::int32_literal(2));
+    let [inner, outer] = [inner, outer].map(t::int32_index);
     let shared = |machine: &crate::kernel::SharedMachineIntegerTerm| {
         crate::kernel::SharedIntegerTerm::from(IntegerTerm::Machine(machine.clone()))
     };
@@ -6083,27 +5841,13 @@ fn operation_identities_order_dependencies_with_multiple_roots() {
 
 // Source spelling adapters for the kernel ProofSearch interface.
 mod search;
-pub(in crate::surface::proof) use search::region_naming_returned_read;
-
-impl<'a> Proof<'a> {
-    /// The recorded spellings premises are read from: a pure theorem's
-    /// requirements, a fixed-state proof's or outcome's recorded lowerings,
-    /// or the execution frontier's.
-    pub(super) fn premise_surface_facts(&self) -> Option<&SurfacePropositionMap> {
-        match self.context.as_ref() {
-            ProofContext::Pure(context) => Some(&context.theorem_context.surface_requirements),
-            ProofContext::FixedState(context) => Some(context.surface_propositions),
-            ProofContext::Execution(_) => match self.focused_outcome_data() {
-                Some(data) => Some(&data.surface_propositions),
-                None => Some(&self.execution()?.presentation.surface_propositions),
-            },
-        }
-    }
-}
+pub(in crate::surface::proof) use search::{
+    region_naming_returned_read, region_writing_memory_or_latest, regions_naming_goal_reads,
+};
 
 #[path = "driver/scripts.rs"]
 mod driver;
-pub(in crate::surface::proof) use driver::ReturnJoinFacts;
+pub(in crate::surface::proof) use driver::{ReturnInterface, ReturnJoinFacts};
 
 /// One line naming the statement that may have overwritten a cell and the
 /// fact that keeps it, as the store search spelled that fact. `facts` are
@@ -6145,5 +5889,113 @@ fn prepared_argument_binding(argument: &ProgramExpression) -> Option<&crate::ker
         ProgramExpression::Variable(name) => Some(name),
         ProgramExpression::Cast { expression, .. } => prepared_argument_binding(expression),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod assert_spelling_tests {
+    use super::*;
+
+    #[test]
+    fn disjunctive_assert_requirement_always_spells_full_disjunction() {
+        use crate::kernel::test_terms as t;
+        let a_var = Variable(940_101);
+        let b_var = Variable(940_102);
+        let a_val = t::int32_value(t::int32_var(a_var));
+        let b_val = t::int32_value(t::int32_var(b_var));
+        let state = ExecutionState::new()
+            .with_local("a", a_val.clone())
+            .with_local("b", b_val.clone());
+        let condition = ProgramExpression::Or(
+            Box::new(ProgramExpression::Equal(
+                Box::new(ProgramExpression::Variable("a".into())),
+                Box::new(ProgramExpression::value(int32(0))),
+            )),
+            Box::new(ProgramExpression::LessEqual(
+                Box::new(ProgramExpression::Variable("b".into())),
+                Box::new(ProgramExpression::value(int32(10))),
+            )),
+        );
+        let requirement = crate::surface::UnresolvedRequirement {
+            proposition: Proposition::Equal(
+                Term::ProgramValue(int32(0).into()),
+                Term::ProgramValue(int32(1).into()),
+            ),
+            context: None,
+            introductions: Default::default(),
+            call_site: None,
+            assertion_condition: Some(condition),
+            theorem_source: None,
+            statement_safety: false,
+            surface: None,
+        };
+        let a_nonzero = Proposition::condition_is(
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [(&t::int32_var(a_var)).into(), (&t::int32_literal(0)).into()],
+            ),
+            false,
+        );
+        let parameters = [
+            crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
+                "a".to_string(),
+            ),
+            crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
+                "b".to_string(),
+            ),
+        ];
+        let arguments = [
+            ProgramExpression::value(a_val),
+            ProgramExpression::value(b_val),
+        ];
+        let retained_states = RecordedStates::default();
+        let names = SurfacePropositionMap::default();
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let theorems = TheoremEnvironment::new(&[]);
+
+        for facts in [Vec::new(), vec![a_nonzero]] {
+            let fact_list = PureFactList::from_source(&facts);
+            let proof = Proof::for_fixed_state_frontier(
+                crate::surface::ClaimId::test("disjunctive assert"),
+                0,
+                &fact_list,
+                ParameterBinding::new(&parameters, &arguments),
+                FixedStateFrame::new(&state, &state, None, &retained_states),
+                &names,
+                SpecDefinitions::new(&predicates, &functions),
+                &theorems,
+                &[],
+            );
+            let spelled = asserted_condition_proposition(
+                requirement
+                    .assertion_condition
+                    .as_ref()
+                    .expect("asserted condition"),
+            );
+            assert_eq!(
+                crate::surface::printing::source_click_proposition(&spelled),
+                "a == 0 or b <= 10"
+            );
+            let full_lowered = proof
+                .lower_surface_goal(&spelled, "full disjunction")
+                .unwrap();
+            assert!(proof.written_states_requirement(&full_lowered, &requirement));
+            let narrowed = SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("b".into())),
+                operator: ComparisonOperator::LessEqual,
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
+            };
+            let narrowed_lowered = proof
+                .lower_surface_goal(&narrowed, "narrowed disjunct")
+                .unwrap();
+            assert!(
+                !proof.written_states_requirement(&narrowed_lowered, &requirement),
+                "ambient `a != 0` must not narrow `assert(a == 0 || b <= 10)` to `b <= 10`"
+            );
+        }
     }
 }

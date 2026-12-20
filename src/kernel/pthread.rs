@@ -1,11 +1,11 @@
-//! Execution of calls authorized by the selected modeled pthread binding.
+//! Execution of the thread operations a front end's runtime binding names.
 //! The generic call evaluator handles indirect calls and passes the resolved
 //! operation here. Only creation needs the result slot to track its two outcomes.
 
 use super::borrows::empty_checked_borrow_evidence_sequence;
 use super::prelude::*;
-use crate::languages::c::thread_runtime::{
-    MUTEX_STORAGE_ALIGNMENT, MUTEX_STORAGE_BYTES, MutexOperation, PthreadOperation,
+use super::thread_runtime::{
+    MUTEX_STORAGE_ALIGNMENT, MUTEX_STORAGE_BYTES, MutexOperation, ThreadOperation,
 };
 
 /// The modeled mutex operations transfer ordinary resources, including an
@@ -13,7 +13,8 @@ use crate::languages::c::thread_runtime::{
 /// join follow the worker authority protocol: create applies the worker's
 /// checked contract under the authority it transfers, and join returns it.
 pub(super) fn execute_paths(
-    operation: PthreadOperation,
+    operation: ThreadOperation,
+    function_name: &str,
     state: &ExecutionState,
     result_call: Option<u32>,
     arguments: &[ProgramExpression],
@@ -22,7 +23,8 @@ pub(super) fn execute_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     match operation {
-        PthreadOperation::Create => create_paths(
+        ThreadOperation::Create => create_paths(
+            function_name,
             state,
             result_call,
             arguments,
@@ -30,10 +32,16 @@ pub(super) fn execute_paths(
             environment,
             budget,
         ),
-        PthreadOperation::Join => join_paths(state, arguments, assumptions, environment, budget),
-        PthreadOperation::Mutex(op) => {
-            mutex_paths(state, op, arguments, assumptions, environment, budget)
-        }
+        ThreadOperation::Join => join_paths(state, arguments, assumptions, environment, budget),
+        ThreadOperation::Mutex(op) => mutex_paths(
+            state,
+            op,
+            function_name,
+            arguments,
+            assumptions,
+            environment,
+            budget,
+        ),
     }
 }
 
@@ -84,6 +92,7 @@ fn freshen_shared_mutex_payload(
 fn mutex_paths(
     state: &ExecutionState,
     op: MutexOperation,
+    function_name: &str,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
@@ -96,7 +105,7 @@ fn mutex_paths(
     let selected_is_valid = selected.is_none_or(|transport| {
         let state = op.state_binding().map(|(id, _)| id);
         let has_state = state.is_some_and(|id| transport.bindings.instance(id).is_some());
-        matches!(&transport.target, CallBinderTarget::Function(name) if name.as_ref() == op.name())
+        matches!(&transport.target, CallBinderTarget::Function(name) if name.as_ref() == function_name)
             && transport.arity == expected_arity
             && (initializing || state.is_none() || has_state)
             && transport.bindings.len() == op.authorities().count() + usize::from(has_state)
@@ -367,22 +376,18 @@ fn mutex_paths(
                         );
                     }
                     let storage = current.equality_graph.storage_address(mutex.address());
-                    let storage_range = MemoryRange::new_with_element_width(
+                    let storage_range = MemoryRange::object(
                         storage,
-                        0u32.into(),
-                        MUTEX_STORAGE_BYTES.into(),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(MUTEX_STORAGE_BYTES),
                     );
                     let identity = budget.allocate_kernel_variable()?;
                     let memory = if op == MutexOperation::Destroy {
                         // Successful destruction consumed the live authority for
                         // this complete mutex object. Record its storage as the
                         // exact bound on the runtime representation write.
-                        let storage_bound = MemoryRange::new_with_element_width(
+                        let storage_bound = MemoryRange::object(
                             mutex.address().clone(),
-                            0u32.into(),
-                            MUTEX_STORAGE_BYTES.into(),
-                            1,
+                            crate::kernel::LayoutSize::Bytes(MUTEX_STORAGE_BYTES),
                         )
                         .with_typed_carrier()
                         .with_bounds_owner(None, true);
@@ -458,11 +463,12 @@ fn modeled_pthread_indeterminate_handle(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<ExecutionState> {
-    let range = MemoryRange::new_with_element_width(
+    let range = MemoryRange::from_bound_operands(
         slot.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0u32.into(),
+        1u32.into(),
         8,
+        crate::kernel::RangeIndexKind::Int32,
     );
     let marker = budget.allocate_kernel_variable()?;
     state.set_memory(state.memory().clone().with_call_memory_havoc(
@@ -508,6 +514,7 @@ fn modeled_pthread_indeterminate_handle(
 }
 
 fn create_paths(
+    function_name: &str,
     state: &ExecutionState,
     result_call: Option<u32>,
     arguments: &[ProgramExpression],
@@ -606,8 +613,7 @@ fn create_paths(
                                 if let Some(source) = &mut obligation.call_requirement_site {
                                     let source = std::sync::Arc::make_mut(source);
                                     let site = std::sync::Arc::make_mut(&mut source.site);
-                                    site.source_callee =
-                                        Some(PthreadOperation::Create.name().into());
+                                    site.source_callee = Some(function_name.into());
                                     site.source_invocation_arguments = Some(invocation.clone());
                                     site.source_arguments = worker_arguments.clone();
                                 }
@@ -651,8 +657,10 @@ fn create_paths(
                                     &current,
                                     budget,
                                 )?;
-                                let status =
-                                    OldMachineTerm::var(budget.allocate_kernel_variable()?);
+                                let status = crate::kernel::StoredMachineTerm::variable(
+                                    crate::kernel::MachineIntegerType::Int32,
+                                    budget.allocate_kernel_variable()?,
+                                );
                                 let result = int32(status.clone());
                                 call_result = Some(result.clone());
                                 let Some(call) = result_call else {

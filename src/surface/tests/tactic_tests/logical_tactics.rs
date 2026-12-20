@@ -4,7 +4,7 @@ use super::*;
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: composite native arithmetic proofs and missing-definedness controls"]
 fn solve_composite_machine_equalities_require_defined_operations() {
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         std::path::Path::new("solve_proves_a_conservation_equation.md"),
         include_str!("../../../../mdtests/solve_proves_a_conservation_equation.md"),
     )
@@ -438,6 +438,7 @@ fn parses_local_have_proof_tactic() {
     assert!(matches!(
         &tactics[0],
         ProofTactic::Have(ProofHave {
+            name: None,
             proof: SourceProof::Script(script),
             ..
         }) if script.as_slice() == [ProofTactic::Close]
@@ -494,7 +495,7 @@ fn contract_lets_do_not_capture_later_quantifier_binders() {
         assert!(
             message.contains(
                 "`deduce` could not prove the current goal from only its listed premises"
-            ) || message.contains("could not close the remaining witness obligations"),
+            ),
             "{message}"
         );
     }
@@ -950,11 +951,7 @@ fn rejects_unknown_predicate_call() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_07")]
 fn rejects_same_allocation_with_non_pointer_arguments() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let source = r#"
             verifying "identity.c";
 
@@ -1295,11 +1292,7 @@ fn unfolds_general_sorted_predicate() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_09")]
 fn verifies_click_proposition_logic() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -1390,7 +1383,7 @@ fn mid_execution_witness_solve_have_expands_to_a_simple_certificate() {
         "#;
 
     let verified = verify_c_sources(click_source, &[("current_have.c", c_source)]);
-    let verified = verified.expect("a witness/solve have should verify");
+    let verified = verified.expect("an obtain/witness/close have should verify");
     let expanded = verified[0].expanded_proof_tactics().unwrap_or_else(|| {
         panic!(
             "a mid-execution witness/solve have should expand: {:?}",
@@ -1426,17 +1419,7 @@ fn mid_execution_witness_solve_have_expands_to_a_simple_certificate() {
     let have_offset = click_source
         .find("have exists (j: int32)")
         .expect("source should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
     let rewritten =
         expand_c_tactic_source_at(click_source, &[("current_have.c", c_source)], line, column)
             .expect("the checked witness/solve path should expand at its source site");
@@ -1446,7 +1429,7 @@ fn mid_execution_witness_solve_have_expands_to_a_simple_certificate() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_10")]
-fn mid_execution_choose_witness_solve_retains_the_checked_proof_path() {
+fn mid_execution_obtain_witness_close_retains_the_checked_proof_path() {
     let c_source = "int32 choose_witness(int32 x) { return x; }";
     let click_source = r#"
             verifying "choose_witness.c";
@@ -1468,7 +1451,7 @@ fn mid_execution_choose_witness_solve_retains_the_checked_proof_path() {
     let (verified, flat_units) = proof::count_flat_proof_units(|| {
         verify_c_sources(click_source, &[("choose_witness.c", c_source)])
     });
-    let verified = verified.expect("a choose/witness/solve have should verify through Proof");
+    let verified = verified.expect("an obtain/witness/close have should verify through Proof");
     assert_eq!(flat_units, 1, "the grouped proof should retain one Proof");
     let expanded = verified[0]
         .expanded_proof_tactics()
@@ -1492,23 +1475,13 @@ fn mid_execution_choose_witness_solve_retains_the_checked_proof_path() {
                 ProofTactic::CloseByFact
             ]
         ),
-        "the expansion should be the exact retained choose/witness/known path: {body:?}"
+        "the expansion should be the exact retained obtain/witness/close path: {body:?}"
     );
 
     let have_offset = click_source
         .find("have exists (j: int32)")
         .expect("source should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
     let rewritten = expand_c_tactic_source_at(
         click_source,
         &[("choose_witness.c", c_source)],
@@ -1556,6 +1529,7 @@ fn explicit_mid_execution_witness_certificate_checks_and_expands() {
         matches!(
             tactic,
             ProofTactic::Have(ProofHave {
+                name: None,
                 proof: SourceProof::Script(body),
                 ..
             }) if matches!(
@@ -2548,6 +2522,20 @@ fn enumerate_closes_a_constant_bounded_universal_goal() {
 }
 
 #[test]
+fn close_uses_a_symbolic_proof_for_a_large_finite_universal() {
+    let source = "theorem large() {
+        ensures forall (k: int32) { 0 <= k and k < 1000000 implies k >= 0 } by close();
+    }";
+    let position =
+        crate::surface::expansion::position_at_offset(source, source.find("close();").unwrap());
+    let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
+        .expect("large ranges leave room for symbolic introduction");
+    assert!(!expanded.contains("enumerate()"), "{expanded}");
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
+        .expect("the symbolic proof cold-replays");
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_16")]
 fn enumerate_requires_each_in_range_instance_as_an_available_fact() {
     let c_source = r#"
@@ -3231,12 +3219,7 @@ fn positional_witnesses_preserve_mixed_types_and_cold_replay() {
         );
         verify_c_sources(&source, &[])
             .expect("each positional value keeps its declared binder type");
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], "ensures answer:"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures answer:");
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("mixed binder orders cold-replay without search");
     }
@@ -3276,6 +3259,7 @@ fn machine_witness_substitution_keeps_the_checked_producer() {
     let result = crate::surface::checking::apply_witness_tactic(
         ExecutionValue::Shared(root.clone()),
         goal.clone(),
+        false,
         "goal",
         0,
         1,
@@ -3296,6 +3280,7 @@ fn machine_witness_substitution_keeps_the_checked_producer() {
         crate::surface::checking::apply_witness_tactic(
             ExecutionValue::Shared(wrong.clone()),
             goal,
+            false,
             "goal",
             0,
             1
@@ -3507,9 +3492,9 @@ fn pure_witness_aliases_preserve_outer_binding_and_do_not_prove_false_bodies() {
         let error = verify_c_sources(&source, &[])
             .expect_err("outer alias cannot equal every introduced value");
         assert!(
-            error
-                .message()
-                .contains("could not close the remaining witness obligations"),
+            error.message().contains(
+                "`deduce` could not prove the current goal from only its listed premises"
+            ),
             "{ty}: {}",
             error.message()
         );
@@ -3716,7 +3701,7 @@ test_batches! {
     ],
     logical_tactics_batch_10: [
         mid_execution_witness_solve_have_expands_to_a_simple_certificate,
-        mid_execution_choose_witness_solve_retains_the_checked_proof_path,
+        mid_execution_obtain_witness_close_retains_the_checked_proof_path,
         explicit_mid_execution_witness_certificate_checks_and_expands,
         fixed_state_witness_retains_a_structural_surface_goal_for_solve,
     ],

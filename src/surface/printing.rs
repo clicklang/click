@@ -1,5 +1,5 @@
 use super::diagnostics::{
-    NullLiteralSourceScope, aligned_sugar, describe_code_region_ref, describe_contract_expression,
+    ProofLiteralSourceScope, aligned_sugar, describe_contract_expression,
     describe_contract_segment, describe_program_expression, describe_program_point_ref,
     describe_program_point_selector, describe_resource_subject, object_at_address,
     program_point_aligned_sugar,
@@ -134,7 +134,7 @@ pub(in crate::surface) fn source_click_proposition(proposition: &SyntaxPropositi
 
 /// Internal comparison spelling that preserves generated binder identities.
 pub(in crate::surface) fn identity_click_proposition(proposition: &SyntaxProposition) -> String {
-    let _null_literals = NullLiteralSourceScope::enter();
+    let _proof_literals = ProofLiteralSourceScope::enter();
     print_proposition(proposition, PropositionSpelling::Source)
 }
 
@@ -175,42 +175,6 @@ fn source_rewrite_arguments(equality: &SyntaxProposition) -> String {
     format!("{left}, {right}")
 }
 
-// Preserve retains its exact separation evidence internally. Its public
-// arguments select the kept resource and the transition independently.
-fn source_preserve_arguments(separation: &SyntaxProposition) -> String {
-    fn operands(separation: &SyntaxProposition) -> (String, String) {
-        match separation {
-            SyntaxProposition::Separate { left, right } => {
-                let (region, resource) = match (left, right) {
-                    (ResourceSubject::Footprint(region), resource)
-                    | (resource, ResourceSubject::Footprint(region)) => (region, resource),
-                    _ => unreachable!("a checked preserve must cite a region footprint"),
-                };
-                (
-                    describe_resource_subject(resource),
-                    describe_code_region_ref(region),
-                )
-            }
-            SyntaxProposition::At {
-                selector,
-                proposition,
-            } => {
-                let (resource, region) = operands(proposition);
-                (
-                    format!(
-                        "at({}, {resource})",
-                        describe_program_point_selector(selector)
-                    ),
-                    region,
-                )
-            }
-            _ => unreachable!("a checked preserve must carry separation evidence"),
-        }
-    }
-    let (resource, region) = operands(separation);
-    format!("{resource}, {region}")
-}
-
 /// A proposition spelled for a refusal a person reads. It may print a term
 /// as what it means, such as an unsigned order, in a form that is not Click
 /// source, so it never reaches generated source.
@@ -240,14 +204,22 @@ fn comparison_operand(
     other: &SyntaxTerm,
     mode: PropositionSpelling,
 ) -> String {
-    // A pointer comparison supplies the type of the null pointer constant.
-    // The diagnostic spelling `NULL` requires a C macro that Click source
-    // cannot assume.
+    // A pointer operand supplies the type of a bare zero. After reveal
+    // substitutes a null argument into `p == 0`, neither side would supply
+    // it. Keep the typed literal there so replay sees a pointer comparison.
     if mode == PropositionSpelling::Source
         && let Some(pointer) = expression.pointer_literal()
         && pointer.is_null()
     {
-        return "0".into();
+        let other_is_zero = matches!(other, SyntaxTerm::IntegerLiteral(text) if text == "0")
+            || other.pointer_literal().is_some_and(|p| p.is_null())
+            || other
+                .machine_word(crate::kernel::MachineIntegerType::Int32)
+                .and_then(|word| word.written_literal_bits())
+                .is_some_and(|(_, bits)| bits == 0);
+        if !other_is_zero {
+            return "0".into();
+        }
     }
     fn typed_count_reference(expression: &SyntaxTerm) -> Option<String> {
         match expression {
@@ -580,13 +552,7 @@ pub(super) fn print_proposition(
             classification,
         } => format!(
             "{}({})",
-            match classification {
-                syntax::CFloatClassification::Finite => "isfinite",
-                syntax::CFloatClassification::Infinite => "isinf",
-                syntax::CFloatClassification::Zero => "iszero",
-                syntax::CFloatClassification::Subnormal => "issubnormal",
-                syntax::CFloatClassification::Nan => "isnan",
-            },
+            classification.name(),
             describe_contract_expression(expression)
         ),
         SyntaxProposition::Separate { left, right } => format!(
@@ -939,7 +905,7 @@ fn with_lexical_binder_names(render: impl Fn() -> String) -> String {
 
 pub(super) fn format_partial_tactic_sequence(tactics: &[ProofTactic]) -> String {
     with_lexical_binder_names(|| {
-        let _null_literals = NullLiteralSourceScope::enter();
+        let _proof_literals = ProofLiteralSourceScope::enter();
         let mut output = String::new();
         write_tactics(&mut output, tactics, 0);
         output.pop();
@@ -955,7 +921,7 @@ pub fn format_proof_certificate(certificate: &ProofCertificate) -> String {
 /// writes a certificate's.
 pub(in crate::surface) fn format_proof_block(tactics: &[ProofTactic]) -> String {
     with_lexical_binder_names(|| {
-        let _null_literals = NullLiteralSourceScope::enter();
+        let _proof_literals = ProofLiteralSourceScope::enter();
         let mut output = String::from("by {\n");
         write_tactics(&mut output, tactics, 1);
         output.push('}');
@@ -1269,6 +1235,10 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::Have(have) => {
             output.push_str(&prefix);
             output.push_str("have ");
+            if let Some(name) = &have.name {
+                output.push_str(name);
+                output.push_str(": ");
+            }
             output.push_str(&source_click_proposition(&have.proposition));
             output.push(' ');
             write_proof(output, &have.proof, indent);
@@ -1517,15 +1487,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                     .join(", ")
             ),
         ),
-        ProofTactic::Choose(choice) => line(
-            output,
-            &prefix,
-            &format!(
-                "choose({} from {});",
-                choice.name,
-                format_fact_source(&choice.source)
-            ),
-        ),
         ProofTactic::LetSatisfy(binding) => {
             let names = binding
                 .bindings
@@ -1591,11 +1552,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             write_tactics(output, body, indent + 1);
             line(output, &prefix, "}");
         }
-        ProofTactic::Preserve(separation) => line(
-            output,
-            &prefix,
-            &format!("preserve({});", source_preserve_arguments(separation)),
-        ),
         ProofTactic::Rewrite(equality) => line(
             output,
             &prefix,
@@ -1625,25 +1581,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         | ProofTactic::ImplicitSolve => {
             unreachable!("certificate validation rejects this tactic")
         }
-    }
-}
-
-/// The Click spelling of an integer type in certificate text.
-pub(in crate::surface) fn machine_integer_type_name(
-    ty: crate::kernel::MachineIntegerType,
-) -> &'static str {
-    use crate::kernel::MachineIntegerType as Ty;
-    match ty {
-        Ty::Int8 => "int8",
-        Ty::UInt8 => "uint8",
-        Ty::Int16 => "int16",
-        Ty::UInt16 => "uint16",
-        Ty::Int32 => "int32",
-        Ty::UInt32 => "uint32",
-        Ty::Int64 => "int64",
-        Ty::UInt64 => "uint64",
-        Ty::Int128 => "int128",
-        Ty::UInt128 => "uint128",
     }
 }
 
@@ -1844,12 +1781,6 @@ fn format_theorem_application(application: &TheoremApplication) -> String {
     )
 }
 
-fn format_fact_source(source: &ProofFactSource) -> String {
-    match source {
-        ProofFactSource::Requirement(index) => format!("requirement {index}"),
-    }
-}
-
 /// Wrap certificate entries and premises without splitting tokens or literals.
 fn wrapped_line(output: &mut String, prefix: &str, text: &str) {
     const WIDTH: usize = 100;
@@ -1984,11 +1915,9 @@ mod tests {
     #[test]
     fn negative_int64_source_barrier_does_not_change_diagnostic_spelling() {
         let word = |n| {
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(
-                    crate::kernel::OldMachineTerm::int64_constant(n),
-                ),
-            )))
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                crate::kernel::test_terms::int64_value(crate::kernel::test_terms::int64_literal(n)),
+            ))
         };
         let proposition = SyntaxProposition::Comparison {
             left: word(-9),

@@ -20,8 +20,6 @@ use std::sync::Arc;
 use crate::persistent::PersistentMap;
 
 #[cfg(test)]
-use super::OldMachineTerm;
-#[cfg(test)]
 use super::Proposition;
 use super::borrows::{BorrowBinding, BorrowLedger, StableViewTransferPlan};
 use super::functions::suspend_verified_worker;
@@ -435,18 +433,14 @@ impl PendingThreadCreate {
 }
 
 impl ExecutionState {
-    pub(crate) fn pending_pthread_create_call(&self) -> Option<u32> {
+    pub fn pending_pthread_create_call(&self) -> Option<u32> {
         self.pending_thread_create.as_ref()?.storage.call
     }
 
     /// The successful branch can name the worker's exact observation view
     /// with the caller's locals and the create's checked parent partition.
     /// The worker's completion facts and outputs remain behind its join right.
-    pub(crate) fn resolved_pthread_create_effect(
-        &self,
-        resolved: &Self,
-        entry: &Self,
-    ) -> Option<Self> {
+    pub fn resolved_pthread_create_effect(&self, resolved: &Self, entry: &Self) -> Option<Self> {
         if resolved.pending_thread_create.is_some() {
             return None;
         }
@@ -757,7 +751,7 @@ impl ThreadHandle {
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         if let Some((crate::kernel::MachineIntegerType::UInt64, operand)) = value.machine()
-            && let Some(id) = operand.thread_handle()
+            && let Some(id) = crate::kernel::MachineOperandView::Shared(operand).thread_handle()
         {
             return Some(id);
         }
@@ -793,6 +787,7 @@ impl ThreadHandle {
 #[cfg(test)]
 mod handle_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     #[test]
     fn handle_is_a_shared_opaque_word_without_numeric_or_join_authority() {
@@ -802,11 +797,7 @@ mod handle_tests {
         let _session = super::super::VerificationSession::enter();
         let id = ThreadHandle(42);
         let shared = id.machine_root();
-        let native = shared.retained_machine_leaf().unwrap();
-        assert_eq!(
-            KernelTermImport::default().machine(MachineIntegerType::UInt64, &native),
-            shared
-        );
+        let exports = KernelTermExport::machine_export_count();
         let observed = super::super::SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::UInt64,
             shared.clone(),
@@ -817,20 +808,14 @@ mod handle_tests {
         );
         assert_eq!(observed.operand_view().thread_handle(), Some(id));
         assert!(matches!(shared.node(), KernelTermNode::ThreadHandle(actual) if *actual == id));
-        assert_eq!(shared.written_machine_atom().as_ref(), Some(&native));
         assert!(shared.children().is_empty());
-        assert!(shared.machine_conversion_leaf().is_none());
-        let exports = KernelTermExport::machine_export_count();
+        assert!(!shared.has_cached_machine_leaf());
+        assert!(shared.machine_constant_reading().is_none());
+        assert!(observed.operand_view().written_literal().is_none());
         let stored = super::super::StoredProgramValue::from(super::super::ExecutionValue::from(
             shared.clone(),
         ));
-        let ProgramValue::UInt64(word) = stored.old_form() else {
-            panic!("uint64 handle")
-        };
-        assert!(
-            super::super::MachineOperandView::Shared(word.operand_root()).thread_handle()
-                == Some(id)
-        );
+        assert!(!stored.retained().has_written_machine_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!shared.has_cached_native_argument());
         assert!(
@@ -839,13 +824,38 @@ mod handle_tests {
                 .is_empty()
         );
         assert!(shared.is_shared_machine_operand());
-        assert_eq!(KernelTermExport::machine(&shared).unwrap(), native);
-        assert_eq!(native.as_machine_constant(), None);
+        let argument = stored.pure_call_argument();
+        let super::super::PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+            held,
+        )) = &argument
+        else {
+            panic!("typed thread handle");
+        };
+        assert_eq!(held, &observed);
+        assert_eq!(KernelTermImport::default().argument(&argument), shared);
+        assert!(!held.has_boxed_operand());
+        assert!(!stored.retained().has_written_machine_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        // Only the explicit program output should fill the owner's cache.
+        let output = stored.old_form();
+        let ProgramValue::UInt64(word) = output else {
+            panic!("uint64 handle")
+        };
+        assert!(
+            super::super::MachineOperandView::Shared(word.operand_root()).thread_handle()
+                == Some(id)
+        );
+        assert!(stored.retained().has_written_machine_output());
+        assert!(held.has_boxed_operand());
+        assert!(!shared.has_cached_native_argument());
+        let warm = stored.pure_call_argument();
+        assert_eq!(warm.machine_input(), Some(held));
+        assert_eq!(KernelTermImport::default().argument(&warm), shared);
+        assert!(std::ptr::eq(output, stored.old_form()));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         for number in [0, 42, 43] {
-            let equality = crate::kernel::StoredConditionTerm::uint64_equal(
-                native.clone(),
-                OldMachineTerm::uint64_constant(number),
-            );
+            let equality = t::conditions::uint64_equal(shared.clone(), t::uint64_literal(number));
             assert_eq!(
                 PureFactContext::new().decide_boolean_operand(equality.producer_view()),
                 None
@@ -863,11 +873,10 @@ mod handle_tests {
                 None
             );
         }
-        let old_encoding = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::PureFunctionApplication {
-                name: format!("\0click.pthread.handle:{}", id.0),
-                arguments: vec![],
-            },
+        let old_encoding = t::uint64_value(t::word_call(
+            MachineIntegerType::UInt64,
+            format!("\0click.pthread.handle:{}", id.0),
+            vec![],
         ));
         assert_eq!(ThreadHandle::from_program_value(&old_encoding), None);
     }
@@ -876,16 +885,13 @@ mod handle_tests {
     fn forwarded_handle_resolution_uses_equality_and_preserves_forks() {
         use super::super::Variable;
         let _session = super::super::VerificationSession::enter();
-        let alias = OldMachineTerm::var(Variable(1008891));
-        let value =
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(alias.clone()));
+        let alias = t::uint64_var(Variable(1008891));
+        let value = t::uint64_value(alias.clone());
         let equality = |handle| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::uint64_equal(
+                t::conditions::uint64_equal(
                     alias.clone(),
-                    crate::kernel::KernelTerm::thread_handle(handle)
-                        .retained_machine_leaf()
-                        .unwrap(),
+                    crate::kernel::KernelTerm::thread_handle(handle),
                 ),
                 true,
             )
@@ -927,7 +933,7 @@ mod handle_tests {
         let substituted = super::super::reasoning::substitute_bitvector_variable_in_program_value(
             &value,
             super::super::Variable(42),
-            &super::super::OldMachineTerm::var(super::super::Variable(43)),
+            &crate::kernel::test_terms::int32_var(super::super::Variable(43)),
         );
         assert_eq!(substituted, value);
         assert_eq!(ThreadHandle::from_program_value(&substituted), Some(handle));
@@ -1336,7 +1342,7 @@ impl ThreadContext {
                         &deferred.block,
                         &deferred.description,
                         deferred.produce,
-                        deferred.quantity.old_form(),
+                        deferred.quantity.operand_view(),
                         assumptions,
                     )
                 } else {
@@ -1344,7 +1350,7 @@ impl ThreadContext {
                         &deferred.block,
                         &deferred.description,
                         deferred.produce,
-                        deferred.quantity.old_form(),
+                        deferred.quantity.operand_view(),
                         assumptions,
                     )
                 }
@@ -1423,8 +1429,8 @@ mod ownership_partition_tests {
         let own = |block| {
             ResourceFact::own_memory(super::super::MemoryRange::new(
                 Address::new(block, AddressOffset::constant(0)),
-                0u32.into(),
-                4u32.into(),
+                &crate::kernel::KernelTerm::int32_literal(0),
+                &crate::kernel::KernelTerm::int32_literal(4),
             ))
         };
         let original =

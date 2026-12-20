@@ -1,7 +1,5 @@
 //! Fact-free checking readings of wide arithmetic. Stored syntax is unchanged.
 use super::shared_comparison::binary;
-#[cfg(test)]
-use super::shared_comparison::imported;
 use super::*;
 
 thread_local! {
@@ -50,7 +48,7 @@ impl TermRewrite<'_> {
                     format,
                     operator,
                     arguments,
-                } if format.format().bits() == 64 => binary_read(
+                } if format.bits() == 64 => binary_read(
                     *format,
                     *operator,
                     get(&arguments[0]).unwrap(),
@@ -60,7 +58,7 @@ impl TermRewrite<'_> {
                     format,
                     operator,
                     operand,
-                } if format.format().bits() == 64 => {
+                } if format.bits() == 64 => {
                     let operand = get(operand).unwrap();
                     if let Some(bits) = operand
                         .machine_literal()
@@ -222,13 +220,12 @@ mod tests {
         let _session = VerificationSession::enter();
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let context = PureFactContext::new();
-            let x = OldMachineTerm::var(Variable(989601));
-            let y = OldMachineTerm::var(Variable(989602));
-            let literal = |v: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &v.into()).unwrap()
-            };
-            let binary = |op, a: OldMachineTerm, b: OldMachineTerm| {
-                OldMachineTerm::written_binary(format, op, a, b)
+            let ty = KernelType::Program(format.program_type());
+            let x = KernelTerm::variable(ty.clone(), Variable(989601));
+            let y = KernelTerm::variable(ty, Variable(989602));
+            let literal = |v: u128| KernelTerm::machine_word(format, v);
+            let binary = |op, a: KernelTerm, b: KernelTerm| {
+                KernelTerm::machine_binary_shared(format, op, [a, b])
             };
             let zero = literal(0);
             let one = literal(1);
@@ -265,19 +262,19 @@ mod tests {
             ] {
                 for left in &inputs {
                     for right in &inputs {
-                        let native = binary(op, left.clone(), right.clone());
-                        let root = imported(format, native.clone());
-                        let expected = context.simplify_bitvector_under_assumptions(&native);
+                        let root = binary(op, left.clone(), right.clone());
+                        let expected = context.simplify_machine_operand_under_assumptions(
+                            MachineOperandView::Shared(&root),
+                            format,
+                        );
                         let exports = KernelTermExport::machine_export_count();
                         let actual = TermRewrite::checking_wide_syntax(&root);
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
                         assert_eq!(
-                            actual,
-                            imported(format, expected),
+                            Some(&actual),
+                            expected.shared_operand(),
                             "{format:?} {op:?}: {left:?}, {right:?}"
                         );
-                        // A checking reading never replaces the written term.
-                        assert_eq!(root, imported(format, native));
                     }
                 }
             }
@@ -306,8 +303,8 @@ mod tests {
             for (left_format, left_bits, right_format, right_bits) in cases {
                 let left = KernelTerm::machine_word(left_format, left_bits);
                 let right = KernelTerm::machine_word(right_format, right_bits);
-                let a = left.machine_literal().unwrap().old_term();
-                let b = right.machine_literal().unwrap().old_term();
+                let word = |bits: u64| KernelTerm::machine_word(format, u128::from(bits));
+                let high = 1u64 << 63;
                 for op in [
                     Op::Add,
                     Op::Subtract,
@@ -335,11 +332,44 @@ mod tests {
                     let exports = KernelTermExport::machine_export_count();
                     let result = TermRewrite::checking_wide_syntax(&root);
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert_eq!(
-                        KernelTermExport::machine(&result).unwrap(),
-                        OldMachineTerm::machine_binary(format, op, a.clone(), b.clone()),
-                        "{format:?} {op:?}: {a:?}, {b:?}"
-                    );
+                    // A mixed pair keeps its written operands, except for these folds
+                    // and the signed spelling of an overflowing operation.
+                    let expected = match (format, left_format, right_format, op) {
+                        (_, Ty::UInt64, Ty::Int32, Op::ShiftRight) => word((high - 1) >> 1),
+                        (Ty::UInt64, Ty::UInt64, Ty::Int32, Op::ShiftLeft) => word(u64::MAX - 1),
+                        (Ty::Int64, Ty::UInt64, Ty::Int32, Op::ShiftLeft) => {
+                            KernelTerm::machine_binary_shared(
+                                format,
+                                op,
+                                [word(high - 1), right.clone()],
+                            )
+                        }
+                        (
+                            Ty::Int64,
+                            Ty::Int64,
+                            Ty::UInt64,
+                            Op::Add | Op::Multiply | Op::Divide | Op::Remainder,
+                        ) => KernelTerm::machine_binary_shared(
+                            format,
+                            op,
+                            [word(high), word(u64::MAX)],
+                        ),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::Subtract) => word(high + 1),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::BitwiseAnd) => word(high),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::BitwiseOr) => word(u64::MAX),
+                        (Ty::Int64, Ty::Int64, Ty::UInt64, Op::BitwiseXor) => word(high - 1),
+                        (_, Ty::Int8, Ty::UInt64, Op::Multiply) => {
+                            left.with_machine_observation_type(format)
+                        }
+                        (_, Ty::UInt64, Ty::UInt128, Op::Multiply)
+                        | (Ty::UInt64, Ty::UInt64, Ty::UInt128, Op::BitwiseAnd)
+                        | (Ty::Int64, Ty::Int16, Ty::Int16, Op::Subtract) => word(0),
+                        (Ty::UInt64, Ty::UInt64, Ty::UInt128, Op::Add | Op::BitwiseOr) => {
+                            right.with_machine_observation_type(format)
+                        }
+                        _ => root.clone(),
+                    };
+                    assert_eq!(result, expected, "{format:?} {op:?}: {left:?}, {right:?}");
                     if op.is_shift()
                         && let KernelTermNode::MachineBinary { arguments, .. } = result.node()
                     {
@@ -356,19 +386,28 @@ mod tests {
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             for observed in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
                 for value in [
-                    OldMachineTerm::var(Variable(989612)),
-                    OldMachineTerm::int64_constant(0),
-                    OldMachineTerm::uint64_constant(1),
+                    KernelTerm::variable(
+                        KernelType::Program(format.program_type()),
+                        Variable(989612),
+                    ),
+                    KernelTerm::machine_word(MachineIntegerType::Int64, 0),
+                    KernelTerm::machine_word(MachineIntegerType::UInt64, 1),
                 ] {
-                    let native =
-                        OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, value);
-                    let root = imported(observed, native.clone());
-                    let expected =
-                        PureFactContext::new().simplify_bitvector_under_assumptions(&native);
+                    let root = KernelTerm::machine_unary_shared(
+                        format,
+                        MachineUnaryOp::BitwiseNot,
+                        value.with_machine_observation_type(format),
+                    )
+                    .with_machine_observation_type(observed);
+                    let expected = PureFactContext::new()
+                        .simplify_machine_operand_under_assumptions(
+                            MachineOperandView::Shared(&root),
+                            observed,
+                        );
                     let exports = KernelTermExport::machine_export_count();
                     assert_eq!(
-                        TermRewrite::checking_wide_syntax(&root),
-                        imported(observed, expected)
+                        Some(&TermRewrite::checking_wide_syntax(&root)),
+                        expected.shared_operand()
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
@@ -380,7 +419,7 @@ mod tests {
     fn wide_checking_masks_decide_without_exporting_the_shared_tree() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let x = imported(format, OldMachineTerm::var(Variable(989611)));
+        let x = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(989611));
         let raw = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
         let masked = raw(MachineBinaryOp::BitwiseAnd, x.clone(), word(1));
         let tagged = raw(MachineBinaryOp::BitwiseOr, masked, word(3));

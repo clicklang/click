@@ -11,9 +11,9 @@ fn bits(value: &KernelTerm) -> Option<u64> {
     };
     let format = MachineIntegerType::from_program_type(*ty)?;
     let view = MachineOperandView::Shared(value);
-    if format.format().bits() == 32 {
+    if format.bits() == 32 {
         view.written_word32().map(u64::from)
-    } else if format.format().is_signed() {
+    } else if format.is_signed() {
         view.int64_constant().map(|n| n as u64)
     } else {
         view.uint64_constant()
@@ -44,19 +44,6 @@ pub(super) fn apply(
     })
 }
 
-fn promote(
-    source: MachineIntegerType,
-    value: MachineOperandView<'_>,
-    target: MachineIntegerType,
-) -> Option<KernelTerm> {
-    let root = retained_operand(source, value);
-    if source == target {
-        Some(root)
-    } else {
-        cast(&root.into(), target.program_type())
-    }
-}
-
 fn binary(
     format: MachineIntegerType,
     op: MachineBinaryOp,
@@ -65,13 +52,13 @@ fn binary(
 ) -> KernelTerm {
     use MachineBinaryOp as O;
     use MachineIntegerType as T;
-    if format.format().bits() == 32 && op == O::BitwiseXor {
+    if format.bits() == 32 && op == O::BitwiseXor {
         return KernelTerm::checked_word32_xor(format, left, right);
     }
     if format == T::UInt64 && op == O::BitwiseAnd {
         return and64(left, right);
     }
-    if format.format().bits() == 32 {
+    if format.bits() == 32 {
         let (a, b) = (bits(&left), bits(&right));
         match op {
             O::BitwiseAnd => {
@@ -187,10 +174,10 @@ fn and64(left: KernelTerm, right: KernelTerm) -> KernelTerm {
 
 pub(super) fn not(value: &SpecValue) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
-    if source.format().bits() > 64 {
+    if source.bits() > 64 {
         return None;
     }
-    let format = if source.format().bits() < 32 {
+    let format = if source.bits() < 32 {
         MachineIntegerType::Int32
     } else {
         source
@@ -199,7 +186,7 @@ pub(super) fn not(value: &SpecValue) -> Option<KernelTerm> {
     if let Some(value) = bits(&operand) {
         return Some(constant(format, !value));
     }
-    if format.format().bits() == 32
+    if format.bits() == 32
         && let Some((found, MachineUnaryOp::BitwiseNot, inner)) =
             MachineOperandView::Shared(&operand).unary()
         && found == format

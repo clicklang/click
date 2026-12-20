@@ -117,9 +117,17 @@ expression as `integer::uint32_from_le_bytes`. Reading the representation
 leaves access and definedness to the usual checks.
 
 An indexed or exact read of a recorded view takes its identity from the
-point. Rewritten and uncertified views keep their separate identity. During
-`preserve`, each typed observation is filed at the endpoint where the goal
-read it. Two endpoints with equal memory do not share observations.
+point. Rewritten and uncertified views keep their separate identity.
+
+Preservation across a footprint reads both endpoint values from the goal
+term. Each side of the goal is a read of the kept cell, and its version
+must name that cell's value at one endpoint: the endpoint itself, a point
+with the same memory, the version the endpoint retains for the cell, or the
+term the endpoint's memory states the cell holds: a value the program stored
+there, or the read a loop's `views` clause kept on entry.
+Two goals that lower to the same term prove the same way however they were
+written, so `old(g[0])` and `at(statement(1).region(1).entry, g[0])` agree
+when nothing writes before statement 1.
 
 Naming existing cells during a resource proof can change the view at a
 point. The producer records which suffix only names cells and where it
@@ -140,7 +148,7 @@ A typed `defined(*p)` fact retains the evaluation point along with the
 address and type. Its memory view supplies the initialization and lifetime
 information. The point lets raising name the original observation, including
 when two recorded states have equal memory. A region footprint retains its
-before and after points, so `preserve` constructs the two definedness facts
+before and after points, so `close()` constructs the two definedness facts
 at the recorded endpoints of the region.
 
 ## Memory history and resource context
@@ -171,10 +179,10 @@ context, even though answering a question about it consults the resource
 context for what `list(child)` covers. The kernel records it on the call's
 `CallHavoc` step, and a region's footprint reads it from the steps between
 the region's two points. This is how a later
-`preserve(memory(*slot), statement(0))` carries a separate cell across such a
+`close()` carries a separate cell across such a
 call (`mdtests/a_call_that_consumes_a_recursive_resource_bounds_its_footprint_by_it.md`).
 
-A region's footprint, which `preserve` checks a separation against, is what
+A region's footprint, which `close()` checks a separation against, is what
 the history records between the region's two points: each store, each call's
 and bounded loop's write ranges, each seeded run, and each allocation the
 region freed or retired. Some writes happen on no path to the point that

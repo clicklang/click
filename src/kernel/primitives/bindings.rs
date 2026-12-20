@@ -24,7 +24,7 @@ impl LocalFunctionId {
             spellings: std::sync::Mutex::new(BTreeMap::new()),
         }))
     }
-    pub(crate) fn source_and_name(&self) -> (Option<&str>, &str) {
+    pub fn source_and_name(&self) -> (Option<&str>, &str) {
         (self.0.source.as_deref(), &self.0.function)
     }
 
@@ -151,21 +151,17 @@ impl LocalBindingId {
         }))
     }
     /// A frontend temporary is distinct from all source declaration ordinals.
-    pub(crate) fn temporary(owner: LocalFunctionId, ordinal: u32) -> Self {
+    pub fn temporary(owner: LocalFunctionId, ordinal: u32) -> Self {
         Self::new_unnamed(owner, ordinal, LocalBindingKind::Temporary)
     }
 
-    pub(crate) fn prepared_argument(owner: LocalFunctionId, ordinal: u32) -> Self {
+    pub fn prepared_argument(owner: LocalFunctionId, ordinal: u32) -> Self {
         Self::new_unnamed(owner, ordinal, LocalBindingKind::PreparedArgument)
     }
 
     /// The object a call receives as its by-value parameter `parameter`,
     /// initialized by the caller before the call.
-    pub(crate) fn prepared_argument_for(
-        owner: LocalFunctionId,
-        ordinal: u32,
-        parameter: &str,
-    ) -> Self {
+    pub fn prepared_argument_for(owner: LocalFunctionId, ordinal: u32, parameter: &str) -> Self {
         let mut declaration = Self::prepared_argument(owner, ordinal);
         Arc::get_mut(&mut declaration.0)
             .expect("a new declaration is unshared")
@@ -174,12 +170,12 @@ impl LocalBindingId {
     }
 
     /// The callee parameter this prepared argument is passed as.
-    pub(crate) fn call_parameter(&self) -> Option<&str> {
+    pub fn call_parameter(&self) -> Option<&str> {
         self.0.call_parameter.as_deref()
     }
 
     /// An unnamed object identified by its written compound literal occurrence.
-    pub(crate) fn compound_literal(owner: LocalFunctionId, ordinal: u32) -> Self {
+    pub fn compound_literal(owner: LocalFunctionId, ordinal: u32) -> Self {
         Self::new_unnamed(owner, ordinal, LocalBindingKind::CompoundLiteral)
     }
 
@@ -188,15 +184,15 @@ impl LocalBindingId {
     /// tuple datatype (`design/tuples.md`, step T2). Also a call's slice
     /// result that a method reads in place, `s.as_bytes().len()`
     /// (`design/rust-slice-values.md`, step 3c-ii).
-    pub(crate) fn tuple_temporary(owner: LocalFunctionId, ordinal: u32) -> Self {
+    pub fn tuple_temporary(owner: LocalFunctionId, ordinal: u32) -> Self {
         Self::new_unnamed(owner, ordinal, LocalBindingKind::TupleTemporary)
     }
 
-    pub(crate) fn return_place(owner: LocalFunctionId) -> Self {
+    pub fn return_place(owner: LocalFunctionId) -> Self {
         Self::new_unnamed(owner, 0, LocalBindingKind::ReturnPlace)
     }
 
-    pub(crate) fn is_return_place(&self) -> bool {
+    pub fn is_return_place(&self) -> bool {
         self.0.kind == LocalBindingKind::ReturnPlace
     }
 
@@ -213,7 +209,7 @@ impl LocalBindingId {
             call_parameter: None,
         }))
     }
-    pub(crate) fn loop_escape(owner: LocalFunctionId, ordinal: u32) -> Self {
+    pub fn loop_escape(owner: LocalFunctionId, ordinal: u32) -> Self {
         Self(Arc::new(LocalDeclaration {
             owner,
             parameter: false,
@@ -227,7 +223,7 @@ impl LocalBindingId {
         }))
     }
 
-    pub(crate) fn enumerate_count(owner: LocalFunctionId, ordinal: u32) -> Self {
+    pub fn enumerate_count(owner: LocalFunctionId, ordinal: u32) -> Self {
         Self(Arc::new(LocalDeclaration {
             owner,
             parameter: false,
@@ -244,7 +240,7 @@ impl LocalBindingId {
     /// A `ChunksExact`'s fields `v`, `rem` and `chunk_size`, each slice
     /// one wide value of `slice_type` (`design/rust-slice-values.md`, step
     /// 4c).
-    pub(crate) fn chunk_iterator_fields(
+    pub fn chunk_iterator_fields(
         owner: LocalFunctionId,
         ordinal: u32,
         slice_type: ProgramType,
@@ -260,7 +256,7 @@ impl LocalBindingId {
         })
     }
 
-    pub(crate) fn iterator_option_fields(
+    pub fn iterator_option_fields(
         owner: &LocalFunctionId,
         ordinal: u32,
         pointer_type: ProgramType,
@@ -275,7 +271,7 @@ impl LocalBindingId {
     }
 
     /// The tag of an iterator's `Option`.
-    pub(crate) fn iterator_option_tag(owner: &LocalFunctionId, ordinal: u32) -> Self {
+    pub fn iterator_option_tag(owner: &LocalFunctionId, ordinal: u32) -> Self {
         Self::iterator_field(
             owner,
             ordinal,
@@ -286,7 +282,7 @@ impl LocalBindingId {
 
     /// The payload of an iterator's `Option` that yields a slice, one wide
     /// value of `slice_type`.
-    pub(crate) fn iterator_option_slice(
+    pub fn iterator_option_slice(
         owner: &LocalFunctionId,
         ordinal: u32,
         slice_type: ProgramType,
@@ -299,7 +295,7 @@ impl LocalBindingId {
         )
     }
 
-    pub(crate) fn iterator_option_index(owner: &LocalFunctionId, ordinal: u32) -> Self {
+    pub fn iterator_option_index(owner: &LocalFunctionId, ordinal: u32) -> Self {
         Self::iterator_field(
             owner,
             ordinal,
@@ -329,7 +325,7 @@ impl LocalBindingId {
 
     /// The slice a slice iterator still covers, one wide value of
     /// `slice_type` (`design/rust-slice-values.md`, step 4b).
-    pub(crate) fn slice_iterator_slice(
+    pub fn slice_iterator_slice(
         owner: LocalFunctionId,
         ordinal: u32,
         slice_type: ProgramType,
@@ -342,12 +338,12 @@ impl LocalBindingId {
         )
     }
 
-    pub(crate) fn range_bounds(owner: LocalFunctionId, ordinal: u32, ty: ProgramType) -> [Self; 2] {
+    pub fn range_bounds(owner: LocalFunctionId, ordinal: u32, ty: ProgramType) -> [Self; 2] {
         [LocalBindingKind::RangeStart, LocalBindingKind::RangeEnd]
             .map(|kind| Self::iterator_field(&owner, ordinal, kind, ty))
     }
 
-    pub(crate) fn is_iterator_field(&self) -> bool {
+    pub fn is_iterator_field(&self) -> bool {
         matches!(
             self.0.kind,
             LocalBindingKind::EnumerateCount
@@ -358,7 +354,7 @@ impl LocalBindingId {
         )
     }
 
-    pub(crate) fn is_iterator_option_field(&self) -> bool {
+    pub fn is_iterator_option_field(&self) -> bool {
         matches!(self.0.kind, LocalBindingKind::IteratorOption(_))
     }
 
@@ -371,10 +367,10 @@ impl LocalBindingId {
         )
     }
 
-    pub(crate) fn is_prepared_argument(&self) -> bool {
+    pub fn is_prepared_argument(&self) -> bool {
         self.0.kind == LocalBindingKind::PreparedArgument
     }
-    pub(crate) fn with_scope_depth(self, scope_depth: u32) -> Self {
+    pub fn with_scope_depth(self, scope_depth: u32) -> Self {
         Self(Arc::new(LocalDeclaration {
             owner: self.0.owner.clone(),
             parameter: self.0.parameter,
@@ -421,7 +417,7 @@ impl LocalBindingId {
             .then_some(spelling)
     }
     /// Source type metadata is filled by the C declaration builder before lowering.
-    pub(crate) fn initialize_program_type(&self, ty: ProgramType) {
+    pub fn initialize_program_type(&self, ty: ProgramType) {
         let _ = self.0.program_type.set(ty);
     }
     pub fn struct_name(&self) -> Option<&'static str> {
@@ -652,11 +648,11 @@ fn binder_ids() -> &'static std::sync::Mutex<BinderIds> {
     })
 }
 impl GeneratedBinderId {
-    pub(crate) fn fresh() -> Self {
+    pub fn fresh() -> Self {
         crate::instrumentation::record_deterministic_work(1);
         Self(binder_ids().lock().unwrap().fresh())
     }
-    pub(crate) fn from_spelling(number: u64) -> Self {
+    pub fn from_spelling(number: u64) -> Self {
         binder_ids().lock().unwrap().reserve(number);
         Self(number)
     }
@@ -675,14 +671,14 @@ thread_local! {
 }
 
 /// Gives a generated binder a lexical spelling while emitting a certificate.
-pub(crate) struct GeneratedBinderSpellingScope(Option<BinderSpelling>);
+pub struct GeneratedBinderSpellingScope(Option<BinderSpelling>);
 
 impl GeneratedBinderSpellingScope {
-    pub(crate) fn is_active() -> bool {
+    pub fn is_active() -> bool {
         GENERATED_BINDER_SPELLING.with(|slot| slot.borrow().is_some())
     }
 
-    pub(crate) fn enter(
+    pub fn enter(
         spelling: impl Fn(GeneratedBinderId) -> Option<std::rc::Rc<str>> + 'static,
     ) -> Self {
         Self(GENERATED_BINDER_SPELLING.with(|slot| slot.replace(Some(std::rc::Rc::new(spelling)))))
@@ -770,7 +766,7 @@ impl StaticBindingId {
             StaticBindingOwner::Function(owner) => Some(&owner.0.function),
         }
     }
-    pub(crate) fn initialize_metadata(&self, metadata: StaticBindingMetadata) {
+    pub fn initialize_metadata(&self, metadata: StaticBindingMetadata) {
         let _ = self.0.metadata.set(metadata);
     }
     pub fn metadata(&self) -> Option<&StaticBindingMetadata> {
@@ -870,11 +866,11 @@ impl BindingName {
         Self::ReferenceCarrier(Arc::new(referent.into()))
     }
     /// A source type-table lookup, separate from lexical value/storage lookup.
-    pub(crate) fn metadata_in<'a, T>(&self, map: &'a impl NamedBindingMap<T>) -> Option<&'a T> {
+    pub fn metadata_in<'a, T>(&self, map: &'a impl NamedBindingMap<T>) -> Option<&'a T> {
         self.metadata_name().and_then(|name| map.get_named(name))
     }
     /// Key for Surface tables that carry parameter metadata by proof spelling.
-    pub(crate) fn metadata_name(&self) -> Option<&str> {
+    pub fn metadata_name(&self) -> Option<&str> {
         self.unresolved_name()
     }
     pub fn reference_referent(&self) -> Option<&BindingName> {
@@ -885,7 +881,7 @@ impl BindingName {
     }
     /// Unresolved source spelling for a metadata lookup. This never identifies
     /// execution storage: the carrier and its referent remain different keys.
-    pub(crate) fn unresolved_name(&self) -> Option<&str> {
+    pub fn unresolved_name(&self) -> Option<&str> {
         match self {
             Self::Named(name) => Some(name),
             Self::ReferenceCarrier(referent) => referent.unresolved_name(),
@@ -962,7 +958,7 @@ pub struct BindingDeclaration {
     static_metadata: Option<Arc<StaticBindingMetadata>>,
 }
 impl BindingDeclaration {
-    pub(crate) fn with_record_element(mut self, layout: crate::kernel::AggregateLayout) -> Self {
+    pub fn with_record_element(mut self, layout: crate::kernel::AggregateLayout) -> Self {
         self.record_element = Some(Arc::new(layout));
         self
     }
@@ -1124,12 +1120,12 @@ impl BindingName {
     pub fn is_named(&self, name: &str) -> bool {
         self.named() == Some(name)
     }
-    pub(crate) fn named_in<'a, T>(&self, map: &'a impl NamedBindingMap<T>) -> Option<&'a T> {
+    pub fn named_in<'a, T>(&self, map: &'a impl NamedBindingMap<T>) -> Option<&'a T> {
         map.get_binding(self)
     }
 }
 
-pub(crate) trait NamedBindingMap<T> {
+pub trait NamedBindingMap<T> {
     fn get_named(&self, name: &str) -> Option<&T>;
     fn get_binding(&self, name: &BindingName) -> Option<&T> {
         name.named().and_then(|name| self.get_named(name))

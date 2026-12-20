@@ -35,7 +35,7 @@ fn iterated_descriptor_handoffs_and_holes_preserve_growing_shared_operands() {
             )
             .unwrap();
             for _ in 0..32 {
-                let with_hole = fact.clone().with_stored_hole(operand.clone());
+                let with_hole = fact.clone().with_hole(operand.clone());
                 assert_eq!(with_hole.lower.root(), Some(&root));
                 assert_eq!(with_hole.upper.root(), Some(&root));
                 assert_eq!(with_hole.guard.value.root(), Some(&root));
@@ -87,7 +87,7 @@ fn owned_resource_quantity_handoffs_share_growing_machine_dags() {
                 quantity: quantity.clone(),
                 exclusive: false,
             };
-            let fact = ResourceFact::own_quantity_stored(Resource::Emp, quantity);
+            let fact = ResourceFact::own_quantity(Resource::Emp, quantity);
             for _ in 0..32 {
                 let copy = deferred.clone();
                 assert_eq!(copy.quantity.root(), Some(&root));

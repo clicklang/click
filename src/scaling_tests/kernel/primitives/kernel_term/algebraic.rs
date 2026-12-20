@@ -4,10 +4,10 @@ use super::*;
 fn algebraic_constructor_prefixes_import_and_export_linearly() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let leaf = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Algebraic {
-            name: "MatchScope".into(),
-            arguments: vec![],
-        }]);
+        let leaf = KernelMatch::test_scrutinee(vec![AlgebraicValueType::application(
+            "MatchScope".into(),
+            vec![],
+        )]);
         let ty = leaf.algebraic_type.clone();
         let mut source = leaf;
         for _ in 0..size {

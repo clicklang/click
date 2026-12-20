@@ -28,62 +28,6 @@ pub(in crate::surface::proof) struct PureProofContext<'a> {
     pub(in crate::surface::proof) induction_setup: Option<Arc<PureInductionSetup>>,
 }
 
-/// The facts a fixed-state phase started from, in order. A phase over a
-/// path's fact list keeps the list itself, so the facts are copied into a
-/// slice only when a tactic reads them as one.
-#[derive(Clone, Copy)]
-pub(in crate::surface::proof) enum FixedStateFacts<'a> {
-    Slice(&'a [Proposition]),
-    List(&'a crate::surface::PureFactList),
-}
-
-impl FixedStateFacts<'_> {
-    pub(in crate::surface::proof) fn len(&self) -> usize {
-        match self {
-            Self::Slice(facts) => facts.len(),
-            Self::List(facts) => facts.len(),
-        }
-    }
-    pub(in crate::surface::proof) fn get(&self, index: usize) -> Option<&Proposition> {
-        match self {
-            Self::Slice(facts) => facts.get(index),
-            Self::List(facts) => facts.get(index),
-        }
-    }
-}
-impl PropositionSource for FixedStateFacts<'_> {
-    fn fact_store(&self) -> PureFactStore {
-        match self {
-            Self::Slice(facts) => facts.fact_store(),
-            Self::List(facts) => facts.store().clone(),
-        }
-    }
-    fn exact_available(&self, required: &Proposition) -> bool {
-        match self {
-            Self::Slice(facts) => facts.exact_available(required),
-            Self::List(facts) => facts.exact_available(required),
-        }
-    }
-    fn propositions(&self) -> impl Iterator<Item = &Proposition> {
-        match self {
-            Self::Slice(facts) => Box::new(facts.iter()) as Box<dyn Iterator<Item = &Proposition>>,
-            Self::List(facts) => facts.iter(),
-        }
-    }
-    fn pure_context(&self) -> PureFactContext {
-        match self {
-            Self::Slice(facts) => facts.pure_context(),
-            Self::List(facts) => facts.context(),
-        }
-    }
-    fn ordered_fact_store(&self) -> PureFactStore {
-        match self {
-            Self::Slice(facts) => facts.ordered_fact_store(),
-            Self::List(facts) => facts.ordered_fact_store(),
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
     pub(in crate::surface::proof) claim_label: &'a crate::surface::ClaimId,
@@ -98,11 +42,6 @@ pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
     pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
     pub(in crate::surface::proof) effect_facts: ExecutionFacts,
-    /// The facts a recorded surface lowering must name to be reused here:
-    /// the phase's facts with its state's observable resource facts.
-    pub(in crate::surface::proof) lowering_context: PureFactStore,
-    pub(in crate::surface::proof) original_requirements: &'a [Requirement],
-    pub(in crate::surface::proof) requirement_facts: FixedStateFacts<'a>,
     /// The recorder for a selected expansion target written inside a `have`
     /// body this phase checks, as for an execution proof's constants.
     /// Presentation metadata only; it grants no authority and changes no
@@ -213,6 +152,7 @@ pub(in crate::surface::proof) fn written_invariant_binder_names(
                 name,
                 variable,
                 body,
+                ..
             }
             | SpecProposition::ExistsInt32 {
                 name,

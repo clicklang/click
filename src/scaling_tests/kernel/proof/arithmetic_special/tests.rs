@@ -5,13 +5,13 @@
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineBinaryOp;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
-use crate::kernel::binary_node;
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn cast_identity_reads_interned_integer_operands_without_walking_their_dags() {
-    use crate::kernel::{IntegerTerm, MachineIntegerType, Variable};
+    use crate::kernel::{IntegerTerm, KernelTerm, MachineIntegerType, SharedIntegerTerm, Variable};
     let mut samples = Vec::new();
     for size in [8, 32, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -19,13 +19,11 @@ fn cast_identity_reads_interned_integer_operands_without_walking_their_dags() {
         for index in 0..size {
             value = IntegerTerm::add(value, IntegerTerm::Variable(Variable(893_000 + index)));
         }
-        let cast = OldMachineTerm::IntegerToMachine {
-            value: value.into(),
-            destination: MachineIntegerType::Int64,
-        };
+        let value = SharedIntegerTerm::from(value).root().clone();
+        let cast = KernelTerm::integer_to_machine(MachineIntegerType::Int64, value).unwrap();
         let duplicate = cast.clone();
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            bitvector_equal(&cast, &duplicate)
+            operand_identity::equal(View::Shared(&cast), View::Shared(&duplicate))
         });
         assert!(equal);
         assert!(work <= 16, "{size}: {work}");
@@ -39,16 +37,30 @@ fn cast_identity_reads_interned_integer_operands_without_walking_their_dags() {
 
 #[test]
 fn unsigned_widening_identity_work_scales_with_operand_payload() {
+    use crate::kernel::{KernelTerm, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
     let mut samples = Vec::new();
     for size in [4, 16, 64, 96] {
-        let mut value = OldMachineTerm::var(crate::kernel::Variable(994_111));
+        let mut value = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            crate::kernel::Variable(994_111),
+        );
         for _ in 0..size {
-            value = binary_node!(Int32, Add, value, OldMachineTerm::constant(0));
+            value = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [value, KernelTerm::int32_literal(0)],
+            );
         }
-        let widened =
-            OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(value));
+        let widened = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::UInt64From32,
+            format,
+            MachineIntegerType::UInt64,
+            value,
+        );
         let (same, work) = crate::instrumentation::measure_deterministic_work(|| {
-            bitvector_equal(&widened, &widened)
+            operand_identity::equal(View::Shared(&widened), View::Shared(&widened))
         });
         assert!(same);
         assert!(work <= size * 8 + 8, "{size}: {work}");
@@ -64,7 +76,10 @@ fn unsigned_widening_identity_work_scales_with_operand_payload() {
 
 #[test]
 fn arithmetic_read_atoms_keep_state_identity_without_scanning_storage() {
-    use crate::kernel::{LoadKind, ProgramValue, SymbolicMemory, Variable, intern_memory};
+    use crate::kernel::{
+        KernelMemoryRead, LoadKind, ProgramValue, SymbolicMemory, Variable, intern_memory,
+    };
+    let format = MachineIntegerType::UInt64;
     let mut samples = Vec::new();
     for size in [8, 64, 512] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -77,17 +92,20 @@ fn arithmetic_read_atoms_keep_state_identity_without_scanning_storage() {
             );
         }
         let memory = intern_memory(memory);
-        let read = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&memory),
-            Box::new(address.clone()),
-            LoadKind::Bits64,
-        );
+        let read_at = |memory: &crate::kernel::SharedMemory, kind| {
+            KernelMemoryRead::at(crate::kernel::ProgramPoint::at(memory), &address)
+                .scalar_operand(format, kind)
+        };
+        let read = read_at(&memory, LoadKind::Bits64);
         let duplicate = read.clone();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(charge_bitvector(&read));
-            assert!(bitvector_equal(&read, &duplicate));
-            let hash = word_view::hash_index(Word::from(&read));
-            assert_eq!(hash, word_view::hash_index(Word::from(&duplicate)));
+            assert!(word_view::charge(Word(View::Shared(&read))));
+            assert!(operand_identity::equal(
+                View::Shared(&read),
+                View::Shared(&duplicate)
+            ));
+            let hash = word_view::hash_index(Word(View::Shared(&read)));
+            assert_eq!(hash, word_view::hash_index(Word(View::Shared(&duplicate))));
             assert!(hash.is_some());
         });
         let changed = intern_memory(
@@ -96,19 +114,15 @@ fn arithmetic_read_atoms_keep_state_identity_without_scanning_storage() {
                 .clone()
                 .store(address.clone(), ProgramValue::uint64_literal(9)),
         );
-        let different = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&changed),
-            Box::new(address.clone()),
-            LoadKind::Bits64,
-        );
-        assert!(!bitvector_equal(&read, &different));
-        assert!(!bitvector_equal(
-            &read,
-            &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                Box::new(address),
-                LoadKind::Int32
-            )
+        let different = read_at(&changed, LoadKind::Bits64);
+        assert!(!operand_identity::equal(
+            View::Shared(&read),
+            View::Shared(&different)
+        ));
+        let int32 = read_at(&memory, LoadKind::Int32);
+        assert!(!operand_identity::equal(
+            View::Shared(&read),
+            View::Shared(&int32)
         ));
         samples.push(work);
     }
@@ -125,15 +139,11 @@ fn shared_tagged_word_certificates_preserve_bounds_without_exports() {
     for size in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let address = OldMachineTerm::IntegerAddress(
-            Box::new(pointer(AddressOffset::constant(0))),
+        let mut root = roots::numeric_address(
+            &pointer(AddressOffset::constant(0)),
             crate::kernel::AddressObjectClass::NONE,
         );
-        let mut root = KernelTerm::retained_machine_operand(format, View::Old(&address));
-        let one = KernelTerm::retained_machine_operand(
-            format,
-            View::Old(&OldMachineTerm::uint64_constant(1)),
-        );
+        let one = roots::uint64_literal(1);
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,
@@ -228,11 +238,11 @@ fn symbolic_alignment_known_work_ignores_other_recorded_alignments() {
         )
     };
     let premise = at(base.clone(), AddressOffset::constant(0), 8);
-    let i = OldMachineTerm::var(crate::kernel::Variable(899_012));
+    let i = crate::kernel::test_terms::int32_variable(899_012);
     let goals = [8, 4].map(|width| {
         at(
             base.clone(),
-            AddressOffset::scaled_int32_node(i.clone(), width),
+            crate::kernel::test_terms::scaled_int32_root(i.clone(), width),
             8,
         )
     });
@@ -263,12 +273,12 @@ fn symbolic_alignment_known_work_ignores_other_recorded_alignments() {
 #[test]
 fn signed_literal_sum_reads_only_the_base_extrema() {
     use crate::instrumentation::measure_deterministic_work;
-    use crate::kernel::{StoredConditionTerm, Variable, VerificationSession};
+    use crate::kernel::{Variable, VerificationSession};
     let _session = VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(895030));
-    let number = |n: i32| OldMachineTerm::constant(n as u32);
-    let le = |a, b| StoredConditionTerm::signed_less_equal(a, b);
-    let sum = OldMachineTerm::written_binary(
+    let x = roots::int32_var(Variable(895030));
+    let number = |n: i32| roots::int32_literal(n as u32);
+    let le = roots::conditions::signed_less_equal;
+    let sum = roots::binary(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
         x.clone(),
@@ -280,7 +290,7 @@ fn signed_literal_sum_reads_only_the_base_extrema() {
     for size in [0, 32, 128] {
         let mut facts = PureFactContext::new().assume_condition(le(x.clone(), number(10)), true);
         for i in 0..size {
-            let unrelated = OldMachineTerm::var(Variable(896000 + i));
+            let unrelated = roots::int32_var(Variable(896000 + i));
             for term in [x.clone(), unrelated] {
                 facts = facts.assume_condition(le(term, number(20 + i as i32)), true);
             }

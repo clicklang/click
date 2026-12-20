@@ -117,23 +117,15 @@ fn exact_index_normalization_rewrites_shared_read_dags_without_exports() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let pointer = SymbolicMemory::global_pointer("exact-scaling");
-        let stored = OldMachineTerm::var(Variable(1018970));
+        let stored = t::int32_variable(1018970);
         let memory = SymbolicMemory::new()
             .with_block("exact-scaling", 4)
-            .store(pointer.clone(), crate::kernel::int32(stored.clone()));
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+            .store(pointer.clone(), t::int32_value(stored.clone()));
+        let mut root = t::int32_read(
+            ProgramPoint::at(&crate::kernel::intern_memory(memory)),
             pointer,
-            LoadKind::Int32,
         );
-        let mut root = retained(MachineIntegerType::Int32, &load)
-            .shared_operand()
-            .unwrap()
-            .clone();
-        let mut expected = retained(MachineIntegerType::Int32, &stored)
-            .shared_operand()
-            .unwrap()
-            .clone();
+        let mut expected = stored;
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,

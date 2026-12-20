@@ -66,18 +66,16 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
         .clone()
         .store(at(AddressBase::Symbolic(Variable(80)), 0), one());
     let load = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
+        crate::kernel::test_terms::int32_read(
             ProgramPoint::at(&(intern_memory(memory.clone()))),
-            Box::new(cell.clone()),
-            crate::kernel::LoadKind::Int32,
+            cell.clone(),
         )
     };
     let fact = |memory: &SymbolicMemory| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&load(memory), &OldMachineTerm::constant(5)],
+            crate::kernel::test_terms::root_condition::int32_equal(
+                load(memory),
+                crate::kernel::test_terms::int32_literal(5),
             ),
             true,
         )
@@ -100,10 +98,13 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     assert_eq!(version_mismatch(&fact(&entry), &fact(&entry)), None);
 
     let other = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::constant(5), &OldMachineTerm::constant(5)],
+            [
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(5)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(5)),
+            ],
         ),
         true,
     );
@@ -290,11 +291,12 @@ mod footprints {
     };
 
     fn bytes(base: Address, count: u32) -> MemoryRange {
-        MemoryRange::new_with_element_width(
+        MemoryRange::from_bound_operands(
             base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(count),
+            crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(0)),
+            crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(count)),
             1,
+            crate::kernel::RangeIndexKind::Int32,
         )
     }
 
@@ -506,7 +508,7 @@ mod scaling_tests {
 
 #[test]
 fn a_store_after_a_forgotten_observation_refuses_load_equality() {
-    use crate::kernel::{LoadKind, ProgramType};
+    use crate::kernel::ProgramType;
     crate::kernel::memory_history::with_extended_dag_bridging(|| {
         let pointer = at(block("global:g"), 0);
         let source = intern_memory(entry_memory());
@@ -522,50 +524,97 @@ fn a_store_after_a_forgotten_observation_refuses_load_equality() {
             &assumptions,
         ));
         let changed = intern_memory(forgotten.memory().clone().store(pointer.clone(), one()));
-        let load =
-            |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
+        let load = |memory| crate::kernel::test_terms::int32_read(memory, pointer.clone());
         assert!(
-            !crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                &load(ProgramPoint::at(&source)),
-                &load(ProgramPoint::at(&changed)),
+            !crate::kernel::memory_history::explicit_atomic_equality_from_memory_derivations_views(
+                crate::kernel::test_terms::view(&load(ProgramPoint::at(&source))),
+                crate::kernel::test_terms::view(&load(ProgramPoint::at(&changed))),
                 &assumptions,
             )
         );
     });
 }
 
+/// The read of the eight-byte cell at offset 0 of `name`, named at `point`.
+/// A read whose producer recorded no width keeps the conservative
+/// pointer-word width, eight bytes.
+fn word_cell_read(name: &str, point: &ProgramPoint) -> ResourceRead {
+    ResourceRead {
+        resource: OwnedResource::Cell {
+            pointer: at(block(name), 0),
+            bytes: 8.into(),
+        },
+        point: point.clone(),
+    }
+}
+
+/// The `int32` read of offset 0 of `name` in `memory`.
+fn int32_cell(memory: &crate::kernel::SharedMemory, name: &str) -> crate::kernel::KernelTerm {
+    crate::kernel::test_terms::read_root(
+        MachineIntegerType::Int32,
+        ProgramPoint::at(memory),
+        at(block(name), 0),
+        LoadKind::Int32,
+    )
+}
+
+/// `4 * <int32 at offset 0 of name>` as an unfolded offset node.
+fn scaled_int32_cell(memory: &crate::kernel::SharedMemory, name: &str) -> AddressOffset {
+    crate::kernel::test_terms::scaled_int32_node(int32_cell(memory, name), 4)
+}
+
+#[test]
+fn stored_scalar_dependencies_visit_the_selected_cells_in_order_without_export() {
+    use crate::kernel::{ExecutionValue, KernelTermExport, StoredIntegerTerm, test_terms as t};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = intern_memory(entry_memory());
+    let point = ProgramPoint::at(&memory);
+    let first = int32_cell(&memory, "global:g");
+    let second = int32_cell(&memory, "global:h");
+    let root = t::int32_sum(t::int32_sum(first.clone(), second), first);
+    let program = Term::ProgramValue(ExecutionValue::Shared(root.clone()).into());
+    let integer =
+        SharedIntegerTerm::from(t::integer_observation(MachineIntegerType::Int32, root).unwrap());
+    let observed = Term::Integer(StoredIntegerTerm::from_root(integer.root().clone()).unwrap());
+    let expected = [
+        word_cell_read("global:g", &point),
+        word_cell_read("global:h", &point),
+    ];
+    for term in [program, observed] {
+        let machine_exports = KernelTermExport::machine_export_count();
+        let integer_exports = KernelTermExport::integer_export_count();
+        let mut reads = Vec::new();
+        collect_term_reads(&term, &mut reads);
+        assert_eq!(reads, expected);
+        assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+        assert_eq!(KernelTermExport::integer_export_count(), integer_exports);
+    }
+}
+
 #[test]
 fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
-    use crate::kernel::{KernelTermImport, PureFunctionArgument};
+    use crate::kernel::PureFunctionArgument;
+    use crate::kernel::test_terms::{binary_root, int32_literal, int32_read_value, root_condition};
     let memory = intern_memory(entry_memory());
-    let read = |name| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(at(block(name), 0)),
-            LoadKind::Int32,
-        )
-    };
-    let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            &OldMachineTerm::written_binary(
-                MachineIntegerType::Int32,
-                crate::kernel::MachineBinaryOp::Add,
-                read("global:g"),
-                read("global:h"),
-            ),
-            &OldMachineTerm::constant(0),
-        ],
+    let source = root_condition::int32_equal(
+        binary_root!(
+            Int32,
+            Add,
+            int32_cell(&memory, "global:g"),
+            int32_cell(&memory, "global:h")
+        ),
+        int32_literal(0),
     );
     let application = crate::kernel::SharedPureApplication::intern(
         "opaque_dependency".into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(read(
-            "local:f:i",
-        )))],
+        vec![PureFunctionArgument::from(int32_read_value(
+            ProgramPoint::at(&memory),
+            at(block("local:f:i"), 0),
+        ))],
     );
     let root = crate::kernel::KernelTerm::boolean_if_raw([
-        KernelTermImport::default().stored_condition(&source),
+        source.kernel_operand(),
         StoredConditionTerm::from_written_call(&application).kernel_operand(),
         crate::kernel::KernelTerm::boolean_literal(false),
     ]);
@@ -574,63 +623,46 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     let fact =
         Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
     let shared = reads_of_proposition(&fact);
-    let mut expected = Vec::new();
-    for name in ["global:g", "global:h"] {
-        collect_bitvector_reads(&read(name), &mut expected);
-    }
-    assert_eq!(expected.len(), 2);
+    // Left to right through the sum; the opaque call's `local:f:i` is not a
+    // read of the condition.
+    let at_entry = ProgramPoint::at(&memory);
+    let expected = [
+        word_cell_read("global:g", &at_entry),
+        word_cell_read("global:h", &at_entry),
+    ];
     assert_eq!(native, expected);
     assert_eq!(shared, expected);
 }
 
 #[test]
 fn shared_offset_condition_resource_reads_keep_native_right_first_order() {
-    use crate::kernel::{BooleanOperandView, KernelTermImport};
+    use crate::kernel::BooleanOperandView;
     let memory = intern_memory(entry_memory());
-    let offset = |name| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(at(block(name), 0)),
-                LoadKind::Int32,
-            ),
-            4,
-        )
-    };
+    let offset = |name| scaled_int32_cell(&memory, name);
     let source = StoredConditionTerm::written_offset_equal(
         &AddressOffset::raw_add(offset("global:g"), offset("global:h")),
         &offset("local:f:i"),
     );
-    let root = KernelTermImport::default().stored_condition(&source);
-    let mut expected = Vec::new();
+    let root = source.kernel_operand();
     let mut actual = Vec::new();
-    collect_condition_operand_reads(source.operand_view(), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
-    assert_eq!(expected.len(), 3);
-    let Some([left, right]) = source.operand_view().written_offset_operands() else {
-        unreachable!()
-    };
-    let mut ordered = Vec::new();
-    collect_offset_reads(left, &mut ordered);
-    collect_offset_reads(right, &mut ordered);
-    assert_eq!(expected, ordered);
-    assert_eq!(actual, expected);
+    // The sum's right operand first, then its left, then the right side.
+    let at_entry = ProgramPoint::at(&memory);
+    assert_eq!(
+        actual,
+        [
+            word_cell_read("global:h", &at_entry),
+            word_cell_read("global:g", &at_entry),
+            word_cell_read("local:f:i", &at_entry),
+        ]
+    );
 }
 
 #[test]
 fn raw_pointer_condition_reads_keep_block_and_displacement_order() {
-    use crate::kernel::{BooleanOperandView, KernelTermImport};
+    use crate::kernel::BooleanOperandView;
     let memory = intern_memory(entry_memory());
-    let offset = |name| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(at(block(name), 0)),
-                LoadKind::Int32,
-            ),
-            4,
-        )
-    };
+    let offset = |name| scaled_int32_cell(&memory, name);
     let mut left = Address::loaded_value(&memory, &at(block("local:f:pointer_left"), 0));
     left.set_offset(AddressOffset::raw_add(
         offset("global:g"),
@@ -639,36 +671,29 @@ fn raw_pointer_condition_reads_keep_block_and_displacement_order() {
     let mut right = Address::loaded_value(&memory, &at(block("local:f:pointer_right"), 0));
     right.set_offset(offset("local:f:i"));
     let source = StoredConditionTerm::written_address_equal(&left, &right);
-    let root = KernelTermImport::default().stored_condition(&source);
-    let mut expected = Vec::new();
+    let root = source.kernel_operand();
     let mut actual = Vec::new();
-    collect_condition_operand_reads(source.operand_view(), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
-    assert_eq!(expected.len(), 5);
-    let Some([left, right]) = source.operand_view().written_address_operands() else {
-        unreachable!()
-    };
-    let mut ordered = Vec::new();
-    collect_pointer_reads(left, &mut ordered);
-    collect_pointer_reads(right, &mut ordered);
-    assert_eq!(expected, ordered);
-    assert_eq!(actual, expected);
+    // Each side's block read, then its displacement's reads right first.
+    let at_entry = ProgramPoint::at(&memory);
+    assert_eq!(
+        actual,
+        [
+            word_cell_read("local:f:pointer_left", &at_entry),
+            word_cell_read("global:h", &at_entry),
+            word_cell_read("global:g", &at_entry),
+            word_cell_read("local:f:pointer_right", &at_entry),
+            word_cell_read("local:f:i", &at_entry),
+        ]
+    );
 }
 
 #[test]
 fn complete_pointer_conditions_keep_read_order() {
-    use crate::kernel::{BooleanOperandView, KernelTermImport};
+    use crate::kernel::BooleanOperandView;
+    use crate::kernel::test_terms::{read_root, retained_uint64};
     let memory = intern_memory(entry_memory());
-    let offset = |name| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(at(block(name), 0)),
-                LoadKind::Int32,
-            ),
-            4,
-        )
-    };
+    let offset = |name| scaled_int32_cell(&memory, name);
     let mut left = Address::loaded_value(&memory, &at(block("local:f:pointer_left"), 0));
     left.set_offset(AddressOffset::raw_add(
         offset("global:g"),
@@ -676,34 +701,64 @@ fn complete_pointer_conditions_keep_read_order() {
     ));
     let mut right = Address::loaded_value(&memory, &at(block("local:f:pointer_right"), 0));
     right.set_offset(offset("local:f:i"));
+    let count = read_root(
+        MachineIntegerType::UInt64,
+        ProgramPoint::at(&memory),
+        at(block("local:f:count"), 0),
+        LoadKind::Bits64,
+    );
     let source = StoredConditionTerm::written_pointer_equal(
-        &Pointer::new(left, ProgramType::Int32.ptr()).with_element_count(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(at(block("local:f:count"), 0)),
-                LoadKind::Bits64,
-            ),
-        ),
+        &Pointer::new(left, ProgramType::Int32.ptr())
+            .with_retained_element_count(retained_uint64(count)),
         &Pointer::new(right, ProgramType::Int32.ptr()),
     );
-    let root = KernelTermImport::default().stored_condition(&source);
-    let mut expected = Vec::new();
+    let root = source.kernel_operand();
     let mut actual = Vec::new();
-    collect_condition_operand_reads(source.operand_view(), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
-    assert_eq!(expected.len(), 6);
-    let Some([left, right]) = source.operand_view().written_pointer_values() else {
-        unreachable!()
-    };
-    let mut ordered = Vec::new();
-    for pointer in left.pointers().chain(right.pointers()) {
-        collect_pointer_reads(pointer, &mut ordered);
+    // Both thin pointers in address order, then the element count.
+    let at_entry = ProgramPoint::at(&memory);
+    assert_eq!(
+        actual,
+        [
+            word_cell_read("local:f:pointer_left", &at_entry),
+            word_cell_read("global:h", &at_entry),
+            word_cell_read("global:g", &at_entry),
+            word_cell_read("local:f:pointer_right", &at_entry),
+            word_cell_read("local:f:i", &at_entry),
+            word_cell_read("local:f:count", &at_entry),
+        ]
+    );
+}
+
+#[test]
+fn float_predicate_reads_keep_their_order_and_width_without_word_outputs() {
+    use crate::kernel::{BooleanOperandView, KernelFloatType, KernelTerm, KernelTermExport};
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = intern_memory(entry_memory());
+    for (format, bytes) in [(KernelFloatType::Float32, 4), (KernelFloatType::Float64, 8)] {
+        let point = ProgramPoint::at(&memory);
+        let pointers = ["global:h", "global:g"].map(|name| at(block(name), 0));
+        let operands = pointers
+            .each_ref()
+            .map(|pointer| KernelTerm::float_read(format, point.clone(), pointer.shared().clone()));
+        let condition = KernelTerm::float_identity(format, operands.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let mut reads = Vec::new();
+        collect_condition_operand_reads(BooleanOperandView::Shared(&condition), &mut reads);
+        assert_eq!(reads.len(), 2);
+        for ((pointer, root), read) in pointers.into_iter().zip(&operands).zip(reads) {
+            assert_eq!(
+                read.resource,
+                OwnedResource::Cell {
+                    pointer,
+                    bytes: bytes.into()
+                }
+            );
+            assert_eq!(read.point.seen_memory(), point.seen_memory());
+            assert!(!root.has_exported_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
-    for count in left.metadata_operands().chain(right.metadata_operands()) {
-        collect_operand_reads(count, &mut ordered);
-    }
-    assert_eq!(expected, ordered);
-    assert_eq!(actual, expected);
 }
 
 #[test]
@@ -711,11 +766,10 @@ fn boolean_reads_report_only_the_one_byte_cell() {
     let memory = intern_memory(entry_memory());
     let pointer = Address::new(
         AddressBase::Symbolic(Variable(999350)),
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
+        crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::int32_read(
                 ProgramPoint::at(&memory),
-                Box::new(at(block("global:g"), 0)),
-                LoadKind::Int32,
+                at(block("global:g"), 0),
             ),
             4,
         ),
@@ -859,8 +913,8 @@ fn contract_offset_reads_keep_order_and_distinct_versions() {
         crate::kernel::eval::record_read_access_width(read_point, &pointer, LoadKind::Int32, 4);
     }
     let scaled = |point| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(point, Box::new(pointer.clone()), LoadKind::Int32),
+        crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::int32_read(point, pointer.clone()),
             4,
         )
     };

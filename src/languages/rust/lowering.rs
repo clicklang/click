@@ -1,19 +1,11 @@
-use super::schema::{
-    Expression as E, Function, MirCallee, MirLocalId, Record, RustExport, Statement as S, Type,
-};
-#[cfg(test)]
-mod array_reference_tests;
+use super::schema::{Expression as E, Function, MirCallee, MirLocalId, Record, RustExport, Type};
 mod arrays;
 mod chunks;
 mod enumerate;
 #[cfg(test)]
 mod move_regressions;
 mod moves;
-#[cfg(test)]
-mod owned_parameter_regressions;
 mod ranges;
-#[cfg(test)]
-mod record_pointer_fields_tests;
 #[cfg(test)]
 mod return_call_tests;
 mod shared_arrays;
@@ -71,6 +63,17 @@ fn slice_value(
     }
 }
 
+/// Keep an existing slice as one operand. A fixed array place acquires
+/// its length as metadata only when it is coerced to a slice.
+enum IndexedSource {
+    Slice(ProgramExpression, ProgramType),
+    Array {
+        pointer: ProgramExpression,
+        length: u64,
+        element: ProgramType,
+    },
+}
+
 /// The data pointer and element count of the slice `slice` holds:
 /// `slice.as_ptr()` and `slice.len()`, read in place.
 fn slice_components(slice: ProgramExpression) -> (ProgramExpression, ProgramExpression) {
@@ -80,7 +83,7 @@ fn slice_components(slice: ProgramExpression) -> (ProgramExpression, ProgramExpr
     )
 }
 
-pub(crate) type LoweredRust = (
+pub type LoweredRust = (
     Vec<ImportedFunction>,
     std::sync::Arc<BTreeMap<String, RecordLayout>>,
 );
@@ -112,7 +115,7 @@ impl EnumTypes {
             // A library enum instance's payload of a crate enum is that enum
             // itself, `Result<u32, ParseError>`'s error a `ParseError`, whose
             // variants the instance's schemas carry.
-            let mut nested = BTreeMap::new();
+            let mut nested = Vec::new();
             let mut payload_type = |t: &Type| -> Result<Option<AlgebraicValueType>, String> {
                 let Type::Enum { name } = t else {
                     return Ok(None);
@@ -122,7 +125,7 @@ impl EnumTypes {
                 }
                 let enum_type = EnumTypes::get(name)?.algebraic_type();
                 let value_type = enum_type.value_type();
-                nested.insert(value_type.clone(), enum_type.variants.clone());
+                nested.push(enum_type);
                 Ok(Some(value_type))
             };
             let variants: std::sync::Arc<[AlgebraicVariantType]> = declared
@@ -186,18 +189,8 @@ impl EnumTypes {
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let nominal = AlgebraicValueType::Algebraic {
-                name: spec_name.clone(),
-                arguments: arguments.clone(),
-            };
-            nested.insert(nominal, variants.clone());
-            let algebraic_type = AlgebraicType {
-                rigid: false,
-                name: spec_name.clone(),
-                arguments,
-                variants: variants.clone(),
-                schemas: std::sync::Arc::new(AlgebraicSchemas::new(nested)),
-            };
+            let algebraic_type =
+                AlgebraicType::with_imports(spec_name.clone(), arguments, variants, nested)?;
             let duplicate = ENUM_TYPES.with(|known| {
                 known
                     .borrow_mut()
@@ -235,15 +228,15 @@ fn nested_enum_field_type(
     index: usize,
 ) -> Result<Option<InterfaceType>, String> {
     let enum_type = EnumTypes::get(name)?.algebraic_type();
-    let Some(AlgebraicValueType::Algebraic { name: field, .. }) = enum_type
-        .variants
-        .iter()
-        .find(|declared| declared.name == variant)
+    let Some(AlgebraicValueType::Application(field)) = enum_type
+        .variant(variant)
         .and_then(|declared| declared.fields.get(index))
     else {
         return Ok(None);
     };
-    Ok(Some(InterfaceType::Parameter(EnumTypes::get(field)?)))
+    Ok(Some(InterfaceType::Parameter(EnumTypes::get(
+        field.name(),
+    )?)))
 }
 
 fn enum_construct(
@@ -252,17 +245,14 @@ fn enum_construct(
     fields: impl IntoIterator<Item = Result<ProgramExpression, String>>,
 ) -> Result<ProgramExpression, String> {
     let enum_type = EnumTypes::get(name)?;
-    let declared = enum_type
-        .algebraic_type()
-        .variants
-        .iter()
-        .find(|declared| declared.name == variant)
-        .map(|declared| declared.fields.clone())
+    let schema = enum_type.algebraic_type();
+    let declared = schema
+        .variant(variant)
         .ok_or_else(|| format!("unknown variant `{variant}` of a Rust enum"))?;
     // A field is converted to its declared type as an assignment is.
     let fields = fields
         .into_iter()
-        .zip(&declared)
+        .zip(&declared.fields)
         .map(|(field, declared)| {
             let value = field?;
             Ok(match declared {
@@ -282,163 +272,92 @@ fn enum_construct(
 
 /// Lower the Rust panic checks for already prepared binary operands.
 fn binary_checks(
-    mut prefix: ProgramStatement,
+    prefix: ProgramStatement,
     operator: &str,
     left_type: &Type,
     right_type: &Type,
-    left_operand: &ProgramExpression,
-    right_operand: &ProgramExpression,
-) -> Result<ProgramStatement, String> {
-    if matches!(left_type, Type::Usize | Type::U64) {
-        let l = left_operand.clone();
-        let r = right_operand.clone();
-        let max = crate::kernel::program_expression::uint64_literal(u64::MAX);
-        // Stay unsigned at the full target width. Widening to
-        // signed i64 would lose half of the usize value range.
-        let obligation = match operator {
-            "add" => Some(crate::kernel::program_expression::less_equal(
-                l,
-                crate::kernel::program_expression::subtract(max, r),
-            )),
-            "sub" => Some(crate::kernel::program_expression::greater_equal(l, r)),
-            "mul" => Some(crate::kernel::program_expression::or(
-                crate::kernel::program_expression::equal(
-                    r.clone(),
-                    crate::kernel::program_expression::uint64_literal(0),
-                ),
-                crate::kernel::program_expression::less_equal(
-                    l,
-                    crate::kernel::program_expression::divide(max, r),
-                ),
-            )),
-            "shl" | "shr" => Some(crate::kernel::program_expression::less_than(
-                crate::kernel::program_expression::cast(r, ProgramType::UInt64),
-                crate::kernel::program_expression::uint64_literal(64),
-            )),
-            _ => None,
-        };
-        if let Some(obligation) = obligation {
-            prefix = program_seq(
-                prefix,
-                program_labeled_assert(obligation, format!("Rust {operator} panic check")),
-            );
-        }
-    }
-    // A signed shift panics in Rust unless its count is below
-    // the operand's width. C checks only the promoted word's
-    // width, which for `i8` and `i16` is 32, so the check is
-    // explicit; a negative count is a large unsigned one.
-    if left_type.is_signed_integer() && matches!(operator, "shl" | "shr") {
-        let width = left_type
-            .integer_bits()
-            .ok_or("Rust signed shift operand has no width")?;
-        let count = right_operand.clone();
-        let obligation = if right_type.integer_bits() == Some(64) {
-            crate::kernel::program_expression::less_than(
-                crate::kernel::program_expression::cast(count, ProgramType::UInt64),
-                crate::kernel::program_expression::uint64_literal(width.into()),
+    left: &ProgramExpression,
+    right: &ProgramExpression,
+) -> ProgramStatement {
+    use crate::kernel::program_expression as expr;
+
+    let Some(width) = left_type.integer_bits() else {
+        return prefix;
+    };
+    let wide_unsigned = matches!(left_type, Type::Usize | Type::U64);
+    // Compare the unsigned count with the original width, before promotion.
+    // A negative count becomes a large unsigned value.
+    let shift_check = || {
+        if wide_unsigned || right_type.integer_bits() == Some(64) {
+            expr::less_than(
+                expr::cast(right.clone(), ProgramType::UInt64),
+                expr::uint64_literal(width.into()),
             )
         } else {
-            crate::kernel::program_expression::less_than(
-                crate::kernel::program_expression::cast(count, ProgramType::UInt32),
-                crate::kernel::program_expression::uint32_literal(width),
+            expr::less_than(
+                expr::cast(right.clone(), ProgramType::UInt32),
+                expr::uint32_literal(width),
             )
-        };
-        prefix = program_seq(
-            prefix,
-            program_labeled_assert(obligation, format!("Rust {operator} panic check")),
-        );
-    }
-    // Narrow signed arithmetic is computed in `int`, where it
-    // cannot overflow; Rust panics unless the result fits.
-    if matches!(left_type, Type::I8 | Type::I16) && matches!(operator, "add" | "sub" | "mul") {
-        let l = crate::kernel::program_expression::cast(left_operand.clone(), ProgramType::Int32);
-        let r = crate::kernel::program_expression::cast(right_operand.clone(), ProgramType::Int32);
-        let (minimum, maximum) = match left_type {
-            Type::I8 => (i8::MIN as i64, i8::MAX as i64),
-            _ => (i16::MIN as i64, i16::MAX as i64),
-        };
-        let wide = |value: ProgramExpression| {
-            crate::kernel::program_expression::cast(value, ProgramType::Int64)
-        };
-        let value = match operator {
-            "add" => crate::kernel::program_expression::add(wide(l), wide(r)),
-            "sub" => crate::kernel::program_expression::subtract(wide(l), wide(r)),
-            _ => crate::kernel::program_expression::multiply(wide(l), wide(r)),
-        };
-        prefix = program_seq(
-            prefix,
-            program_labeled_assert(
-                crate::kernel::program_expression::and(
-                    crate::kernel::program_expression::greater_equal(
-                        value.clone(),
-                        crate::kernel::program_expression::int64_literal(minimum),
-                    ),
-                    crate::kernel::program_expression::less_equal(
-                        value,
-                        crate::kernel::program_expression::int64_literal(maximum),
-                    ),
-                ),
-                format!("Rust {operator} panic check"),
-            ),
-        );
-    }
-    if matches!(left_type, Type::U8 | Type::U16 | Type::U32) {
-        let l = crate::kernel::program_expression::cast(left_operand.clone(), ProgramType::UInt32);
-        let r = crate::kernel::program_expression::cast(right_operand.clone(), ProgramType::UInt32);
-        let width = match left_type {
-            Type::U8 => 8,
-            Type::U16 => 16,
-            _ => 32,
-        };
-        let maximum = match left_type {
-            Type::U8 => 255,
-            Type::U16 => 65535,
-            _ => u32::MAX,
-        };
-        let max = crate::kernel::program_expression::uint32_literal(maximum);
-        // Stay unsigned, as `usize` does: `max - r` cannot wrap,
-        // and a guard such as `l < n` then bounds `l` directly.
-        let obligation = match operator {
-            "add" => Some(crate::kernel::program_expression::less_equal(
-                l,
-                crate::kernel::program_expression::subtract(max.clone(), r),
-            )),
-            "sub" => Some(crate::kernel::program_expression::greater_equal(l, r)),
-            "mul" => Some(crate::kernel::program_expression::or(
-                crate::kernel::program_expression::equal(
-                    r.clone(),
-                    crate::kernel::program_expression::uint32_literal(0),
-                ),
-                crate::kernel::program_expression::less_equal(
-                    l,
-                    crate::kernel::program_expression::divide(max, r),
-                ),
-            )),
-            "shl" | "shr" => Some(if right_type.integer_bits() == Some(64) {
-                crate::kernel::program_expression::less_than(
-                    crate::kernel::program_expression::cast(
-                        right_operand.clone(),
-                        ProgramType::UInt64,
-                    ),
-                    crate::kernel::program_expression::uint64_literal(width),
-                )
-            } else {
-                crate::kernel::program_expression::less_than(
-                    r,
-                    crate::kernel::program_expression::uint32_literal(width as u32),
-                )
-            }),
-            _ => None,
-        };
-        if let Some(obligation) = obligation {
-            prefix = program_seq(
-                prefix,
-                program_labeled_assert(obligation, format!("Rust {operator} panic check")),
-            );
         }
-    }
-    Ok(prefix)
+    };
+    let obligation = match (left_type.is_signed_integer(), operator) {
+        (true, "shl" | "shr") => shift_check(),
+        (true, "add" | "sub" | "mul") => {
+            // Narrow signed arithmetic must fit back into its original type.
+            let (minimum, maximum) = match left_type {
+                Type::I8 => (i8::MIN as i64, i8::MAX as i64),
+                Type::I16 => (i16::MIN as i64, i16::MAX as i64),
+                _ => return prefix,
+            };
+            let wide =
+                |value| expr::cast(expr::cast(value, ProgramType::Int32), ProgramType::Int64);
+            let (l, r) = (wide(left.clone()), wide(right.clone()));
+            let value = match operator {
+                "add" => expr::add(l, r),
+                "sub" => expr::subtract(l, r),
+                _ => expr::multiply(l, r),
+            };
+            expr::and(
+                expr::greater_equal(value.clone(), expr::int64_literal(minimum)),
+                expr::less_equal(value, expr::int64_literal(maximum)),
+            )
+        }
+        (true, _) => return prefix,
+        (false, _) => {
+            // Keep the original literal allocation order for stable kernel term IDs.
+            // Full-width operands stay unsigned. Smaller operands use unsigned words.
+            let (l, r, max) = if wide_unsigned {
+                (left.clone(), right.clone(), expr::uint64_literal(u64::MAX))
+            } else {
+                (
+                    expr::cast(left.clone(), ProgramType::UInt32),
+                    expr::cast(right.clone(), ProgramType::UInt32),
+                    expr::uint32_literal(u32::MAX >> (u32::BITS - width)),
+                )
+            };
+            match operator {
+                "add" => expr::less_equal(l, expr::subtract(max, r)),
+                "sub" => expr::greater_equal(l, r),
+                "mul" => {
+                    let zero = if wide_unsigned {
+                        expr::uint64_literal(0)
+                    } else {
+                        expr::uint32_literal(0)
+                    };
+                    expr::or(
+                        expr::equal(r.clone(), zero),
+                        expr::less_equal(l, expr::divide(max, r)),
+                    )
+                }
+                "shl" | "shr" => shift_check(),
+                _ => return prefix,
+            }
+        }
+    };
+    program_seq(
+        prefix,
+        program_labeled_assert(obligation, format!("Rust {operator} panic check")),
+    )
 }
 
 fn binary_value(
@@ -627,10 +546,10 @@ pub(super) fn shared_slice_local(slice: &E) -> Option<&MirLocalId> {
     }
 }
 
-/// The slice type of a shared slice `&[T]` of a scalar `T`, a wide pointer
+/// The slice type of `&str` or a shared slice `&[T]` of a scalar `T`, a wide pointer
 /// (`design/rust-slice-values.md`); `None` for any other type.
 fn shared_slice_type(t: &Type) -> Result<Option<ProgramType>, String> {
-    if !t.is_shared_slice() {
+    if !t.is_shared_slice() && !t.is_str_ref() {
         return Ok(None);
     }
     slice_program_type(t)
@@ -695,9 +614,26 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
 fn vec_type(element: &Type) -> Result<crate::kernel::TypeParameterName, String> {
     let element = scalar_type(element)?.to_kernel_type();
     Ok(crate::kernel::TypeParameterName::of(
-        &crate::surface::primitive_instance_type("Vec", &[AlgebraicValueType::Program(element)]),
+        &crate::program_types::primitive_instance_type(
+            "Vec",
+            &[AlgebraicValueType::Program(element)],
+        ),
     ))
 }
+/// Closure captures precede the parameters visible to the caller.
+fn matches_signature(
+    function: &Function,
+    captures: usize,
+    parameters: &[Type],
+    result: &Type,
+) -> bool {
+    &function.return_type == result
+        && function
+            .parameters
+            .get(captures..)
+            .is_some_and(|inputs| inputs.iter().map(|p| &p.value_type).eq(parameters))
+}
+
 /// A function-pointer type's signature, as a sidecar's `fn(i32) -> i32`
 /// parameter type spells it.
 fn fn_pointer_signature(t: &Type) -> Result<CallbackInterface, String> {
@@ -1098,12 +1034,14 @@ fn lower_function(
             declaration.with_positional_parameters()
         });
     }
-    // Reserve the compiler's explicit MIR call IDs before allocating any
-    // additional results for calls and operand evaluation.
-    let next_result_step = f
-        .mir
+    if !f.body.is_empty() {
+        return Err("Rust function must select exactly one body representation".into());
+    }
+    let mir = f.mir.as_ref().ok_or("missing Rust MIR body")?;
+    // Reserve explicit MIR call IDs before allocating additional results.
+    let next_result_step = mir
+        .blocks
         .iter()
-        .flat_map(|mir| &mir.blocks)
         .filter_map(|block| match &block.terminator {
             super::schema::MirTerminator::Call { result, .. } => *result,
             _ => None,
@@ -1115,89 +1053,83 @@ fn lower_function(
     // A source name bound more than once is one declaration per binding,
     // spelled as the source spells it; MIR's local order is the
     // declaration order, so a proof's `word` is the innermost live one.
-    let bindings = f
-        .mir
+    let bindings = mir
+        .locals
         .iter()
-        .flat_map(|mir| {
-            mir.locals
-                .iter()
-                .enumerate()
-                .filter_map(|(ordinal, local)| {
-                    let id = if local.name == mir.return_place {
-                        let id = LocalBindingId::return_place(owner.clone());
-                        if let Ok(Some(slice)) = slice_program_type(&local.value_type) {
-                            id.initialize_program_type(slice);
-                        } else if let Ok(value_type) = scalar_type(&local.value_type) {
-                            id.initialize_program_type(value_type.to_kernel_type());
-                        }
-                        id
-                    } else if let Some(&ordinal) = mir.compound_literals.get(&local.name) {
-                        let id = LocalBindingId::compound_literal(owner.clone(), ordinal);
-                        match &local.value_type {
-                            Type::Array { element, length } => {
-                                let length = u32::try_from(*length).ok()?;
-                                let array_type =
-                                    scalar_type(element).ok()?.to_kernel_type().array(length);
-                                id.initialize_program_type(array_type);
-                            }
-                            Type::Record { name } => {
-                                id.initialize_program_type(ProgramType::struct_type(name))
-                            }
-                            _ => return None,
-                        }
-                        id
-                    } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
-                        LocalBindingId::temporary(owner.clone(), ordinal)
-                    } else if matches!(local.name, MirLocalId::Compiler(_))
-                        && (matches!(local.value_type, Type::Tuple { .. })
-                            || local.value_type.is_wide_reference())
-                        && !mir.spellings.contains_key(&local.name)
-                    {
-                        // A tuple or slice the source does not name, as the
-                        // pair a `split_at` returns before it is taken apart,
-                        // or the slice a call returns to a method called on
-                        // it in place, `s.as_bytes().len()`. Its value raises
-                        // as the call's result, `R.result`.
-                        let ordinal = u32::try_from(ordinal).ok()?;
-                        LocalBindingId::tuple_temporary(owner.clone(), ordinal)
-                    } else {
-                        let spelling = mir.spellings.get(&local.name).cloned();
-                        // A compiler flag can be assigned and tested in
-                        // different MIR blocks without a source name.
-                        let compiler_flag = matches!(local.name, MirLocalId::Compiler(_))
-                            && matches!(local.value_type, Type::Bool);
-                        if spelling.is_none() && !compiler_flag {
-                            return None;
-                        }
-                        let ordinal = u32::try_from(ordinal).ok()?;
-                        LocalBindingId::new(owner.clone(), false, ordinal, spelling)
-                    };
-                    if id.program_type().is_none() {
-                        match &local.value_type {
-                            Type::Array { element, length } => {
-                                if let Ok(length) = u32::try_from(*length)
-                                    && let Ok(element) = scalar_type(element)
-                                {
-                                    id.initialize_program_type(
-                                        element.to_kernel_type().array(length),
-                                    );
-                                }
-                            }
-                            Type::Record { name } => {
-                                id.initialize_program_type(ProgramType::struct_type(name))
-                            }
-                            other => {
-                                if let Ok(value_type) = scalar_type(other) {
-                                    id.initialize_program_type(value_type.to_kernel_type());
-                                }
-                            }
+        .enumerate()
+        .filter_map(|(ordinal, local)| {
+            let id = if local.name == mir.return_place {
+                let id = LocalBindingId::return_place(owner.clone());
+                if let Ok(Some(slice)) = slice_program_type(&local.value_type) {
+                    id.initialize_program_type(slice);
+                } else if let Ok(value_type) = scalar_type(&local.value_type) {
+                    id.initialize_program_type(value_type.to_kernel_type());
+                }
+                id
+            } else if let Some(&ordinal) = mir.compound_literals.get(&local.name) {
+                let id = LocalBindingId::compound_literal(owner.clone(), ordinal);
+                match &local.value_type {
+                    Type::Array { element, length } => {
+                        let length = u32::try_from(*length).ok()?;
+                        let array_type = scalar_type(element).ok()?.to_kernel_type().array(length);
+                        id.initialize_program_type(array_type);
+                    }
+                    Type::Record { name } => {
+                        id.initialize_program_type(ProgramType::struct_type(name))
+                    }
+                    _ => return None,
+                }
+                id
+            } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
+                LocalBindingId::temporary(owner.clone(), ordinal)
+            } else if matches!(local.name, MirLocalId::Compiler(_))
+                && (matches!(local.value_type, Type::Tuple { .. })
+                    || local.value_type.is_wide_reference())
+                && !mir.spellings.contains_key(&local.name)
+            {
+                // A tuple or slice the source does not name, as the
+                // pair a `split_at` returns before it is taken apart,
+                // or the slice a call returns to a method called on
+                // it in place, `s.as_bytes().len()`. Its value raises
+                // as the call's result, `R.result`.
+                let ordinal = u32::try_from(ordinal).ok()?;
+                LocalBindingId::tuple_temporary(owner.clone(), ordinal)
+            } else {
+                let spelling = mir.spellings.get(&local.name).cloned();
+                // A compiler flag can be assigned and tested in
+                // different MIR blocks without a source name.
+                let compiler_flag = matches!(local.name, MirLocalId::Compiler(_))
+                    && matches!(local.value_type, Type::Bool);
+                if spelling.is_none() && !compiler_flag {
+                    return None;
+                }
+                let ordinal = u32::try_from(ordinal).ok()?;
+                LocalBindingId::new(owner.clone(), false, ordinal, spelling)
+            };
+            if id.program_type().is_none() {
+                match &local.value_type {
+                    Type::Array { element, length } => {
+                        if let Ok(length) = u32::try_from(*length)
+                            && let Ok(element) = scalar_type(element)
+                        {
+                            id.initialize_program_type(element.to_kernel_type().array(length));
                         }
                     }
-                    Some((local.name.clone(), BindingName::from(id)))
-                })
+                    Type::Record { name } => {
+                        id.initialize_program_type(ProgramType::struct_type(name))
+                    }
+                    other => {
+                        if let Ok(value_type) = scalar_type(other) {
+                            id.initialize_program_type(value_type.to_kernel_type());
+                        }
+                    }
+                }
+            }
+            Some((local.name.clone(), BindingName::from(id)))
         })
         .collect();
     let mut cx = Context {
+        literals: BTreeMap::new(),
         bindings,
         scalar_operands: BTreeMap::new(),
         declaration_sites: Vec::new(),
@@ -1221,56 +1153,51 @@ fn lower_function(
         next_result_step: std::cell::Cell::new(next_result_step),
         loop_iterators: Vec::new(),
         locals,
-        return_type,
         layouts,
         records,
         functions,
     };
-    let (body, source_sites) = match &f.mir {
-        Some(mir) if f.body.is_empty() => {
-            let lowered = moves::lower(&mut cx, f, mir, &owner)?;
-            let regions = lowered
-                .binding_calls
-                .into_iter()
-                .collect::<BTreeMap<_, _>>();
-            let mut object_bindings = Vec::new();
-            for binding in &mir.object_bindings {
-                let Some(&call) = regions.get(&binding.call) else {
-                    continue;
-                };
-                let region = |block| {
-                    regions
-                        .get(&block)
-                        .copied()
-                        .ok_or("Rust object binding lost its call region")
-                };
-                let super::schema::MirTerminator::Call {
-                    function: MirCallee::Binding { binding: contract },
-                    ..
-                } = &mir.blocks[binding.acquire].terminator
-                else {
-                    return Err("Rust object binding lost its acquisition".into());
-                };
-                object_bindings.push(crate::languages::interface::ObjectBindingRegions {
-                    argument: binding.argument,
-                    binding: contract.clone(),
-                    call,
-                    acquire: region(binding.acquire)?,
-                    release: region(binding.release)?,
-                });
-            }
-            (lowered.statement, Some((lowered.sites, object_bindings)))
-        }
-        Some(_) => return Err("Rust function must select exactly one body representation".into()),
-        None => (cx.body(&f.body)?, None),
-    };
+    let lowered = moves::lower(&mut cx, f, mir, &owner)?;
+    let regions = lowered
+        .binding_calls
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    let mut object_bindings = Vec::new();
+    for binding in &mir.object_bindings {
+        let Some(&call) = regions.get(&binding.call) else {
+            continue;
+        };
+        let region = |block| {
+            regions
+                .get(&block)
+                .copied()
+                .ok_or("Rust object binding lost its call region")
+        };
+        let super::schema::MirTerminator::Call {
+            function: MirCallee::Binding { binding: contract },
+            ..
+        } = &mir.blocks[binding.acquire].terminator
+        else {
+            return Err("Rust object binding lost its acquisition".into());
+        };
+        object_bindings.push(crate::languages::interface::ObjectBindingRegions {
+            argument: binding.argument,
+            binding: contract.clone(),
+            call,
+            acquire: region(binding.acquire)?,
+            release: region(binding.release)?,
+        });
+    }
+    let body = lowered.statement;
+    let regions = lowered.sites;
     let loop_iterators = std::mem::take(&mut cx.loop_iterators);
     let mut kernel = program_function(
         return_type.kernel_result_type(),
         &f.name,
         kernel_parameters,
         body,
-    );
+    )
+    .with_string_literals(std::mem::take(&mut cx.literals).into_values().collect());
     if let Some((_, layout)) = return_layout {
         kernel = kernel.with_return_aggregate_layout(layout.to_kernel_aggregate_layout());
     }
@@ -1278,17 +1205,13 @@ fn lower_function(
         .with_prelowered_kernel_function(kernel)
         .with_closure_captures(f.captures)
         .with_trait_interface(f.implements.clone())
-        .with_loop_iterators(loop_iterators);
-    // Only MIR lowering supplies a map from kernel regions to source sites.
-    // A structured body must not claim to supply an empty map for its regions.
-    if let Some((regions, object_bindings)) = source_sites {
-        lowered = lowered.with_source_sites(crate::languages::interface::SourceSites {
+        .with_loop_iterators(loop_iterators)
+        .with_source_sites(crate::languages::interface::SourceSites {
             paths: f.sites.clone(),
             regions,
             object_bindings,
             declarations: std::mem::take(&mut cx.declaration_sites),
         });
-    }
     if let Some((name, layout)) = return_layout {
         lowered = lowered.with_struct_return(name.clone(), layout.clone());
     }
@@ -1296,6 +1219,7 @@ fn lower_function(
 }
 
 struct Context<'a> {
+    literals: BTreeMap<u32, crate::kernel::StringLiteral>,
     /// The binding of each local whose source name is bound more than
     /// once, by its MIR key; every other local is bound by its name.
     bindings: BTreeMap<MirLocalId, BindingName>,
@@ -1311,7 +1235,7 @@ struct Context<'a> {
     /// Where each of those is declared: its binding and source statement
     /// (`Function::sites`), so `statement(i).local(word)` names it.
     declaration_sites: Vec<(BindingName, u32)>,
-    shared_array_iterators: BTreeMap<MirLocalId, shared_arrays::SliceIteratorStorage>,
+    shared_array_iterators: BTreeMap<MirLocalId, crate::languages::interface::SliceIteratorFields>,
     /// The range locals, with their element type.
     ranges: BTreeMap<MirLocalId, ranges::RangeStorage>,
     /// The count of each enumerated slice iterator and the index of each yielded Option.
@@ -1342,12 +1266,11 @@ struct Context<'a> {
     /// The iterator each loop advances, by loop index in preorder.
     loop_iterators: Vec<Option<crate::languages::interface::RustLoopIterator>>,
     locals: BTreeSet<MirLocalId>,
-    return_type: InterfaceType,
     layouts: &'a BTreeMap<String, RecordLayout>,
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
 }
-impl Context<'_> {
+impl<'ctx> Context<'ctx> {
     fn slice_reference(&self, name: &MirLocalId) -> Option<(ProgramType, bool)> {
         self.places
             .get(name)
@@ -1410,7 +1333,7 @@ impl Context<'_> {
     fn load_with_source(
         &mut self,
         pointer: ProgramExpression,
-        value_type: ProgramType,
+        value_type: impl FnOnce(&mut Self) -> Result<ProgramType, String>,
         reference_access: Option<ReferenceAccessSourceId>,
     ) -> Result<ProgramExpression, String> {
         let occurrence = self.next_load;
@@ -1420,7 +1343,7 @@ impl Context<'_> {
             .ok_or("Rust load identity exhausted")?;
         Ok(crate::kernel::program_expression::typed_load_with_source(
             pointer,
-            value_type,
+            value_type(self)?,
             Some(LoadSourceId {
                 owner: LoadSourceOwnerId {
                     source_unit: self.source.into(),
@@ -1456,20 +1379,25 @@ impl Context<'_> {
             kind,
         })
     }
-    fn source_store(
-        &self,
-        target: &E,
-        pointer: ProgramExpression,
-        value: ProgramExpression,
-        value_type: ProgramType,
-    ) -> ProgramStatement {
-        let mut statement = program_typed_store(pointer, value, value_type);
+    fn assign_place(&mut self, target: &E, value: &E) -> Result<ProgramStatement, String> {
+        let (mut checks, mut value) = self.prepared_expr(value)?;
+        if matches!(target, E::Index { .. }) {
+            // Rust evaluates the RHS before the destination index,
+            // which may call a function that changes the RHS storage.
+            let value_type = indexed_element_type(self.place_type(target)?)
+                .ok_or("unsupported Rust indexed assignment type")?;
+            let (capture, result) = self.capture_operand(value, &value_type)?;
+            checks = program_seq(checks, capture);
+            value = result;
+        }
+        let (target_checks, address) = self.prepared_address(target)?;
+        let mut statement = program_typed_store(address, value, self.place_type(target)?);
         if let ProgramStatement::TypedStore { source, .. } = &mut statement
             && let Some(id) = self.reference_source(target, ReferenceAccessKind::Write)
         {
             *source = StatementStoreSource::new(id);
         }
-        statement
+        Ok(program_seq(program_seq(checks, target_checks), statement))
     }
     /// Declares the slice local `place`, one wide value of type
     /// `slice_type`.
@@ -1489,199 +1417,6 @@ impl Context<'_> {
         ))
     }
 
-    fn body(&mut self, body: &[S]) -> Result<ProgramStatement, String> {
-        let mut result = program_skip();
-        for s in body {
-            result = program_seq(result, self.statement(s)?);
-        }
-        Ok(result)
-    }
-    fn statement(&mut self, s: &S) -> Result<ProgramStatement, String> {
-        match s {
-            S::Declare { place, initializer } => {
-                if let Type::Reference { mutable, .. } = &place.value_type {
-                    self.places.insert(
-                        place.name.clone(),
-                        (scalar_type(&place.value_type)?.to_kernel_type(), !mutable),
-                    );
-                }
-                if !self.locals.insert(place.name.clone()) {
-                    return Err("duplicate Rust local identity".into());
-                }
-                if let Type::Array { element, length } = &place.value_type {
-                    return self.declare_array(&place.name, element, *length, initializer);
-                }
-                if let Some(ty) = slice_program_type(&place.value_type)? {
-                    let constant =
-                        !matches!(place.value_type, Type::Reference { mutable: true, .. });
-                    let (checks, value) = self.wide_operand(initializer, ty, constant)?;
-                    return Ok(program_seq(
-                        self.declare_slice(&place.name, ty, constant)?,
-                        program_seq(checks, program_assign(self.binding(&place.name)?, value)),
-                    ));
-                }
-                if let Type::Reference { mutable, pointee } = &place.value_type
-                    && let Type::Array { element, length } = pointee.as_ref()
-                {
-                    let (pointer, source_length, source_element) =
-                        self.indexed_parts(initializer)?;
-                    if source_length != crate::kernel::program_expression::uint64_literal(*length)
-                        || source_element != scalar_type(element)?.to_kernel_type()
-                    {
-                        return Err("fixed array local disagrees with initializer".into());
-                    }
-                    let t = scalar_type(&place.value_type)?.to_kernel_type();
-                    return Ok(program_seq(
-                        program_declare_with_all_qualifiers(
-                            self.binding(&place.name)?,
-                            t,
-                            false,
-                            false,
-                            false,
-                            !mutable,
-                        ),
-                        program_assign(
-                            self.binding(&place.name)?,
-                            reference_view(pointer, t, false, !mutable),
-                        ),
-                    ));
-                }
-                let t = scalar_type(&place.value_type)?;
-                if t == InterfaceType::Void {
-                    return Err("unit locals outside Rust slice".into());
-                }
-                let constant = matches!(place.value_type, Type::Reference { mutable: false, .. });
-                let declaration = program_declare_with_all_qualifiers(
-                    self.binding(&place.name)?,
-                    t.to_kernel_type(),
-                    false,
-                    false,
-                    false,
-                    constant,
-                );
-                let assign = self.assign(&place.name, initializer)?;
-                Ok(program_seq(declaration, assign))
-            }
-            S::Assign {
-                target: E::Local { name },
-                value,
-            } => self.assign(name, value),
-            S::Assign { target, value } => {
-                if let E::Deref {
-                    value_type: Type::Array { element, length },
-                    ..
-                } = target
-                {
-                    let (checks, pointer) = self.prepared_address(target)?;
-                    return Ok(program_seq(
-                        checks,
-                        self.assign_array(
-                            pointer,
-                            scalar_type(element)?.to_kernel_type(),
-                            *length,
-                            value,
-                        )?,
-                    ));
-                }
-                let (mut checks, mut value) = self.prepared_expr(value)?;
-                if matches!(target, E::Index { .. }) {
-                    // Rust evaluates the RHS before the destination index,
-                    // which may call a function that changes the RHS storage.
-                    let value_type = indexed_element_type(self.place_type(target)?)
-                        .ok_or("unsupported Rust indexed assignment type")?;
-                    let (capture, result) = self.capture_operand(value, &value_type)?;
-                    checks = program_seq(checks, capture);
-                    value = result;
-                }
-                let (target_checks, address) = self.prepared_address(target)?;
-                Ok(program_seq(
-                    program_seq(checks, target_checks),
-                    program_typed_store(address, value, self.place_type(target)?),
-                ))
-            }
-            S::While { condition, body } => {
-                fn simple_guard(expression: &E) -> bool {
-                    match expression {
-                        E::Integer { .. }
-                        | E::UnsignedInteger { .. }
-                        | E::SignedInteger { .. }
-                        | E::UsizeInteger { .. }
-                        | E::Boolean { .. }
-                        | E::Local { .. }
-                        | E::SliceLength { .. } => true,
-                        E::Not { value } | E::Cast { value, .. } | E::IntegerFrom { value, .. } => {
-                            simple_guard(value)
-                        }
-                        E::Binary {
-                            operator,
-                            left,
-                            right,
-                            ..
-                        } => {
-                            matches!(
-                                operator.as_str(),
-                                "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "and" | "or"
-                            ) && simple_guard(left)
-                                && simple_guard(right)
-                        }
-                        _ => false,
-                    }
-                }
-                if !simple_guard(condition) {
-                    return Err("Rust while conditions currently require scalar comparisons without calls, indexing or arithmetic".into());
-                }
-                Ok(program_while(
-                    branch_condition(self.expr(condition)?),
-                    Vec::new(),
-                    self.body(body)?,
-                ))
-            }
-            S::If {
-                condition,
-                then_body,
-                else_body,
-            } => {
-                let (checks, condition) = self.prepared_expr(condition)?;
-                Ok(program_seq(
-                    checks,
-                    program_if(
-                        branch_condition(condition),
-                        self.body(then_body)?,
-                        self.body(else_body)?,
-                    ),
-                ))
-            }
-            S::Return {
-                value:
-                    Some(E::Call {
-                        function,
-                        arguments,
-                    }),
-            } => {
-                let (checks, arguments) = self.prepared_arguments(function, arguments)?;
-                let (call, value) = self.call_value(function, arguments);
-                Ok(program_seq(
-                    checks,
-                    program_seq(call, program_return(value)),
-                ))
-            }
-            S::Return { value: Some(value) } => {
-                let (checks, value) = self.prepared_expr(value)?;
-                Ok(program_seq(checks, program_return(value)))
-            }
-            S::Return { value: None } if self.return_type == InterfaceType::Void => {
-                Ok(program_return(program_void_value()))
-            }
-            S::Return { value: None } => Err("missing Rust return value".into()),
-            S::Call {
-                function,
-                arguments,
-            } => {
-                let (checks, arguments) = self.prepared_arguments(function, arguments)?;
-                Ok(program_seq(checks, program_call(function, arguments)))
-            }
-        }
-    }
     fn assign(&mut self, name: &MirLocalId, e: &E) -> Result<ProgramStatement, String> {
         if !self.locals.contains(name) {
             return Err(format!("unknown Rust local `{name}`"));
@@ -1723,7 +1458,8 @@ impl Context<'_> {
                 function,
                 arguments,
             } => {
-                let (checks, arguments) = self.prepared_arguments(function, arguments)?;
+                let (checks, arguments) =
+                    self.prepared_arguments(self.callee(function)?, arguments)?;
                 Ok(program_seq(
                     checks,
                     self.call_then_assign(name, function, arguments)?,
@@ -1766,26 +1502,26 @@ impl Context<'_> {
             }
         }
     }
+
+    fn callee(&self, name: &str) -> Result<&'ctx Function, String> {
+        self.functions
+            .get(name)
+            .copied()
+            .ok_or_else(|| "missing Rust call definition".into())
+    }
+
     fn prepared_arguments(
         &mut self,
-        function: &str,
+        callee: &Function,
         args: &[E],
     ) -> Result<(ProgramStatement, Vec<ProgramExpression>), String> {
-        let types = self
-            .functions
-            .get(function)
-            .ok_or("missing Rust call definition")?
-            .parameters
-            .iter()
-            .map(|p| p.value_type.clone())
-            .collect::<Vec<_>>();
-        self.typed_arguments(types, args)
+        self.typed_arguments(callee.parameters.iter().map(|p| &p.value_type), args)
     }
 
     /// Arguments checked against the parameter types they are passed for.
-    fn typed_arguments(
+    fn typed_arguments<'a>(
         &mut self,
-        types: Vec<Type>,
+        types: impl ExactSizeIterator<Item = &'a Type>,
         args: &[E],
     ) -> Result<(ProgramStatement, Vec<ProgramExpression>), String> {
         if types.len() != args.len() {
@@ -1816,14 +1552,11 @@ impl Context<'_> {
         // The call reads its arguments after all of their work, so a local or
         // a literal is passed as itself only when no later work could change
         // it; any other value is captured where its own work ends.
-        let mut stable_after = vec![true; pieces.len() + 1];
-        for index in (0..pieces.len()).rev() {
-            stable_after[index] = stable_after[index + 1] && no_effect(&pieces[index].0);
-        }
+        let last_effect = pieces.iter().rposition(|(prefix, _, _)| !no_effect(prefix));
         let mut checks = program_skip();
         let mut values = Vec::new();
         for (index, (prefix, value, value_type)) in pieces.into_iter().enumerate() {
-            let stable = stable_after[index];
+            let stable = last_effect.is_none_or(|last| index > last);
             checks = program_seq(checks, prefix);
             if matches!(value_type, Type::Record { .. })
                 || (value_type.is_wide_reference()
@@ -1968,20 +1701,26 @@ impl Context<'_> {
                 captures,
                 value_type,
             } => self.prepared_closure(function, site, captures, value_type),
+            E::EnumConstruct {
+                name,
+                variant,
+                fields,
+            } if *name == super::names::option_type_name("&str") && variant == "Some" => {
+                let [field] = fields.as_slice() else {
+                    return Err("Some requires one string slice".into());
+                };
+                let (checks, value) = self.slice_operand(field, &Type::str_ref())?;
+                Ok((checks, enum_construct(name, variant, [Ok(value)])?))
+            }
             E::TupleConstruct { components, fields } => self.prepared_tuple(components, fields),
             E::Call {
                 function,
                 arguments,
             } => {
-                let return_type = self
-                    .functions
-                    .get(function.as_str())
-                    .ok_or("missing Rust call definition")?
-                    .return_type
-                    .clone();
-                let (prefix, arguments) = self.prepared_arguments(function, arguments)?;
+                let callee = self.callee(function)?;
+                let (prefix, arguments) = self.prepared_arguments(callee, arguments)?;
                 let (mut call, result) = self.call_value(function, arguments);
-                let value_type = value_program_type(&return_type)?;
+                let value_type = value_program_type(&callee.return_type)?;
                 let ProgramStatement::CallResult {
                     result_type,
                     result_pointee_constant,
@@ -1992,30 +1731,15 @@ impl Context<'_> {
                 };
                 *result_type = Some(value_type);
                 *result_pointee_constant =
-                    matches!(return_type, Type::Reference { mutable: false, .. });
+                    matches!(callee.return_type, Type::Reference { mutable: false, .. });
                 Ok((program_seq(prefix, call), result))
             }
             E::Index { .. } => {
                 let (checks, pointer) = self.prepared_address(e)?;
-                let occurrence = self.next_load;
-                self.next_load = self
-                    .next_load
-                    .checked_add(1)
-                    .ok_or("Rust load identity exhausted")?;
+                // Reserve the load identity before resolving the indexed place type.
                 Ok((
                     checks,
-                    crate::kernel::program_expression::typed_load_with_source(
-                        pointer,
-                        self.place_type(e)?,
-                        Some(LoadSourceId {
-                            owner: LoadSourceOwnerId {
-                                source_unit: self.source.into(),
-                                function: self.function.into(),
-                            },
-                            occurrence,
-                            reference_access: None,
-                        }),
-                    ),
+                    self.load_with_source(pointer, |cx| cx.place_type(e), None)?,
                 ))
             }
             E::Borrow { place, value_type } if matches!(place.as_ref(), E::Index { .. }) => {
@@ -2071,16 +1795,17 @@ impl Context<'_> {
                     ));
                 }
                 let (right_prefix, right_value) = self.prepared_expr(right)?;
+                let right_is_pure = no_effect(&right_prefix);
                 // The left operand is read before the right one's own work,
                 // so it is used where it is read only when that work has no
                 // effect that could change it.
                 let (left_capture, left_operand, left_read) = self.read_operand(
                     left_value,
                     left_type,
-                    no_effect(&left_prefix) && no_effect(&right_prefix),
+                    no_effect(&left_prefix) && right_is_pure,
                 )?;
                 let (right_capture, right_operand, right_read) =
-                    self.read_operand(right_value, right_type, no_effect(&right_prefix))?;
+                    self.read_operand(right_value, right_type, right_is_pure)?;
                 let prefix = program_seq(
                     program_seq(left_prefix, left_capture),
                     program_seq(right_prefix, right_capture),
@@ -2094,7 +1819,7 @@ impl Context<'_> {
                     right_type,
                     &left_operand,
                     &right_operand,
-                )?;
+                );
                 Ok((
                     prefix,
                     binary_value(operator, left_type, right_type, left_read, right_read)?,
@@ -2132,8 +1857,14 @@ impl Context<'_> {
     /// slice of an array.
     pub(super) fn shared_byte_slice(&self, slice: &E) -> bool {
         match slice {
-            E::ArrayToSlice { mutable: false, .. } => true,
-            slice if tuples::slice_component(slice) == Some((&Type::U8, false)) => true,
+            E::StringLiteral { .. } | E::ArrayToSlice { mutable: false, .. } => true,
+            slice
+                if tuples::slice_component(slice).is_some_and(|ty| {
+                    ty.is_str_ref() || matches!(ty.as_slice_ref(), Some((Type::U8, false)))
+                }) =>
+            {
+                true
+            }
             slice => shared_slice_local(slice)
                 .is_some_and(|name| self.slice_reference(name) == Some((byte_slice(), true))),
         }
@@ -2150,6 +1881,7 @@ impl Context<'_> {
     ) -> Result<(ProgramStatement, ProgramExpression), String> {
         use crate::kernel::program_expression::variable;
         let (value, actual, shared) = match e {
+            E::StringLiteral { .. } => (self.expr(e)?, ProgramType::Str.ptr(), true),
             E::Local { name } => {
                 let (actual, shared) = self
                     .slice_reference(name)
@@ -2163,9 +1895,13 @@ impl Context<'_> {
                 }
                 return self.wide_operand(place, ty, shared);
             }
-            E::TupleField { .. } if let Some((element, mutable)) = tuples::slice_component(e) => {
-                let actual = scalar_type(element)?.to_kernel_type().slice().ptr();
-                (self.expr(e)?, actual, !mutable)
+            E::TupleField { .. } if let Some(ty) = tuples::slice_component(e) => {
+                let actual = scalar_type(ty)?.to_kernel_type();
+                (
+                    self.expr(e)?,
+                    actual,
+                    ty.is_str_ref() || ty.is_shared_slice(),
+                )
             }
             E::ChunkOptionSlice { option } => (
                 variable(&self.chunk_option(option)?.slice),
@@ -2245,7 +1981,29 @@ impl Context<'_> {
         &mut self,
         e: &E,
     ) -> Result<(ProgramExpression, ProgramExpression, ProgramType), String> {
+        match self.indexed_source(e)? {
+            IndexedSource::Slice(value, ty) => {
+                let (data, length) = slice_components(value);
+                Ok((data, length, ty.slice_element().expect("wide reference")))
+            }
+            IndexedSource::Array {
+                pointer,
+                length,
+                element,
+            } => Ok((
+                pointer,
+                crate::kernel::program_expression::uint64_literal(length),
+                element,
+            )),
+        }
+    }
+
+    fn indexed_source(&mut self, e: &E) -> Result<IndexedSource, String> {
+        use crate::kernel::program_expression::variable;
         match e {
+            E::StringLiteral { .. } => {
+                Ok(IndexedSource::Slice(self.expr(e)?, ProgramType::Str.ptr()))
+            }
             E::Borrow { place, value_type } => {
                 if value_type.is_wide_reference() {
                     let ty = scalar_type(value_type)?.to_kernel_type();
@@ -2254,8 +2012,7 @@ impl Context<'_> {
                     if !no_effect(&checks) {
                         return Err("a guarded slice must be bound before indexing".into());
                     }
-                    let (pointer, length) = slice_components(value);
-                    return Ok((pointer, length, ty.slice_element().expect("slice")));
+                    return Ok(IndexedSource::Slice(value, ty));
                 }
                 if matches!(value_type, Type::Reference { mutable: true, .. })
                     && self.array_source_is_constant(place)?
@@ -2264,30 +2021,26 @@ impl Context<'_> {
                         "mutable array field borrow requires a mutable record reference".into(),
                     );
                 }
-                self.indexed_parts(place)
+                self.indexed_source(place)
             }
-            E::Deref { reference, .. } => self.indexed_parts(reference),
-            E::TupleField { .. } if let Some((element, _)) = tuples::slice_component(e) => {
-                let element = scalar_type(element)?.to_kernel_type();
-                let (pointer, length) = slice_components(self.expr(e)?);
-                Ok((pointer, length, element))
-            }
+            E::Deref { reference, .. } => self.indexed_source(reference),
+            E::TupleField { .. } if let Some(ty) = tuples::slice_component(e) => Ok(
+                IndexedSource::Slice(self.expr(e)?, scalar_type(ty)?.to_kernel_type()),
+            ),
             E::Local { name } if let Some((ty, _)) = self.slice_reference(name) => {
-                let element = ty.slice_element().expect("a wide reference");
-                let (pointer, length) = slice_components(
-                    crate::kernel::program_expression::variable(self.binding(name)?),
-                );
-                Ok((pointer, length, element))
+                Ok(IndexedSource::Slice(variable(self.binding(name)?), ty))
             }
             E::ArrayToSlice {
                 array,
                 mutable: false,
-            } => self.indexed_parts(array),
-            E::Local { name } if let Some((length, element, _)) = self.array_parts(name) => Ok((
-                self.array_pointer(name)?,
-                crate::kernel::program_expression::uint64_literal(length),
-                element,
-            )),
+            } => self.indexed_source(array),
+            E::Local { name } if let Some((length, element, _)) = self.array_parts(name) => {
+                Ok(IndexedSource::Array {
+                    pointer: self.array_pointer(name)?,
+                    length,
+                    element,
+                })
+            }
             E::Field { record, field, .. } => {
                 let (_, ty) = *self
                     .fields
@@ -2297,27 +2050,21 @@ impl Context<'_> {
                     .array_parts()
                     .ok_or("indexed Rust field is not a scalar array")?;
                 let constant = self.array_source_is_constant(e)?;
-                let pointer_type = element.ptr();
-                let pointer = self.address(e)?;
-                Ok((
-                    reference_view(pointer, pointer_type, false, constant),
-                    crate::kernel::program_expression::uint64_literal(u64::from(length)),
+                let pointer = reference_view(self.address(e)?, element.ptr(), false, constant);
+                Ok(IndexedSource::Array {
+                    pointer,
+                    length: u64::from(length),
                     element,
-                ))
+                })
             }
-            E::ChunkRemainder { iterator } => {
-                let (pointer, length) =
-                    slice_components(crate::kernel::program_expression::variable(
-                        &self.chunk_iterator(iterator)?.remainder,
-                    ));
-                Ok((pointer, length, ProgramType::UInt8))
-            }
-            E::ChunkOptionSlice { option } => {
-                let (pointer, length) = slice_components(
-                    crate::kernel::program_expression::variable(&self.chunk_option(option)?.slice),
-                );
-                Ok((pointer, length, ProgramType::UInt8))
-            }
+            E::ChunkRemainder { iterator } => Ok(IndexedSource::Slice(
+                variable(&self.chunk_iterator(iterator)?.remainder),
+                byte_slice(),
+            )),
+            E::ChunkOptionSlice { option } => Ok(IndexedSource::Slice(
+                variable(&self.chunk_option(option)?.slice),
+                byte_slice(),
+            )),
             _ => Err("expected an array or a slice to index".into()),
         }
     }
@@ -2385,10 +2132,7 @@ impl Context<'_> {
                 record,
                 field,
             } => {
-                let (offset, _) = *self
-                    .fields
-                    .get(&(record.as_str(), field.as_str()))
-                    .ok_or("unknown Rust field")?;
+                let offset = self.field_offset(record, field)?;
                 // Field bases are either record references or local stack objects.
                 let pointer = match base.as_ref() {
                     E::Deref { reference, .. } => self.expr(reference)?,
@@ -2454,6 +2198,12 @@ impl Context<'_> {
                 ends: !*keeps,
             }),
             E::SharedArrayHasNext { iterator } => self.shared_array_has_next(iterator),
+            E::RangeBound { range, end } => {
+                let storage = self.ranges.get(range).ok_or("missing Rust index range")?;
+                Ok(crate::kernel::program_expression::variable(
+                    &storage.bounds[usize::from(*end)],
+                ))
+            }
             E::RangeHasNext { iterator } => self.range_has_next(iterator),
             E::SharedArrayOptionTag { option } => Ok(crate::kernel::program_expression::variable(
                 &self.shared_array_option(option)?.tag,
@@ -2545,6 +2295,22 @@ impl Context<'_> {
                 }
                 _ => Err("signed literal needs a signed Rust type".into()),
             },
+            E::StringLiteral { ordinal, text } => {
+                let literal = self.literals.entry(*ordinal).or_insert_with(|| {
+                    let id = crate::kernel::StringLiteralId::new(self.function, *ordinal)
+                        .with_source(self.source);
+                    crate::kernel::StringLiteral::from_bytes(id, text.as_bytes().to_vec())
+                });
+                // A literal carries the UTF-8 guarantee. Build its byte range
+                // once and retain both parts when giving it its `&str` type.
+                let bytes = slice_value(
+                    ProgramExpression::StringLiteral(literal.identity().clone()),
+                    ProgramType::UInt8.ptr(),
+                    program_expression::uint64_literal(text.len() as u64),
+                    true,
+                );
+                Ok(reference_view(bytes, ProgramType::Str.ptr(), false, true))
+            }
             E::Boolean { value } => Ok(crate::kernel::program_expression::int32_literal(
                 u32::from(*value),
             )),
@@ -2615,13 +2381,13 @@ impl Context<'_> {
                 scalar_type(value_type)?.to_kernel_type(),
             )),
             E::Deref { .. } | E::Field { .. } => {
-                if self.place_type(e)?.array_parts().is_some() {
+                let value_type = self.place_type(e)?;
+                if value_type.array_parts().is_some() {
                     return Err("array fields must be borrowed or indexed; owned field copies are unsupported".into());
                 }
                 let pointer = self.address(e)?;
-                let value_type = self.place_type(e)?;
                 let access = self.reference_source(e, ReferenceAccessKind::Read);
-                self.load_with_source(pointer, value_type, access)
+                self.load_with_source(pointer, |_| Ok(value_type), access)
             }
             E::Binary {
                 operator,
@@ -2649,14 +2415,7 @@ impl Context<'_> {
                 let Some((parameters, result)) = value_type.callback() else {
                     return Err("Rust function address requires a function-pointer type".into());
                 };
-                if target.return_type != *result
-                    || target.parameters.len() != parameters.len()
-                    || target
-                        .parameters
-                        .iter()
-                        .zip(parameters)
-                        .any(|(parameter, expected)| parameter.value_type != *expected)
-                {
+                if !matches_signature(target, 0, parameters, result) {
                     return Err(format!(
                         "Rust function address `{function}` does not have its function's type"
                     ));
@@ -2667,6 +2426,34 @@ impl Context<'_> {
             }
         }
     }
+}
+
+#[cfg(test)]
+fn check_iterator_field_collisions<const N: usize>(
+    mut export: RustExport,
+    function: &str,
+    is_iterator: impl Fn(&Type) -> bool,
+    fields: [&str; N],
+    value_type: Type,
+) {
+    let function = export
+        .functions
+        .iter_mut()
+        .find(|f| f.name == function)
+        .unwrap();
+    let mir = function.mir.as_mut().unwrap();
+    let iterator = mir
+        .locals
+        .iter()
+        .find(|local| is_iterator(&local.value_type))
+        .unwrap();
+    let colliding = fields.map(|field| super::schema::Place {
+        name: format!("{}_{field}", iterator.name).into(),
+        value_type: value_type.clone(),
+        span: iterator.span.clone(),
+    });
+    mir.locals.extend(colliding);
+    lower(&export).unwrap();
 }
 
 #[cfg(test)]

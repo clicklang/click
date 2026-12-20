@@ -112,7 +112,7 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
 
 /// Whether every byte of `range` that holds a value is initialized in
 /// `memory`; see the module comment.
-pub(crate) fn memory_range_is_initialized(
+pub fn memory_range_is_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
@@ -176,9 +176,12 @@ fn check_range_initialization(
         }
         // A length known only at the call: every byte from the start to the
         // end of a constant-size object covers it.
-        (None, _) => match (start.offset.as_const(), memory.block_size(&start.base)) {
+        (None, _) => match (
+            start.offset.as_const(),
+            memory.block_allocation_size(&start.base),
+        ) {
             (Some(offset), Some(size)) => size
-                .as_const()
+                .constant_bytes()
                 .and_then(|size| u32::try_from(i64::from(size) - offset).ok())
                 .is_some_and(|rest| {
                     rest == 0 || memory.has_initialized_bytes_under(&start, rest, assumptions)

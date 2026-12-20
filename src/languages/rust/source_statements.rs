@@ -29,7 +29,7 @@ pub(crate) struct SourceStatement {
 
 /// `source` parsed, once for all its functions; `None` when it does not
 /// parse.
-pub(crate) fn parse(source: &str) -> Option<syn::File> {
+pub fn parse(source: &str) -> Option<syn::File> {
     syn::parse_file(source).ok()
 }
 
@@ -119,23 +119,21 @@ impl<'ast> Visit<'ast> for StorageOccurrences {
     fn visit_item(&mut self, _: &'ast syn::Item) {}
 }
 
-pub(crate) use crate::kernel::{ClosureExpression, ClosureSite};
+pub use crate::kernel::{ClosureExpression, ClosureSite};
 
-impl ClosureSite {
-    pub(crate) fn contract_name(&self, owner: &str) -> String {
-        use std::fmt::Write;
-        let mut name = owner.to_owned();
-        for statement in &self.statements {
-            write!(name, ".statement({statement})").unwrap();
-        }
-        match self.expression {
-            ClosureExpression::Argument { call, argument } => {
-                write!(name, ".call({call}).argument({argument})").unwrap();
-            }
-            ClosureExpression::Initializer => name.push_str(".initializer"),
-        }
-        name
+pub fn closure_contract_name(site: &ClosureSite, owner: &str) -> String {
+    use std::fmt::Write;
+    let mut name = owner.to_owned();
+    for statement in &site.statements {
+        write!(name, ".statement({statement})").unwrap();
     }
+    match site.expression {
+        ClosureExpression::Argument { call, argument } => {
+            write!(name, ".call({call}).argument({argument})").unwrap();
+        }
+        ClosureExpression::Initializer => name.push_str(".initializer"),
+    }
+    name
 }
 
 pub(crate) type ClosureSites = BTreeMap<(Position, Position), ClosureSite>;

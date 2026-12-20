@@ -116,31 +116,32 @@ bool Stack<int>::pop(int& out) {
             reveal(is_cons(List::Cons(value, tail_items)));
             reveal(first_or(List::Cons(value, tail_items), old(out)));
             reveal(rest(List::Cons(value, tail_items)));
+            have to_integer(old(this->count)) == length(tail_items) + 1 by {
+                rewrite(to_integer(old(this->count)), length(List::Cons(value, tail_items)));
+                close();
+            }
+            have to_integer(1u64) <= to_integer(old(this->count)) by deduce(
+                to_integer(old(this->count)) == length(tail_items) + 1,
+                length(tail_items) >= 0
+            );
+            have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64) by {
+                apply(integer::uint64_subtract_to_integer(old(this->count), 1u64));
+            }
+            have to_integer(old(this->count) - 1u64) == length(tail_items) by deduce(
+                to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64),
+                to_integer(old(this->count)) == length(tail_items) + 1
+            );
             match tail_items {
                 List::Nil => {
+                    finish();
                     unfold(tail);
                     let after = fold(nodes(this->head), { items: List<int32>::Nil });
-                    reveal(length(List<int32>::Nil));
-                    have length(tail_items) == 0 by close();
-                    have to_integer(old(this->count)) == 1 by deduce(
-                        to_integer(old(this->count)) == length(List::Cons(value, tail_items)),
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1,
-                        length(tail_items) == 0
-                    );
                     close();
                 },
                 List::Cons(next_value, next_items) => {
+                    finish();
                     let { tail: next } = unfold(tail);
                     let after = fold(nodes(this->head), { items: List::Cons(next_value, next_items), tail: next });
-                    have to_integer(old(this->count)) == length(tail_items) + 1 by {
-                        rewrite(to_integer(old(this->count)), length(List::Cons(value, tail_items)));
-                        close();
-                    }
-                    have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
-                    have to_integer(old(this->count) - 1u64) == length(tail_items) by deduce(
-                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64),
-                        to_integer(old(this->count)) == length(tail_items) + 1
-                    );
                     close();
                 },
             }
@@ -178,11 +179,11 @@ Stack<int>::~Stack() {
                     step();
                     have separate(region(1).footprint, memory(this->head)) by { deduce(); }
                     have this->head == at(region(1).entry, this->head) by {
-                        preserve(memory(this->head), region(1));
+                        close();
                     }
                     have separate(region(1).footprint, memory(this->head->next)) by { deduce(); }
                     have this->head->next == at(region(1).entry, this->head->next) by {
-                        preserve(memory(this->head->next), region(1));
+                        close();
                     }
                     have node == this->head by { close(); }
                     step();
@@ -194,7 +195,7 @@ Stack<int>::~Stack() {
                         deduce(at(region(1).exit, separate(memory(*this->head), memory(this->head))));
                     }
                     have this->head == at(region(3).entry, this->head) by {
-                        preserve(memory(this->head), region(3));
+                        close();
                     }
                     have this->head == at(region(1).entry, this->head->next) by { close(); }
                 },
@@ -255,12 +256,12 @@ unsigned long pushed_size(int x) {
     step();
     have separate(region(15).footprint, memory(stack.head)) by { deduce(); }
     have stack.head == at(region(15).entry, stack.head) by {
-        preserve(memory(stack.head), region(15));
+        close();
     }
     step();
     have separate(region(16).footprint, memory(stack.head)) by { deduce(); }
     have stack.head == at(region(16).entry, stack.head) by {
-        preserve(memory(stack.head), region(16));
+        close();
     }
     step(Stack<int>::~Stack, { list: pushed });
     step_until(function.exit);

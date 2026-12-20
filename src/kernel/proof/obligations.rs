@@ -43,14 +43,14 @@ impl LiveAllocationObligation {
 /// A frontier judgment carries no payload of its own: reaching the frontier
 /// is the obligation, and every semantic detail lives in the branch state.
 #[derive(Clone)]
-pub(crate) struct FrontierObligation;
+pub struct FrontierObligation;
 
 /// One proposition branch obligation with opaque presentation data.
 #[derive(Clone)]
-pub(crate) struct PropositionObligation<S, O> {
+pub struct PropositionObligation<S, O> {
     proposition: Arc<Proposition>,
-    pub(crate) presentation: S,
-    pub(crate) outcome: Option<O>,
+    pub presentation: S,
+    pub outcome: Option<O>,
     /// The contract claim this obligation states, when it was opened from
     /// the kernel's goal for that claim.
     claim: Option<crate::kernel::FunctionContractClaimTarget>,
@@ -58,7 +58,7 @@ pub(crate) struct PropositionObligation<S, O> {
 }
 
 impl<S, O> PropositionObligation<S, O> {
-    pub(crate) fn new(proposition: Proposition, presentation: S) -> Self {
+    pub fn new(proposition: Proposition, presentation: S) -> Self {
         Self {
             proposition: Arc::new(proposition),
             presentation,
@@ -68,7 +68,7 @@ impl<S, O> PropositionObligation<S, O> {
         }
     }
 
-    pub(crate) fn at_outcome(proposition: Proposition, presentation: S, outcome: O) -> Self {
+    pub fn at_outcome(proposition: Proposition, presentation: S, outcome: O) -> Self {
         Self {
             proposition: Arc::new(proposition),
             presentation,
@@ -133,7 +133,7 @@ impl<S, O> PropositionObligation<S, O> {
         }
     }
 
-    pub(crate) fn proposition(&self) -> &Proposition {
+    pub fn proposition(&self) -> &Proposition {
         &self.proposition
     }
 }
@@ -155,26 +155,88 @@ impl<S, O> DerefMut for PropositionObligation<S, O> {
 /// Identity of one producer-owned execution outcome. Proposition scopes
 /// retain it even when they allocate their own local proof branch IDs.
 #[derive(Clone)]
-pub(crate) struct OutcomeIdentity(Arc<()>);
+pub struct OutcomeIdentity(Arc<Option<(usize, crate::kernel::FunctionExecutionCandidate)>>);
 impl OutcomeIdentity {
-    pub(crate) fn fresh() -> Self {
-        Self(Arc::new(()))
+    pub fn fresh() -> Self {
+        Self(Arc::new(None))
     }
-    pub(crate) fn same_as(&self, other: &Self) -> bool {
+
+    pub fn same_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
 /// Surface-independent payload-aware state for one checked function outcome.
 #[derive(Clone)]
-pub(crate) struct OutcomeProofCore {
-    pub(crate) publication: Option<Arc<crate::kernel::PublishedFunctionOutcome>>,
-    pub(crate) identity: OutcomeIdentity,
-    pub(crate) result: StoredExecutionValue,
-    pub(crate) store_consequences_available: bool,
-    pub(crate) state: SharedValue<ExecutionState>,
-    pub(crate) is_exceptional: bool,
-    pub(crate) effect_facts: OutcomeExecutionFacts,
+pub struct OutcomeProofCore {
+    pub publication: Option<Arc<crate::kernel::PublishedFunctionOutcome>>,
+    pub identity: OutcomeIdentity,
+    pub result: StoredExecutionValue,
+    pub store_consequences_available: bool,
+    pub state: SharedValue<ExecutionState>,
+    pub is_exceptional: bool,
+    pub effect_facts: OutcomeExecutionFacts,
+}
+
+impl OutcomeProofCore {
+    /// A logical split checks proofs on a specific candidate before the
+    /// contract publishes it. Construct the cursor and its identity together.
+    pub fn continuing(
+        index: usize,
+        candidate: &crate::kernel::FunctionExecutionCandidate,
+    ) -> Option<Self> {
+        use crate::kernel::FunctionOutcome;
+        let (result, state, is_exceptional) = match candidate.outcome() {
+            FunctionOutcome::Return { value, state } => (value, state, false),
+            FunctionOutcome::Throw { value, state } => (value, state, true),
+            _ => return None,
+        };
+        Some(Self {
+            publication: None,
+            identity: OutcomeIdentity(Arc::new(Some((index, candidate.clone())))),
+            store_consequences_available: false,
+            result: result.clone(),
+            state: (**state).clone().into(),
+            is_exceptional,
+            effect_facts: OutcomeExecutionFacts::merging(
+                candidate.facts().clone(),
+                candidate.effect_facts().clone(),
+            ),
+        })
+    }
+
+    pub(super) fn selects(
+        &self,
+        index: usize,
+        candidate: &crate::kernel::FunctionExecutionCandidate,
+    ) -> bool {
+        matches!(self.identity.0.as_ref(), Some((selected, original))
+            if *selected == index && original.shares_record_with(candidate))
+    }
+
+    /// Resource presentation can change during a proof. The outcome
+    /// kind, result and underlying program state must still agree.
+    pub(super) fn matches_program_state(
+        &self,
+        candidate: &crate::kernel::FunctionOutcome,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> bool {
+        use crate::kernel::FunctionOutcome;
+        let (value, state, exceptional) = match candidate {
+            FunctionOutcome::Return { value, state } => (value, state, false),
+            FunctionOutcome::Throw { value, state } => (value, state, true),
+            _ => return false,
+        };
+        self.is_exceptional == exceptional
+            && value == &self.result
+            && self.state.locals() == state.locals()
+            && self.state.aggregate_destination == state.aggregate_destination
+            && crate::kernel::api::contract_certification::memories_definitionally_equal(
+                self.state.memory(),
+                state.memory(),
+                assumptions,
+            )
+    }
 }
 
 /// A checked outcome's facts and then the effects they do not repeat, as one
@@ -182,14 +244,14 @@ pub(crate) struct OutcomeProofCore {
 /// outcome goals never read the merged stream, and merging it for every
 /// published path costs each path its whole history.
 #[derive(Clone)]
-pub(crate) struct OutcomeExecutionFacts {
+pub struct OutcomeExecutionFacts {
     facts: crate::kernel::ExecutionFacts,
     effects: crate::kernel::ExecutionFacts,
     merged: Arc<std::sync::OnceLock<crate::kernel::ExecutionFacts>>,
 }
 
 impl OutcomeExecutionFacts {
-    pub(crate) fn merging(
+    pub fn merging(
         facts: crate::kernel::ExecutionFacts,
         effects: crate::kernel::ExecutionFacts,
     ) -> Self {
@@ -200,7 +262,7 @@ impl OutcomeExecutionFacts {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.facts.is_empty() && self.effects.is_empty()
     }
 }
@@ -219,7 +281,7 @@ impl Deref for OutcomeExecutionFacts {
             if self.effects.is_empty() {
                 return self.facts.clone();
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             crate::kernel::assumptions::count_materialized_execution_facts(
                 self.facts.len() + self.effects.len(),
             );
@@ -247,7 +309,7 @@ impl AsRef<crate::kernel::ExecutionFacts> for OutcomeExecutionFacts {
 /// instead of re-proving its conclusion. The fact store is persistent, so
 /// keeping it costs a shared reference, not a copy of the context.
 #[derive(Clone)]
-pub(crate) struct CheckedProposition {
+pub struct CheckedProposition {
     proposition: Arc<Proposition>,
     root_assumptions: super::PureFactStore,
     outcome: Option<OutcomeProofCore>,
@@ -278,41 +340,12 @@ impl CheckedProposition {
     }
 
     /// Whether the completed proof stood on no root assumption at all.
-    pub(crate) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.root_assumptions.is_empty()
     }
 
-    pub(crate) fn proposition(&self) -> &Proposition {
+    pub fn proposition(&self) -> &Proposition {
         &self.proposition
-    }
-
-    /// From a checked P, derive A1 implies ... implies P under the same
-    /// root assumptions and outcome. The caller supplies the prefix length,
-    /// so checking visits that prefix and compares the terminal body once.
-    /// This does not discharge or replace any assumption of the original proof.
-    pub(crate) fn with_implication_prefix(
-        &self,
-        goal: &Proposition,
-        prefix_len: usize,
-    ) -> Option<Self> {
-        let mut body = goal;
-        for _ in 0..prefix_len {
-            let Proposition::Implies(_, consequent) = body else {
-                return None;
-            };
-            body = consequent;
-        }
-        if body != self.proposition() {
-            return None;
-        }
-        Some(Self {
-            proposition: Arc::new(goal.clone()),
-            root_assumptions: self.root_assumptions.clone(),
-            outcome: self.outcome.clone(),
-            // The derived implication is not the claim's own goal.
-            claim: None,
-            source_claim: None,
-        })
     }
 
     /// Discharge the definitions of a theorem proof's contract `let`s.
@@ -326,10 +359,7 @@ impl CheckedProposition {
     /// the `requires` it stands beside, which therefore cannot name it.
     /// Instantiating each witness at its value gives the statement with its
     /// `let`s read in place.
-    pub(crate) fn discharging_let_definitions(
-        &self,
-        definitions: &[LetDefinition],
-    ) -> Option<Self> {
+    pub fn discharging_let_definitions(&self, definitions: &[LetDefinition]) -> Option<Self> {
         if definitions.is_empty() {
             return Some(self.clone());
         }
@@ -364,7 +394,7 @@ impl CheckedProposition {
     /// The exact facts the root branch assumed. A constructor that turns this
     /// completion into an implication must check them against its own
     /// explicit premises.
-    pub(crate) fn root_assumptions(&self) -> &super::PureFactStore {
+    pub fn root_assumptions(&self) -> &super::PureFactStore {
         &self.root_assumptions
     }
 
@@ -376,7 +406,7 @@ impl CheckedProposition {
 /// A fresh value for one contract `let` in a theorem's proof. Only the
 /// kernel issues one, after the theorem's `requires`, so nothing the proof
 /// assumed before it names it.
-pub(crate) struct LetWitness {
+pub struct LetWitness {
     name: String,
     witness: crate::kernel::Variable,
     sort: crate::kernel::Sort,
@@ -385,7 +415,7 @@ pub(crate) struct LetWitness {
 impl LetWitness {
     /// A witness of `sort` for the `let` named `name`, or `None` when the
     /// session has issued its last.
-    pub(crate) fn issue(name: &str, sort: crate::kernel::Sort) -> Option<Self> {
+    pub fn issue(name: &str, sort: crate::kernel::Sort) -> Option<Self> {
         Some(Self {
             name: name.to_string(),
             witness: crate::kernel::quantifiers::issue_witness()?,
@@ -393,12 +423,12 @@ impl LetWitness {
         })
     }
 
-    pub(crate) fn variable(&self) -> crate::kernel::Variable {
+    pub fn variable(&self) -> crate::kernel::Variable {
         self.witness
     }
 
     /// The witness defined by `fact`, the `let`'s `w == e` as lowered.
-    pub(crate) fn define(self, fact: Proposition) -> LetDefinition {
+    pub fn define(self, fact: Proposition) -> LetDefinition {
         LetDefinition {
             name: self.name,
             witness: self.witness,
@@ -411,7 +441,7 @@ impl LetWitness {
 /// A contract `let`'s witness and the fact a theorem's proof assumes for it;
 /// [`CheckedProposition::discharging_let_definitions`] discharges it.
 #[derive(Clone, Debug)]
-pub(crate) struct LetDefinition {
+pub struct LetDefinition {
     name: String,
     witness: crate::kernel::Variable,
     sort: crate::kernel::Sort,
@@ -419,20 +449,20 @@ pub(crate) struct LetDefinition {
 }
 
 impl LetDefinition {
-    pub(crate) fn fact(&self) -> &Proposition {
+    pub fn fact(&self) -> &Proposition {
         &self.fact
     }
 }
 
 /// One checked function outcome paired with opaque language presentation.
 #[derive(Clone)]
-pub(crate) struct OutcomeProofState<S> {
-    pub(crate) core: OutcomeProofCore,
-    pub(crate) presentation: S,
+pub struct OutcomeProofState<S> {
+    pub core: OutcomeProofCore,
+    pub presentation: S,
 }
 
 impl<S> OutcomeProofState<S> {
-    pub(crate) fn new(core: OutcomeProofCore, presentation: S) -> Self {
+    pub fn new(core: OutcomeProofCore, presentation: S) -> Self {
         Self { core, presentation }
     }
 }
@@ -453,7 +483,7 @@ impl<S> DerefMut for OutcomeProofState<S> {
 
 /// The contract closer's distinct ordinary obligations, in proof order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ContractClosingGoal {
+pub enum ContractClosingGoal {
     ReturnedResources,
     AllocationLifetime,
     WriteFootprint,
@@ -466,9 +496,9 @@ impl ContractClosingGoal {
         Self::WriteFootprint,
     ];
 
-    pub(crate) const COUNT: usize = Self::ORDER.len();
+    pub const COUNT: usize = Self::ORDER.len();
 
-    pub(crate) fn description(self) -> &'static str {
+    pub fn description(self) -> &'static str {
         match self {
             Self::ReturnedResources => "joint returned resources",
             Self::AllocationLifetime => "allocation lifetime",
@@ -519,7 +549,7 @@ impl ContractClosingGoals {
 
 /// One selector for source clauses and obligations introduced by contract closing.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum OutcomeGoal {
+pub enum OutcomeGoal {
     Claim {
         position: usize,
         key: FunctionContractClaimKey,
@@ -530,17 +560,17 @@ pub(crate) enum OutcomeGoal {
 /// The remaining obligation for one checked returning path, paired with
 /// opaque result-presentation data.
 #[derive(Clone)]
-pub(crate) struct FunctionOutcomeObligation<S> {
-    pub(crate) path_index: usize,
-    pub(crate) data: S,
+pub struct FunctionOutcomeObligation<S> {
+    pub path_index: usize,
+    pub data: S,
     /// The contract claims this path owes, once opened at function exit.
-    pub(crate) claims: Option<OutcomeClaimGoals>,
+    pub claims: Option<OutcomeClaimGoals>,
     /// Joint resource/lifetime and write-footprint goals generated by closing.
-    pub(crate) closing: Option<crate::kernel::ContractExitObligations>,
+    pub closing: Option<crate::kernel::ContractExitObligations>,
 }
 
 impl<S> FunctionOutcomeObligation<S> {
-    pub(crate) fn new(path_index: usize, data: S) -> Self {
+    pub fn new(path_index: usize, data: S) -> Self {
         Self {
             path_index,
             data,
@@ -552,7 +582,7 @@ impl<S> FunctionOutcomeObligation<S> {
 
 impl<S> FunctionOutcomeObligation<S> {
     /// Unopened contracts cannot be mistaken for completed contracts.
-    pub(crate) fn first_open_goal(&self) -> Result<Option<OutcomeGoal>, &'static str> {
+    pub fn first_open_goal(&self) -> Result<Option<OutcomeGoal>, &'static str> {
         let claims = self
             .claims
             .as_ref()
@@ -573,7 +603,7 @@ impl<S> FunctionOutcomeObligation<S> {
 
 /// Why a claim goal of an outcome path could not be closed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum ClaimGoalError {
+pub enum ClaimGoalError {
     /// The path owes no such claim.
     Unknown,
     /// The claim is already closed on this path.
@@ -586,7 +616,7 @@ pub(crate) enum ClaimGoalError {
 
 /// The kernel evidence that closed one claim goal of an outcome path.
 #[derive(Clone)]
-pub(crate) enum ClaimGoalEvidence {
+pub enum ClaimGoalEvidence {
     /// A checked completion of the claim's proposition.
     Proposition(CheckedProposition),
     /// A resource claim checked against the path's outcome, with the
@@ -597,10 +627,10 @@ pub(crate) enum ClaimGoalEvidence {
 /// What a checked resource claim accounts for in a path's returned
 /// resources.
 #[derive(Clone)]
-pub(crate) struct ClaimResourceReceipt {
-    pub(crate) returned_resources: crate::kernel::ResourceContext,
+pub struct ClaimResourceReceipt {
+    pub returned_resources: crate::kernel::ResourceContext,
     /// Whether the contract's resource transition is deferred to a guard.
-    pub(crate) defers_resource_transition: bool,
+    pub defers_resource_transition: bool,
 }
 
 /// The contract claims one outcome path owes, in the order the contract
@@ -612,7 +642,7 @@ pub(crate) struct ClaimResourceReceipt {
 /// an exceptional `ensures` on a returning one) holds vacuously and opens
 /// closed.
 #[derive(Clone)]
-pub(crate) struct OutcomeClaimGoals {
+pub struct OutcomeClaimGoals {
     claims: crate::persistent::PersistentMap<FunctionContractClaimKey, OutcomeClaimGoal>,
     open: crate::persistent::PersistentMap<usize, FunctionContractClaimKey>,
 }
@@ -756,10 +786,7 @@ impl OutcomeClaimGoals {
         self.open.iter().next().map(|(position, _)| *position)
     }
 
-    pub(crate) fn target(
-        &self,
-        key: &FunctionContractClaimKey,
-    ) -> Option<&FunctionContractClaimTarget> {
+    pub fn target(&self, key: &FunctionContractClaimKey) -> Option<&FunctionContractClaimTarget> {
         crate::instrumentation::record_deterministic_work(1);
         self.claims.get(key)?.target.as_ref()
     }
@@ -791,7 +818,7 @@ impl OutcomeClaimGoals {
     /// Closes `key` with `evidence`. A checked completion must have been
     /// proved about `outcome`. A proposition postcondition requires the
     /// completion of its own kernel-created contract obligation.
-    pub(crate) fn close(
+    pub fn close(
         &self,
         key: &FunctionContractClaimKey,
         evidence: ClaimGoalEvidence,
@@ -846,7 +873,7 @@ impl OutcomeClaimGoals {
 /// `P` and `O` are untrusted presentation attachments. Variant identity and
 /// every semantic payload remain kernel-owned.
 #[derive(Clone)]
-pub(crate) enum ProofObligation<P, O> {
+pub enum ProofObligation<P, O> {
     Proposition(PropositionObligation<P, O>),
     Frontier(FrontierObligation),
     FunctionOutcome(FunctionOutcomeObligation<O>),

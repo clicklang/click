@@ -4,27 +4,35 @@ mod byte_view_tests;
 mod callback_signature_tests;
 mod one_byte_one_name_tests;
 
+fn verified_helper_environment(helper: ProgramFunction) -> ExecutionEnvironment {
+    ExecutionEnvironment::new()
+        .with_function(helper.clone())
+        .with_verified_function_rule(VerifiedFunctionRule {
+            pointer_result: None,
+            function: helper,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::Verify,
+            checked_callees: None,
+            applied_tactics: Default::default(),
+        })
+}
+
 fn checked_memory_load_equality(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
 ) -> bool {
-    checked_atomic_load_equality(
-        &OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory_ref(left))),
-            Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Int32,
-        ),
-        &OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory_ref(right))),
-            Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Int32,
-        ),
-    )
+    let read = |memory| {
+        crate::kernel::KernelMemoryRead::at(
+            ProgramPoint::at(&crate::kernel::intern_memory_ref(memory)),
+            pointer,
+        )
+        .written_read(LoadKind::Int32)
+    };
+    crate::kernel::memory_history::checked_selected_load_equality(read(left), read(right))
 }
 
-/// A program read the facts do not show initialized evaluates to its value
-/// and owes a `MemoryReadDefined` obligation instead of failing.
 pub(in crate::kernel) fn owes_initialized_read(path: &ExpressionPath) -> bool {
     matches!(path.outcome, ExpressionOutcome::Value(_)) && owes_read_definedness(&path.obligations)
 }
@@ -43,16 +51,16 @@ pub(in crate::kernel) fn owes_read_definedness(obligations: &[ProofObligation]) 
 pub(in crate::kernel) fn explicit_signed_elements(
     base: Address,
     ty: ProgramType,
-    i: OldMachineTerm,
-    j: OldMachineTerm,
+    i: KernelTerm,
+    j: KernelTerm,
     facts: PureFactContext,
 ) -> PureFactContext {
     let law = crate::kernel::prove_separation_elements(
         Pointer::new(base, ty.ptr()),
         ty.byte_width(),
         MachineIntegerType::Int32,
-        i,
-        j,
+        crate::kernel::test_terms::view(&i),
+        crate::kernel::test_terms::view(&j),
     );
     let Proposition::Implies(premise, conclusion) = law.proposition() else {
         panic!("elements law has one premise");
@@ -113,17 +121,16 @@ fn explicit_frame_in_view(
     facts: &PureFactContext,
     read_site: impl Fn(&ExecutionState) -> ProgramPoint,
 ) -> Option<(ProgramValue, ProgramValue, Proposition)> {
-    use crate::kernel::eval::typed_reads::ReadScope;
     let (entry, exit) = (entry.clone(), exit.clone());
     let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
         "selected transition".into(),
         &entry,
         &exit,
     ));
-    let kept = Resource::Memory(MemoryRange::new_with_element_width(
+    let kept = Resource::Memory(crate::kernel::test_terms::int32_width_range(
         address.clone(),
-        0u32.into(),
-        1u32.into(),
+        0,
+        1,
         ty.byte_width(),
     ));
     // Establish each explicitly selected member's separation, then apply the
@@ -150,7 +157,6 @@ fn explicit_frame_in_view(
         left: Box::new(footprint),
         right: Box::new(kept),
     };
-    let _reads = ReadScope::enter();
     let observe = |state: &ExecutionState| {
         let paths = crate::kernel::eval::evaluate_logical_memory_load_paths_at(
             &read_site(state),
@@ -166,7 +172,6 @@ fn explicit_frame_in_view(
         let ExpressionOutcome::Value(value) = &path.outcome else {
             panic!("logical read produces a value");
         };
-        crate::kernel::eval::typed_reads::record_at(&state.program_point(), address, value);
         value.clone()
     };
     let old = observe(&entry);
@@ -245,7 +250,9 @@ fn contract_certification_calls_no_general_prover() {
     let offenders = sources
         .iter()
         .filter(|relative| {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join(relative);
             std::fs::read_to_string(path)
                 .expect("certification source is readable")
                 .contains(&needle)
@@ -274,7 +281,9 @@ fn migrated_load_equality_consumers_use_recorded_dag_evidence() {
     let offenders = sources
         .iter()
         .filter(|relative| {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join(relative);
             std::fs::read_to_string(path)
                 .expect("load-equality consumer source is readable")
                 .contains(&needle)
@@ -301,7 +310,9 @@ fn kernel_source_reads_no_environment_variable() {
             }
         }
     }
-    let kernel = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/kernel");
+    let kernel = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("src/kernel");
     let mut files = Vec::new();
     source_files(&kernel, &mut files);
     assert!(files.len() > 20, "the kernel source tree was not found");
@@ -321,40 +332,40 @@ fn kernel_source_reads_no_environment_variable() {
 
 fn memory_range(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> MemoryRange {
-    MemoryRange::new(base, start.into(), end.into())
+    crate::kernel::test_terms::int32_range(base, start.into_int32_root(), end.into_int32_root())
 }
 
 fn view_memory_fact(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceFact {
     ResourceFact::view_memory(memory_range(base, start, end))
 }
 
 fn own_memory_fact(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceFact {
     ResourceFact::own_memory(memory_range(base, start, end))
 }
 
 fn view_memory_context(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceContext {
     ResourceContext::new().unchecked_with_fact(view_memory_fact(base, start, end))
 }
 
 fn own_memory_context(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceContext {
     ResourceContext::new().unchecked_with_fact(own_memory_fact(base, start, end))
 }

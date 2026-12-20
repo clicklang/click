@@ -159,6 +159,15 @@ pub(super) fn lower(
         .chain(&mir.locals)
         .map(|local| (&local.name, &local.value_type))
         .collect();
+    let iterator_payload = |name: Option<&MirLocalId>, error: &'static str| {
+        name.map(|name| {
+            local_types
+                .get_key_value(name)
+                .map(|(&id, &ty)| (id, ty))
+                .ok_or(error)
+        })
+        .transpose()
+    };
     for (name, last_use) in super::super::charon::scalar_expression_operands(mir, &loop_tests) {
         let ty = scalar_type(local_types[&name])?.to_kernel_type();
         cx.scalar_operands
@@ -203,6 +212,13 @@ pub(super) fn lower(
             _ => None,
         })
         .collect();
+    // A scalar parameter has an entry binding rather than a local
+    // declaration. Taking its address uses the same storage as &local.
+    for parameter in &f.parameters {
+        if parameter.value_type.is_scalar() && borrowed.contains(&parameter.name) {
+            cx.addressable_locals.insert(parameter.name.clone());
+        }
+    }
     let drop_operands = super::super::charon::moved_drop_operands(mir);
     for (&local, &site) in &drop_operands {
         cx.bindings.insert(
@@ -336,24 +352,15 @@ pub(super) fn lower(
             }
             Type::Array { element, length } => {
                 let element = scalar_type(element)?.to_kernel_type();
-                if !matches!(
-                    element,
-                    ProgramType::Int32 | ProgramType::UInt8 | ProgramType::UInt32
-                ) || *length > i32::MAX as u64 / u64::from(element.byte_width())
-                {
-                    return Err(
-                        "compact arrays require i32/u8/u32 elements and signed-word storage".into(),
-                    );
-                }
+                let layout = arrays::compact_layout(element, *length).map_err(
+                    |_| "compact arrays require i32/u8/u32 elements and signed-word storage",
+                )?;
                 cx.places
                     .insert(local.name.clone(), (element.array(*length as u32), false));
                 if storage_starts.contains(&local.name) {
                     program_skip()
                 } else {
-                    program_begin_aggregate_construction(
-                        cx.binding(&local.name)?,
-                        AggregateLayout::array(element, *length as u32, vec![]),
-                    )
+                    program_begin_aggregate_construction(cx.binding(&local.name)?, layout)
                 }
             }
             Type::Reference { mutable, .. } => {
@@ -522,19 +529,11 @@ pub(super) fn lower(
             }
             T::Drop { local, record, .. } => {
                 check(local, record)?;
-                let r = cx.records.get(record.as_str()).ok_or("unknown drop type")?;
-
-                if let Some(destructor) = &r.destructor {
-                    let name = match destructor {
-                        Destructor::Implicit => RustDestructor {
-                            record: record.clone(),
-                        }
-                        .contract_name(),
-                        Destructor::Explicit(name) => name.clone(),
-                    };
-                    if !cx.functions.contains_key(name.as_str()) {
-                        return Err("destructor body missing from prepared Rust input".into());
-                    }
+                if let Some(name) = destructor_name(
+                    cx,
+                    record,
+                    "destructor body missing from prepared Rust input",
+                )? {
                     program_call(
                         name,
                         vec![crate::kernel::program_expression::variable(
@@ -557,7 +556,8 @@ pub(super) fn lower(
                         name: binding.conversion.record.clone(),
                     }),
                 };
-                let (prefix, arguments) = cx.typed_arguments(vec![object], arguments)?;
+                let (prefix, arguments) =
+                    cx.typed_arguments(std::iter::once(&object), arguments)?;
                 // Keep the same region boundaries as other direct MIR calls.
                 let prefix = program_seq(prefix, program_skip());
                 binding_call = Some((block, region_count(&prefix)));
@@ -596,7 +596,7 @@ pub(super) fn lower(
                     .source_name()
                     .ok_or("unsupported Rust construct: unnamed function pointer call")?;
                 let (prefix, arguments_values) =
-                    cx.typed_arguments(parameters.to_vec(), arguments)?;
+                    cx.typed_arguments(parameters.iter(), arguments)?;
                 let call = if *result == Type::Unit {
                     program_call(function, arguments_values)
                 } else if let Some(step) = result_step {
@@ -621,18 +621,14 @@ pub(super) fn lower(
                     .functions
                     .get(function.as_str())
                     .ok_or("missing MIR call definition")?;
-                let (prefix, mut arguments_values) = cx.prepared_arguments(function, arguments)?;
-                let mut indices = BTreeSet::new();
+                let (prefix, mut arguments_values) = cx.prepared_arguments(callee, arguments)?;
                 let mut moved_results = Vec::new();
                 let mut previous_index = None;
                 let mut aggregate_steps = Vec::new();
                 for argument in owned_arguments {
                     if previous_index.is_some_and(|previous| previous >= argument.index)
-                        || !indices.insert(argument.index)
-                        || callee.parameters.get(argument.index).map(|p| &p.value_type)
-                            != Some(&Type::Record {
-                                name: argument.record.clone(),
-                            })
+                        || !matches!(callee.parameters.get(argument.index).map(|p| &p.value_type),
+                            Some(Type::Record { name }) if name == &argument.record)
                     {
                         return Err("owned call metadata disagrees with callee and operands".into());
                     }
@@ -650,7 +646,7 @@ pub(super) fn lower(
                                 .local_id()
                                 .is_some_and(LocalBindingId::is_prepared_argument)
                             {
-                                moved_results.push((argument.index, argument.record.clone()));
+                                moved_results.push(argument);
                             }
                         }
                         (
@@ -661,23 +657,24 @@ pub(super) fn lower(
                             }),
                             None,
                         ) if argument.moved
-                            && cx
-                                .functions
-                                .get(function.as_str())
-                                .map(|producer| &producer.return_type)
-                                == Some(&Type::Record {
-                                    name: argument.record.clone(),
-                                }) =>
+                            && matches!(cx.functions.get(function.as_str()).map(|producer| &producer.return_type),
+                                Some(Type::Record { name }) if name == &argument.record) =>
                         {
                             aggregate_steps.push(*call);
-                            moved_results.push((argument.index, argument.record.clone()));
+                            moved_results.push(argument);
                         }
                         _ => return Err("owned call metadata disagrees with operand".into()),
                     }
                 }
-                if callee.parameters.iter().enumerate().any(|(index, p)| {
-                    matches!(p.value_type, Type::Record { .. }) && !indices.contains(&index)
-                }) {
+                // The indices are strictly increasing and all designate record
+                // parameters, so equal counts prove complete coverage.
+                if owned_arguments.len()
+                    != callee
+                        .parameters
+                        .iter()
+                        .filter(|p| matches!(p.value_type, Type::Record { .. }))
+                        .count()
+                {
                     return Err("owned call operand lacks transfer metadata".into());
                 }
                 // A by-value record argument that is not already the call's
@@ -687,7 +684,9 @@ pub(super) fn lower(
                 // moves or copies it.
                 let mut binding = program_skip();
                 let mut prepared = Vec::new();
-                for (index, record) in moved_results {
+                for argument in moved_results {
+                    let index = argument.index;
+                    let record = &argument.record;
                     let layout = cx
                         .layouts
                         .get(record.as_str())
@@ -709,26 +708,12 @@ pub(super) fn lower(
                         }
                         _ => LocalBindingId::prepared_argument(owner.clone(), ordinal),
                     };
-                    id.initialize_program_type(ProgramType::struct_type(&record));
+                    id.initialize_program_type(ProgramType::struct_type(record));
                     let object = BindingName::from(id);
-                    binding = program_seq(
-                        binding,
-                        program_seq(
-                            crate::kernel::program_allocate_aggregate_destination(
-                                object.clone(),
-                                layout.clone(),
-                            ),
-                            crate::kernel::program_copy_aggregate(
-                                crate::kernel::program_expression::variable(object.clone()),
-                                arguments_values[index].clone(),
-                                layout,
-                            ),
-                        ),
-                    );
-                    arguments_values[index] = crate::kernel::program_expression::cast(
-                        crate::kernel::program_expression::variable(object.clone()),
-                        ProgramType::struct_type(&record).ptr(),
-                    );
+                    let (copy, pointer) =
+                        prepare_record_argument(&object, layout, arguments_values[index].clone());
+                    binding = program_seq(binding, copy);
+                    arguments_values[index] = pointer;
                     prepared.push(object);
                 }
                 let prefix = program_seq(prefix, binding);
@@ -850,15 +835,8 @@ pub(super) fn lower(
                     payload,
                     taken,
                 } => {
-                    let payload = payload
-                        .as_ref()
-                        .map(|name| {
-                            local_types
-                                .get(name)
-                                .map(|ty| (name, *ty))
-                                .ok_or("unknown Rust slice iterator payload")
-                        })
-                        .transpose()?;
+                    let payload =
+                        iterator_payload(payload.as_ref(), "unknown Rust slice iterator payload")?;
                     cx.shared_array_next(iterator, option.as_ref(), payload, *taken)?
                 }
                 S::ChunkInitialize {
@@ -878,15 +856,10 @@ pub(super) fn lower(
                     element,
                     taken,
                 } => {
-                    let element = element
-                        .as_ref()
-                        .map(|name| {
-                            local_types
-                                .get(name)
-                                .map(|ty| (name, *ty))
-                                .ok_or("unknown Rust enumerate iterator payload")
-                        })
-                        .transpose()?;
+                    let element = iterator_payload(
+                        element.as_ref(),
+                        "unknown Rust enumerate iterator payload",
+                    )?;
                     cx.enumerate_next(iterator, option.as_ref(), index.as_ref(), element, *taken)?
                 }
                 S::RangeInitialize { target, start, end } => {
@@ -948,12 +921,12 @@ pub(super) fn lower(
                             return Err("array repeat length disagrees with destination".into());
                         }
                         value => {
-                            let (source, count, source_element) = cx.indexed_parts(value)?;
-                            if count != crate::kernel::program_expression::uint64_literal(length)
-                                || source_element != element
-                            {
-                                return Err("array copy type disagrees with destination".into());
-                            }
+                            let (source, _) = cx.array_source(
+                                value,
+                                length,
+                                || Ok(element),
+                                "array copy type disagrees with destination",
+                            )?;
                             program_write_scalar_array_region(
                                 pointer,
                                 source,
@@ -1001,20 +974,7 @@ pub(super) fn lower(
                         let address = cx.address(target)?;
                         cx.assign_array_region(address, element, u64::from(length), value)?
                     } else {
-                        let (mut checks, mut value) = cx.prepared_expr(value)?;
-                        if matches!(target, E::Index { .. }) {
-                            let value_type = indexed_element_type(cx.place_type(target)?)
-                                .ok_or("unsupported Rust indexed assignment type")?;
-                            let (capture, result) = cx.capture_operand(value, &value_type)?;
-                            checks = program_seq(checks, capture);
-                            value = result;
-                        }
-                        let (target_checks, address) = cx.prepared_address(target)?;
-                        let value_type = cx.place_type(target)?;
-                        program_seq(
-                            program_seq(checks, target_checks),
-                            cx.source_store(target, address, value, value_type),
-                        )
+                        cx.assign_place(target, value)?
                     }
                 }
                 S::Initialize {
@@ -1050,13 +1010,13 @@ pub(super) fn lower(
                     check(source, record)?;
                     check(target, record)?;
                     let mut copy = program_skip();
-                    let record_fields = cx
+                    let record_fields = &cx
                         .records
                         .get(record.as_str())
+                        .copied()
                         .ok_or("missing moved record")?
-                        .fields
-                        .clone();
-                    for field in &record_fields {
+                        .fields;
+                    for field in record_fields {
                         // The layout's offset: a symbolic layout's is a term.
                         let offset = cx.field_offset(record, &field.name)?;
                         let source_address =
@@ -1070,14 +1030,12 @@ pub(super) fn lower(
                                 offset,
                             );
                         let write = if let Type::Array { element, length } = &field.value_type {
+                            let element = scalar_type(element)?.to_kernel_type();
                             program_write_scalar_array_region(
                                 target_address,
                                 source_address,
-                                scalar_type(element)?.to_kernel_type(),
-                                arrays::array_length(
-                                    scalar_type(element)?.to_kernel_type(),
-                                    *length,
-                                )?,
+                                element,
+                                arrays::array_length(element, *length)?,
                                 true,
                             )
                         } else {
@@ -1129,11 +1087,7 @@ pub(super) fn lower(
                     // Re-entry retires the old object and checks live borrows.
                     program_begin_aggregate_construction(
                         cx.binding(local)?,
-                        AggregateLayout::array(
-                            element,
-                            arrays::array_length(element, length)?,
-                            vec![],
-                        ),
+                        arrays::compact_layout(element, length)?,
                     )
                 }
                 S::BeginStorage { local } => {
@@ -1187,17 +1141,17 @@ fn write_fields(
     record: &str,
     fields: &[E],
 ) -> Result<ProgramStatement, String> {
-    let record_fields = cx
+    let record_fields = &cx
         .records
         .get(record)
+        .copied()
         .ok_or("unknown constructor record")?
-        .fields
-        .clone();
+        .fields;
     if fields.len() != record_fields.len() {
         return Err("partial record initialization".into());
     }
     let mut initialize = program_skip();
-    for (value, field) in fields.iter().zip(&record_fields) {
+    for (value, field) in fields.iter().zip(record_fields) {
         let address = crate::kernel::program_expression::pointer_offset_bytes(
             base.clone(),
             cx.field_offset(record, &field.name)?,
@@ -1226,25 +1180,7 @@ fn write_fields(
 }
 
 fn successors(t: &T, exit: usize) -> Vec<usize> {
-    match t {
-        T::Goto { target }
-        | T::Drop { target, .. }
-        | T::Call { target, .. }
-        | T::BoxFree { target, .. } => vec![*target],
-        T::If {
-            then_target,
-            else_target,
-            ..
-        } => vec![*then_target, *else_target],
-        T::Switch {
-            cases, otherwise, ..
-        } => cases
-            .iter()
-            .map(|case| case.target)
-            .chain(*otherwise)
-            .collect(),
-        _ => vec![exit],
-    }
+    t.successors(Some(exit))
 }
 // A reverse topological pass builds the postdominator tree. Binary lifting
 // keeps each merge logarithmic; no path enumeration or graph-wide set clones.
@@ -1419,10 +1355,7 @@ fn loop_iterator(
             };
             Some(RustLoopIterator {
                 chunk_fields: cx.mir_chunk_iterators.get(local).cloned(),
-                slice_fields: cx
-                    .shared_array_iterators
-                    .get(local)
-                    .map(|iter| iter.fields.clone()),
+                slice_fields: cx.shared_array_iterators.get(local).cloned(),
                 kind,
                 range_bounds: cx.ranges.get(local).map(|range| range.bounds.clone()),
                 count_binding: if kind == K::Enumerate {
@@ -1816,6 +1749,41 @@ fn switch(
     })
 }
 
+/// Copy a by-value record into the object whose lifetime the caller manages.
+fn prepare_record_argument(
+    object: &BindingName,
+    layout: AggregateLayout,
+    source: ProgramExpression,
+) -> (ProgramStatement, ProgramExpression) {
+    use crate::kernel::program_expression::{cast, variable};
+    let destination = variable(object.clone());
+    let copy = program_seq(
+        program_allocate_aggregate_destination(object.clone(), layout.clone()),
+        program_copy_aggregate(destination.clone(), source, layout),
+    );
+    (copy, cast(destination, ProgramType::UInt8.ptr()))
+}
+
+fn destructor_name(
+    cx: &Context<'_>,
+    record: &str,
+    missing: &str,
+) -> Result<Option<String>, String> {
+    let r = cx.records.get(record).ok_or("unknown drop type")?;
+    let name = match &r.destructor {
+        Some(Destructor::Explicit(name)) => name.clone(),
+        Some(Destructor::Implicit) => RustDestructor {
+            record: record.to_owned(),
+        }
+        .contract_name(),
+        None => return Ok(None),
+    };
+    if !cx.functions.contains_key(name.as_str()) {
+        return Err(missing.into());
+    }
+    Ok(Some(name))
+}
+
 fn check_copyable(cx: &Context<'_>, name: &str) -> Result<(), String> {
     let record = cx.records.get(name).ok_or("unknown copied record")?;
     if record.destructor.is_some() || record.fields.iter().any(|field| {
@@ -1848,20 +1816,8 @@ fn box_drop(
     let drop = match contents {
         ValueDrop::Nothing => return Ok(free),
         ValueDrop::Destructor { record } => {
-            let r = cx.records.get(record.as_str()).ok_or("unknown drop type")?;
-            let name = match &r.destructor {
-                Some(Destructor::Explicit(name)) => name.clone(),
-                Some(Destructor::Implicit) => RustDestructor {
-                    record: record.clone(),
-                }
-                .contract_name(),
-                None => {
-                    return Err("box contents' destructor missing from prepared Rust input".into());
-                }
-            };
-            if !cx.functions.contains_key(name.as_str()) {
-                return Err("box contents' destructor missing from prepared Rust input".into());
-            }
+            let missing = "box contents' destructor missing from prepared Rust input";
+            let name = destructor_name(cx, record, missing)?.ok_or(missing)?;
             program_call(name, vec![observe_operand(boxed)])
         }
         // A type parameter's value or a generic struct is dropped by the
@@ -1892,26 +1848,12 @@ fn box_drop(
                 let id = LocalBindingId::prepared_argument(owner.clone(), ordinal);
                 id.initialize_program_type(ProgramType::struct_type(name));
                 let object = BindingName::from(id);
+                let (copy, pointer) =
+                    prepare_record_argument(&object, layout, observe_operand(boxed.clone()));
                 program_seq(
+                    copy,
                     program_seq(
-                        crate::kernel::program_allocate_aggregate_destination(
-                            object.clone(),
-                            layout.clone(),
-                        ),
-                        crate::kernel::program_copy_aggregate(
-                            crate::kernel::program_expression::variable(object.clone()),
-                            observe_operand(boxed.clone()),
-                            layout,
-                        ),
-                    ),
-                    program_seq(
-                        program_call(
-                            function,
-                            vec![crate::kernel::program_expression::cast(
-                                crate::kernel::program_expression::variable(object.clone()),
-                                ProgramType::struct_type(name).ptr(),
-                            )],
-                        ),
+                        program_call(function, vec![pointer]),
                         ProgramStatement::EndAutomaticLifetimes {
                             names: vec![object],
                             steps: Vec::new(),
@@ -1986,43 +1928,26 @@ mod tests {
             destructor: None,
             symbolic: false,
         };
-        let owned = Function {
-            sites: Vec::new(),
-            name: "owned".into(),
-            return_type: Type::Unit,
-            parameters: vec![],
-            body: vec![],
-            external: false,
-            captures: 0,
-            implements: None,
-            instance_of: None,
-            core_method: None,
-            span: span.clone(),
-            mir: Some(MirBody {
-                object_bindings: Vec::new(),
-                return_place: "__rust_mir_0".into(),
-                spellings: Default::default(),
-                unnamed_locals: Default::default(),
-                compound_literals: Default::default(),
-                borrowed_scalars: Default::default(),
-                locals: vec![Place {
-                    name: "value".into(),
-                    value_type: Type::Record {
-                        name: "Live".into(),
-                    },
-                    span: span.clone(),
+        let owned = crate::languages::rust::test_support::mir_function(
+            "owned",
+            vec![],
+            vec![Place {
+                name: "value".into(),
+                value_type: Type::Record {
+                    name: "Live".into(),
+                },
+                span: span.clone(),
+            }],
+            vec![crate::languages::rust::schema::MirBlock {
+                terminator_site: None,
+                statements: vec![S::Initialize {
+                    target: "value".into(),
+                    record: "Live".into(),
+                    fields: vec![E::Integer { value: 3 }],
                 }],
-                blocks: vec![crate::languages::rust::schema::MirBlock {
-                    terminator_site: None,
-                    statements: vec![S::Initialize {
-                        target: "value".into(),
-                        record: "Live".into(),
-                        fields: vec![E::Integer { value: 3 }],
-                    }],
-                    terminator: T::Return,
-                }],
-            }),
-        };
+                terminator: T::Return,
+            }],
+        );
         let mut baseline = None;
         for size in [8, 32, 128] {
             let mut export = RustExport {
@@ -2042,22 +1967,20 @@ mod tests {
                 let mut unrelated = record.clone();
                 unrelated.name = format!("Unrelated{i}");
                 export.records.push(unrelated);
-                export.functions.push(Function {
-                    sites: Vec::new(),
-                    name: format!("unrelated{i}"),
-                    return_type: Type::I32,
-                    parameters: vec![],
-                    body: vec![super::super::S::Return {
-                        value: Some(E::Integer { value: 0 }),
+                let mut unrelated = crate::languages::rust::test_support::mir_function(
+                    &format!("unrelated{i}"),
+                    vec![],
+                    vec![],
+                    vec![crate::languages::rust::schema::MirBlock {
+                        statements: vec![],
+                        terminator: T::ReturnValue {
+                            value: E::Integer { value: 0 },
+                        },
+                        terminator_site: None,
                     }],
-                    mir: None,
-                    external: false,
-                    captures: 0,
-                    implements: None,
-                    instance_of: None,
-                    core_method: None,
-                    span: span.clone(),
-                });
+                );
+                unrelated.return_type = Type::I32;
+                export.functions.push(unrelated);
             }
             let (lowered, _) = super::super::lower(&export).unwrap();
             assert_eq!(lowered.len(), size + 1);
@@ -2113,6 +2036,7 @@ mod tests {
             let records = BTreeMap::new();
             let functions = BTreeMap::new();
             let mut cx = Context {
+                literals: BTreeMap::new(),
                 scalar_operands: BTreeMap::new(),
                 bindings: BTreeMap::new(),
                 declaration_sites: Vec::new(),
@@ -2136,7 +2060,6 @@ mod tests {
                 next_result_step: std::cell::Cell::new(0),
                 loop_iterators: Vec::new(),
                 locals: BTreeSet::new(),
-                return_type: InterfaceType::Void,
                 layouts: &layouts,
                 records: &records,
                 functions: &functions,

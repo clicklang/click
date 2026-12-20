@@ -9,7 +9,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tar::Archive;
@@ -167,6 +166,9 @@ fn remove_language_command(arguments: &[String]) -> Result<(), String> {
         );
         return Ok(());
     }
+    if frontend.directory == "rust" {
+        remove_cargo_click(&click_home()?, &version)?;
+    }
     fs::remove_dir_all(&path)
         .map_err(|error| format!("could not remove {}: {error}", path.display()))?;
     println!(
@@ -223,6 +225,7 @@ fn remove_command(arguments: &[String]) -> Result<(), String> {
             "this project pins Click {version}; change the pin with `click version use` first"
         ));
     }
+    remove_cargo_click(&click_home()?, &version)?;
     fs::remove_dir_all(&destination)
         .map_err(|error| format!("could not remove {}: {error}", destination.display()))?;
     println!("Removed Click {version}.");
@@ -260,9 +263,11 @@ struct Frontend {
     check: fn(&Path, &str) -> Result<String, String>,
 }
 
+const FRONTEND_HOSTS: &[&str] = &["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"];
+
 const RUST_FRONTEND: Frontend = Frontend {
     language: "Rust",
-    hosts: &["x86_64-unknown-linux-gnu"],
+    hosts: FRONTEND_HOSTS,
     command_name: "rust",
     directory: "rust",
     check: check_rust_bundle,
@@ -270,7 +275,7 @@ const RUST_FRONTEND: Frontend = Frontend {
 
 const CPP_FRONTEND: Frontend = Frontend {
     language: "C++",
-    hosts: &["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"],
+    hosts: FRONTEND_HOSTS,
     command_name: "cpp",
     directory: "cpp",
     check: check_cpp_bundle,
@@ -300,6 +305,9 @@ fn install_frontend(frontend: &Frontend, version: &str) -> Result<(), String> {
         .join(directory);
     if destination.exists() {
         check(&destination, version)?;
+        if directory == "rust" {
+            install_cargo_click(&home, version)?;
+        }
         println!("{language} frontend for Click {version} is already installed.");
         return Ok(());
     }
@@ -324,7 +332,43 @@ fn install_frontend(frontend: &Frontend, version: &str) -> Result<(), String> {
     fs::create_dir_all(destination.parent().unwrap()).map_err(|e| e.to_string())?;
     fs::rename(bundle, &destination)
         .map_err(|e| format!("could not install {language} frontend: {e}"))?;
+    if directory == "rust" {
+        install_cargo_click(&home, version)?;
+    }
     println!("Installed {language} frontend for Click {version} ({target}).");
+    Ok(())
+}
+
+// The optional launcher is a relative link so CLICK_HOME can move.
+// Never run the build tool from Click, including during installation.
+fn cargo_link(version: &str) -> PathBuf {
+    PathBuf::from("../versions")
+        .join(version)
+        .join("frontends/rust/bin/cargo-click")
+}
+
+fn install_cargo_click(home: &Path, version: &str) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let bin = home.join("bin");
+        fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+        let link = bin.join("cargo-click");
+        if link.exists() && !link.is_symlink() {
+            return Err(format!("existing file at {}", link.display()));
+        }
+        let stage = temporary_directory(home)?;
+        let temp = stage.0.join("cargo-click");
+        std::os::unix::fs::symlink(cargo_link(version), &temp)
+            .and_then(|_| fs::rename(temp, link))
+            .map_err(|e| format!("install cargo-click: {e}"))?;
+    }
+    Ok(())
+}
+fn remove_cargo_click(home: &Path, version: &str) -> Result<(), String> {
+    let link = home.join("bin/cargo-click");
+    if fs::read_link(&link).ok() == Some(cargo_link(version)) {
+        fs::remove_file(link).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -350,7 +394,7 @@ fn check_rust_bundle(bundle: &Path, version: &str) -> Result<String, String> {
     let manifest = frontend_manifest(bundle, "Rust")?;
     if manifest["schema"] != 1
         || manifest["click_version"] != version
-        || manifest["host"] != "x86_64-unknown-linux-gnu"
+        || manifest["host"] != host_target()?.as_str()
         || manifest["charon"] != "bin/charon"
         || manifest["driver"] != "bin/charon-driver"
         || manifest["rustc"] != "runtime/bin/rustc"
@@ -358,6 +402,7 @@ fn check_rust_bundle(bundle: &Path, version: &str) -> Result<String, String> {
         || ["extractor_version", "extractor_revision", "compiler_commit"]
             .iter()
             .any(|key| manifest[key].as_str().is_none_or(str::is_empty))
+        || !bundle.join("bin/cargo-click").is_file()
         || !bundle.join("bin/charon").is_file()
         || !bundle.join("bin/charon-driver").is_file()
         || !bundle.join("runtime/bin/rustc").is_file()
@@ -642,7 +687,8 @@ fn host_target() -> Result<String, String> {
 }
 
 fn curl_output(url: &str) -> Result<Vec<u8>, String> {
-    let output = Command::new("curl")
+    let output = crate::installed_tool("curl")?
+        .arg("--disable")
         .args([
             "--fail",
             "--location",
@@ -673,7 +719,8 @@ fn curl_output(url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn download(url: &str, destination: &Path) -> Result<(), String> {
-    let output = Command::new("curl")
+    let output = crate::installed_tool("curl")?
+        .arg("--disable")
         .args([
             "--fail",
             "--location",

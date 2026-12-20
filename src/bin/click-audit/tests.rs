@@ -622,15 +622,39 @@ fn changed_audit_selects_markdown_claims_for_relative_targets() {
 
 #[test]
 fn click_engine_changes_force_a_full_changed_audit() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert!(changed_paths_require_full_audit(
-        repo,
-        &[PathBuf::from("src/surface.rs")]
-    ));
-    assert!(!changed_paths_require_full_audit(
-        repo,
-        &[PathBuf::from("examples/owned-vector/vector.c")]
-    ));
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "-q"]);
+    fs::create_dir_all(repo.join("src/kernel")).unwrap();
+    fs::write(repo.join("Cargo.toml"), r#"name = "click""#).unwrap();
+    fs::write(repo.join("src/surface.rs"), "").unwrap();
+    fs::write(repo.join("example.c"), "").unwrap();
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=test",
+        "commit",
+        "-qm",
+        "baseline",
+    ]);
+    fs::write(repo.join("example.c"), "changed").unwrap();
+    assert!(!engine_changed(repo, "HEAD").unwrap());
+    fs::write(repo.join("src/surface.rs"), "changed").unwrap();
+    assert!(engine_changed(repo, "HEAD").unwrap());
+    git(&["add", "src/surface.rs"]);
+    assert!(engine_changed(repo, "HEAD").unwrap());
 }
 
 #[test]
@@ -1832,7 +1856,7 @@ uint32 count_live(struct cell* node) {
             deduce();
         }
         have load<Pointer>(&node->word) == at(before_local, load<Pointer>(&node->word)) by {
-            preserve(memory(node->word), statement(1).region(0));
+            close();
         }
         have ((node->word & ~1) as (struct cell *)) == child by { close(); }
         have separate(tagged(child), memory(node->word)) by { close(); }
@@ -1842,7 +1866,7 @@ uint32 count_live(struct cell* node) {
         apply(separation::contains_refl(memory(node->word)));
         apply(separation::separate_restrict(tagged(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
         have load<Pointer>(&node->word) == at(before_call, load<Pointer>(&node->word)) by {
-            preserve(memory(node->word), statement(1).region(1));
+            close();
         }
         have ((node->word & ~1) as (struct cell *)) == child by { close(); }
         let before_assignment = statement(1).region(1).exit;
@@ -1851,7 +1875,7 @@ uint32 count_live(struct cell* node) {
             deduce();
         }
         have load<Pointer>(&node->word) == at(before_assignment, load<Pointer>(&node->word)) by {
-            preserve(memory(node->word), statement(1).assignment(rest, 0));
+            close();
         }
         have ((node->word & ~1) as (struct cell *)) == child by { close(); }
         fold(tagged(node));
@@ -2259,7 +2283,7 @@ fn resource_proof_expansions_audit_every_site() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for (relative, expected_sites) in [
         ("mdtests/resource_witness_unfold_fold.md", 4),
-        ("mdtests/rb_parent_family.md", 39),
+        ("mdtests/rb_parent_family.md", 45),
         ("mdtests/population_count_states_its_transition.md", 2),
     ] {
         let path = root.join(relative);

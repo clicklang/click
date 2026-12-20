@@ -83,7 +83,7 @@ int32 read_back(int32 u) {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
             have buf[0] == at(statement(5).entry, buf[0]) by {
-                preserve(memory(buf[0]), statement(5));
+                close();
             }
             have buf[0] == 3 by close();
             step_until(function.exit);
@@ -131,7 +131,7 @@ int32 read_back_stepped(int32 u) {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
             have buf[0] == at(statement(5).entry, buf[0]) by {
-                preserve(memory(buf[0]), statement(5));
+                close();
             }
             have buf[0] == 3 by close();
             step_until(function.exit);

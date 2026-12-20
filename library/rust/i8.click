@@ -60,6 +60,14 @@ function checked_add(a: int8, b: int8) -> Option<int8> {
     }
 }
 
+function checked_mul(a: int8, b: int8) -> Option<int8> {
+    if -128 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 127 {
+        Option<int8>::Some(((a as uint8) * (b as uint8)) as int8)
+    } else {
+        Option<int8>::None
+    }
+}
+
 function checked_sub(a: int8, b: int8) -> Option<int8> {
     if -128 <= to_integer(a) - to_integer(b) and to_integer(a) - to_integer(b) <= 127 {
         Option<int8>::Some(((a as uint8) - (b as uint8)) as int8)

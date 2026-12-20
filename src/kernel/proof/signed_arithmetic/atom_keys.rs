@@ -2,9 +2,8 @@
 //! The admitted fragment and opaque-atom rule are unchanged; these keys are
 //! checking metadata and never replace a written expression.
 use super::*;
-use crate::kernel::{KernelTerm, KernelTermImport, KernelTermNode, KernelType, MachineUnaryOp};
+use crate::kernel::{KernelTerm, KernelTermNode, KernelType, MachineUnaryOp};
 use MachineIntegerType as T;
-use SignedArithmeticAtomToken as Token;
 use std::collections::HashMap;
 
 fn variable(variable: Variable) -> KernelTerm {
@@ -24,92 +23,7 @@ fn low_word(value: KernelTerm) -> KernelTerm {
     )
 }
 
-/// The legacy input is already an explicit tree. Read its prefix tokens once;
-/// subsequent claim operations retain only a structural handle.
-pub(super) fn from_tokens(tokens: Vec<Token>) -> Option<SignedArithmeticAtom> {
-    let widening = |token: &Token| {
-        matches!(token,
-        Token::Cast { source, destination: T::Int32 } if source.format().bits() < 32)
-    };
-    let opaque_parts = tokens.iter().all(|token| {
-        widening(token)
-            || matches!(
-                token,
-                Token::Constant(_)
-                    | Token::Read(_)
-                    | Token::Variable(_)
-                    | Token::Narrow64Variable(_)
-                    | Token::Narrow64Expression
-                    | Token::NativeConstant(_)
-                    | Token::NativeBinary(_)
-                    | Token::PureFunction { .. }
-            )
-    });
-    let opaque_root = (matches!(
-        tokens.first(),
-        Some(
-            Token::Variable(_)
-                | Token::Read(_)
-                | Token::Narrow64Variable(_)
-                | Token::Narrow64Expression
-                | Token::PureFunction { .. }
-        )
-    ) || tokens.first().is_some_and(widening))
-        && opaque_parts;
-    let small_word_literal = tokens
-        .iter()
-        .any(|token| matches!(token, Token::Constant(value) if *value <= 31));
-    let mut pending = Vec::new();
-    for token in tokens.into_iter().rev() {
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return None;
-        }
-        let key = match token {
-            Token::Constant(bits) => KernelTerm::int32_literal(bits),
-            Token::Read(read) => read,
-            Token::Variable(value) => variable(value),
-            Token::Narrow64Variable(value) => low_word(variable(value)),
-            Token::Narrow64Expression => low_word(pending.pop()?),
-            Token::NativeConstant(bits) => KernelTerm::machine_word(T::UInt64, u128::from(bits)),
-            Token::Binary(BitvectorBinaryOp::Machine(format, operator))
-            | Token::NativeBinary(BitvectorBinaryOp::Machine(format, operator)) => {
-                let left = pending.pop()?;
-                let right = pending.pop()?;
-                KernelTerm::machine_binary_shared(format, operator, [left, right])
-            }
-            Token::Binary(_) | Token::NativeBinary(_) => return None,
-            Token::UnaryNot => KernelTerm::machine_unary_shared(
-                T::Int32,
-                MachineUnaryOp::BitwiseNot,
-                pending.pop()?,
-            ),
-            Token::Cast {
-                source,
-                destination,
-            } => KernelTerm::machine_cast_shared(
-                MachineCastSpelling::Generic,
-                source,
-                destination,
-                pending.pop()?,
-            ),
-            Token::PureFunction { name, arity } => {
-                let arguments = (0..arity)
-                    .map(|_| pending.pop())
-                    .collect::<Option<Vec<_>>>()?;
-                KernelTerm::signed_atom_key_call(name, arguments)
-            }
-        };
-        pending.push(key);
-    }
-    let key = pending.pop()?;
-    pending.is_empty().then_some(SignedArithmeticAtom {
-        key,
-        opaque_root,
-        opaque_parts,
-        small_word_literal,
-    })
-}
-
+/// The same root may have distinct signed and native arithmetic keys.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Reading {
     Signed,
@@ -130,7 +44,7 @@ pub(super) fn cache_len() -> usize {
 
 #[derive(Clone)]
 enum Head {
-    Opaque(SignedArithmeticAtom),
+    Call(String),
     Variable(Variable),
     Read(KernelTerm),
     Constant(u32),
@@ -140,189 +54,205 @@ enum Head {
     LowWord,
     Cast(T, T),
 }
-fn shape(term: &KernelTerm, reading: Reading) -> Option<(Head, Vec<(&KernelTerm, Reading)>)> {
-    use KernelTermNode as N;
+fn shape<'a>(
+    term: MachineOperandView<'a>,
+    reading: Reading,
+) -> Option<(Head, Vec<(MachineOperandView<'a>, Reading)>)> {
     let child = |value| vec![(value, reading)];
-    match term.node() {
-        N::MachineObservationInput { .. } | N::WrittenMachine(_) if reading == Reading::Signed => {
-            if let Some(read) = signed_read(MachineOperandView::Shared(term)) {
-                return Some((Head::Read(read), vec![]));
-            }
-            let value = canonical_term_budgeted(term.machine_conversion_leaf()?)?;
-            Some((
-                Head::Opaque(SignedArithmeticAtom::from_term(&value)?),
-                vec![],
-            ))
+    let pair = |format, operator, [left, right]: [MachineOperandView<'a>; 2]| {
+        (
+            Head::Binary(format, operator),
+            vec![(left, reading), (right, reading)],
+        )
+    };
+    if let Some(variable) = term.variable() {
+        return Some((Head::Variable(*variable), vec![]));
+    }
+    if let Some(read) = signed_read(term) {
+        return Some((Head::Read(read), vec![]));
+    }
+    if reading == Reading::Native {
+        if let Some((T::UInt64, bits)) = term.written_literal_bits() {
+            return Some((Head::NativeConstant(bits as u64), vec![]));
         }
-        N::Variable(value) => Some((Head::Variable(*value), vec![])),
-        N::MemoryLoad { .. } => Some((Head::Read(term.clone()), vec![])),
-        N::MachineLiteral(literal) => match reading {
-            Reading::Signed => Some((Head::Constant(literal.word32()?), vec![])),
-            Reading::Native => Some((Head::NativeConstant(literal.unsigned64()?), vec![])),
-        },
-        N::MachineBinary {
-            format,
-            operator,
-            arguments,
-        } => {
-            let supported = match reading {
-                Reading::Signed => {
-                    *format == T::Int32
-                        || (*format == T::UInt32 && *operator == MachineBinaryOp::ShiftRight)
-                }
-                Reading::Native => {
-                    *format == T::UInt64
-                        && matches!(
-                            operator,
-                            MachineBinaryOp::Add
-                                | MachineBinaryOp::Subtract
-                                | MachineBinaryOp::Multiply
-                                | MachineBinaryOp::Divide
-                                | MachineBinaryOp::Remainder
-                        )
-                }
-            };
-            supported.then(|| {
-                (
-                    Head::Binary(*format, *operator),
-                    arguments.iter().map(|v| (v, reading)).collect(),
-                )
-            })
+        let (
+            T::UInt64,
+            operator @ (MachineBinaryOp::Add
+            | MachineBinaryOp::Subtract
+            | MachineBinaryOp::Multiply
+            | MachineBinaryOp::Divide
+            | MachineBinaryOp::Remainder),
+            operands,
+        ) = term.binary()?
+        else {
+            return None;
+        };
+        return Some(pair(T::UInt64, operator, operands));
+    }
+    if let Some(bits) = term.written_word32() {
+        return Some((Head::Constant(bits), vec![]));
+    }
+    if let Some((format, operator, operands)) = signed_binary(term) {
+        return Some(pair(format, operator, operands));
+    }
+    if let Some(value) = signed_not(term) {
+        return Some((Head::Not, child(value)));
+    }
+    if let Some((name, arguments)) = term.word_call() {
+        let children = (0..arguments.len())
+            .map(|i| Some((arguments.get(i)?, reading)))
+            .collect::<Option<Vec<_>>>()?;
+        return Some((Head::Call(name.to_owned()), children));
+    }
+    if let Some((inner, source, destination)) = widened_narrowed_operand(term) {
+        return Some((Head::Cast(source, destination), child(inner)));
+    }
+    match term.cast()? {
+        (MachineCastSpelling::UInt32From64, _, _, operand) => {
+            Some((Head::LowWord, vec![(operand, Reading::Native)]))
         }
-        N::MachineUnary {
-            format: T::Int32,
-            operator: MachineUnaryOp::BitwiseNot,
-            operand,
-        } if reading == Reading::Signed => Some((Head::Not, child(operand))),
-        N::MachineCast {
-            encoding: MachineCastSpelling::UInt32From64,
-            operand,
-            ..
-        } if reading == Reading::Signed => Some((Head::LowWord, vec![(operand, Reading::Native)])),
-        N::MachineCast {
-            encoding: MachineCastSpelling::Generic,
-            source,
-            destination,
-            operand,
-        } if reading == Reading::Signed => {
-            if *destination == T::Int32
-                && let N::MachineCast {
-                    encoding: MachineCastSpelling::Generic,
-                    source: inner_source,
-                    destination: inner_destination,
-                    operand: inner,
-                } = operand.node()
-                && source == inner_destination
-                && narrowed_word_cast(*inner_source, *inner_destination)
-            {
-                return Some((Head::Cast(*inner_source, *inner_destination), child(inner)));
-            }
-            ((*destination == T::Int32 && source.format().bits() < 32)
-                || crate::kernel::is_sign_cast32(*source, *destination))
-            .then(|| (Head::Cast(*source, *destination), child(operand)))
+        (MachineCastSpelling::Generic, source, destination, operand)
+            if destination == T::Int32 && source.bits() < 32
+                || crate::kernel::is_sign_cast32(source, destination) =>
+        {
+            Some((Head::Cast(source, destination), child(operand)))
         }
         _ => None,
     }
 }
 
 pub(super) fn from_shared(root: &KernelTerm) -> Option<SignedArithmeticAtom> {
+    from_operand(MachineOperandView::Shared(root))
+}
+
+/// Read each shared producer once per interpretation. A borrowed word never
+/// contributes its address to the session cache. Low words are opaque signed
+/// observations of the full-width expression, with no bound on that expression.
+pub(super) fn from_operand(root: MachineOperandView<'_>) -> Option<SignedArithmeticAtom> {
+    enum Task<'a> {
+        Visit(MachineOperandView<'a>, Reading),
+        Finish(Option<u64>, Reading, Head, usize),
+    }
     KEYS.with(|keys| {
         let mut keys = keys.borrow_mut();
-        let mut pending = vec![(root, Reading::Signed, false)];
-        while let Some((term, reading, finish)) = pending.pop() {
+        let mut pending = vec![Task::Visit(root, Reading::Signed)];
+        let mut results: Vec<Option<SignedArithmeticAtom>> = Vec::new();
+        while let Some(task) = pending.pop() {
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 return None;
             }
-            let key = (term.id(), reading);
-            if keys.contains_key(&key) {
-                continue;
-            }
-            let Some((head, children)) = shape(term, reading) else {
-                keys.insert(key, None);
-                continue;
+            let (id, reading, head, count) = match task {
+                Task::Visit(term, reading) => {
+                    let id = match term {
+                        MachineOperandView::Shared(root) => Some(root.id()),
+                    };
+                    if let Some(id) = id
+                        && let Some(key) = keys.get(&(id, reading))
+                    {
+                        results.push(key.clone());
+                        continue;
+                    }
+                    if let Some((name, args)) = term.word_call()
+                        && crate::instrumentation::deadline_exceeded_with_work(
+                            name.len().saturating_add(args.len()),
+                        )
+                    {
+                        return None;
+                    }
+                    let Some((head, children)) = shape(term, reading) else {
+                        if let Some(id) = id {
+                            keys.insert((id, reading), None);
+                        }
+                        results.push(None);
+                        continue;
+                    };
+                    pending.push(Task::Finish(id, reading, head, children.len()));
+                    pending.extend(
+                        children
+                            .into_iter()
+                            .rev()
+                            .map(|(child, reading)| Task::Visit(child, reading)),
+                    );
+                    continue;
+                }
+                Task::Finish(id, reading, head, count) => (id, reading, head, count),
             };
-            if !finish && !children.is_empty() {
-                pending.push((term, reading, true));
-                pending.extend(children.iter().map(|(child, mode)| (*child, *mode, false)));
-                continue;
-            }
-            let operands = children
-                .iter()
-                .map(|(child, mode)| keys[&(child.id(), *mode)].clone())
+            let operands = results
+                .drain(results.len() - count..)
                 .collect::<Option<Vec<_>>>();
-            let Some(operands) = operands else {
-                keys.insert(key, None);
-                continue;
-            };
-            let all_parts = operands.iter().all(|operand| operand.opaque_parts);
-            let small_word_literal = matches!(&head, Head::Constant(value) if *value <= 31)
-                || operands.iter().any(|operand| operand.small_word_literal);
-            if let Head::Opaque(atom) = head {
-                keys.insert(key, Some(atom));
-                continue;
-            }
-            let (node, root_opaque, parts) = match head {
-                Head::Opaque(_) => unreachable!(),
-                Head::Variable(v) => (variable(v), true, true),
-                Head::Read(read) => (read.with_machine_observation_type(T::Int32), true, true),
-                Head::Constant(v) => (KernelTerm::int32_literal(v), false, true),
-                Head::NativeConstant(v) => (
-                    KernelTermImport::default()
-                        .machine(T::UInt64, &OldMachineTerm::uint64_constant(v)),
-                    false,
-                    true,
-                ),
-                Head::Binary(format, operator) => (
-                    KernelTerm::machine_binary_shared(
-                        format,
-                        operator,
-                        [operands[0].key.clone(), operands[1].key.clone()],
+            let result = operands.map(|operands| {
+                let all_parts = operands.iter().all(|operand| operand.opaque_parts);
+                let small_word_literal = matches!(&head, Head::Constant(value) if *value <= 31)
+                    || operands.iter().any(|operand| operand.small_word_literal);
+                let (node, root_opaque, parts) = match head {
+                    Head::Call(name) => (
+                        KernelTerm::signed_atom_key_call(
+                            name,
+                            operands.into_iter().map(|operand| operand.key).collect(),
+                        ),
+                        true,
+                        all_parts,
                     ),
-                    false,
-                    reading == Reading::Native && all_parts,
-                ),
-                Head::Not => (
-                    KernelTerm::machine_unary_shared(
-                        T::Int32,
-                        MachineUnaryOp::BitwiseNot,
-                        operands[0].key.clone(),
+                    Head::Variable(v) => (variable(v), true, true),
+                    Head::Read(read) => (read.with_machine_observation_type(T::Int32), true, true),
+                    Head::Constant(v) => (KernelTerm::int32_literal(v), false, true),
+                    Head::NativeConstant(v) => (
+                        KernelTerm::machine_word(T::UInt64, u128::from(v)),
+                        false,
+                        true,
                     ),
-                    false,
-                    false,
-                ),
-                Head::LowWord => (low_word(operands[0].key.clone()), true, all_parts),
-                Head::Cast(source, destination) => {
-                    let widening = destination == T::Int32 && source.format().bits() < 32;
-                    (
-                        KernelTerm::machine_cast_shared(
-                            MachineCastSpelling::Generic,
-                            source,
-                            destination,
+                    Head::Binary(format, operator) => (
+                        KernelTerm::machine_binary_shared(
+                            format,
+                            operator,
+                            [operands[0].key.clone(), operands[1].key.clone()],
+                        ),
+                        false,
+                        reading == Reading::Native && all_parts,
+                    ),
+                    Head::Not => (
+                        KernelTerm::machine_unary_shared(
+                            T::Int32,
+                            MachineUnaryOp::BitwiseNot,
                             operands[0].key.clone(),
                         ),
-                        widening,
-                        widening && all_parts,
-                    )
-                }
-            };
-            keys.insert(
-                key,
-                Some(SignedArithmeticAtom {
+                        false,
+                        false,
+                    ),
+                    Head::LowWord => (low_word(operands[0].key.clone()), true, all_parts),
+                    Head::Cast(source, destination) => {
+                        let widening = destination == T::Int32 && source.bits() < 32;
+                        (
+                            KernelTerm::machine_cast_shared(
+                                MachineCastSpelling::Generic,
+                                source,
+                                destination,
+                                operands[0].key.clone(),
+                            ),
+                            widening,
+                            widening && all_parts,
+                        )
+                    }
+                };
+                SignedArithmeticAtom {
                     key: node,
                     opaque_root: root_opaque && parts,
                     opaque_parts: parts,
                     small_word_literal,
-                }),
-            );
+                }
+            });
+            if let Some(id) = id {
+                keys.insert((id, reading), result.clone());
+            }
+            results.push(result);
         }
-        keys[&(root.id(), Reading::Signed)].clone()
+        results.pop()?
     })
 }
 
-/// The legacy canonicalizer keeps arithmetic operators raw and composes only
-/// generic casts. Shared read leaves use that same selected-load canonicalizer;
-/// surrounding arithmetic stays shared. Integer conversion leaves remain outside
-/// this certificate's atom grammar and are refused without an export.
+/// Keep the written arithmetic operators and compose generic casts. A read
+/// selects its canonical value at the declared width. Integer conversions
+/// outside the certificate grammar are refused without an export.
 pub(super) fn canonical_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
     CANONICAL.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -346,21 +276,13 @@ pub(super) fn canonical_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
                 continue;
             }
             let value = match term.node() {
-                KernelTermNode::MemoryLoad { .. } => {
-                    let native = term.machine_read_leaf()?;
-                    let canonical = canonical_term_budgeted(native)?;
-                    let crate::kernel::KernelType::Program(ty) = term.ty() else {
-                        return None;
-                    };
-                    KernelTerm::retained_machine_operand(
-                        MachineIntegerType::from_program_type(*ty)?,
-                        crate::kernel::MachineOperandView::Old(&canonical),
-                    )
-                }
-                KernelTermNode::MachineObservationInput { .. }
+                KernelTermNode::MemoryLoad { .. }
+                | KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::Variable(_)
-                | KernelTermNode::MachineLiteral(_) => term.clone(),
+                | KernelTermNode::MachineWordCall { .. } => {
+                    canonical_atom_operand(MachineOperandView::Shared(term))?
+                }
+                KernelTermNode::Variable(_) | KernelTermNode::MachineLiteral(_) => term.clone(),
                 KernelTermNode::MachineBinary {
                     format,
                     operator,
@@ -401,7 +323,7 @@ pub(super) fn canonical_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
 }
 
 pub(super) fn from_observation(root: &KernelTerm, format: T) -> Option<SignedArithmeticAtom> {
-    if format != T::Int32 && format.format().bits() >= 32 {
+    if format != T::Int32 && format.bits() >= 32 {
         return None;
     }
     let mut value = canonical_arithmetic(root)?;
@@ -414,110 +336,54 @@ pub(super) fn from_observation(root: &KernelTerm, format: T) -> Option<SignedAri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{KernelTermExport, MachineOperandView, VerificationSession};
+    use crate::kernel::{KernelTermExport, VerificationSession};
 
     #[test]
-    fn shared_atom_keys_preserve_native_cast_width_and_opaque_rules() {
+    fn signed_observations_only_admit_supported_casts() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006400));
-        let cast = |source, destination, value| OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: source,
-            to: destination,
-            value: Box::new(value),
-        };
-        let mut terms = vec![
-            (T::Int32, x.clone()),
-            (T::UInt32, OldMachineTerm::uint32_constant(7)),
-        ];
-        for source in [
-            T::Int8,
-            T::UInt8,
-            T::Int16,
-            T::UInt16,
+        let input = KernelTerm::variable(
+            KernelType::Program(T::Int8.program_type()),
+            Variable(1006400),
+        );
+        let source = KernelTerm::variable(
+            KernelType::Program(T::Int32.program_type()),
+            Variable(1006400),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let widened = from_observation(&input, T::Int8).unwrap();
+        assert!(widened.is_opaque_root());
+        assert_eq!(
+            widened.key,
+            KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                T::Int8,
+                T::Int32,
+                source.clone()
+            )
+        );
+        let cast = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
             T::Int32,
-            T::UInt32,
-            T::Int64,
-            T::UInt64,
-        ] {
-            for destination in [T::Int8, T::UInt8, T::Int16, T::UInt16, T::Int32, T::UInt32] {
-                let inner = cast(source, destination, x.clone());
-                terms.push((destination, inner.clone()));
-                terms.push((T::Int32, cast(destination, T::Int32, inner)));
-            }
-        }
-        for format in [T::Int8, T::Int32, T::UInt32, T::Int64, T::UInt64] {
-            for op in [
-                MachineBinaryOp::Add,
-                MachineBinaryOp::Subtract,
-                MachineBinaryOp::Multiply,
-                MachineBinaryOp::Divide,
-                MachineBinaryOp::Remainder,
-                MachineBinaryOp::BitwiseAnd,
-                MachineBinaryOp::ShiftLeft,
-                MachineBinaryOp::ShiftRight,
-            ] {
-                let node = OldMachineTerm::written_binary(
-                    format,
-                    op,
-                    x.clone(),
-                    if format == T::UInt64 {
-                        OldMachineTerm::uint64_constant(3)
-                    } else {
-                        OldMachineTerm::constant(3)
-                    },
-                );
-                terms.push((format, node.clone()));
-                terms.push((
-                    T::UInt32,
-                    OldMachineTerm::legacy_cast(MachineCastSpelling::UInt32From64, Box::new(node)),
-                ));
-            }
-        }
-        terms.push((
-            T::UInt32,
-            OldMachineTerm::legacy_cast(MachineCastSpelling::UInt32From64, Box::new(x)),
-        ));
-        for (format, native) in terms {
-            let shared = KernelTermImport::default()
-                .machine_arithmetic(format, &native)
-                .unwrap();
-            let expected = SignedArithmeticAtom::from_term(&native);
-            let exports = KernelTermExport::machine_export_count();
-            let actual = SignedArithmeticAtom::from_operand(MachineOperandView::Shared(&shared));
-            assert_eq!(actual, expected, "{native:?}");
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let canonical = if format == T::Int32 {
-                Some(crate::kernel::eval::canonical_term(&native))
-            } else if format.format().bits() < 32 {
-                Some(crate::kernel::eval::canonical_term(
-                    &OldMachineTerm::machine_integer_cast(format, T::Int32, native.clone()),
-                ))
-            } else {
-                None
-            };
-            let expected = canonical.as_ref().and_then(SignedArithmeticAtom::from_term);
-            let exports = KernelTermExport::machine_export_count();
-            assert_eq!(
-                from_observation(&shared, format),
-                expected,
-                "canonical {format:?}: {native:?}"
-            );
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-        }
+            T::UInt8,
+            source.clone(),
+        );
+        assert!(from_shared(&cast).is_none());
+        let observed = from_observation(&cast, T::UInt8).unwrap();
+        assert_eq!(observed.key, cast);
+        assert!(!observed.is_opaque_root());
+        assert!(from_observation(&source, T::UInt32).is_none());
+        assert!(from_observation(&source, T::UInt64).is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
-    fn native_pure_application_keys_retain_argument_order() {
+    fn pure_application_keys_retain_argument_order() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006400));
-        let y = OldMachineTerm::var(Variable(1006401));
-        let call = |arguments| OldMachineTerm::PureFunctionApplication {
-            name: "f".into(),
-            arguments,
-        };
-        let first = SignedArithmeticAtom::from_term(&call(vec![x.clone(), y.clone()])).unwrap();
-        let second = SignedArithmeticAtom::from_term(&call(vec![y, x])).unwrap();
+        let x = variable(Variable(1006400));
+        let y = variable(Variable(1006401));
+        let call = |arguments| crate::kernel::test_terms::word_call(T::Int32, "f", arguments);
+        let first = from_shared(&call(vec![x.clone(), y.clone()])).unwrap();
+        let second = from_shared(&call(vec![y, x])).unwrap();
         assert!(first.is_opaque_root());
         assert_ne!(first, second);
     }

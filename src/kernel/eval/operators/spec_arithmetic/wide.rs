@@ -11,10 +11,7 @@ fn operand_type(value: &ProgramValue) -> Option<MachineIntegerType> {
 }
 
 fn observe(value: &ProgramValue, ty: MachineIntegerType) -> Option<IntegerTerm> {
-    IntegerTerm::from_machine(
-        ty,
-        crate::kernel::spec::program_value_bitvector_term(value)?,
-    )
+    crate::kernel::spec::program_value_bitvector_input(value.numeric_value())?.observe(ty)
 }
 
 pub(super) fn apply(
@@ -46,9 +43,8 @@ mod tests {
     use super::*;
 
     fn value(format: MachineIntegerType, constant: i128) -> ProgramValue {
-        let term =
-            crate::kernel::machine_integer::range::constant_word(format, &constant.into()).unwrap();
-        format.value_from_term(term).expect("wide constant")
+        let root = crate::kernel::test_terms::machine_literal(format, constant as u128);
+        crate::kernel::test_terms::machine_value(format, root)
     }
 
     #[test]

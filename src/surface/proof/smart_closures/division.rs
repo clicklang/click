@@ -85,16 +85,7 @@ fn apply(name: &str, args: Vec<SyntaxTerm>, mut premises: Vec<SyntaxProposition>
             },
         );
     }
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments: args,
-        },
-        premises,
-    }
-}
-fn have(p: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
-    super::super::wide_arithmetic::have(p, steps)
+    integer_application(name, args, premises)
 }
 fn known(steps: &mut Vec<ProofStep>, p: SyntaxProposition) {
     steps.push(have(p, vec![ProofStep::CloseByFact]));
@@ -309,7 +300,7 @@ fn positive_interval(
     Some(steps)
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_division_bound_using(
         input: &Proof<'a>,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],
@@ -341,32 +332,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !input.goal().is_some_and(has_division) {
             return Ok(None);
         }
-        let Some(surface) = input
-            .surface_goal()
-            .and_then(integer_composition::canonical_surface)
+        let Some((left, right)) = input
+            .goal()
+            .and_then(integer_composition::integer_less_equal_parts)
         else {
             return Ok(None);
         };
-        let Some((written_left, ComparisonOperator::LessEqual, written_right)) =
-            integer_surface_ordered_parts(&surface)
-        else {
-            return Ok(None);
-        };
-        let kernel = input.lower_integer_surface_proposition(&surface, "division bound")?;
-        let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) =
-            &kernel.written_integer_comparison()
-        else {
-            return Ok(None);
-        };
+        let (left, right) = (&left, &right);
         let get = |x: &SharedIntegerTerm| match x.node() {
             IntegerNode::Binary(IntOp::TruncatingQuotient, n, d) => Some((n, d, false)),
             IntegerNode::Binary(IntOp::TruncatingRemainder, n, d) => Some((n, d, true)),
             _ => None,
         };
-        let (n, d, rem, target, lower, written_target) = if let Some((n, d, r)) = get(left) {
-            (n, d, r, right, false, written_right)
+        let (n, d, rem, target, lower) = if let Some((n, d, r)) = get(left) {
+            (n, d, r, right, false)
         } else if let Some((n, d, r)) = get(right) {
-            (n, d, r, left, true, written_left)
+            (n, d, r, left, true)
         } else {
             return Ok(None);
         };
@@ -392,6 +373,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             }
         }
+        // The goal's other side is spelled from its kernel term over the
+        // goal's raised sides and the premises' written operands.
+        let vocabulary = input
+            .goal_spelling()
+            .as_ref()
+            .and_then(integer_composition::canonical_surface)
+            .and_then(|goal| match goal {
+                SyntaxProposition::Comparison { left, right, .. } => Some([left, right]),
+                _ => None,
+            })
+            .into_iter()
+            .flatten()
+            .chain(
+                sources
+                    .iter()
+                    .flat_map(|(_, wa, wb, _, _)| [wa.clone(), wb.clone()]),
+            )
+            .collect::<Vec<_>>();
         let mut steps = Vec::new();
         // The two-premise positive-divisor rule also supports symbolic bounds.
         if !rem {
@@ -409,6 +408,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         continue;
                     }
                     let wn = if lower { wb } else { wa };
+                    let Some(written_target) = input.spell_integer_observation(target, &vocabulary)
+                    else {
+                        continue;
+                    };
                     let nz = ne(wd.clone(), lit(0));
                     proved(
                         &mut steps,
@@ -423,7 +426,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         } else {
                             "positive_divisor_quotient_upper"
                         },
-                        vec![wn.clone(), wd.clone(), written_target.clone()],
+                        vec![wn.clone(), wd.clone(), written_target],
                         vec![nz, positive.clone(), scaled.clone()],
                     ));
                     return Self::apply_division_steps(input, steps).map(Some);
@@ -659,6 +662,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         for step in steps {
             proof = match step {
                 ProofStep::Have {
+                    name: None,
                     proposition,
                     proof: body,
                 } => Self::apply_division_have(&proof, proposition, body.into_steps())?,
@@ -685,7 +689,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut scope = input.driver().open_have(proposition)?;
         for step in steps {
             scope = match step {
-                ProofStep::Have { proposition, proof } => {
+                ProofStep::Have {
+                    proposition, proof, ..
+                } => {
                     let next =
                         Self::apply_division_have(scope.body(), proposition, proof.into_steps())?;
                     scope.join_nested_result(next)?

@@ -1,18 +1,11 @@
 //! Build-time ratchet for read identity (`design/point-named-reads.md`, P0,
 //! and `design/loads.md`, "Terms").
 //!
-//! A read term's name decides which reads the prover treats as one term, so
-//! reads are to be built by one constructor each:
-//!
-//! - integer and float reads, `OldMachineTerm::MemoryLoad(..)`, by
-//!   `OldMachineTerm::read_named` (and `OldMachineTerm::memory_read`, which calls it);
-//! - their operands, the producer's `ReadPoint(..)` and the `LoadCell { .. }`
-//!   that holds the read's interned load, by `read_operands`, which only
-//!   `OldMachineTerm::read_named` calls (`design/loads.md`, step 3a), and
-//!   `exported_read_operands`, which only a retained descriptor's
-//!   compatibility-leaf export calls;
-//! - loads, `Load { .. }`, by `Load::at`, and pointer bases,
-//!   `AddressBase::Load(..)`, by `Load::base`.
+//! Each read uses the point and address selected by its producer.
+//! `WrittenMachineRead::named` builds its operands through `read_operands`.
+//! A retained descriptor uses `exported_read_operands` for compatibility
+//! output. Production reads never construct a legacy machine word.
+//! `Load::at` interns the load and `Load::base` forms a pointer base.
 //!
 //! Two further counts hold `design/loads.md`'s step 3b, which removes the
 //! untyped eight-byte kind:
@@ -50,7 +43,7 @@ pub(super) enum Form {
 impl Form {
     fn spelling(self) -> &'static str {
         match self {
-            Self::MemoryLoad => "`OldMachineTerm::MemoryLoad(..)`",
+            Self::MemoryLoad => "`MemoryLoad(..)`",
             Self::ReadOperands => "`read_operands(..)` and `exported_read_operands(..)` calls",
             Self::ReadPoint => "`ReadPoint(..)`",
             Self::LoadCell => "`LoadCell { .. }`",
@@ -70,7 +63,7 @@ impl Form {
     /// What to do instead of adding one more of this form.
     fn advice(self) -> &'static str {
         match self {
-            Self::MemoryLoad | Self::ReadOperands => "build them with `OldMachineTerm::read_named`",
+            Self::MemoryLoad | Self::ReadOperands => "build them with `WrittenMachineRead::named`",
             Self::ReadPoint | Self::LoadCell => "build them with `read_operands`",
             Self::Load => "build them with `Load::at`",
             Self::LoadBase => "build them with `Load::base`",
@@ -94,12 +87,6 @@ impl Form {
 /// sites; never raise one.
 const BASELINE: &[(&str, Form, usize)] = &[
     // `WrittenMachineRead::named` builds the operands of a named read.
-    // `into_word` produces its native output.
-    (
-        "src/kernel/primitives/machine_integer.rs",
-        Form::MemoryLoad,
-        1,
-    ),
     (
         "src/kernel/primitives/machine_integer.rs",
         Form::ReadOperands,
@@ -125,7 +112,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
         1,
     ),
     ("src/kernel/equality_graph.rs", Form::Bits64, 1),
-    ("src/kernel/equality_graph/terms.rs", Form::Bits64, 2),
     ("src/kernel/eval/memory_loads.rs", Form::Bits64, 3),
     (
         "src/kernel/eval/memory_loads/read_observations.rs",

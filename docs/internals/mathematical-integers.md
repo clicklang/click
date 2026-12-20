@@ -262,7 +262,7 @@ promotion and unsigned wrapping retain their C meanings.
 Specification `/` and `%` are total
 (`eval/operators/spec_arithmetic.rs`, `SpecDivision`). A zero divisor owes
 nothing: the term is the kernel's quotient node, which constant folding
-leaves standing for a zero divisor (`OldMachineTerm::divide`,
+leaves standing for a zero divisor (`KernelTerm::machine_binary_folded`,
 `MachineIntegerConstant::truncating_div_rem`), so `x / 0` is a fixed but
 unspecified value. Only congruence relates it: `a / 0 == a / 0`, and equal
 operands give equal quotients, but no rule states a value or a bound for it.
@@ -399,12 +399,15 @@ a symbolic range or invent an arithmetic assumption. The unchanged C
 summation regression proves exact functional correctness with an `Integer`
 prefix sum while separately proving that each machine addition is defined.
 
-Both laws take the raw fold term, which forces a proof to retype the fold at
-the proof site. `prove_integer_range_fold_over_equal_terms` restates either law
-over a term the caller proves equal to the fold — in practice the opaque
-application of the pure function whose declared body *is* that fold. Those
-equalities are premises of the produced theorem, beside the law's own guards,
-so the entry point assumes nothing the two laws do not already prove. The
+The primitive laws take raw fold expressions. The `click::fold` library
+uses them to prove empty, append and last-element theorems parameterized
+by the step function. The closer can recognize a named range fold, reveal
+its definition and its shorter prefix if needed, and apply one of these
+theorems. Expansion retains the reveals, the library application and the
+equation over the named calls. A direct `apply` does no definition discovery.
+
+The kernel helper `prove_integer_range_fold_over_equal_terms` restates
+the primitive laws over terms already proved equal to the folds. The
 append form instantiates the append law at the predecessor index `start..end -
 1` and checks, against an empty fact context, that the law's
 `fold(start..(end - 1) + 1)` and the caller's `fold(start..end)` are the same
@@ -461,9 +464,9 @@ fold over the state before the write.
 
 ## Shared machine constants
 
-`MachineIntegerFormat` records signedness and one of the fixed widths 8, 16,
+`MachineIntegerType` records signedness and one of the fixed widths 8, 16,
 32, 64, or 128. `MachineIntegerConstant` pairs that format with a checked
-two's-complement payload; its private fields prevent oversized payloads from
+two's-complement payload. Its private fields prevent oversized payloads from
 entering a consumer. The inclusive bounds, literal checking, numeric observation,
 and conversion policies share this representation. `Bool` is not one of these
 formats: it is the logical sort (Stage 5 of `design/machine-integers.md`),
@@ -591,8 +594,7 @@ includes the unchanged Bitcoin fast-path operand conversion expressions.
 ## The 32-bit sign cast
 
 A C conversion between `int` and `unsigned int` is the sign cast σ, the
-generic `Cast` node from `int32` to `uint32` or back
-(`OldMachineTerm::sign_cast32`). C assignment, return, argument and cast
+generic `KernelTermNode::MachineCast` from `int32` to `uint32` or back. C assignment, return, argument and cast
 conversions build it, the usual arithmetic conversions build it for an
 `int` operand of an `unsigned` operation, and so does the modulo boundary
 above (Rust `as`, C++ conversions, specification casts). A sign-cleared
@@ -610,7 +612,7 @@ and K2, keeping each relation as reasoning:
 | Rule | Statement | Where |
 |---|---|---|
 | K1 word identity | Deleted. σ(x) is a node of its own: no constructor, observation, e-graph or difference-graph reader peels it | the e-graph's R0 (`σ(σ(x))` in `x`'s class) and R-dist (σ of `+ - * & \| ^ ~ <<` is the operator at the other format over σ of the operands; σ of a low word is that low word), `terms/machine_relations.rs` |
-| K2 observation | Deleted as a rewrite. `to_integer(σ(x))` keeps σ and reads as `to_integer(x)` at that format, through every σ of a written chain | rule W: `machine_value_reading` |
+| K2 observation | Deleted as a rewrite. `to_integer(σ(x))` keeps σ and reads as `to_integer(x)` at that format, through every σ of a written chain | `machine_view::shared_value_reading` (rule W) |
 | K3 orders and indices | Restated. Either 32-bit difference-graph reading of σ(x) is linked to the same reading of `x` with offset 0; an element index reads σ's operand in `int32` index coordinates (decision G1); a sign test of σ is its operand's half-range test; `integer_cast_identity` compares a conversion of a written σ as written | `difference_graph::link_parts`, `structural_interval`, `into_index_word32`, `condition_reasoning/sign_bit.rs`, `conversion::cast` |
 | K4 modular equality | Restated: an observation of σ(x) reads `x` | through rule W |
 | K6 equality | A lookup-level equivalence: a 32-bit equality is a term of its written format; its identity and keys read it at `int32`, each side through one σ | `comparison_identity`, `condition_match_key` |
@@ -657,37 +659,27 @@ signed read of a cell is the native sign cast of its unsigned read, a
 conversion node as a written cast interns it. Kernel-internal reads (index
 arithmetic, pointer words) are `Int32`.
 
-A constant has a format: `OldMachineTerm::Constant { format, bits }` is
-one node for every format (decision G9), built by
-`OldMachineTerm::constant(v)` at `int32`, the format of every
-kernel-internal constant, `uint32_constant`, `int64_constant`,
-`uint64_constant` and `machine_constant`. A C, C++ or Rust value at
-`uint32` takes the `uint32` format: literals,
-`MachineIntegerType::constant_term` and every conversion that folds to
-`uint32`, `kernel::uint32` and `value_from_term`
-(`OldMachineTerm::in_format32`). Inside an `int32` operator, comparison or
-overflow test a `uint32` constant is read as the `int32` constant of its
-bits (`into_word32`, `constant_word32`), and the e-graph interns both as
-one atom (`MachineAtom::int32`). The difference graph reads its value, and
-the kernel's matches on a 32-bit constant's bits read either format
-(`constant32`, `as_const`, or `bits32_constant!`). A formatted constant prints in its own type
-(`4000000000u32`, not `-294967296`) wherever a renderer reaches it
+A `KernelTermNode::MachineLiteral` carries a format and its exact bits
+(decision G9). `KernelTerm::written_machine_literal` constructs it and
+`MachineOperandView::written_literal_bits` returns both fields. A `uint32`
+value keeps its unsigned format when a conversion folds to a constant.
+A 32-bit operator, comparison or overflow check can read the same bits at
+either signedness through `MachineOperandView::word32_constant`. The
+equality graph gives those two 32-bit readings the same atom. The
+difference graph uses the appropriate numeric interpretation. Rendering
+uses the written format, so a high `uint32` value prints as `4000000000u32`
 (`mdtests/a_uint32_constant_above_int32_max_is_stated_stored_and_read_as_itself.md`,
 `mdtests/cpp_a_uint32_constant_above_int32_max_is_stored_and_read_as_itself.md`,
 `rust_a_u32_constant_above_i32_max_is_stated_stored_and_read_as_itself` in
 `tests/rust_import.rs`).
 
-A 32-bit equality is one fact at either signedness (rule K6, restated as a
-lookup-level equivalence by step 4b). An equality of `uint32` values is a
-`Compare { UInt32, Equal }` term over its `uint32` operands
-(`OldConditionTerm::uint32_equal`), and prints in its own type
-(`old(u[0]) == 4294967295u32`, not `== -1`); no rewrite re-files it at
-`int32`. `OldConditionTerm` and `BitvectorComparisonOp` compare, hash and
-order it as the `int32` equality of the same bits: `comparison_identity`
-reads each side through one σ and a constant of either format as its
-bits, one match per side with no clone, and `condition_match_key` and the
-structural fact keys read the same form, so every fact index, key and
-lookup finds it at either format, and it is never filed twice
+A 32-bit equality is one fact at either signedness (rule K6, step 4b).
+`StoredConditionTerm::written_machine_comparison` preserves the format of
+a `uint32` comparison and both operands, so the printer can show
+`old(u[0]) == 4294967295u32`. For lookup, `CompareRelation::fact_format`
+maps the unsigned equality to `int32`. `StoredConditionTerm` and
+`BitvectorComparisonOp` use the same equality identity for the same bits
+at either signedness. Filing the second spelling adds no fact
 (`mdtests/a_uint32_equality_above_int32_max_is_one_fact_with_its_int32_word.md`,
 `a_32_bit_equality_is_one_fact_at_either_signedness`,
 `rust_a_u32_equality_above_i32_max_is_stated_used_and_printed_as_itself`).
@@ -884,8 +876,8 @@ This representation foundation used schema 38 without admitting new source opera
 ## Integer conditional
 
 `IntegerTerm::If { condition, then_term, else_term }` is the Integer
-counterpart of the machine `OldMachineTerm::If`: a `OldConditionTerm` and two
-shared (`SharedIntegerTerm`) arms. `IntegerTerm::if_then_else` builds it and
+counterpart of `KernelTermNode::If`. Its `StoredConditionTerm` selects
+between two `SharedIntegerTerm` arms. `IntegerTerm::if_then_else_stored`
 leaves one arm for a constant condition or equal arms, so neither stands.
 `SpecIntegerExpression::If` holds the written proposition and Integer
 branches; evaluation lowers it as a scalar `if` is lowered: a literally

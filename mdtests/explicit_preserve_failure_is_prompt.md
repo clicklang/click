@@ -1,8 +1,8 @@
 # Explicit preservation refuses an unproved frame promptly
 
 The region owns the write, but its start has no lower bound placing it in the
-arena's separated data range. An explicit `preserve` step names the occupancy
-cell and the store's footprint. It refuses when their separation is missing.
+arena's separated data range. The goal names the occupancy
+cell and the store's entry point. Closing it requires their separation.
 The fixture harness checks that refusal under a pinned work limit.
 
 ```c filename=explicit_preserve_failure_is_prompt.c
@@ -76,11 +76,11 @@ void arena_write(struct region* region, int32 value, int32 k) {
     step_until(statement(2).entry);
     step();
     have region->arena->occupied[k] == at(statement(2).entry, region->arena->occupied[k]) by {
-        preserve(memory(region->arena->occupied[k]), statement(2));
+        close();
     }
 }
 ```
 
 ```expect
-fail: preserve separation is not exactly available
+fail: could not establish `region->arena->occupied[k] == at(statement(2).entry, region->arena->occupied[k])`
 ```

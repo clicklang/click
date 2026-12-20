@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_var, uint32_literal};
 
 #[test]
 fn retained_contract_result_storage_and_exit_memory_skip_expression_prefixes() {
@@ -6,10 +7,8 @@ fn retained_contract_result_storage_and_exit_memory_skip_expression_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let mut root =
-            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(998340)));
-        let three =
-            KernelTermImport::default().machine(format, &OldMachineTerm::uint32_constant(3));
+        let mut root = int32_var(Variable(998340)).with_machine_observation_type(format);
+        let three = uint32_literal(3).with_machine_observation_type(format);
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,
@@ -94,7 +93,7 @@ fn pointer_return_handoffs_retain_prepared_dags_without_export() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32.ptr()),
                     "returned".into(),
                     vec![argument],
@@ -134,10 +133,7 @@ fn pointer_return_handoffs_retain_prepared_dags_without_export() {
             assert!(work < 8192, "size={size} unrelated={unrelated} work={work}");
             samples.push(work);
         }
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
     }
 }
 

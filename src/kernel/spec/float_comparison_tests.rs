@@ -5,26 +5,31 @@ use crate::kernel::VerificationSession;
 fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new();
-    for (format, zero, nan) in [
+    for (format, carrier, zero, nan) in [
         (
             KernelFloatType::Float32,
-            OldMachineTerm::uint32_constant(0x80000000),
-            OldMachineTerm::uint32_constant(0x7fc00001),
+            MachineIntegerType::UInt32,
+            0x80000000,
+            0x7fc00001,
         ),
         (
             KernelFloatType::Float64,
-            OldMachineTerm::uint64_constant(0x8000000000000000),
-            OldMachineTerm::uint64_constant(0x7ff8000000000001),
+            MachineIntegerType::UInt64,
+            0x8000000000000000,
+            0x7ff8000000000001,
         ),
     ] {
-        let selected_zero = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::constant(true),
-            then_term: Box::new(zero.clone()),
-            else_term: Box::new(nan.clone()),
-        };
+        let zero = format.written_literal(carrier, zero);
+        let nan = format.written_literal(carrier, nan);
+        let selected_zero = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            zero.clone(),
+            nan.clone(),
+        ])
+        .expect("type-preserving conditional");
         for (guard, expected) in [(zero, 9), (nan, 7), (selected_zero, 9)] {
             let expression = ProgramExpression::Ternary {
-                condition: Box::new(ProgramExpression::value(format.value(guard))),
+                condition: Box::new(ProgramExpression::value(format.retain(guard))),
                 then_branch: Box::new(crate::kernel::program_expression::int32_literal(7)),
                 else_branch: Box::new(crate::kernel::program_expression::int32_literal(9)),
             };
@@ -33,6 +38,7 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
                 &expression,
                 &PureFactContext::new(),
                 &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
+                false,
             )
             .unwrap();
             let [path] = paths.as_slice() else {
@@ -57,7 +63,7 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
             budget.machine_result_production_disabled = native;
             let paths = lower_spec_float_classification_proposition_at_state_in(
                 SpecScope::unbound(&state, None),
-                &SpecExpression::value(format.value(source)),
+                &SpecExpression::value(format.retain(source)),
                 FloatClassification::Zero,
                 &PureFactContext::new(),
                 &mut budget,
@@ -75,14 +81,18 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
                 .clone()
         };
         let zero = match format {
-            KernelFloatType::Float32 => OldMachineTerm::uint32_constant(0x80000000),
-            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x8000000000000000),
+            KernelFloatType::Float32 => {
+                format.written_literal(MachineIntegerType::UInt32, 0x80000000)
+            }
+            KernelFloatType::Float64 => format.literal_from_bits(0x8000000000000000),
         };
-        let selection = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::constant(true),
-            then_term: Box::new(zero),
-            else_term: Box::new(OldMachineTerm::var(Variable(10993749))),
-        };
+        let ty = KernelType::Program(format.program_type());
+        let selection = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            zero,
+            KernelTerm::variable(ty, Variable(10993749)),
+        ])
+        .expect("type-preserving conditional");
         assert_eq!(
             lower(selection.clone(), true),
             KernelTerm::boolean_literal(true)
@@ -92,27 +102,24 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
             KernelTermNode::FloatClassify { .. }
         ));
 
-        let source = OldMachineTerm::ClickFunctionApplication {
-            name: "classification_operand".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
-                    17,
-                )),
-            ))],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let condition = lower(source.clone(), true);
-        assert_eq!(condition, lower(source.clone(), false));
-        let expected = match format {
-            KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32
-                .classification(source, FloatClassification::Zero),
-            KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64
-                .classification(source, FloatClassification::Zero),
-        };
-        assert_eq!(
-            KernelTermExport::stored_condition(&condition).unwrap(),
-            expected
+        let operand = KernelTerm::float_call(
+            format,
+            "classification_operand".into(),
+            vec![(
+                KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 17),
+                None,
+            )],
         );
+        let expected =
+            KernelTerm::float_classify(format, FloatClassification::Zero, operand.clone()).unwrap();
+        for disabled in [true, false] {
+            let condition = lower(operand.clone(), disabled);
+            assert_eq!(condition, expected);
+            assert_eq!(
+                KernelTermExport::stored_condition(&condition).unwrap(),
+                StoredConditionTerm::from_root(expected.clone()).unwrap()
+            );
+        }
     }
 }
 
@@ -120,8 +127,14 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
 fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
     let _session = VerificationSession::enter();
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-        let left = OldMachineTerm::var(Variable(1008100));
-        let right = OldMachineTerm::var(Variable(1008101));
+        let variable = |id| {
+            KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                Variable(id),
+            )
+        };
+        let left = variable(1008100);
+        let right = variable(1008101);
         for operator in [
             ComparisonOperator::Equal,
             ComparisonOperator::NotEqual,
@@ -135,26 +148,24 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
                 operator,
                 ComparisonOperator::Equal | ComparisonOperator::NotEqual
             );
-            let condition = if identity {
-                FloatCondition::Identity {
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                }
+            let arguments = [left.clone(), right.clone()];
+            let expected = if identity {
+                KernelTerm::float_identity(format, arguments)
             } else {
-                FloatCondition::Comparison {
-                    operator,
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                }
-            };
-            let condition = format.written_predicate(&condition);
+                KernelTerm::float_compare(format, operator, arguments)
+            }
+            .unwrap();
+            let actual = program_value_comparison_proposition(
+                &format.retain(left.clone()),
+                operator,
+                &format.retain(right.clone()),
+            );
             assert_eq!(
-                program_value_comparison_proposition(
-                    &format.value(left.clone()),
-                    operator,
-                    &format.value(right.clone())
-                ),
-                Some(Proposition::condition_is(condition, !identity || equal))
+                actual,
+                Some(Proposition::condition_is(
+                    StoredConditionTerm::from_root(expected).unwrap(),
+                    !identity || equal
+                ))
             );
         }
     }
@@ -163,8 +174,8 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
 #[test]
 fn float_comparison_keeps_the_widened_operand_in_its_written_position() {
     let _session = VerificationSession::enter();
-    let narrow = crate::kernel::float32(OldMachineTerm::var(Variable(10993750)));
-    let wide = crate::kernel::float64(OldMachineTerm::var(Variable(10993751)));
+    let narrow = crate::kernel::float32(Variable(10993750));
+    let wide = crate::kernel::float64(Variable(10993751));
     for (left, right, widened) in [(&narrow, &wide, 0), (&wide, &narrow, 1)] {
         let Some(Proposition::ConditionIs(condition, true)) =
             program_value_comparison_proposition(left, ComparisonOperator::LessThan, right)
@@ -217,12 +228,7 @@ fn float_inequality_lowering_preserves_ieee_constant_results() {
             0x7ff8000000000123,
         ),
     ] {
-        let value = |bits| {
-            format.value(match format {
-                KernelFloatType::Float32 => OldMachineTerm::constant(bits as u32),
-                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(bits),
-            })
-        };
+        let value = |bits| format.retain(format.literal_from_bits(bits));
         for (left, right, unequal) in [
             (one, one, false),
             (one, two, true),
@@ -250,19 +256,26 @@ fn float_inequality_lowering_preserves_ieee_constant_results() {
 }
 
 #[test]
-fn float_call_results_retain_nested_arguments_and_match_native_production() {
+fn float_call_results_retain_both_calls_and_the_typed_argument() {
     let _session = VerificationSession::enter();
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let call = |argument| SpecExpression::PureFunctionApplication {
-            name: "float_step".into(),
-            arguments: vec![SpecPureFunctionArgument::Value(argument)],
-            result_type: format.program_type(),
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "float_step".into(),
+                crate::kernel::KernelType::Program(format.program_type()),
+                vec![SpecPureFunctionArgument::Value(argument)],
+                format.program_type(),
+            ),
             pointer_result: None,
             result_object_class: None,
         };
-        let expression = call(call(SpecExpression::value(
-            format.value(OldMachineTerm::var(Variable(1008203))),
-        )));
+        let input = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(1008203),
+        );
+        let expression = call(call(SpecExpression::value(format.retain(input.clone()))));
+        let step = |arg| KernelTerm::float_call(format, "float_step".into(), vec![(arg, None)]);
+        let expected = step(step(input));
         let state = ExecutionState::new();
         let scope = SpecScope::unbound(&state, None);
         let exports = KernelTermExport::float_export_count();
@@ -290,9 +303,10 @@ fn float_call_results_retain_nested_arguments_and_match_native_production() {
             &mut budget,
         )
         .unwrap();
+        assert_eq!(root, &expected);
         assert_eq!(
-            paths[0].value.clone().into_native(),
-            native[0].value.clone().into_native()
+            native[0].value.clone().into_native(),
+            format.retain(expected)
         );
     }
 }
@@ -359,8 +373,10 @@ fn float_specification_values_and_program_reads_keep_execution_roots() {
         .unwrap();
         assert_eq!(paths[0].value.shared(), Some(&root));
         assert_eq!(KernelTermExport::float_export_count(), exports);
-        let expression =
-            SpecExpression::value(format.value(OldMachineTerm::var(Variable(1008300))));
+        let expression = SpecExpression::value(format.retain(crate::kernel::KernelTerm::variable(
+            crate::kernel::KernelType::Program(format.program_type()),
+            Variable(1008300),
+        )));
         let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
             SpecScope::unbound(&state, None),
             &expression,

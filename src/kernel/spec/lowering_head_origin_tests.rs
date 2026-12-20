@@ -4,7 +4,12 @@ use super::*;
 /// resolves every bound occurrence to the binder's variable; the kernel
 /// never binds a quantifier by its source spelling.
 fn bound(variable: Variable) -> SpecExpression {
-    SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(variable)))
+    SpecExpression::value(crate::kernel::int32(
+        crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            variable,
+        ),
+    ))
 }
 
 fn positive(expression: SpecExpression) -> SpecProposition {
@@ -19,6 +24,7 @@ fn universal(body: SpecProposition) -> SpecProposition {
     SpecProposition::ForAllInt32 {
         name: "k".to_string().into(),
         variable: Variable(41),
+        written_range: false,
         body: Box::new(body),
     }
 }
@@ -93,6 +99,7 @@ fn a_written_universal_over_a_written_implication_records_both() {
                 variable: Variable(41),
                 pointer: false,
                 integer: false,
+                range: false,
             },
             LoweringIntroduction::WrittenImplication,
         ]
@@ -121,6 +128,7 @@ fn arithmetic_debts_do_not_insert_an_introduction_before_the_written_implication
                 variable: Variable(41),
                 pointer: false,
                 integer: false,
+                range: false,
             },
             LoweringIntroduction::WrittenImplication,
         ]
@@ -158,11 +166,11 @@ fn a_definedness_guard_under_an_existential_stays_under_its_binder() {
         panic!("the lowered goal is an existential, got {goal:?}");
     };
     assert!(var.is_bound());
-    let overflows = Proposition::signed_arithmetic_domain(
+    let overflows = Proposition::signed_arithmetic_domain_views(
         crate::kernel::MachineIntegerType::Int32,
         crate::kernel::MachineBinaryOp::Add,
-        &OldMachineTerm::var(**var),
-        &OldMachineTerm::constant(1),
+        (&crate::kernel::test_terms::int32_var(**var)).into(),
+        (&crate::kernel::test_terms::int32_literal(1)).into(),
     );
     // A guard restricts an existential's witness, so it is a conjunct of
     // the quantified body, not an antecedent: an implication would make
@@ -195,6 +203,7 @@ fn an_integer_existential_does_not_expose_nested_introductions_at_its_head() {
     let body = SpecProposition::ForAllInt32 {
         name: "k".to_string().into(),
         variable: Variable(42),
+        written_range: false,
         body: Box::new(positive(bound(Variable(42)))),
     };
     let proposition = SpecProposition::ExistsInteger {
@@ -212,7 +221,7 @@ fn an_integer_existential_does_not_expose_nested_introductions_at_its_head() {
         )
         .expect("the nested quantified proposition lowers on one path");
 
-    // The `witness`/`choose` step must consume the existential before any
+    // The `witness`/`obtain` step must consume the existential before any
     // introduction below its body becomes reachable.
     assert!(
         recorded.is_empty(),

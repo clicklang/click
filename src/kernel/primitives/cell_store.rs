@@ -63,7 +63,6 @@ use super::{
 };
 use crate::kernel::equality_graph::{NumericAddressConnectivity, NumericAddressOwners};
 use crate::kernel::primitives::LoadKind;
-use crate::kernel::primitives::OldMachineTerm;
 use crate::kernel::{AddressBlock, ExecutionValue, PureFactContext, StoredMemoryValue, Variable};
 use crate::kernel::{OffsetTree, OffsetView};
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,7 +113,7 @@ fn native_cell<'a>(
 
 /// Disjoint, non-adjacent, ascending half-open index intervals.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct IndexIntervals {
+pub struct IndexIntervals {
     intervals: HashedOrdSet<(u32, u32)>,
     count: u64,
 }
@@ -181,7 +180,7 @@ impl IndexIntervals {
 
     /// Bounded diagnostic consumers can inspect intervals without allocating
     /// or enumerating the rest of the run's holes.
-    pub(crate) fn diagnostic_intervals(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+    pub fn diagnostic_intervals(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.intervals.iter().copied()
     }
 
@@ -244,7 +243,7 @@ impl IndexIntervals {
     }
 
     /// How many intervals there are.
-    pub(crate) fn interval_count(&self) -> usize {
+    pub fn interval_count(&self) -> usize {
         self.intervals.len()
     }
 
@@ -304,7 +303,7 @@ impl IndexIntervals {
 /// element's cell holds. Part of the run's identity: two runs over the same
 /// slots whose modes differ hold different values.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum RunValueMode {
+pub enum RunValueMode {
     /// The value a seeded range stores: [`cell_run_value`] of the element's
     /// canonical load.
     Load,
@@ -486,7 +485,7 @@ impl CellRun {
     }
 
     /// How the run spells each element's value.
-    pub(crate) fn value_mode(&self) -> &RunValueMode {
+    pub fn value_mode(&self) -> &RunValueMode {
         &self.mode
     }
 
@@ -533,21 +532,21 @@ impl CellRun {
         Some((self.slot_pointer(first), bytes))
     }
 
-    pub(crate) fn base(&self) -> &Address {
+    pub fn base(&self) -> &Address {
         &self.base
     }
 
-    pub(crate) fn element_width(&self) -> u32 {
+    pub fn element_width(&self) -> u32 {
         self.element_width
     }
 
-    pub(crate) fn count(&self) -> u32 {
+    pub fn count(&self) -> u32 {
         self.count
     }
 
     /// The memory every slot's load reads.
     /// The memory the run's slots are read in; none for a constant run.
-    pub(crate) fn source(&self) -> Option<SharedMemory> {
+    pub fn source(&self) -> Option<SharedMemory> {
         self.source.as_ref().map(ProgramPoint::seen_memory)
     }
 
@@ -572,14 +571,14 @@ impl CellRun {
     pub(crate) fn range(&self) -> super::MemoryRange {
         super::MemoryRange::new_with_element_width(
             self.base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(self.count),
+            &crate::kernel::KernelTerm::int32_literal(0),
+            &crate::kernel::KernelTerm::int32_literal(self.count),
             self.element_width,
         )
     }
 
     /// The C type of every slot's value.
-    pub(crate) fn element_type(&self) -> ProgramType {
+    pub fn element_type(&self) -> ProgramType {
         self.element_type
     }
 
@@ -588,7 +587,7 @@ impl CellRun {
         self.element_type.byte_width()
     }
 
-    pub(crate) fn holes(&self) -> &IndexIntervals {
+    pub fn holes(&self) -> &IndexIntervals {
         &self.holes
     }
 
@@ -664,17 +663,6 @@ impl CellRun {
             }
             RunValueMode::Constant(value) => return value.clone(),
         };
-        if self.element_type == ProgramType::UInt64 {
-            // This producer names the slot now and carries that registration
-            // in a structural read. A generic word or read-naming variable
-            // cannot stand in for that producer.
-            let read = crate::kernel::eval::canonical_cell_read(
-                self.reading_source(),
-                &pointer,
-                self.element_type,
-            );
-            return require_cell_run_value(admit_uint64_cell_read(read));
-        }
         crate::kernel::eval::canonical_cell_value(
             self.reading_source(),
             &pointer,
@@ -912,64 +900,40 @@ impl BlockKeyed for RunKey {
     }
 }
 
-/// The value a seeded cell of type `element_type` at `pointer` holds when its
-/// load is `load`: the load itself for a scalar, the load's truth for a
-/// `bool`, and a complete typed read for object and function pointers.
-pub(crate) fn cell_run_value(element_type: ProgramType, load: OldMachineTerm) -> ProgramValue {
-    require_cell_run_value(checked_cell_run_value(element_type, load))
-}
-
-fn require_cell_run_value(value: Option<ProgramValue>) -> ProgramValue {
-    value.expect("a UInt64 run needs an admitted cell producer")
-}
-
-/// Admit a scalar cell word without treating a refused UInt64 producer as
-/// a missing cell. A name for a read is not a held registration.
-pub(crate) fn checked_cell_run_value(
+/// Keep the selected point and load together when a seeded slot becomes a
+/// program value. Only a completed read can name a slot.
+pub(crate) fn cell_run_value(
     element_type: ProgramType,
-    load: OldMachineTerm,
+    read: super::WrittenMachineRead,
+) -> ProgramValue {
+    checked_cell_run_value(element_type, read).expect("a run needs an admitted cell read")
+}
+
+fn checked_cell_run_value(
+    element_type: ProgramType,
+    read: super::WrittenMachineRead,
 ) -> Option<ProgramValue> {
+    if let Some(format) = super::MachineIntegerType::from_program_type(element_type) {
+        return super::kernel_term::wrap_read(format, read);
+    }
+    if let Some(format) = super::KernelFloatType::from_program_type(element_type) {
+        let (point, address, kind) = read.written_read_parts();
+        debug_assert_eq!(kind, format.load_kind());
+        return Some(format.retain(super::KernelTerm::float_read(
+            format,
+            point.clone(),
+            address.shared().clone(),
+        )));
+    }
     let value = match element_type {
-        // The byte rule (Stage 5): the `Bool` `load != 0`.
-        ProgramType::Bool => crate::kernel::bool_value(load),
-        ProgramType::Int8 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::Int8, load);
-        }
-        ProgramType::Int16 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::Int16, load);
-        }
-        ProgramType::Int32 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::Int32, load);
-        }
-        ProgramType::UInt8 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::UInt8, load);
-        }
-        ProgramType::UInt16 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::UInt16, load);
-        }
-        ProgramType::UInt32 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::UInt32, load);
-        }
-        ProgramType::Int64 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::Int64, load);
-        }
-        ProgramType::Int128 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::Int128, load);
-        }
-        ProgramType::UInt64 => return checked_uint64_cell_run_value(load),
-        ProgramType::UInt128 => {
-            return super::wrap_exact_machine_value(super::MachineIntegerType::UInt128, load);
-        }
-        ProgramType::Float32 => crate::kernel::float32(load),
-        ProgramType::Float64 => crate::kernel::float64(load),
+        // The byte rule (Stage 5): the Boolean value is the byte's truth.
+        ProgramType::Bool => crate::kernel::bool_value(
+            super::StoredMachineTerm::from_written_read(super::MachineIntegerType::UInt8, read),
+        ),
         program_type if program_type.is_thin_pointer() => {
-            // A seeded pointer cell is already a typed read, even before a
-            // C load observes it. Retain its exact producer definition so a
-            // later logical read through an alias can use load congruence.
-            let definition = crate::kernel::eval::viewed_as_written_read(&load)
-                .expect("a pointer cell's canonical read is a load");
-            let value = Address::loaded_from_written_read(&definition);
-            let (point, address, kind) = definition.written_read_parts();
+            // Keep the selected definition for later alias congruence.
+            let value = Address::loaded_from_written_read(&read);
+            let (point, address, kind) = read.written_read_parts();
             if kind == LoadKind::Int32 {
                 crate::kernel::equality_graph::EqualityGraph::default()
                     .register_pointer_read_definition_at(&value, point, address);
@@ -985,20 +949,6 @@ pub(crate) fn checked_cell_run_value(
         _ => unreachable!("memory ranges cannot contain aggregate elements"),
     };
     Some(value)
-}
-
-fn checked_uint64_cell_run_value(load: OldMachineTerm) -> Option<ProgramValue> {
-    let carrier = super::MachineIntegerType::UInt64;
-    match super::WrittenMachineRead::from_word(load) {
-        Ok(read) => admit_uint64_cell_read(read),
-        Err(word) => super::wrap_exact_machine_value(carrier, word),
-    }
-}
-
-fn admit_uint64_cell_read(read: super::WrittenMachineRead) -> Option<ProgramValue> {
-    super::RetainedUInt64::from_read(read)
-        .ok()
-        .map(ProgramValue::UInt64)
 }
 
 /// Where two cell stores differ: concrete pointers, and slot intervals of
@@ -1212,12 +1162,38 @@ struct ParameterPartitionIndex {
 /// caught up by diffing the concrete map it was taken from, so a store only
 /// pays for the cells changed since; a change to the addressability registry
 /// rebuilds it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct PointerReachableIndex {
     cells: HashedOrdMap<Address, StoredMemoryValue>,
     generation: u64,
     reachable: HashedOrdMap<Address, StoredMemoryValue>,
     external: HashedOrdMap<Address, StoredMemoryValue>,
+}
+
+impl PointerReachableIndex {
+    fn update(&mut self, key: Address, value: Option<&StoredMemoryValue>) {
+        if super::block_is_never_address_taken_local(&key.base) {
+            return;
+        }
+        if key.base.observable_by_load(&AddressBase::ExternalArgument) {
+            match value {
+                Some(value) => {
+                    self.external.insert(key.clone(), value.clone());
+                }
+                None => {
+                    self.external.remove(&key);
+                }
+            }
+        }
+        match value {
+            Some(value) => {
+                self.reachable.insert(key, value.clone());
+            }
+            None => {
+                self.reachable.remove(&key);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1316,7 +1292,7 @@ impl Clone for CellStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many runs pointer lookups have visited on this thread: the
     /// scaling regressions' measure of a lookup, which positions in the run
@@ -1677,6 +1653,7 @@ impl CellStore {
         resources: Option<&crate::kernel::ResourceContext>,
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
+        through_pointer: bool,
     ) -> Option<CallHavocSelection> {
         let Some(resources) = resources else {
             return (!cells_kept.is_empty()).then(|| CallHavocSelection {
@@ -1687,7 +1664,14 @@ impl CellStore {
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
         let ordinary = candidates.excluding_external_arguments();
-        let mut cells = self.concrete_candidate_keys(&ordinary, cells_kept);
+        let mut cells = if through_pointer && cells_kept.is_empty() {
+            ordinary
+                .entries(&self.caught_up_pointer_reachable())
+                .map(|(key, _)| key.clone())
+                .collect()
+        } else {
+            self.concrete_candidate_keys(&ordinary, cells_kept)
+        };
         cells.extend(
             candidates
                 .entries(&index.unknown)
@@ -1806,10 +1790,8 @@ impl CellStore {
             .take()
             .filter(|index| index.generation == generation)
             .unwrap_or_else(|| PointerReachableIndex {
-                cells: HashedOrdMap::new(),
                 generation,
-                reachable: HashedOrdMap::new(),
-                external: HashedOrdMap::new(),
+                ..Default::default()
             });
         let changes = index
             .cells
@@ -1821,27 +1803,8 @@ impl CellStore {
             })
             .collect::<Vec<_>>();
         for key in changes {
-            if super::block_is_never_address_taken_local(&key.base) {
-                continue;
-            }
-            if key.base.observable_by_load(&AddressBase::ExternalArgument) {
-                match self.concrete.get(&key) {
-                    Some(value) => {
-                        index.external.insert(key.clone(), value.clone());
-                    }
-                    None => {
-                        index.external.remove(&key);
-                    }
-                }
-            }
-            match self.concrete.get(&key) {
-                Some(value) => {
-                    index.reachable.insert(key, value.clone());
-                }
-                None => {
-                    index.reachable.remove(&key);
-                }
-            }
+            let value = self.concrete.get(&key);
+            index.update(key, value);
         }
         index.cells = self.concrete.clone();
         let reachable = if external {
@@ -1868,7 +1831,7 @@ impl CellStore {
     pub(in crate::kernel) fn retain_for_unresolved_load(
         &mut self,
         load: &Address,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, ProgramType, u32) -> bool,
     ) -> Option<usize> {
         if !self.runs.is_empty() {
             return None;
@@ -1916,7 +1879,7 @@ impl CellStore {
             .chain(own_block)
             .filter(|(pointer, value)| {
                 visited += 1;
-                !keep(pointer, value.native())
+                !keep(pointer, value.program_type(), value.physical_cell_width())
             })
             .map(|(pointer, _)| pointer.clone())
             .collect::<Vec<_>>();
@@ -2245,7 +2208,7 @@ impl CellStore {
                 // Positioning in the run map is a persistent-map lookup, as a
                 // concrete cell's is, and is not charged; a visited run that
                 // does not hold the slot is.
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 RUNS_VISITED.with(|visited| visited.set(visited.get() + 1));
                 let index = run.slot_index(pointer);
                 if index.is_none() {
@@ -2534,8 +2497,8 @@ impl CellStore {
     pub(in crate::kernel) fn explicitly_stored_value(
         &self,
         pointer: &Address,
-    ) -> Option<&ProgramValue> {
-        self.concrete.get(pointer).map(StoredMemoryValue::native)
+    ) -> Option<&StoredMemoryValue> {
+        self.concrete.get(pointer)
     }
 
     /// Inspect a scalar atom without copying an unrelated symbolic expression.
@@ -2544,7 +2507,9 @@ impl CellStore {
             value.written_integer_operand()?.1.variable().copied()
         }
         if let Some(value) = self.concrete.get(pointer) {
-            return value.value().machine()?.1.variable().copied();
+            return crate::kernel::MachineOperandView::Shared(value.value().machine()?.1)
+                .variable()
+                .copied();
         }
         let slot = self.live_run_slot(pointer)?;
         if let RunValueMode::Constant(value) = &slot.run.mode {
@@ -3028,12 +2993,28 @@ impl CellStore {
     }
 
     pub(crate) fn insert_retained(&mut self, pointer: Address, value: StoredMemoryValue) {
-        let hidden_local = super::block_is_never_address_taken_local(&pointer.base);
-        self.insert_cached_cell(pointer, value);
-        // Keep the reachable projection up to date as private scalar stores
-        // accumulate. A later loop, or several forks of this state, must
-        // not each pay to discover that these writes are unreachable.
-        if hidden_local {
+        // Advance a current projection by the one cell being written.
+        // This also covers refilling a run, which removes a concrete cell.
+        // A stale projection after a bulk edit still needs the ordinary diff.
+        let before = self.concrete.clone();
+        self.insert_cached_cell(pointer.clone(), value);
+        let generation = super::memory_state::never_address_taken_generation();
+        let projection = self.pointer_reachable_index.get_mut().unwrap();
+        if before.is_empty() {
+            *projection = Some(PointerReachableIndex {
+                cells: before.clone(),
+                generation,
+                ..Default::default()
+            });
+        }
+        if let Some(index) = projection
+            && index.generation == generation
+            && index.cells.ptr_eq(&before)
+        {
+            let value = self.concrete.get(&pointer);
+            index.update(pointer, value);
+            index.cells = self.concrete.clone();
+        } else {
             self.caught_up_pointer_reachable();
         }
     }
@@ -3293,7 +3274,7 @@ impl CellStore {
     pub(crate) fn retain_only_candidates_by(
         &mut self,
         candidates: &AliasCandidates,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, ProgramType, u32) -> bool,
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> usize {
         self.reset();
@@ -3302,7 +3283,7 @@ impl CellStore {
             .entries(&self.concrete)
             .filter(|(pointer, value)| {
                 visited += 1;
-                keep(pointer, value.native())
+                keep(pointer, value.program_type(), value.physical_cell_width())
             })
             .map(|(pointer, value)| (pointer.clone(), value.clone()))
             .collect::<Vec<_>>();
@@ -3316,6 +3297,11 @@ impl CellStore {
         // them alone, as the concrete map is.
         let candidate_runs = self.visited_runs(Some(candidates));
         let mut kept_runs = Self::default();
+        // Run slots already have a program value. Use the same physical
+        // width and type as the retained cells in the concrete map.
+        let mut keep = |pointer: &Address, value: &ProgramValue| {
+            keep(pointer, value.program_type(), value.byte_width())
+        };
         for (key, mut run) in candidate_runs {
             visited += 1;
             let (decision, answer) = run_rule(&run);
@@ -3854,7 +3840,8 @@ mod tests {
     fn uint64_run_admission_keeps_a_registered_read_and_refuses_other_kinds() {
         use super::*;
         use crate::kernel::{
-            ExecutionState, KernelMemoryRead, KernelTermExport, VerificationSession,
+            ExecutionState, KernelMemoryRead, KernelTerm, KernelTermExport, MachineIntegerType,
+            VerificationSession, test_terms,
         };
 
         let _session = VerificationSession::enter();
@@ -3869,7 +3856,7 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
 
         let Some(ProgramValue::UInt64(word)) =
-            checked_cell_run_value(ProgramType::UInt64, selected.clone().into_word())
+            checked_cell_run_value(ProgramType::UInt64, selected.clone())
         else {
             panic!("registered run word");
         };
@@ -3878,26 +3865,31 @@ mod tests {
         assert!(written_point.written_read_key() == point.written_read_key());
         assert_eq!((written_address, written_kind), (&address, kind));
         assert_eq!(read.identity(), selected.identity());
-        assert!(admit_uint64_cell_read(count.clone()).is_none());
-        assert!(checked_cell_run_value(ProgramType::UInt64, count.into_word()).is_none());
+        assert!(checked_cell_run_value(ProgramType::UInt64, count).is_none());
         assert_eq!(crate::kernel::interned_load_contents(), loads);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let name = crate::kernel::eval::mint_load_variable_at(&point, &address, kind, &point, 8);
         assert!(crate::kernel::is_load_variable(&name));
-        assert!(checked_cell_run_value(ProgramType::UInt64, OldMachineTerm::var(name)).is_none());
+        // A registered name alone cannot supply the owned read required by a cell.
+        let format = MachineIntegerType::UInt64;
+        let variable = test_terms::machine_variable(format, name);
+        assert!(variable.owned_integer_read().is_none());
+        let producer = KernelTerm::from_owned_machine_read(format, selected.clone());
+        let held = producer.owned_integer_read().expect("selected cell read");
+        assert_eq!(held.identity(), selected.identity());
+        assert!(held.point().written_read_key() == point.written_read_key());
         assert_eq!(crate::kernel::interned_load_contents(), loads);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let saved = super::super::load::capture_load_interner();
         super::super::load::clear_load_interner();
-        assert!(admit_uint64_cell_read(selected.clone()).is_none());
-        assert!(
-            checked_cell_run_value(ProgramType::UInt64, selected.clone().into_word()).is_none()
-        );
+        assert!(checked_cell_run_value(ProgramType::UInt64, selected.clone()).is_none());
         assert_eq!(crate::kernel::interned_load_count(), 0);
         super::super::load::restore_load_interner(&saved);
-        let Some(ProgramValue::UInt64(restored)) = admit_uint64_cell_read(selected.clone()) else {
+        let Some(ProgramValue::UInt64(restored)) =
+            checked_cell_run_value(ProgramType::UInt64, selected.clone())
+        else {
             panic!("restored registration");
         };
         assert_eq!(
@@ -4055,12 +4047,14 @@ mod tests {
         store.add_run(run);
     }
 
-    fn logical_model(store: &CellStore) -> BTreeMap<Address, ProgramValue> {
-        store
-            .logical()
-            .iter()
-            .map(|(pointer, value)| (pointer.clone(), value.native().clone()))
-            .collect()
+    fn assert_logical_model(store: &CellStore, model: &BTreeMap<Address, ProgramValue>) {
+        let cells = store.logical();
+        assert_eq!(cells.len(), model.len());
+        for (pointer, expected) in model {
+            let value = cells.get(pointer).expect("model slot").value();
+            let expected = expected.written_integer_root().expect("integer model slot");
+            assert_eq!(value.machine(), Some(expected), "slot {pointer:?}");
+        }
     }
 
     fn model_diff(
@@ -4205,12 +4199,16 @@ mod tests {
                         };
                         let seeded = match stream.next(4) {
                             0 | 1 => {
-                                let constant = OldMachineTerm::constant(stream.next(2) as u32);
-                                with_mode(RunValueMode::Constant(if width == 1 {
-                                    crate::kernel::uint8(constant)
+                                let format = if width == 1 {
+                                    crate::kernel::MachineIntegerType::UInt8
                                 } else {
-                                    crate::kernel::int32(constant)
-                                }))
+                                    crate::kernel::MachineIntegerType::Int32
+                                };
+                                let constant = crate::kernel::test_terms::machine_literal_value(
+                                    format,
+                                    u128::from(stream.next(2)),
+                                );
+                                with_mode(RunValueMode::Constant(constant))
                             }
                             _ => plain.clone(),
                         };
@@ -4495,7 +4493,8 @@ mod tests {
         for index in 0..3 {
             restored.insert(seeded.slot_pointer(index), seeded.value(index));
         }
-        assert_eq!(logical_model(&restored), logical_model(&store));
+        assert_logical_model(&restored, &model);
+        assert_logical_model(&store, &model);
         assert!(restored.differing_pointers(&store).is_empty());
         assert!(store.differing_pointers(&restored).is_empty());
         // A hole left by a removal keeps the run, whose other slots stay.
@@ -4531,8 +4530,8 @@ mod tests {
         // Each store also gets the other run over the slots its own run left.
         seed(&mut left, &mut left_model, bytes.clone());
         seed(&mut right, &mut right_model, words.clone());
-        assert_eq!(logical_model(&left), left_model);
-        assert_eq!(logical_model(&right), right_model);
+        assert_logical_model(&left, &left_model);
+        assert_logical_model(&right, &right_model);
         assert_eq!(
             left.differing_pointers(&right),
             model_diff(&left_model, &right_model)
@@ -4545,7 +4544,7 @@ mod tests {
             );
             left_model.insert(pointer, crate::kernel::test_terms::int32_literal_value(1));
         }
-        assert_eq!(logical_model(&left), left_model);
+        assert_logical_model(&left, &left_model);
         assert_eq!(
             left.differing_pointers(&right),
             model_diff(&left_model, &right_model)

@@ -66,7 +66,7 @@ int32 store_next(int32* a, int32 i) {
         deduce(separate(memory(a[i + 1]), memory(a[i])));
     }
     have a[i] == at(statement(2).entry, a[i]) by {
-        preserve(memory(a[i]), statement(2));
+        close();
     }
     step_until(function.exit);
     close();
@@ -96,7 +96,7 @@ int32 store_next_in_anchored_range(int32* a, int32 i) {
         deduce(separate(memory(a[i + 1]), memory(a[i])));
     }
     have a[i] == at(statement(2).entry, a[i]) by {
-        preserve(memory(a[i]), statement(2));
+        close();
     }
     step_until(function.exit);
     close();

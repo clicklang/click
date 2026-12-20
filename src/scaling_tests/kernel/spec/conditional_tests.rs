@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 #[test]
 fn growing_conditional_joins_and_observations_keep_shared_prefixes() {
     for size in [16, 64, 256] {
@@ -24,12 +25,7 @@ fn growing_conditional_joins_and_observations_keep_shared_prefixes() {
 
 #[test]
 fn selected_conditional_checks_retain_arms_at_every_machine_format() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let samples = [16usize, 64, 256].map(|size| {
             let _session = VerificationSession::enter();
             let guard = crate::kernel::StoredConditionTerm::variable(Variable(998190));
@@ -53,10 +49,7 @@ fn selected_conditional_checks_retain_arms_at_every_machine_format() {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             (size, work)
         });
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small <= sw * large * 2, "{format:?}: {samples:?}");
         }
     }
@@ -77,7 +70,7 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
                 value = join(&guard, &value, &value);
                 assert!(matches!(
                     value.shared().unwrap().node(),
-                    KernelTermNode::MachineIf { .. }
+                    KernelTermNode::If { .. }
                 ));
             }
         });
@@ -100,10 +93,7 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -186,16 +176,13 @@ fn nested_closed_comparison_conditionals_lower_with_linear_work() {
                 lower_closed_order_if(&expression, &PureFactContext::new())
             });
             assert!(
-                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::MachineIf { .. }))
+                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::If { .. }))
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(work < size * 512, "{size} conditionals: {work}");
             samples.push((size, work));
         }
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small <= sw * large * 2, "{truth}: {samples:?}");
         }
     }
@@ -229,22 +216,25 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
                     crate::kernel::RetainedUInt64::literal(n),
                 ))
             };
-            let guard_value = OldMachineTerm::var(Variable(999750));
-            let guard = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let guard_value = roots::uint64_var(Variable(999750));
+            let guard = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 if relation == CompareRelation::Equal {
                     MachineIntegerType::Int64
                 } else {
                     MachineIntegerType::UInt64
                 },
                 relation,
-                [&guard_value, &OldMachineTerm::uint64_constant(8)],
+                [
+                    crate::kernel::MachineOperandView::Shared(&guard_value),
+                    crate::kernel::MachineOperandView::Shared(&roots::uint64_literal(8)),
+                ],
             );
             let proposition = SpecProposition::Comparison {
                 left: SpecExpression::If {
                     condition: Box::new(SpecProposition::Comparison {
-                        left: SpecExpression::value(ProgramValue::UInt64(
-                            crate::kernel::RetainedUInt64::from_test_word(guard_value),
-                        )),
+                        left: SpecExpression::value(ProgramValue::UInt64(roots::retained_uint64(
+                            guard_value,
+                        ))),
                         operator,
                         right: value(8),
                     }),
@@ -368,11 +358,11 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
         let mut expected = None;
         for size in [0, 16, 64, 256] {
             let _session = VerificationSession::enter();
-            let variable = OldMachineTerm::var(Variable(999900));
+            let variable = roots::uint64_var(Variable(999900));
             let value = || {
-                SpecExpression::value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(variable.clone()),
-                ))
+                SpecExpression::value(ProgramValue::UInt64(roots::retained_uint64(
+                    variable.clone(),
+                )))
             };
             let three = || SpecExpression::value(ProgramValue::uint64_literal(3));
             let proposition = SpecProposition::Comparison {
@@ -401,10 +391,15 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
                 let mut branch_facts = facts.clone();
                 if alias {
                     branch_facts = branch_facts.assume_condition_field(
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
-                            [&variable, &OldMachineTerm::uint64_constant(3)],
+                            [
+                                crate::kernel::MachineOperandView::Shared(&variable),
+                                crate::kernel::MachineOperandView::Shared(&roots::uint64_literal(
+                                    3,
+                                )),
+                            ],
                         ),
                         true,
                     );
@@ -474,16 +469,13 @@ fn nested_reflexive_conditionals_lower_with_linear_work() {
                 lower_closed_order_if(&expression, &PureFactContext::new())
             });
             assert!(
-                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::MachineIf { .. }))
+                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::If { .. }))
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(work < size * 512, "{size} conditionals: {work}");
             samples.push((size, work));
         }
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small <= sw * large * 2, "{operator:?}: {samples:?}");
         }
     }
@@ -494,12 +486,12 @@ fn bitwise_arm_comparison(
     operator: MachineBinaryOp,
     index: u64,
 ) -> SpecProposition {
-    let value =
-        |term| SpecExpression::value(format.value_from_term(term).expect("written test value"));
-    let word = |n: u64| {
-        value(crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap())
-    };
-    let left = Box::new(value(OldMachineTerm::var(Variable(1_010_000 + index))));
+    let value = |term| SpecExpression::value(roots::machine_value(format, term));
+    let word = |n: u64| value(roots::machine_literal(format, n.into()));
+    let left = Box::new(value(roots::machine_variable(
+        format,
+        Variable(1_010_000 + index),
+    )));
     let right = Box::new(word(7));
     let arm = match operator {
         MachineBinaryOp::BitwiseAnd => SpecExpression::BitwiseAnd(left, right),
@@ -526,12 +518,7 @@ fn bitwise_arm_comparison(
 
 #[test]
 fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for operator in [
             MachineBinaryOp::BitwiseAnd,
             MachineBinaryOp::BitwiseOr,
@@ -561,20 +548,20 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                         }
                         if alias {
                             selected = selected.assume_condition_field(
-                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                                    if format.format().bits() == 64 {
+                                crate::kernel::StoredConditionTerm::written_machine_comparison(
+                                    if format.bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {
                                         format
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        &OldMachineTerm::var(Variable(1_010_000)),
-                                        &crate::kernel::machine_integer::range::constant_word(
-                                            format,
-                                            &0.into(),
-                                        )
-                                        .unwrap(),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_variable(format, Variable(1_010_000)),
+                                        ),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_literal(format, 0),
+                                        ),
                                     ],
                                 ),
                                 true,
@@ -646,10 +633,7 @@ fn bitwise_arm_comparison_work_scales_with_explicit_source() {
         assert!(work < size * 512, "{size} written comparisons: {work}");
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -673,11 +657,10 @@ fn bitwise_guard_comparison(
         unreachable!()
     };
     let bitwise = (**then_branch).clone();
-    let variable = SpecExpression::value(
-        format
-            .value_from_term(OldMachineTerm::var(Variable(1_040_000 + index)))
-            .expect("written test value"),
-    );
+    let variable = SpecExpression::value(roots::machine_value(
+        format,
+        roots::machine_variable(format, Variable(1_040_000 + index)),
+    ));
     **condition = SpecProposition::Comparison {
         left: bitwise,
         operator: ComparisonOperator::LessThan,
@@ -691,12 +674,7 @@ fn bitwise_guard_comparison(
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for op in [
             MachineBinaryOp::BitwiseAnd,
             MachineBinaryOp::BitwiseOr,
@@ -717,14 +695,15 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                 )
                 .unwrap();
                 let Some((_, _, [left, _], true)) =
-                    original[0].proposition.written_machine_comparison()
+                    original[0].proposition.machine_comparison_operands()
                 else {
                     panic!("native comparison");
                 };
-                let OldMachineTerm::If { condition, .. } = left else {
-                    panic!("retained conditional");
-                };
-                let guard = condition.clone();
+                let guard = left
+                    .conditional_view()
+                    .expect("retained conditional")
+                    .0
+                    .stored_field();
                 let mut facts = PureFactContext::new();
                 for index in 0..size {
                     facts = facts.assume_condition_field(
@@ -740,20 +719,20 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         }
                         if alias {
                             selected = selected.assume_condition_field(
-                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                                    if format.format().bits() == 64 {
+                                crate::kernel::StoredConditionTerm::written_machine_comparison(
+                                    if format.bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {
                                         format
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        &OldMachineTerm::var(Variable(1_010_000)),
-                                        &crate::kernel::machine_integer::range::constant_word(
-                                            format,
-                                            &0.into(),
-                                        )
-                                        .unwrap(),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_variable(format, Variable(1_010_000)),
+                                        ),
+                                        crate::kernel::MachineOperandView::Shared(
+                                            &roots::machine_literal(format, 0),
+                                        ),
                                     ],
                                 ),
                                 true,
@@ -774,7 +753,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
                         assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left,OldMachineTerm::If { condition, .. } if condition.producer_view().comparison().is_some()))))
+                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.machine_comparison_operands(), Some((_, _, [left, _], _)) if left.conditional_view().is_some_and(|(guard,_)|guard.comparison().is_some())))
                         );
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -829,15 +808,12 @@ fn bitwise_guard_comparison_work_scales_with_written_source() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         for paths in &lowered {
             assert!(matches!(
-                &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some()));
+                &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.machine_comparison_operands().is_some()));
         }
         assert!(work < size * 512, "{size} guards: {work}");
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -883,7 +859,7 @@ fn closed_integer_conditional_lowering_ignores_ambient_bounds() {
         });
         assert!(matches!(
             path.value.into_kernel().node(),
-            KernelTermNode::IntegerIf { .. }
+            KernelTermNode::If { .. }
         ));
         assert!(path.obligations.is_empty());
         assert!(

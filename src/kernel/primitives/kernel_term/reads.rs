@@ -10,11 +10,11 @@ use super::*;
 /// reads as `MemoryLoad`.
 #[derive(Clone, Copy)]
 pub(crate) enum IntegerReadForm<'a> {
-    /// An owned read in a written machine word, with its compatibility word.
+    /// An owned read and its lazy call argument.
     Slot(
         &'a WrittenMachineRead,
-        // Unit tests check that the read's output cell is still empty.
-        #[cfg_attr(not(test), expect(dead_code))] &'a OnceLock<OldMachineTerm>,
+        // Tests check that inspecting a read leaves the argument unopened.
+        #[cfg_attr(not(test), expect(dead_code))] &'a OnceLock<KernelTerm>,
     ),
     /// A typed read descriptor.
     Descriptor {
@@ -27,7 +27,13 @@ pub(crate) enum IntegerReadForm<'a> {
 impl KernelTerm {
     /// The integer read at this term's root, if it is one. One match on the node.
     pub(crate) fn integer_read_form(&self) -> Option<IntegerReadForm<'_>> {
-        match self.node() {
+        self.node().integer_read_form()
+    }
+}
+
+impl KernelTermNode {
+    pub(super) fn integer_read_form(&self) -> Option<IntegerReadForm<'_>> {
+        match self {
             KernelTermNode::MemoryLoad {
                 point,
                 address,
@@ -88,15 +94,15 @@ impl KernelMemoryRead {
             observation: None,
         }
     }
-    pub(crate) fn at(point: impl Into<ProgramPoint>, address: &Address) -> Self {
+    pub fn at(point: impl Into<ProgramPoint>, address: &Address) -> Self {
         Self::new(point.into(), address.shared().clone())
     }
 
-    pub(crate) fn parts(&self) -> (&ProgramPoint, &SharedAddress) {
+    pub fn parts(&self) -> (&ProgramPoint, &SharedAddress) {
         (&self.point, &self.address)
     }
     #[cfg_attr(test, track_caller)]
-    pub(crate) fn written_read(&self, kind: LoadKind) -> WrittenMachineRead {
+    pub fn written_read(&self, kind: LoadKind) -> WrittenMachineRead {
         WrittenMachineRead::named(
             self.point.clone(),
             Box::new(self.address.export().expect("written read address")),
@@ -104,13 +110,21 @@ impl KernelMemoryRead {
         )
     }
 
-    /// Explicit output for callers that still return a native machine value.
-    #[cfg_attr(test, track_caller)]
-    pub(crate) fn written_scalar(&self, kind: LoadKind) -> OldMachineTerm {
-        self.written_read(kind).into_word()
+    /// The operand of a read a rewrite selected in place of an owned read.
+    /// A rewrite's selection is a read site: its load is interned as one,
+    /// as naming the read does ([`Self::written_read`]), so the descriptor
+    /// owns its read ([`KernelTerm::owned_integer_read`]) and a retained
+    /// word admits it as the original read was admitted.
+    pub(crate) fn selected_scalar_operand(
+        &self,
+        format: MachineIntegerType,
+        kind: LoadKind,
+    ) -> KernelTerm {
+        let _read_site = self.written_read(kind);
+        self.scalar_operand(format, kind)
     }
 
-    pub(crate) fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
+    pub fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
         KernelTerm::shared_scalar_read_descriptor(format, &self.point, &self.address, kind)
     }
 
@@ -123,46 +137,51 @@ impl KernelMemoryRead {
     }
 }
 
+impl WrittenMachineRead {
+    /// Load equality compares the selected origin even when no arithmetic
+    /// operand exists. Preserve the cell and point that supplied this read.
+    pub(in crate::kernel) fn load_atom_operand(&self) -> KernelTerm {
+        // An origin can predate read-version selection. Constructing
+        // a new float read there would select a point a second time.
+        let selected_float = |carrier| {
+            KernelTerm::exact_scalar_input(
+                carrier,
+                WrittenWordInput::Word(WrittenWordSlot::Read(self.clone(), OnceLock::new())),
+            )
+        };
+        match self.kind() {
+            LoadKind::Float32 => selected_float(ProgramType::Float32),
+            LoadKind::Float64 => selected_float(ProgramType::Float64),
+            // Algebraic memory loads use an opaque Int32 carrier. Their
+            // algebraic load kind remains part of the key.
+            LoadKind::Algebraic(_) => {
+                KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, self.clone())
+            }
+            _ => self.integer_operand().expect("integer load kind"),
+        }
+    }
+}
+
 impl KernelTermImport {
-    pub(super) fn scalar_read(
+    // An exact field preserves the written name. Its registered read has a
+    // separate reader scope and cannot share the field's output slot.
+    pub(super) fn registered_variable_read(
         &mut self,
         format: MachineIntegerType,
-        value: &OldMachineTerm,
+        variable: &crate::kernel::Variable,
     ) -> Option<KernelTerm> {
-        match value {
-            OldMachineTerm::MemoryLoad(_, cell, kind)
-                if format.format().bits() == 128
-                    && LoadKind::of_type(format.program_type()) == Some(*kind)
-                    && exact_address(cell.address()) =>
-            {
-                // Import preserves the selected descriptor across registry
-                // reset. UInt64 cast admission checks registration separately.
-                let read = WrittenMachineRead::from_word(value.clone()).ok()?;
-                Some(KernelTerm::from_owned_machine_read(format, read))
-            }
-            OldMachineTerm::MemoryLoad(point, address, kind) => {
-                KernelTerm::scalar_read_descriptor(format, point, address, *kind)
-            }
-            // Exact field carriers retain the producer's written name. A
-            // registered name and its structural read have different native
-            // reader scopes and must not share a selected output slot.
-            OldMachineTerm::RetainedVariable(variable)
-                if !self.exact_field_inputs
-                    && crate::kernel::eval::is_load_variable(variable.variable()) =>
-            {
-                let variable = variable.variable();
-                self.machine_input_requires_export = true;
-                crate::kernel::eval::registered_scalar_read_term(variable, format)
-            }
-            _ => None,
+        if self.exact_field_inputs || !crate::kernel::eval::is_load_variable(variable) {
+            return None;
         }
+        self.machine_input_requires_export = true;
+        crate::kernel::eval::registered_scalar_read_term(variable, format)
     }
 }
 
 impl KernelTerm {
     /// Retain a pointer result only when its producer already retained a read
     /// definition. This reads term metadata, never hypotheses or stored values.
-    pub(crate) fn retained_pointer_read(value: &Pointer) -> Option<Self> {
+    pub fn retained_pointer_read(value: &Pointer) -> Option<Self> {
         // Later arithmetic and ordinary pointer values belong to their own
         // producer slices. Do not clone or hash a growing displacement merely
         // to ask whether it is an undisplaced read atom.
@@ -183,7 +202,7 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn shared_pointer_read(
+    pub fn shared_pointer_read(
         value: SharedPointer,
         point: ProgramPoint,
         address: SharedAddress,
@@ -198,15 +217,27 @@ impl KernelTerm {
         )
     }
 
+    #[cfg(test)]
+    fn imported_read(format: MachineIntegerType, read: &WrittenMachineRead) -> Self {
+        if format.bits() == 128 && LoadKind::of_type(format.program_type()) == Some(read.kind()) {
+            // A wide read keeps its selected descriptor across registry reset.
+            // UInt64 cast admission checks registration separately.
+            return Self::from_owned_machine_read(format, read.clone());
+        }
+        read.producer(format)
+    }
+
+    #[cfg(test)]
     /// A compared read can outlive its producing memory arena. Preserve the
     /// existing load handle for consumers that request its written operand.
     pub(in crate::kernel::primitives) fn compared_read_operand(
         format: MachineIntegerType,
-        value: &OldMachineTerm,
+        read: &WrittenMachineRead,
     ) -> Self {
-        let root = KernelTermImport::for_exact_field_inputs().machine(format, value);
+        crate::instrumentation::record_deterministic_work(1);
+        let root = Self::imported_read(format, read);
         if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
-            root.0.machine_leaf.get_or_init(|| value.clone());
+            root.0.machine_leaf.select_read(|| read.clone());
         }
         root
     }
@@ -214,15 +245,18 @@ impl KernelTerm {
     /// A previously selected native read can outlive its load interner. Keep
     /// its existing load identity when projecting a storage key in another arena.
     pub(in crate::kernel) fn selected_read_load(&self) -> Option<&Load> {
+        Some(self.selected_read()?.borrowed_identity().0)
+    }
+
+    fn selected_read(&self) -> Option<&WrittenMachineRead> {
         match self.0.machine_leaf.0.get()? {
-            MachineLeaf::Old(OldMachineTerm::MemoryLoad(_, cell, _)) => Some(cell.load()),
+            MachineLeaf::Read(read) => Some(read),
             _ => None,
         }
     }
 
-    /// The registered read this root owns, without creating a load or a
-    /// compatibility word: the read beside a `Slot` root, or, for an owned
-    /// read of a descriptor format interned as its typed descriptor, its read-site load.
+    /// Borrow a slot read directly or recover the registered load at the
+    /// typed descriptor's read site.
     ///
     /// Ownership is a registered load at the descriptor's point and cell. The
     /// descriptor and that read name one load by construction, so the lookup
@@ -252,7 +286,33 @@ impl KernelTerm {
         }
     }
 
-    /// A producer's registered read without creating a compatibility word.
+    /// A whole slice cell supplies its own count read. The count must name
+    /// the selected version of that cell, independently of memory facts.
+    pub(in crate::kernel) fn slice_count_read(&self) -> Option<WrittenMachineRead> {
+        let read = match self.node() {
+            KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind: LoadKind::SliceCount,
+                ..
+            } => {
+                let read =
+                    WrittenMachineRead::from_descriptor(point, address, LoadKind::SliceCount)?;
+                read.is_read_site().then_some(read)?
+            }
+            KernelTermNode::ImportedScalar(input) => {
+                let (MachineIntegerType::UInt64, read) = input.exact_machine_read()? else {
+                    return None;
+                };
+                read.clone()
+            }
+            _ => self.owned_integer_read()?.into_owned(),
+        };
+        let (point, _, kind) = read.written_read_parts();
+        (kind == LoadKind::SliceCount && point.read_version_id().is_some()).then_some(read)
+    }
+
+    /// Look up the registered read for this producer.
     pub(in crate::kernel) fn held_written_machine_read(
         &self,
     ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
@@ -261,13 +321,13 @@ impl KernelTerm {
         } else {
             self.written_machine_slot()?
                 .written_machine_read()
-                .map(|(_, read)| std::borrow::Cow::Borrowed(read))
+                .map(|(_, read)| read)
         }
     }
 
     /// The selected read descriptor without populating its compatibility leaf.
     /// Compared reads can carry the producer's original spelling.
-    pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
+    pub fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
         let IntegerReadForm::Descriptor {
             point,
             address,
@@ -276,16 +336,15 @@ impl KernelTerm {
         else {
             return None;
         };
-        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
-            self.0.machine_leaf.0.get()
-        {
-            return Some((point.point(), address.address().clone(), *kind));
+        if let Some(read) = self.selected_read() {
+            let (point, address, kind) = read.written_read_parts();
+            return Some((point, address.clone(), kind));
         }
         Some((point, address.export().ok()?, kind))
     }
 
     /// Borrow a cached producer's address or the address stored directly in the read.
-    pub(crate) fn borrowed_read_descriptor(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+    pub fn borrowed_read_descriptor(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
         let IntegerReadForm::Descriptor {
             point,
             address,
@@ -294,15 +353,13 @@ impl KernelTerm {
         else {
             return None;
         };
-        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
-            self.0.machine_leaf.0.get()
-        {
-            return Some((point.point(), address.address(), *kind));
+        if let Some(read) = self.selected_read() {
+            return Some(read.written_read_parts());
         }
         Some((point, address.written().ok()?, kind))
     }
 
-    /// Own the selected UInt64 read before opening a compatibility word.
+    /// Retain the selected UInt64 read with its program point and kind.
     pub(in crate::kernel) fn retained_uint64_read(&self) -> Option<WrittenMachineRead> {
         if self.ty() != &KernelType::Program(ProgramType::UInt64) {
             return None;
@@ -330,17 +387,54 @@ impl KernelTerm {
 
     /// Recover a held read without initializing a compatibility leaf.
     pub(in crate::kernel) fn held_machine_read(&self) -> Option<WrittenMachineRead> {
-        let MachineLeaf::Old(word @ OldMachineTerm::MemoryLoad(..)) =
-            self.0.machine_leaf.0.get()?
-        else {
-            return None;
-        };
-        WrittenMachineRead::from_word(word.clone()).ok()
+        self.selected_read().cloned()
     }
 
-    /// Selected native read leaf for consumers still using the native atom
-    /// interface. Never expands a surrounding shared arithmetic expression.
-    pub(crate) fn machine_read_leaf(&self) -> Option<&OldMachineTerm> {
+    /// Inspect just the operand selected by a comparison. A raw descriptor can
+    /// name a read even when it has no read-site identity. Never resolve a
+    /// variable here, since name equality is checked separately by the caller.
+    pub(in crate::kernel) fn comparison_read(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
+        use std::borrow::Cow;
+
+        let mut root = self;
+        loop {
+            if let Some(argument) = root.captured_machine_argument() {
+                root = argument.producer();
+                continue;
+            }
+            if let Some(read) = root.held_written_machine_read() {
+                return Some(read);
+            }
+            root = match root.node() {
+                KernelTermNode::MemoryLoad { .. } => return root.read_for_output().map(Cow::Owned),
+                KernelTermNode::MachineObservationInput { observation, .. } => {
+                    observation.written_producer()
+                }
+                _ => return None,
+            };
+        }
+    }
+
+    /// An output read keeps its selected producer. A cold descriptor
+    /// supplies the load at its own point without acquiring read-site
+    /// ownership or populating the compatibility leaf.
+    pub(in crate::kernel) fn read_for_output(&self) -> Option<WrittenMachineRead> {
+        if let Some(read) = self.held_machine_read() {
+            return Some(read);
+        }
+        let (point, address, kind) = self.written_read_descriptor()?;
+        Some(WrittenMachineRead::exported(
+            point.clone(),
+            Box::new(address),
+            kind,
+        ))
+    }
+
+    /// Pin the addressed load on this root for consumers that require its
+    /// identity across arenas. Inspecting an unselected descriptor stays cold.
+    pub(in crate::kernel) fn cache_descriptor_read(&self) -> Option<&WrittenMachineRead> {
         let IntegerReadForm::Descriptor {
             point,
             address,
@@ -349,50 +443,53 @@ impl KernelTerm {
         else {
             return None;
         };
-        Some(self.0.machine_leaf.get_or_init(|| {
+        Some(self.0.machine_leaf.select_read(|| {
             WrittenMachineRead::exported(
                 point.clone(),
                 Box::new(address.export().expect("retained read address")),
                 kind,
             )
-            .into_word()
         }))
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_cached_machine_leaf(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_cached_machine_leaf(&self) -> bool {
         self.0.machine_leaf.0.get().is_some()
     }
 
-    pub(crate) fn scalar_read_descriptor(
+    /// A boxed program argument is an output. A retained read or call
+    /// descriptor can be present before an output is requested.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_exported_machine_leaf(&self) -> bool {
+        self.has_boxed_machine_output()
+    }
+
+    pub fn scalar_read_descriptor(
         format: MachineIntegerType,
         point: &ProgramPoint,
         address: &Address,
         kind: LoadKind,
     ) -> Option<Self> {
-        let address = Self::scalar_read_address(address)?;
+        let address = Self::scalar_read_address(address);
         Some(Self::shared_scalar_read_descriptor(
             format, point, &address, kind,
         ))
     }
 
     /// Prepare the immutable address at a native read's admission boundary.
-    pub(crate) fn scalar_read_address(address: &Address) -> Option<SharedAddress> {
-        if !exact_address(address) {
-            return None;
-        }
-        Some(address.shared().clone())
+    pub(crate) fn scalar_read_address(address: &Address) -> SharedAddress {
+        address.shared().clone()
     }
 
     /// Retain the selected common address. This only constructs read syntax;
     /// memory selection, access evidence and value resolution stay with callers.
-    pub(crate) fn shared_scalar_read_descriptor(
+    pub fn shared_scalar_read_descriptor(
         format: MachineIntegerType,
         point: &ProgramPoint,
         address: &SharedAddress,
         kind: LoadKind,
     ) -> Self {
-        // Named as `OldMachineTerm::read_named` names a read.
+        // Use the same selection as a named read.
         let point = match point.read_version_id() {
             None => address
                 .export()
@@ -414,47 +511,34 @@ impl KernelTerm {
     }
 }
 
-/// Native pointer equality can omit auxiliary metadata in opaque machine
-/// payloads. Do not use it to intern such a payload: those addresses retain
-/// the producer-local legacy boundary until their own shared forms migrate.
-/// Shared index identities include their nested read states, so admitting
-/// an address never re-walks the retained index expression.
-pub(super) fn exact_address(address: &Address) -> bool {
-    let mut pending = vec![&address.offset];
-    while let Some(offset) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match offset.view() {
-            OffsetView::Constant(_) | OffsetView::Variable(_) => {}
-            OffsetView::Add(a, b) => pending.extend([b, a]),
-            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                // The child identity already includes every read state.
-                // Never export or walk its retained expression prefix here.
-                if index.shared_operand().is_none() {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    fn selected_read(term: &KernelTerm) -> WrittenMachineRead {
+        let before = KernelTermExport::machine_export_count();
+        let read = crate::kernel::eval::written_read_operand(MachineOperandView::Shared(term))
+            .expect("selected machine read");
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert!(!term.has_cached_machine_leaf());
+        read
+    }
 
     #[test]
     fn selected_read_storage_key_keeps_the_load_across_verifications() {
         let (root, expected) = {
             let _session = VerificationSession::enter();
             let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-            let read = OldMachineTerm::read_named(
+            let read = WrittenMachineRead::named(
                 ProgramPoint::at(&memory),
-                Address::symbolic(Variable(998895)),
+                Box::new(Address::symbolic(Variable(998895))),
                 LoadKind::UInt32,
             );
             let root = KernelTerm::compared_read_operand(MachineIntegerType::UInt32, &read);
-            let key = crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(&read);
+            use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
+            let (load, kind) = read.identity();
+            let key = ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind));
             (root, key)
         };
         let _session = VerificationSession::enter();
@@ -555,13 +639,13 @@ mod tests {
             (LoadKind::Int128, MachineIntegerType::Int128),
             (LoadKind::UInt128, MachineIntegerType::UInt128),
         ] {
-            let native = crate::kernel::OldMachineTerm::read_named(
+            let selected_input = WrittenMachineRead::named(
                 ProgramPoint::at(&memory),
-                address.clone(),
+                Box::new(address.clone()),
                 kind,
             );
-            let term = KernelTermImport::default().machine(format, &native);
-            if format.format().bits() == 128 {
+            let term = KernelTerm::imported_read(format, &selected_input);
+            if format.bits() == 128 {
                 assert!(matches!(
                     term.integer_read_form(),
                     Some(crate::kernel::IntegerReadForm::Slot(..))
@@ -576,7 +660,7 @@ mod tests {
             assert_eq!(selected, &address);
             assert_eq!(selected_kind, kind);
             assert!(!term.has_cached_machine_leaf());
-            let cast = (format.format().bits() == 128).then(|| {
+            let cast = (format.bits() == 128).then(|| {
                 KernelTerm::machine_cast_shared(
                     MachineCastSpelling::Generic,
                     format,
@@ -588,14 +672,15 @@ mod tests {
                 assert!(crate::kernel::RetainedUInt64::from_operator_result(cast.clone()).is_ok());
             }
             crate::kernel::eval::clear_load_variable_registry();
-            assert_eq!(
-                crate::kernel::MachineOperandView::Shared(&term)
-                    .read_source()
-                    .as_deref(),
-                Some(&native)
-            );
-            assert_eq!(KernelTermExport::machine(&term).unwrap(), native);
-            assert_eq!(KernelTermImport::default().machine(format, &native), term);
+            let read =
+                crate::kernel::eval::written_read_operand(view).expect("retained scalar read");
+            let (point, selected, selected_kind) = read.written_read_parts();
+            assert_eq!(&point.seen_memory(), &memory);
+            assert_eq!(selected, &address);
+            assert_eq!(selected_kind, kind);
+            assert!(!term.has_cached_machine_leaf());
+            assert_eq!(read, selected_input);
+            assert_eq!(KernelTerm::imported_read(format, &read), term);
             if let Some(cast) = cast {
                 assert!(crate::kernel::RetainedUInt64::from_operator_result(cast).is_err());
             }
@@ -615,7 +700,7 @@ mod tests {
         for constant in [false, true] {
             let call = SharedPureApplication::intern(
                 "read_address".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(
                     pointer
                         .clone()
                         .with_declared_object_class(constant.then_some(
@@ -637,26 +722,21 @@ mod tests {
                 LoadKind::Int32,
             )
             .unwrap();
-            let output = KernelTermExport::machine(&root).unwrap();
-            let OldMachineTerm::MemoryLoad(_, address, _) = &output else {
-                panic!("read")
-            };
-            let AddressBase::PureFunctionApplication(call) = &address.base else {
+            let read = selected_read(&root);
+            let AddressBase::PureFunctionApplication(call) = &read.address().base else {
                 panic!("call address")
             };
             assert_eq!(call.payload_id(), payload);
-            let [PureFunctionArgument::Value(ProgramValue::Pointer(argument))] = call.arguments()
+            let [crate::kernel::program_argument!(ProgramValue::Pointer(argument))] =
+                call.arguments()
             else {
                 panic!("pointer argument")
             };
             assert_eq!(argument.object_class().is_some(), constant);
             roots.push(root);
-            outputs.push(output);
+            outputs.push(read);
         }
-        assert_eq!(
-            outputs[0], outputs[1],
-            "native logical read identity is unchanged"
-        );
+        assert_eq!(outputs[0], outputs[1], "logical read identity is unchanged");
         assert_ne!(roots[0], roots[1], "exact payloads must not coalesce");
     }
 
@@ -670,9 +750,9 @@ mod tests {
             crate::kernel::test_terms::int32_literal_value(7),
         ));
         let load = |memory, address, kind| {
-            KernelTermImport::default().machine(
+            KernelTerm::imported_read(
                 MachineIntegerType::Int32,
-                &crate::kernel::OldMachineTerm::read_named(memory, address, kind),
+                &WrittenMachineRead::named(memory, Box::new(address), kind),
             )
         };
         let first = load(ProgramPoint::at(&memory), address.clone(), LoadKind::Int32);
@@ -698,56 +778,72 @@ mod tests {
     fn registered_read_handle_imports_as_its_owned_read_descriptor() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let raw = crate::kernel::OldMachineTerm::read_named(
+        let raw = crate::kernel::WrittenMachineRead::named(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Address::symbolic(Variable(993120)),
+            Box::new(Address::symbolic(Variable(993120))),
             LoadKind::Int32,
         );
-        let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+        let (name, definition) = crate::kernel::eval::name_written_load(&raw);
         let term = crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap();
         assert!(matches!(term.node(), KernelTermNode::MemoryLoad { .. }));
-        assert_eq!(
-            term,
-            KernelTermImport::default().machine(format, &descriptor)
-        );
+        assert_eq!(term, KernelTerm::imported_read(format, &definition));
         crate::kernel::eval::clear_load_variable_registry();
-        assert_eq!(KernelTermExport::machine(&term).unwrap(), descriptor);
+        assert_eq!(selected_read(&term), definition);
     }
     #[test]
     fn named_read_import_and_arithmetic_storage_retain_the_same_descriptor() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let raw = crate::kernel::OldMachineTerm::read_named(
+        let raw = crate::kernel::WrittenMachineRead::named(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Address::symbolic(Variable(993126)),
+            Box::new(Address::symbolic(Variable(993126))),
             LoadKind::UInt32,
         );
-        let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
-        let named = OldMachineTerm::var(name);
+        let (name, definition) = crate::kernel::eval::name_written_load(&raw);
+        let variable = crate::kernel::test_terms::machine_variable(format, name);
         let arithmetic = KernelTermImport::default()
-            .machine_arithmetic(format, &named)
+            .import_written_operator(
+                &variable,
+                format,
+                written_unary::WrittenOperatorImport::Arithmetic,
+            )
             .unwrap();
-        let general = KernelTermImport::default().machine(format, &named);
-        assert_eq!(general, arithmetic);
-        assert_eq!(KernelTermExport::machine(&general).unwrap(), descriptor);
-        crate::kernel::eval::clear_load_variable_registry();
+        let general = KernelTermImport::default()
+            .machine_operator_input(&variable, format)
+            .unwrap();
+        let field = KernelTerm::owned_imported_scalar(
+            format.program_type(),
+            WrittenWordSlot::rewritten_argument(variable.clone()).unwrap(),
+        );
         assert_eq!(
-            KernelTermImport::default().machine(format, &descriptor),
+            KernelTermImport::default().open_machine_input(format, &field),
             general
         );
-        assert_eq!(KernelTermExport::machine(&arithmetic).unwrap(), descriptor);
+        assert_eq!(
+            KernelTermImport::for_exact_field_inputs().open_machine_input(format, &field),
+            variable,
+        );
+        let Some(WrittenWordSlot::Leaf(_, output)) = field.node().written_word_slot() else {
+            panic!("expected the registered variable")
+        };
+        assert!(output.get().is_none());
+        assert_eq!(general, arithmetic);
+        assert_eq!(selected_read(&general), definition);
+        crate::kernel::eval::clear_load_variable_registry();
+        assert_eq!(KernelTerm::imported_read(format, &definition), general);
+        assert_eq!(selected_read(&arithmetic), definition);
     }
 
     #[test]
     fn registered_read_cache_follows_registry_capture_and_restore() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let raw = crate::kernel::OldMachineTerm::read_named(
+        let raw = crate::kernel::WrittenMachineRead::named(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Address::symbolic(Variable(993125)),
+            Box::new(Address::symbolic(Variable(993125))),
             LoadKind::Int32,
         );
-        let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+        let (name, definition) = crate::kernel::eval::name_written_load(&raw);
         let term = crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap();
         let registry = crate::kernel::eval::capture_load_variable_registry();
         crate::kernel::eval::clear_load_variable_registry();
@@ -757,7 +853,7 @@ mod tests {
             crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap(),
             term
         );
-        assert_eq!(KernelTermExport::machine(&term).unwrap(), descriptor);
+        assert_eq!(selected_read(&term), definition);
     }
 
     #[test]
@@ -770,24 +866,25 @@ mod tests {
                 .store(p.clone(), crate::kernel::test_terms::int32_literal_value(1)),
         );
         let nested = |inner: SharedMemory, outer: SharedMemory, kind| {
-            crate::kernel::OldMachineTerm::read_named(
+            WrittenMachineRead::named(
                 ProgramPoint::at(&outer),
-                Address::new(
+                Box::new(Address::new(
                     AddressBase::Symbolic(Variable(993141)),
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::read_named(
+                    crate::kernel::test_terms::scaled_int32_root(
+                        crate::kernel::test_terms::read_root(
+                            crate::kernel::MachineIntegerType::Int32,
                             ProgramPoint::at(&inner),
                             Box::new(p.clone()),
                             kind,
                         ),
                         4,
                     ),
-                ),
+                )),
                 LoadKind::Int32,
             )
         };
         let raw = nested(before.clone(), after.clone(), LoadKind::Int32);
-        let term = KernelTermImport::default().machine(MachineIntegerType::Int32, &raw);
+        let term = KernelTerm::imported_read(MachineIntegerType::Int32, &raw);
         assert!(matches!(term.node(), KernelTermNode::MemoryLoad { .. }));
         for other in [
             nested(after.clone(), after.clone(), LoadKind::Int32),
@@ -796,14 +893,14 @@ mod tests {
         ] {
             assert_ne!(
                 term,
-                KernelTermImport::default().machine(MachineIntegerType::Int32, &other)
+                KernelTerm::imported_read(MachineIntegerType::Int32, &other)
             );
         }
         crate::kernel::eval::clear_load_variable_registry();
-        assert_eq!(KernelTermExport::machine(&term).unwrap(), raw);
+        assert_eq!(selected_read(&term), raw);
         assert_eq!(
             term,
-            KernelTermImport::default().machine(MachineIntegerType::Int32, &raw)
+            KernelTerm::imported_read(MachineIntegerType::Int32, &raw)
         );
     }
 
@@ -814,24 +911,35 @@ mod tests {
             (MachineIntegerType::Int32, LoadKind::Int32, false),
             (MachineIntegerType::Int64, LoadKind::Bits64, true),
         ] {
-            let read = crate::kernel::OldMachineTerm::read_named(
+            let read = crate::kernel::WrittenMachineRead::named(
                 ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-                Address::symbolic(Variable(993160)),
+                Box::new(Address::symbolic(Variable(993160))),
                 kind,
             );
-            let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
-            let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(name));
-            assert_eq!(written.value().written_variable(), Some(&name));
-            let mut facts = crate::kernel::ExecutionFacts::new();
-            let index = crate::kernel::canonicalized_offset_index_term(
-                OldMachineTerm::var(name),
-                &mut facts,
+            let (name, definition) = crate::kernel::eval::name_written_load(&read);
+            let source = crate::kernel::test_terms::machine_variable(format, name);
+            let field = KernelTerm::owned_imported_scalar(
+                format.program_type(),
+                WrittenWordSlot::rewritten_argument(source.clone()).unwrap(),
             );
-            assert_eq!(index, descriptor);
+            let written = SharedMachineIntegerTerm::from_retained_input(format, &field).unwrap();
+            assert_eq!(
+                MachineOperandView::Shared(written.written_producer()).variable(),
+                Some(&name)
+            );
+            // The cached spelling belongs to the numeric observation. The
+            // offset carries the exact read, including its written point.
+            let registered =
+                crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap();
+            let observed = SharedMachineIntegerTerm::observe_shared(format, registered).unwrap();
+            assert_eq!(observed.id(), written.id());
+            let index = crate::kernel::eval::canonicalized_offset_index(&source).unwrap();
+            assert_eq!(index.ty(), format);
+            assert_eq!(selected_read(index.shared_operand().unwrap()), definition);
             let offset = if wide {
-                AddressOffset::scaled_int64_node(index, 4, true)
+                AddressOffset::int64_scaled(index, 4, true)
             } else {
-                AddressOffset::scaled_int32_node(index, 4)
+                AddressOffset::int32_scaled(index, 4)
             };
             let (crate::kernel::OffsetView::Int32Scaled { index: value, .. }
             | crate::kernel::OffsetView::Int64Scaled { index: value, .. }) = offset.clone().view()
@@ -843,11 +951,22 @@ mod tests {
                 KernelTermNode::MemoryLoad { .. }
             ));
             crate::kernel::eval::clear_load_variable_registry();
-            assert_eq!(value.structural_value(), &descriptor);
+            assert_eq!(selected_read(value.shared_operand().unwrap()), definition);
+            assert_eq!(
+                MachineOperandView::Shared(written.written_producer()).variable(),
+                Some(&name)
+            );
             let restored = if wide {
-                AddressOffset::scaled_int64_node(value.structural_value().clone(), 4, true)
+                crate::kernel::test_terms::scaled_int64_root(
+                    value.shared_operand().unwrap().clone(),
+                    4,
+                    true,
+                )
             } else {
-                AddressOffset::scaled_int32_node(value.structural_value().clone(), 4)
+                crate::kernel::test_terms::scaled_int32_root(
+                    value.shared_operand().unwrap().clone(),
+                    4,
+                )
             };
             assert_eq!(offset, restored);
         }
@@ -861,14 +980,12 @@ mod tests {
             SymbolicMemory::new()
                 .store(p.clone(), crate::kernel::test_terms::int32_literal_value(3)),
         );
-        let index = crate::kernel::eval::canonical_form_of_load(memory.clone(), p, LoadKind::Int32);
+        let index = crate::kernel::test_terms::canonical_load(memory.clone(), &p, LoadKind::Int32);
         let address = Address::new(
             AddressBase::Symbolic(Variable(993163)),
-            AddressOffset::scaled_int32_node(index, 4),
+            crate::kernel::test_terms::scale_int32(index, 4),
         );
-        let outer =
-            crate::kernel::eval::canonical_form_of_load(memory, address.clone(), LoadKind::Int32);
-        let shared = KernelTermImport::default().machine(MachineIntegerType::Int32, &outer);
+        let shared = crate::kernel::test_terms::canonical_load(memory, &address, LoadKind::Int32);
         let KernelTermNode::MemoryLoad {
             address: actual, ..
         } = shared.node()
@@ -880,28 +997,5 @@ mod tests {
             panic!("index read retained")
         };
         assert!(matches!(value.node(), KernelTermNode::MemoryLoad { .. }));
-    }
-
-    #[test]
-    fn read_addresses_outside_the_shared_fragment_keep_the_exact_legacy_payload() {
-        let _session = VerificationSession::enter();
-        let address = Address::new(
-            AddressBase::Symbolic(Variable(993130)),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(Variable(993131))),
-                    crate::kernel::AddressObjectClass::NONE,
-                ),
-                4,
-            ),
-        );
-        let native = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            address,
-            LoadKind::Int32,
-        );
-        let term = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        assert!(matches!(term.node(), KernelTermNode::ImportedScalar(_)));
-        assert_eq!(KernelTermExport::machine(&term).unwrap(), native);
     }
 }

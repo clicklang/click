@@ -121,7 +121,7 @@ fn exit_cell_separation_shares_the_active_borrow_footprint() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(927_000));
-    let range = |base| MemoryRange::new_with_element_width(base, 0u32.into(), 4u32.into(), 1);
+    let range = |base| crate::kernel::test_terms::int32_width_range(base, 0, 4, 1);
     let expected_left = Box::new(Resource::Memory(range(pointer.clone())));
     let memory = SymbolicMemory::new().with_block(pointer.base.clone(), 4);
     let mut samples = Vec::new();

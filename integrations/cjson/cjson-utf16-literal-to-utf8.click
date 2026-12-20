@@ -185,7 +185,7 @@ uint8 utf16_literal_to_utf8(const uint8 * const input_pointer, const uint8 * con
     views input_pointer[0u64..(input_end - input_pointer) as uint64];
     owns output_pointer[0..1];
     owns output_pointer[0][0..4];
-    let out = old(output_pointer[0]);
+    let out: uint8* = old(output_pointer[0]);
     let n = to_integer(old(input_end - input_pointer));
     let v = escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5]));
     let w = escape_code(old(input_pointer[8]), old(input_pointer[9]), old(input_pointer[10]), old(input_pointer[11]));

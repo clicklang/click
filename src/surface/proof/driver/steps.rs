@@ -58,7 +58,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .map(|branch| branch.state.facts.assumptions().read_equality_checkpoint())
             })
             .flatten();
-        if let Some(execution) = driver_proof.execution() {
+        // At function exit core.state is the saved caller. The returned
+        // facts belong to the outcome, which synchronizes its own resources
+        // when selected. Importing them into the caller replays every store.
+        if let Some(execution) = driver_proof.execution()
+            && !execution.core.frontier.is_at_function_exit()
+        {
             execution
                 .core
                 .state
@@ -92,6 +97,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         });
         if let Ok(next) = &result
             && let Some(execution) = next.execution()
+            && !execution.core.frontier.is_at_function_exit()
         {
             execution
                 .core
@@ -174,10 +180,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             && !witness.is_single()
         {
             let mut current = driver_proof.clone();
+            let mut has_range = false;
             for single in witness.singles() {
+                has_range |= current
+                    .goal()
+                    .is_some_and(crate::surface::proof::proof_object::bounded_existential);
                 current = current
                     .driver()
                     .apply_step_with_origin_inner(ProofStep::Witness(single), None)?;
+            }
+            // Keep intervening proofs of range bounds in the certificate.
+            if has_range {
+                return Ok(current);
             }
             return Ok(Proof {
                 site: driver_proof.site.clone(),
@@ -196,11 +210,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 None,
                 false,
             );
-        }
-        if let ProofStep::ApplyTheorem(application) = &step
-            && let Some(steps) = driver_proof.named_range_fold_steps(application)?
-        {
-            return driver_proof.driver().apply_range_fold_steps(steps);
         }
         if !super::execution_statements::implicit_solve_disabled()
             && matches!(
@@ -221,8 +230,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .apply_step_with_origin_inner(step.clone(), None)
                 });
         }
-        if let ProofStep::Have { proposition, proof } = &step {
-            return driver_proof.driver().apply_have_step(proposition, proof);
+        if let ProofStep::Have {
+            name,
+            proposition,
+            proof,
+        } = &step
+        {
+            return driver_proof
+                .driver()
+                .apply_named_have_step(name.clone(), proposition, proof);
         }
         // A certificate checked step by step, such as an obligation proof in
         // a `step` or `fold` `by` body, carries `both` as its checked arms.
@@ -305,7 +321,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof_step_source_name(&step)
                 )));
             }
-            crate::kernel::search::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
+            crate::surface::proof::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
         })
     }
 
@@ -316,7 +332,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         premise: &crate::surface::proof::smart_closures::CitedPremise,
     ) -> Result<Proof<'a>, ClickError> {
-        let step = ProofStep::Rewrite(premise.spelling.clone());
+        // A citation can stand for a whole fact. A printed rewrite needs
+        // the two operands of the equality in the current proof context.
+        let spelling = if self.proof.named_fact(&premise.spelling).is_some() {
+            self.proof
+                .structural_goal_spelling(&premise.kernel)
+                .ok_or_else(|| {
+                    self.proof
+                        .step_error("cannot spell the cited equality as a rewrite here")
+                })?
+        } else {
+            premise.spelling.clone()
+        };
+        let step = ProofStep::Rewrite(spelling.clone());
         self.observe_step(step, false, |step| {
             let driver_proof = self.proof;
             if driver_proof.focused_discharged() {
@@ -326,7 +354,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 )));
             }
             let mut transition =
-                driver_proof.apply_cited_rewrite_transition(&premise.spelling, &premise.kernel)?;
+                driver_proof.apply_cited_rewrite_transition(&spelling, &premise.kernel)?;
             // As for a written `rewrite`: the cited proposition's state
             // context changed, so no source-epoch projection survives it.
             transition.clear_existential_projection();
@@ -391,12 +419,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 
     /// Apply an ordinary derivation to its named target. Auxiliary transports
     /// use the same `have` scope as a written proof; no transport node remains.
+    /// A target that is the focused goal, as search names it by raising the
+    /// goal, is proved in place.
     pub(in crate::surface::proof) fn apply_ordinary_transport_steps(
         &self,
         target: &SyntaxProposition,
         steps: Vec<ProofStep>,
     ) -> Result<Proof<'a>, ClickError> {
-        if self.proof.surface_goal() == Some(target) {
+        if self.proof.goal_spelling().as_ref() == Some(target) {
             let mut current = self.proof.clone();
             for step in steps {
                 if current.focused_discharged() && matches!(step, ProofStep::CloseByFact) {
@@ -417,7 +447,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
         if let ProofStep::ArithmeticUsing(premises) = &step {
-            return crate::kernel::search::ProofSearch::apply_arithmetic_using(
+            return crate::surface::proof::ProofSearch::apply_arithmetic_using(
                 driver_proof,
                 premises,
             );
@@ -451,7 +481,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let step = if matches!(step, ProofStep::Intro)
             && matches!(driver_proof.goal(), Some(Proposition::ForAll { .. }))
         {
-            match driver_proof.surface_goal() {
+            match driver_proof.goal_spelling().as_ref() {
                 Some(SyntaxProposition::ForAll {
                     name,
                     written_name: None,
@@ -494,7 +524,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 return Err(driver_proof
                     .step_error("arithmetic search must expand into ordinary proof steps"));
             }
-            ProofStep::Preserve(separation) => Some(driver_proof.apply_preserve(separation)),
 
             ProofStep::Intro => Some(driver_proof.apply_intro(None)),
             ProofStep::IntroAs(name) => Some(driver_proof.apply_intro(Some(name.into()))),
@@ -579,7 +608,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 driver_proof.apply_resource_subject_observation(resource)
             }
             ProofStep::Iterated(tactic) => driver_proof.apply_iterated_step(tactic),
-            ProofStep::Choose(choice) => driver_proof.apply_fixed_state_choose(choice),
             ProofStep::LetSatisfy(binding) => driver_proof.apply_let_satisfy(binding),
             ProofStep::Witness(witness) => driver_proof.apply_fixed_state_witness(witness),
             ProofStep::Rewrite(equality) => driver_proof.apply_rewrite(equality),
@@ -594,6 +622,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             transition.clear_existential_projection();
         }
 
+        if matches!(step, ProofStep::Witness(_))
+            && driver_proof
+                .goal()
+                .is_some_and(crate::surface::proof::proof_object::bounded_existential)
+        {
+            return self.finish_range_witness(step, transition);
+        }
+
         let state = driver_proof.publish_checked_transition(transition)?;
         Ok(Proof {
             site: driver_proof.site.clone(),
@@ -604,6 +640,60 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 driver_proof.focused_branch_id(),
                 Arc::new(step),
             ),
+        })
+    }
+
+    /// The instantiated range is bounds AND body. Discharge the first
+    /// conjunct as an ordinary have before continuing on the second.
+    fn finish_range_witness(
+        &self,
+        step: ProofStep,
+        transition: CheckedFocusedTransition,
+    ) -> Result<Proof<'a>, ClickError> {
+        let proof = self.proof;
+        let Some(Obligation::Proposition(goal)) = transition.branch.as_ref().map(|b| &b.obligation)
+        else {
+            return Err(proof.step_error("expected a range witness refinement"));
+        };
+        let Proposition::And(bounds, body) = goal.proposition() else {
+            return Err(proof.step_error("expected the range bounds and witness body"));
+        };
+        // The bounds are spelled as raised from the kernel goal, like any
+        // refined goal; a bound that does not raise is a raising defect.
+        let written = proof.spelled_goal(bounds).ok_or_else(|| {
+            proof.step_error("internal error: the witness range bounds have no Surface spelling")
+        })?;
+        let proved = if proof.facts().contains(bounds) {
+            proof.clone()
+        } else {
+            self.prove_application_obligation(
+                written.clone(),
+                Some(bounds.as_ref().clone()),
+                !super::execution_statements::implicit_solve_disabled(),
+                |_| {
+                    proof.step_error(format!(
+                        "unproved witness range: `{}`",
+                        crate::surface::printing::source_click_proposition(&written)
+                    ))
+                },
+            )?
+        };
+        let branch = proved.refined_proposition(
+            proved.refined_branch_state(proved.facts().clone()),
+            body.as_ref().clone(),
+            true,
+        );
+        let state = proved.publish_checked_transition(CheckedFocusedTransition::replacing(
+            proved.state().locals().clone(),
+            Some(branch),
+            Vec::new(),
+            Vec::new(),
+        ))?;
+        Ok(Proof {
+            site: proved.site.clone(),
+            context: proved.context.clone(),
+            state,
+            node: ProofNode::step_child(&proved.node, proved.focused_branch_id(), Arc::new(step)),
         })
     }
 
@@ -760,6 +850,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         for conclusion in conclusions {
             let Ok(next) = crate::surface::without_implicit_solve(|| {
                 spelled.driver().apply_step(ProofStep::Have {
+                    name: None,
                     proposition: conclusion,
                     proof: Box::new(ProofCertificate::from_validated_steps(vec![
                         ProofStep::CloseByFact,
@@ -786,10 +877,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         proposition: &SyntaxProposition,
         proof: &ProofCertificate,
     ) -> Result<Proof<'a>, ClickError> {
-        let driver_proof = self.proof;
-        let mut scope = driver_proof
+        self.apply_named_have_step(None, proposition, proof)
+    }
+
+    fn apply_named_have_step(
+        &self,
+        name: Option<String>,
+        proposition: &SyntaxProposition,
+        proof: &ProofCertificate,
+    ) -> Result<Proof<'a>, ClickError> {
+        let mut scope = self
+            .proof
             .driver()
-            .open_have_as_written(proposition.clone())?;
+            .open_have_as_written(proposition.clone())?
+            .name_have(name);
         for step in proof.steps() {
             scope = scope.driver().apply_step(step.clone())?;
         }

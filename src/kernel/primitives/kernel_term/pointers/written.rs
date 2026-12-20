@@ -9,107 +9,13 @@
 //! struct it replaced, with the same hash stream.
 //!
 //! A handle is written when every address it holds is a written address
-//! ([`SharedAddress::written`]) and its bounds width has its written machine
-//! term. Every [`Pointer`] is written: one is built from written parts, or
+//! ([`SharedAddress::written`]). Its width and count stay in the arena. Every [`Pointer`] is written: one is built from written parts, or
 //! from a kernel handle by [`SharedPointer::export`], which checks. A kernel
 //! rewrite can build a handle that is not written; it is read through the
 //! kernel payload only.
 use super::*;
+use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use std::cmp::Ordering;
-use std::sync::OnceLock;
-
-/// A machine-integer component of a pointer, such as a bounds width or a
-/// wide pointer's element count: the kernel term the kernel reads and the
-/// written machine term the written view reads. At least one is set; the
-/// other is built from it when first read, by the import or export that used
-/// to run when the pointer crossed between the two representations.
-#[derive(Clone)]
-pub(crate) struct MachineComponent {
-    format: MachineIntegerType,
-    retained_input: bool,
-    kernel: OnceLock<KernelTerm>,
-    written: OnceLock<Result<OldMachineTerm, &'static str>>,
-}
-
-impl MachineComponent {
-    fn element_count(count: OldMachineTerm) -> Self {
-        match count {
-            OldMachineTerm::PureApplicationCount(application) => Self::kernel(
-                MachineIntegerType::UInt64,
-                KernelTerm::application_count(&application),
-            ),
-            other => Self::written(MachineIntegerType::UInt64, other),
-        }
-    }
-
-    pub(in crate::kernel::primitives::kernel_term) fn kernel(
-        format: MachineIntegerType,
-        term: KernelTerm,
-    ) -> Self {
-        Self {
-            format,
-            retained_input: true,
-            kernel: OnceLock::from(term),
-            written: OnceLock::new(),
-        }
-    }
-
-    fn written(format: MachineIntegerType, term: OldMachineTerm) -> Self {
-        Self {
-            format,
-            retained_input: false,
-            kernel: OnceLock::new(),
-            written: OnceLock::from(Ok(term)),
-        }
-    }
-
-    pub(super) fn written_operand(&self) -> MachineOperandView<'_> {
-        match self.written.get() {
-            Some(Ok(term)) => MachineOperandView::Old(term),
-            _ => MachineOperandView::Shared(self.kernel_term()),
-        }
-    }
-
-    pub(in crate::kernel::primitives::kernel_term) fn kernel_term(&self) -> &KernelTerm {
-        self.kernel.get_or_init(|| {
-            let Some(Ok(written)) = self.written.get() else {
-                unreachable!("a pointer component has a kernel or a written term")
-            };
-            KernelTerm::retained_machine_operand(self.format, MachineOperandView::Old(written))
-        })
-    }
-
-    pub(in crate::kernel::primitives::kernel_term) fn try_written(
-        &self,
-    ) -> Result<&OldMachineTerm, &'static str> {
-        self.written
-            .get_or_init(|| {
-                KernelTermExport::machine(
-                    self.kernel.get().expect("a pointer component has a term"),
-                )
-            })
-            .as_ref()
-            .map_err(|error| *error)
-    }
-
-    /// The written term of a written handle's component.
-    fn written_term(&self) -> &OldMachineTerm {
-        match self.written.get() {
-            Some(Ok(term)) => term,
-            _ => unreachable!("a written pointer's components are written"),
-        }
-    }
-}
-
-impl std::fmt::Debug for MachineComponent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match (self.written.get(), self.kernel.get()) {
-            (Some(Ok(width)), _) => width.fmt(f),
-            (_, Some(width)) => width.fmt(f),
-            _ => f.write_str("<component>"),
-        }
-    }
-}
 
 // SAFETY (for every cast below): `Address`, `ArrayObject`, `SubobjectBounds`
 // and `Pointer` are `repr(transparent)` wrappers of `SharedAddress`,
@@ -144,11 +50,13 @@ fn address_view(address: &SharedAddress) -> &Address {
 pub struct SubobjectBounds(KernelSubobjectBounds);
 
 impl SubobjectBounds {
-    pub(crate) fn new(start: Address, width: OldMachineTerm) -> Self {
-        Self(KernelSubobjectBounds {
-            start: start.into_shared(),
-            width: MachineComponent::written(MachineIntegerType::Int32, width),
-        })
+    /// Bounds of `width` bytes from `start`. Observe the supplied width
+    /// producer at the signed 32-bit index type.
+    pub fn new(start: Address, width: &KernelTerm) -> Self {
+        Self(KernelSubobjectBounds::new(
+            start.into_shared(),
+            width.with_machine_observation_type(MachineIntegerType::Int32),
+        ))
     }
 
     fn from_kernel(bounds: &KernelSubobjectBounds) -> &Self {
@@ -156,19 +64,20 @@ impl SubobjectBounds {
         unsafe { &*(bounds as *const KernelSubobjectBounds as *const Self) }
     }
 
-    pub(crate) fn start(&self) -> &Address {
+    pub fn start(&self) -> &Address {
         address_view(&self.0.start)
     }
 
-    pub(crate) fn width(&self) -> &OldMachineTerm {
-        self.0.width.written_term()
+    /// The width's `int32` root.
+    pub(crate) fn width(&self) -> &KernelTerm {
+        self.0.width()
     }
 
     pub(crate) fn width_operand(&self) -> MachineOperandView<'_> {
-        self.0.written_width()
+        MachineOperandView::Shared(self.width())
     }
 
-    fn key(&self) -> (&Address, &OldMachineTerm) {
+    fn key(&self) -> (&Address, &KernelTerm) {
         (self.start(), self.width())
     }
 }
@@ -193,8 +102,15 @@ impl PartialOrd for SubobjectBounds {
     }
 }
 impl Ord for SubobjectBounds {
+    /// The start, then the width in its storage key's order, the order a
+    /// stored pointer's key gives it; the interned id decides only between
+    /// distinct widths of one key.
     fn cmp(&self, other: &Self) -> Ordering {
-        self.key().cmp(&other.key())
+        let (left, right) = (self.width(), other.width());
+        self.start()
+            .cmp(other.start())
+            .then_with(|| storage_key_order(left, right))
+            .then_with(|| left.id().cmp(&right.id()))
     }
 }
 impl Hash for SubobjectBounds {
@@ -386,21 +302,60 @@ impl Hash for ArrayObject {
 
 /// The count used by logical pointer keys. A pure application's count follows
 /// all other written words in the native ordering.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Eq)]
 pub(crate) enum PointerMetadata<'a> {
-    ElementCount(&'a OldMachineTerm),
+    ElementCount(&'a KernelTerm),
     ApplicationCount(&'a SharedPureApplication),
+}
+
+impl PartialEq for PointerMetadata<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl PartialOrd for PointerMetadata<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for PointerMetadata<'_> {
+    /// Pointer identity uses the count's storage key. Distinct spellings
+    /// of the same load compare equal, as they do in a stored pointer.
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::ElementCount(left), Self::ElementCount(right)) => storage_key_order(left, right),
+            (Self::ElementCount(_), Self::ApplicationCount(_)) => Ordering::Less,
+            (Self::ApplicationCount(_), Self::ElementCount(_)) => Ordering::Greater,
+            (Self::ApplicationCount(left), Self::ApplicationCount(right)) => left.cmp(right),
+        }
+    }
+}
+
+/// Compare leaf atoms in place. Subslice lookup uses this order without
+/// constructing storage keys for the many unrelated counts.
+fn storage_key_order(left: &KernelTerm, right: &KernelTerm) -> Ordering {
+    if left == right {
+        return Ordering::Equal;
+    }
+    match [left, right].map(|root| MachineOperandView::Shared(root).written_leaf()) {
+        [Some(a), Some(b)] => ScalarAtom::written(a).cmp(&ScalarAtom::written(b)),
+        _ => left.scalar_storage_key().cmp(&right.scalar_storage_key()),
+    }
 }
 
 impl Hash for PointerMetadata<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self {
-            Self::ElementCount(word) => word.hash(state),
+            Self::ElementCount(root) => {
+                if let Some(leaf) = MachineOperandView::Shared(root).written_leaf() {
+                    ScalarAtom::written(leaf).hash(state);
+                } else {
+                    root.scalar_storage_key().hash_word_operand(state);
+                }
+            }
             Self::ApplicationCount(call) => {
-                crate::kernel::execution_value::storage_keys::ScalarAtom::ApplicationCount(
-                    call.identity(),
-                )
-                .hash(state);
+                ScalarAtom::ApplicationCount(call.identity()).hash(state)
             }
         }
     }
@@ -450,6 +405,10 @@ pub(super) fn thin_part_type(wide: ProgramType) -> ProgramType {
 #[track_caller]
 fn assert_thin_pointer_type(program_type: ProgramType) {
     assert!(
+        program_type.is_pointer(),
+        "pointer values require a pointer type"
+    );
+    assert!(
         !program_type.is_slice_pointer(),
         "internal error: a slice pointer is built with its element count \
          (`Pointer::with_element_count`), not as a thin pointer"
@@ -463,6 +422,7 @@ fn assert_thin_pointer_type(program_type: ProgramType) {
 /// never a cast (`design/rust-slice-values.md`, "Representation").
 #[track_caller]
 pub(super) fn check_retyping(from: ProgramType, to: ProgramType) {
+    assert!(to.is_pointer(), "pointer values require a pointer type");
     assert_eq!(
         from.is_slice_pointer(),
         to.is_slice_pointer(),
@@ -513,11 +473,12 @@ impl Pointer {
             program_type,
             qualifiers: None,
             metadata: None,
+            evidence_derivations: Default::default(),
         })))
     }
 
     /// The kernel handle: the same allocation, compared exactly.
-    pub(crate) fn shared(&self) -> &SharedPointer {
+    pub fn shared(&self) -> &SharedPointer {
         &self.0
     }
 
@@ -533,11 +494,11 @@ impl Pointer {
         change(Arc::make_mut(&mut self.0.0));
     }
 
-    pub(crate) fn address(&self) -> &Address {
+    pub fn address(&self) -> &Address {
         address_view(&self.node().address)
     }
 
-    pub(crate) fn provenance(&self) -> &Address {
+    pub fn provenance(&self) -> &Address {
         address_view(&self.node().provenance)
     }
 
@@ -546,7 +507,7 @@ impl Pointer {
         ArrayObject::from_kernel(&self.node().array)
     }
 
-    pub(crate) fn program_type(&self) -> ProgramType {
+    pub fn program_type(&self) -> ProgramType {
         self.node().program_type
     }
 
@@ -555,6 +516,22 @@ impl Pointer {
     }
 
     /// The qualifiers to change, created empty when absent.
+    /// This pointer with `evidence` attached by `attach`, built once per
+    /// distinct evidence and then shared: the table lives on this
+    /// allocation and holds one entry per evidence variant attached to it.
+    pub(in crate::kernel) fn derived_with_evidence(
+        self,
+        evidence: ObjectTypeEvidence,
+        attach: impl FnOnce(Self, ObjectTypeEvidence) -> Self,
+    ) -> Self {
+        let table = self.0.0.evidence_derivations.table();
+        if let Some(derived) = table.get(&evidence) {
+            return Self(derived);
+        }
+        let derived = attach(self.clone(), evidence.clone());
+        Self(table.insert(evidence, derived.0))
+    }
+
     pub(in crate::kernel) fn qualifiers_mut(&mut self) -> &mut KernelPointerQualifiers {
         let value = Arc::make_mut(&mut self.0.0);
         Arc::make_mut(value.qualifiers.get_or_insert_with(Default::default))
@@ -586,8 +563,8 @@ impl Pointer {
 
     /// [`Self::with_provenance`] for tests outside the kernel that need a
     /// value at one address with another value's provenance.
-    #[cfg(test)]
-    pub(crate) fn with_test_provenance(self, provenance: Address) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_provenance(self, provenance: Address) -> Self {
         self.with_provenance(provenance)
     }
 
@@ -595,7 +572,7 @@ impl Pointer {
     /// wide pointer's metadata: a thin pointer takes a thin type and a wide
     /// one a slice pointer type ([`check_retyping`]). Widening is
     /// [`Self::with_element_count`] and narrowing [`Self::as_ptr`].
-    pub(crate) fn with_type(mut self, program_type: ProgramType) -> Self {
+    pub fn with_type(mut self, program_type: ProgramType) -> Self {
         if self.program_type() != program_type {
             check_retyping(self.program_type(), program_type);
             self.update(|value| value.program_type = program_type);
@@ -606,13 +583,13 @@ impl Pointer {
     /// Respells the address as a proven-equal alias. The bounds keep their
     /// own spelling: it names the same bytes either way, and the access
     /// check resolves the address against it as it resolves a held range.
-    pub(crate) fn replace_pointer(&mut self, pointer: Address) {
+    pub fn replace_pointer(&mut self, pointer: Address) {
         self.update(|value| value.address = pointer.into_shared());
     }
 
     /// The same value at another address in the same subobject: the result
     /// of pointer arithmetic, which keeps the type, qualifiers and bounds.
-    pub(crate) fn with_address(mut self, pointer: Address) -> Self {
+    pub fn with_address(mut self, pointer: Address) -> Self {
         if !pointer.shared().same_written_producer(&self.node().address) {
             self.replace_pointer(pointer);
         }
@@ -628,8 +605,7 @@ impl Pointer {
         if let Some(call) = self.counted_application() {
             return Some(PointerMetadata::ApplicationCount(call));
         }
-        self.written_element_count()
-            .map(PointerMetadata::ElementCount)
+        self.element_count().map(PointerMetadata::ElementCount)
     }
 
     #[cfg(test)]
@@ -638,18 +614,13 @@ impl Pointer {
         self.shared().len()
     }
 
-    /// The written count for callers that return a native machine word.
-    pub(crate) fn written_element_count(&self) -> Option<&OldMachineTerm> {
-        let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
-        Some(
-            count
-                .try_written()
-                .expect("a written pointer has a machine element count"),
-        )
+    /// A wide pointer's `uint64` element count root.
+    pub fn element_count(&self) -> Option<&KernelTerm> {
+        self.shared().element_count_root()
     }
 
     /// A whole pure-call slice has the same written producer for its data and count.
-    pub(crate) fn whole_slice_application(&self) -> Option<&SharedPureApplication> {
+    pub fn whole_slice_application(&self) -> Option<&SharedPureApplication> {
         let address = self.address();
         if !matches!(
             address.offset.view(),
@@ -664,23 +635,26 @@ impl Pointer {
         (application.payload_id() == counted.payload_id()).then_some(application)
     }
 
-    pub(crate) fn counted_application(&self) -> Option<&SharedPureApplication> {
-        self.shared().element_count_operand()?.counted_application()
+    pub fn counted_application(&self) -> Option<&SharedPureApplication> {
+        self.shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)?
+            .counted_application()
     }
 
     /// A name for a slice must reproduce the written data and count arguments.
-    pub(crate) fn same_written_slice_components(&self, other: &Self) -> bool {
+    pub fn same_written_slice_components(&self, other: &Self) -> bool {
         self.node()
             .address
             .same_written_producer(&other.node().address)
             && match (self.counted_application(), other.counted_application()) {
                 (Some(a), Some(b)) => a.payload_id() == b.payload_id(),
-                (None, None) => self.metadata() == other.metadata(),
+                (None, None) => self.element_count() == other.element_count(),
                 _ => false,
             }
     }
 
-    pub(crate) fn is_wide(&self) -> bool {
+    pub fn is_wide(&self) -> bool {
         self.node().metadata.is_some()
     }
 
@@ -688,41 +662,31 @@ impl Pointer {
     /// term (`design/rust-slice-values.md`, "Construction"). Its type is the
     /// slice pointer type whose thin part has this pointer's type
     /// ([`widened_type`]): a `T *` becomes a pointer to `[T]`.
-    pub(crate) fn with_element_count(self, count: OldMachineTerm) -> Self {
-        self.with_count_component(MachineComponent::element_count(count))
+    pub fn with_element_count(self, count: KernelTerm) -> Self {
+        self.with_count_metadata(Arc::new(KernelPointerMetadata::element_count(count)))
     }
 
     /// A wide pointer whose count is the `uint64` variable `count`, retained
     /// as that variable's kernel root.
-    pub(crate) fn with_element_count_variable(self, count: Variable) -> Self {
-        self.with_count_component(MachineComponent::kernel(
-            MachineIntegerType::UInt64,
-            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), count),
+    pub fn with_element_count_variable(self, count: Variable) -> Self {
+        self.with_element_count(KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt64),
+            count,
         ))
     }
 
     pub(in crate::kernel) fn with_retained_element_count(self, count: RetainedUInt64) -> Self {
-        self.with_count_component(MachineComponent::kernel(
-            MachineIntegerType::UInt64,
-            count.into_operator_root(),
-        ))
+        self.with_element_count(count.into_operator_root())
     }
 
     /// Use the selected count's own word or registered read.
     pub(in crate::kernel) fn retained_element_count(&self) -> Option<RetainedUInt64> {
-        RetainedUInt64::from_slice_count_operand(self.shared().selected_element_count_operand()?)
+        RetainedUInt64::from_slice_count_root(self.element_count()?)
     }
 
     /// The written pointer and its typed metadata refer to this same producer.
-    pub(crate) fn with_application_count(self, application: &SharedPureApplication) -> Self {
-        self.with_count_component(MachineComponent::kernel(
-            MachineIntegerType::UInt64,
-            KernelTerm::application_count(application),
-        ))
-    }
-
-    fn with_count_component(self, count: MachineComponent) -> Self {
-        self.with_count_metadata(Arc::new(KernelPointerMetadata::ElementCount(count)))
+    pub fn with_application_count(self, application: &SharedPureApplication) -> Self {
+        self.with_element_count(KernelTerm::application_count(application))
     }
 
     fn with_count_metadata(mut self, metadata: Arc<KernelPointerMetadata>) -> Self {
@@ -740,13 +704,15 @@ impl Pointer {
 
     /// The same wide pointer with another element count, as a substitution
     /// maps it: the type, `[T]` or `str`, is kept.
-    pub(crate) fn with_replaced_element_count(self, count: OldMachineTerm) -> Self {
-        self.replace_count_component(MachineComponent::element_count(count))
-    }
-
-    pub(crate) fn with_replaced_typed_count(self, count: KernelTerm) -> Self {
-        debug_assert_eq!(count.ty(), &KernelType::Program(ProgramType::UInt64));
-        self.replace_count_component(MachineComponent::kernel(MachineIntegerType::UInt64, count))
+    pub(crate) fn with_replaced_element_count(mut self, count: KernelTerm) -> Self {
+        assert!(
+            self.is_wide(),
+            "only a wide pointer has an element count to replace"
+        );
+        self.update(|value| {
+            value.metadata = Some(Arc::new(KernelPointerMetadata::element_count(count)))
+        });
+        self
     }
 
     /// Widen this thin pointer with the other slice's type and selected count.
@@ -756,21 +722,10 @@ impl Pointer {
             .with_type(other.program_type())
     }
 
-    fn replace_count_component(mut self, count: MachineComponent) -> Self {
-        assert!(
-            self.is_wide(),
-            "only a wide pointer has an element count to replace"
-        );
-        self.update(|value| {
-            value.metadata = Some(Arc::new(KernelPointerMetadata::ElementCount(count)))
-        });
-        self
-    }
-
     /// The thin part (`s.as_ptr()`): the same address, provenance and array
     /// object, with no metadata, at the element's thin pointer type. A thin
     /// pointer is its own thin part.
-    pub(crate) fn as_ptr(&self) -> Self {
+    pub fn as_ptr(&self) -> Self {
         let mut thin = self.clone();
         if thin.is_wide() {
             let program_type = thin_part_type(thin.program_type());
@@ -882,40 +837,10 @@ impl std::ops::Deref for Pointer {
     }
 }
 
-fn borrowed_application_count(root: &KernelTerm) -> bool {
-    matches!(root.node(), KernelTermNode::ApplicationCount(_))
-        || matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::Count(..))
-        )
-}
-
 impl SharedPointer {
-    /// Borrow the count in an available representation without importing or exporting it.
-    pub(crate) fn element_count_operand(&self) -> Option<MachineOperandView<'_>> {
-        let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
-        if let Some(root) = count.kernel.get()
-            && borrowed_application_count(root)
-        {
-            return Some(MachineOperandView::Shared(root));
-        }
-        Some(match count.written.get() {
-            Some(Ok(term)) => MachineOperandView::Old(term),
-            _ => MachineOperandView::Shared(
-                count.kernel.get().expect("a pointer component has a term"),
-            ),
-        })
-    }
-
-    /// Borrow the count in the representation selected when it was stored.
-    /// Filling either compatibility cache leaves the selected input intact.
-    pub(crate) fn selected_element_count_operand(&self) -> Option<MachineOperandView<'_>> {
-        let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
-        Some(if count.retained_input {
-            MachineOperandView::Shared(count.kernel_term())
-        } else {
-            MachineOperandView::Old(count.written_term())
-        })
+    /// The UInt64 root retained when the pointer was widened.
+    pub fn element_count_root(&self) -> Option<&KernelTerm> {
+        self.len()
     }
 
     /// Whether [`Self::export`] returns this handle itself, or why one of
@@ -937,19 +862,9 @@ impl SharedPointer {
             KernelArrayObject::Member(member) => {
                 if let Some(bounds) = &member.bounds {
                     address(&bounds.start)?;
-                    bounds.width.try_written()?;
                 }
                 if let Some(within) = &member.within {
                     address(within)?;
-                }
-            }
-        }
-        if let Some(metadata) = &value.metadata {
-            match metadata.as_ref() {
-                KernelPointerMetadata::ElementCount(count) => {
-                    if !count.kernel.get().is_some_and(borrowed_application_count) {
-                        count.try_written()?;
-                    }
                 }
             }
         }
@@ -969,11 +884,21 @@ impl SharedPointer {
         })
     }
 
+    /// Read a whole pointer for an operation on its written identity. Only an
+    /// observed block can require rebuilding an address. A read of ordinary
+    /// pointer syntax never fills a native argument cache on the term.
+    pub(in crate::kernel) fn written(&self) -> Result<std::borrow::Cow<'_, Pointer>, &'static str> {
+        match self.written_view() {
+            Some(value) => Ok(std::borrow::Cow::Borrowed(value)),
+            None => self.export().map(std::borrow::Cow::Owned),
+        }
+    }
+
     /// The written view of this handle, or why one of its parts has no
     /// written form. A handle whose parts are written is shared, not copied;
     /// otherwise an address whose block has an observation key's identity
     /// is given a written address's identity ([`SharedAddress::export`]).
-    pub(crate) fn export(&self) -> Result<Pointer, &'static str> {
+    pub fn export(&self) -> Result<Pointer, &'static str> {
         if self.export_keeps_handle()? {
             return Ok(Pointer(self.clone()));
         }
@@ -992,7 +917,6 @@ impl SharedPointer {
                 let bounds = match &member.bounds {
                     Some(bounds) => {
                         let start = address(&bounds.start)?;
-                        bounds.width.try_written()?;
                         Some(KernelSubobjectBounds {
                             start,
                             width: bounds.width.clone(),
@@ -1004,17 +928,6 @@ impl SharedPointer {
                 KernelArrayObject::Member(Arc::new(KernelMemberArray { bounds, within }))
             }
         };
-        if let Some(metadata) = &value.metadata {
-            match metadata.as_ref() {
-                KernelPointerMetadata::ElementCount(count) => {
-                    // The application owns every field of its native count. A written
-                    // pointer can defer that projection until a native caller borrows it.
-                    if !count.kernel.get().is_some_and(borrowed_application_count) {
-                        count.try_written()?;
-                    }
-                }
-            }
-        }
         Ok(Pointer(SharedPointer::numbered(Arc::new(KernelPointer {
             address: pointer,
             provenance,
@@ -1022,6 +935,7 @@ impl SharedPointer {
             program_type: value.program_type,
             qualifiers: value.qualifiers.clone(),
             metadata: value.metadata.clone(),
+            evidence_derivations: Default::default(),
         }))))
     }
 }

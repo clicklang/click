@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
@@ -34,12 +35,7 @@ fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
 
 #[test]
 fn shared_arithmetic_children_are_not_reimported_or_expanded_during_construction() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for size in [16, 64, 256] {
             let mut term =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982000));
@@ -66,22 +62,24 @@ fn signed_available_operand_production_is_linear_beside_unrelated_terms() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(984000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut operand = OldMachineTerm::var(Variable(985000));
+            let mut operand = roots::int64_var(Variable(985000));
             for _ in 0..size {
-                operand = OldMachineTerm::written_binary(
+                operand = roots::binary(
                     MachineIntegerType::Int64,
                     MachineBinaryOp::Add,
                     operand,
-                    OldMachineTerm::int64_constant(1),
+                    roots::int64_literal(1),
                 );
             }
             let expression = SpecExpression::Add(
                 Box::new(SpecExpression::value(ProgramValue::Int64(
-                    crate::kernel::RetainedInt64::from_test_word(operand),
+                    roots::retained_int64(operand),
                 ))),
-                Box::new(SpecExpression::value(ProgramValue::Int64(
-                    crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(1)),
-                ))),
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::int64_value(
+                        crate::kernel::test_terms::int64_literal(1),
+                    ),
+                )),
             );
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let mut execution = ExecutionBudget::new();
@@ -107,8 +105,12 @@ fn nested_signed_preparation_retains_obligations_without_prefix_exports() {
         let mut previous = None;
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let leaf =
-                || SpecExpression::value(wrap(format, OldMachineTerm::var(Variable(986000))));
+            let leaf = || {
+                SpecExpression::value(wrap(
+                    format,
+                    crate::kernel::test_terms::int32_var(Variable(986000)),
+                ))
+            };
             let mut expression = leaf();
             for _ in 0..size {
                 expression = SpecExpression::Add(Box::new(expression), Box::new(leaf()));
@@ -168,17 +170,17 @@ fn partial_division_production_retains_prefixes_and_debts() {
         let mut costs = Vec::new();
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut expression = SpecExpression::value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(Variable(991910))),
+            let mut expression = SpecExpression::value(crate::kernel::test_terms::int64_value(
+                crate::kernel::test_terms::int64_var(Variable(991910)),
             ));
             for _ in 0..size {
                 expression = SpecExpression::Divide(
                     Box::new(expression),
-                    Box::new(SpecExpression::value(ProgramValue::Int64(
-                        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(
-                            Variable(991911),
-                        )),
-                    ))),
+                    Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int64_value(
+                            crate::kernel::test_terms::int64_var(Variable(991911)),
+                        ),
+                    )),
                 );
             }
             let exports = KernelTermExport::machine_export_count();
@@ -205,10 +207,8 @@ fn signed_shift_production_retains_prefixes_and_debts() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let signed = |variable| {
-            SpecExpression::value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(Variable(
-                    variable,
-                ))),
+            SpecExpression::value(crate::kernel::test_terms::int64_value(
+                crate::kernel::test_terms::int64_var(Variable(variable)),
             ))
         };
         let mut expression = signed(991920);
@@ -281,15 +281,19 @@ fn opaque_results_observe_and_compare_without_expanding_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let leaf = OldMachineTerm::opaque_conversion(
-            "retained_opaque",
-            OldMachineTerm::var(Variable(992230)),
-        );
-        let mut root = KernelTerm::retained_native_machine_operand(format, &leaf);
-        let one = KernelTerm::retained_native_machine_operand(
+        let leaf = KernelTerm::written_word_call(
             format,
-            &OldMachineTerm::uint64_constant(1),
+            "retained_opaque".into(),
+            [
+                crate::kernel::WrittenWordSlot::rewritten_argument(roots::machine_variable(
+                    format,
+                    Variable(992230),
+                ))
+                .unwrap(),
+            ],
         );
+        let mut root = leaf;
+        let one = roots::uint64_literal(1);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -327,12 +331,18 @@ fn deferred_opaque_shift_domains_keep_shared_prefixes() {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let format = MachineIntegerType::UInt64;
-            let leaf = OldMachineTerm::opaque_conversion(
-                "deferred_domain",
-                OldMachineTerm::var(Variable(992240)),
+            let leaf = KernelTerm::written_word_call(
+                format,
+                "deferred_domain".into(),
+                [
+                    crate::kernel::WrittenWordSlot::rewritten_argument(roots::machine_variable(
+                        format,
+                        Variable(992240),
+                    ))
+                    .unwrap(),
+                ],
             );
-            let mut value =
-                SpecValue::Shared(KernelTerm::retained_native_machine_operand(format, &leaf));
+            let mut value = SpecValue::Shared(leaf);
             let right = SpecValue::Native(crate::kernel::test_terms::uint64_variable_value(992241));
             let mut execution = ExecutionBudget::new();
             let mut budget = SpecEvaluation::logical(&mut execution);
@@ -410,12 +420,7 @@ fn same_format_casts_keep_deferred_prefixes_and_obligations() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.0s in the parallel gate"]
 fn closed_order_lowering_ignores_unrelated_state_and_facts() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for unrelated in [0, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
@@ -424,32 +429,23 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
             for index in 0..unrelated {
                 state = state.with_local(format!("unused{index}"), int32(index));
                 facts = facts.assume_proposition(Proposition::condition_is(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::var(Variable(999800 + index as u64)),
-                        OldMachineTerm::constant(100),
+                    crate::kernel::test_terms::root_condition::signed_less_equal(
+                        crate::kernel::test_terms::int32_var(Variable(999800 + index as u64)),
+                        crate::kernel::test_terms::int32_literal(100),
                     ),
                     true,
                 ));
             }
             let value = |n| {
-                let word =
-                    crate::kernel::machine_integer::range::constant_word(format, &n).unwrap();
-                SpecExpression::value(match format {
-                    MachineIntegerType::Int32 => crate::kernel::int32(word),
-                    MachineIntegerType::UInt32 => crate::kernel::uint32(word),
-                    MachineIntegerType::Int64 => {
-                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word))
-                    }
-                    MachineIntegerType::UInt64 => {
-                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word))
-                    }
-                    _ => unreachable!(),
-                })
+                SpecExpression::value(roots::machine_value(
+                    format,
+                    roots::machine_literal(format, n),
+                ))
             };
             let proposition = SpecProposition::Comparison {
-                left: value(9.into()),
+                left: value(9),
                 operator: ComparisonOperator::LessEqual,
-                right: value(100.into()),
+                right: value(100),
             };
             let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::program_lower_spec_proposition_at_state(
@@ -460,9 +456,10 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
                 )
                 .unwrap()
             });
-            assert!(
-                matches!(&lowered.0, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some())
-            );
+            assert!(matches!(
+                lowered.0.machine_comparison_kind(),
+                Some((_, _, true))
+            ));
             assert!(work > 0);
             let expected = *baseline.get_or_insert(work);
             assert_eq!(work, expected, "{format:?}, unrelated={unrelated}");

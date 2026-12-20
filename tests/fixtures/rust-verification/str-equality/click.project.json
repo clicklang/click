@@ -1,0 +1,25 @@
+{
+  "units": {
+    "eq": {
+      "language": "rust",
+      "sources": {
+        "eq.rs": {}
+      },
+      "crate": {
+        "name": "eq",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "eq::same",
+          "eq::different",
+          "eq::key",
+          "eq::nul",
+          "eq::repeated"
+        ],
+        "files": [
+          "eq.rs"
+        ]
+      }
+    }
+  }
+}

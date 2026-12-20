@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, scaled_int32_root};
 
 #[test]
 fn the_store_width_check_keeps_selected_count_payloads_cold() {
@@ -15,7 +16,7 @@ fn the_store_width_check_keeps_selected_count_payloads_cold() {
             "stored_width_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
+                    PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(
                         index,
                     ))
                 })
@@ -56,7 +57,7 @@ fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
             "havoc_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
+                    PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(
                         index,
                     ))
                 })
@@ -97,7 +98,7 @@ fn call_havoc_checks_retained_cell_width_without_opening_the_payload() {
     let cell = at(16);
     let inside = at(23);
     let beyond = at(24);
-    let range = MemoryRange::new_with_element_width(inside.clone(), 0u32.into(), 1u32.into(), 1);
+    let range = crate::kernel::test_terms::int32_width_range(inside.clone(), 0, 1, 1);
     let ranges = std::slice::from_ref(&range);
     let mut samples = Vec::new();
     let _session = crate::kernel::VerificationSession::enter();
@@ -106,7 +107,7 @@ fn call_havoc_checks_retained_cell_width_without_opening_the_payload() {
             "stored_havoc_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
+                    PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(
                         index,
                     ))
                 })
@@ -177,7 +178,7 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
     let pointer = |index| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(index)), 1),
+            scaled_int32_root(int32_var(Variable(index)), 1),
         )
     };
     let target = pointer(900_000);
@@ -188,12 +189,7 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
         let mut residual = ResourceContext::new();
         for index in 0..count {
             residual = residual.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    pointer(900_000 + index),
-                    0u32.into(),
-                    4u32.into(),
-                    1,
-                ),
+                crate::kernel::test_terms::int32_width_range(pointer(900_000 + index), 0, 4, 1),
             ));
         }
         let (recorded, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -214,11 +210,11 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
             recorded
         });
         assert!(
-            recorded.contains_range(&MemoryRange::new_with_element_width(
+            recorded.contains_range(&crate::kernel::test_terms::int32_width_range(
                 target.clone(),
-                0u32.into(),
-                4u32.into(),
-                1,
+                0,
+                4,
+                1
             ))
         );
         samples.push(work);

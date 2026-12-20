@@ -79,9 +79,14 @@ fn conclusion_index_prefix_and_related_candidate_work_are_bounded() {
                 .candidates(goal, usize::MAX)
                 .map(|candidate| {
                     assert!(
-                        match_theorem_conclusion(template, candidate.ensure, goal)
-                            .next()
-                            .is_some()
+                        theorem_conclusion_matches(
+                            template,
+                            candidate.conclusion(template),
+                            goal,
+                            &[]
+                        )
+                        .next()
+                        .is_some()
                     );
                 })
                 .count()
@@ -132,14 +137,110 @@ fn premise_matching_stops_at_the_search_budget() {
         panic!()
     };
     for count in [64, 256, 1024] {
-        let premises = vec![goal.clone(); count];
+        let premises = vec![goal; count];
         crate::instrumentation::with_run_work_limit(32, || {
-            let mut matches = theorem_conclusion_matches(theorem, 0, goal, &premises);
+            let mut matches = theorem_conclusion_matches(theorem, goal, goal, &premises);
             assert!(matches!(
                 matches.next(),
                 Some(TheoremConclusionMatch::Exhausted)
             ));
             assert!(matches.next().is_none());
         });
+    }
+}
+
+#[test]
+fn conclusion_lookup_skips_unrelated_conjuncts() {
+    let file = parser::parse("function selected(x: Integer) -> Integer { x } theorem law(x: Integer) { ensures selected(x) == x; }").unwrap();
+    let template = &file.theorem_definitions()[0];
+    let Ensure::Proposition(goal) = template.ensures()[0].ensure() else {
+        panic!()
+    };
+    let mut samples = Vec::new();
+    for size in [4, 16, 64, 256] {
+        let mut theorem = template.clone();
+        let mut body = goal.clone();
+        for i in 0..size {
+            let mut sibling = goal.clone();
+            let SyntaxProposition::Comparison {
+                left: SyntaxTerm::Call { name, .. },
+                ..
+            } = &mut sibling
+            else {
+                panic!()
+            };
+            *name = format!("other{i}");
+            body = SyntaxProposition::And(Box::new(body), Box::new(sibling));
+        }
+        theorem.ensures[0].ensure = Ensure::Proposition(body);
+        let mut index = TheoremConclusionIndex::default();
+        index.insert(&theorem, 0);
+        let (hits, work) = crate::instrumentation::measure_deterministic_work(|| {
+            index
+                .candidates(goal, 1)
+                .filter(|candidate| {
+                    matches!(
+                        theorem_conclusion_matches(
+                            &theorem,
+                            candidate.conclusion(&theorem),
+                            goal,
+                            &[]
+                        )
+                        .next(),
+                        Some(TheoremConclusionMatch::Application(_))
+                    )
+                })
+                .count()
+        });
+        assert_eq!(hits, 1);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn competing_conclusions_with_absent_predicates_skip_application() {
+    let file = parser::parse(
+        "predicate missing(x: int32) { x == 0 }
+         predicate present(x: int32) { x == 1 }
+         theorem decoy(x: int32) { requires 0 <= x and missing(x); ensures x <= 10; }
+         theorem useful(x: int32) { requires present(x); ensures x <= 10; }",
+    )
+    .unwrap();
+    let predicates = PredicateEnvironment::new(file.predicate_definitions());
+    let fact = crate::kernel::Proposition::Predicate {
+        name: "present".into(),
+        arguments: vec![],
+    };
+    let filter = PremiseFilter::new(&predicates, std::iter::once(&fact));
+    let decoy = &file.theorem_definitions()[0];
+    let useful = &file.theorem_definitions()[1];
+    let Ensure::Proposition(goal) = useful.ensures()[0].ensure() else {
+        panic!()
+    };
+    for size in [0, 8, 64, 256] {
+        let mut index = TheoremConclusionIndex::default();
+        for ordinal in 0..size {
+            index.insert(decoy, ordinal);
+        }
+        index.insert(useful, size);
+        let (remaining, work) = crate::instrumentation::measure_deterministic_work(|| {
+            index
+                .candidates(goal, usize::MAX)
+                .filter(|candidate| {
+                    let theorem = if candidate.name == "decoy" {
+                        decoy
+                    } else {
+                        useful
+                    };
+                    !filter.excludes(theorem)
+                })
+                .count()
+        });
+        assert_eq!(remaining, 1);
+        assert!(work <= 8 * size + 12, "{size} decoys cost {work}");
     }
 }

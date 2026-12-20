@@ -36,20 +36,30 @@ fn evaluated_memory_range_keeps_existing_common_bounds() {
 }
 
 #[test]
-fn native_wide_range_bounds_keep_their_carrier_after_replacement() {
+fn wide_range_bounds_keep_their_carrier_after_replacement() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(10994025));
-    let start = OldMachineTerm::uint64_constant(1 << 63);
-    let end = OldMachineTerm::var(Variable(10994026));
-    let range = MemoryRange::new_wide(base.clone(), start.clone(), end.clone(), 1);
-    for range in [&range, &range.with_bounds(base, start.clone(), end.clone())] {
+    let start = crate::kernel::test_terms::uint64_literal(1 << 63);
+    let end =
+        crate::kernel::test_terms::machine_variable(MachineIntegerType::UInt64, Variable(10994026));
+    let range = MemoryRange::new_wide(base.clone(), &start, &end, 1);
+    let exports = KernelTermExport::machine_export_count();
+    let replaced = range.with_stored_bounds(
+        base,
+        crate::kernel::test_terms::stored(start.clone()),
+        crate::kernel::test_terms::stored(end.clone()),
+    );
+    for range in [&range, &replaced] {
         let (lo, hi) = range.retained_bounds();
         for bound in [lo, hi] {
             assert_eq!(bound.value().program_type(), ProgramType::UInt64);
         }
         assert_eq!(lo.operand_view().uint64_constant(), Some(1 << 63));
         assert_eq!(hi.operand_view().variable(), Some(&Variable(10994026)));
+        assert_eq!(lo.operand_root(), &start);
+        assert_eq!(hi.operand_root(), &end);
     }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -109,9 +119,7 @@ fn loadable_specification_keeps_the_selected_end_producer() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     let base = SpecExpression::value(ProgramValue::pointer(Address::symbolic(Variable(10994027))));
-    let start = SpecExpression::value(ProgramValue::Int32(
-        crate::kernel::RetainedInt32::from_written_word(0u32.into()),
-    ));
+    let start = SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0));
     for carrier in [ProgramType::Int32, ProgramType::UInt64] {
         let end =
             KernelTerm::fixture_call(KernelType::Program(carrier), "selected_end".into(), vec![]);

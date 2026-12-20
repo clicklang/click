@@ -105,21 +105,21 @@ fn context_with_member_view(
             "factory".into(),
             parameters(),
         )
-        .with_struct_return("Node".into(), nominal.clone())
-        .with_prelowered_kernel_function(factory),
+        .with_test_struct_return("Node".into(), nominal.clone())
+        .with_test_body(factory),
         crate::languages::interface::ImportedFunction::external(
             InterfaceType::Int32.ptr(),
             "forward".into(),
             parameters(),
         )
-        .with_struct_return("Node".into(), nominal.clone())
-        .with_prelowered_kernel_function(forward),
+        .with_test_struct_return("Node".into(), nominal.clone())
+        .with_test_body(forward),
         crate::languages::interface::ImportedFunction::external(
             InterfaceType::Int32,
             "probe".into(),
             parameters(),
         )
-        .with_prelowered_kernel_function(caller),
+        .with_test_body(caller),
     ];
     sources
         .parsed_units

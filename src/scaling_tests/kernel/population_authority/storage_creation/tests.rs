@@ -7,13 +7,13 @@ use super::*;
 #[test]
 fn stored_quantity_citation_keeps_the_selected_expression_shared() {
     use crate::kernel::{
-        CompareRelation, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
-        MachineBinaryOp, MachineIntegerType, ProgramType, Proposition, StoredConditionTerm,
+        CompareRelation, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
+        MachineIntegerType, ProgramType, Proposition, StoredConditionTerm,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let requested = OldMachineTerm::var(Variable(996_132));
-    let written = KernelTermImport::for_exact_field_inputs().machine(format, &requested);
+    let written = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(996_132));
+    let requested = MachineOperandView::Shared(&written);
     let literal = KernelTerm::int32_literal(1);
     let base = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(996_133));
     let mut samples = Vec::new();
@@ -34,11 +34,11 @@ fn stored_quantity_citation_keeps_the_selected_expression_shared() {
             .assume_proposition(Proposition::condition_is(condition, true));
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(same_stored_quantity(&stored, &requested, &branch));
+            assert!(same_stored_quantity(&stored, requested, &branch));
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!stored.has_written_output());
-        assert!(!same_stored_quantity(&stored, &requested, &parent));
+        assert!(!same_stored_quantity(&stored, requested, &parent));
         samples.push(work);
     }
     assert!(
@@ -94,12 +94,13 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
         .import_observable_contract_population(&description, 0)
         .unwrap();
     let facts = PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::int32_equal(
+        count_compare(
+            CompareRelation::Equal,
             entry
                 .observe_symbolic(&description)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(0),
+            &count_word(0),
         ),
         true,
     );
@@ -110,7 +111,7 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
                     &AddressBase::ExternalArgument,
                     &description,
                     true,
-                    &OldMachineTerm::constant(amount),
+                    count_word(amount).operand_view(),
                     &facts,
                 )
                 .unwrap()
@@ -133,22 +134,13 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
 fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
-    let quantity = OldMachineTerm::var(Variable(940_150));
+    let quantity = count_variable(940_150);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                quantity.clone(),
-                OldMachineTerm::constant(0),
-            ),
+            count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
             true,
         )
-        .assume_condition_field(
-            StoredConditionTerm::signed_add_overflows(
-                quantity.clone(),
-                OldMachineTerm::constant(3),
-            ),
-            false,
-        );
+        .assume_condition_field(count_add_overflows(&quantity, &count_word(3)), false);
     let work = [16, 64, 256].map(|size| {
         let mut entry = CreationEvents::new();
         for index in 0..size {
@@ -161,7 +153,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                 .import_opaque_contract_population_inner(
                     &unrelated,
                     0,
-                    Some(OldMachineTerm::constant(0)),
+                    Some(count_word(0)),
                     None,
                     None,
                 )
@@ -171,13 +163,19 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
             .import_opaque_contract_population_inner(
                 &description,
                 0,
-                Some(OldMachineTerm::constant(0)),
+                Some(count_word(0)),
                 None,
                 None,
             )
             .unwrap();
         let symbolic = entry
-            .checked_member_exchange_quantity(&block, &description, true, &quantity, &assumptions)
+            .checked_member_exchange_quantity(
+                &block,
+                &description,
+                true,
+                quantity.operand_view(),
+                &assumptions,
+            )
             .unwrap()
             .0;
         assert!(matches!(
@@ -185,7 +183,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                 &block,
                 &description,
                 true,
-                &OldMachineTerm::constant(3),
+                count_word(3).operand_view(),
                 &PureFactContext::new()
             ),
             Err(CreationRefusal::InvalidQuantity)
@@ -196,7 +194,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                     &block,
                     &description,
                     true,
-                    &OldMachineTerm::constant(3),
+                    count_word(3).operand_view(),
                     &assumptions,
                 )
                 .unwrap()
@@ -205,10 +203,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
             assert_eq!(observed.delta, 3);
             assert_eq!(
                 observed.combined_delta(),
-                Some((
-                    true,
-                    OldMachineTerm::add(quantity.clone(), OldMachineTerm::constant(3))
-                ))
+                Some((true, count_sum(&quantity, &count_word(3))))
             );
             assert_eq!(
                 born.imported_member_delta_since_entry(&description),
@@ -219,7 +214,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                     &block,
                     &description,
                     false,
-                    &quantity,
+                    quantity.operand_view(),
                     &assumptions,
                 )
                 .unwrap()
@@ -249,7 +244,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                     &block,
                     &description,
                     false,
-                    &OldMachineTerm::constant(1),
+                    count_word(1).operand_view(),
                     &assumptions,
                 )
                 .unwrap()
@@ -265,7 +260,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                     &block,
                     &description,
                     false,
-                    &OldMachineTerm::constant(2),
+                    count_word(2).operand_view(),
                     &assumptions,
                 )
                 .unwrap()
@@ -283,12 +278,12 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                     &block,
                     &description,
                     false,
-                    &OldMachineTerm::constant(1),
+                    count_word(1).operand_view(),
                     &assumptions
                 ),
                 Err(CreationRefusal::MissingMembers)
             ));
-            let wrong = OldMachineTerm::add(quantity.clone(), OldMachineTerm::constant(1));
+            let wrong = count_sum(&quantity, &count_word(1));
             assert!(
                 restored
                     .transfer_call_fact_quantity(
@@ -296,7 +291,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                         &child,
                         &description,
                         false,
-                        &wrong,
+                        wrong.operand_view(),
                         &assumptions
                     )
                     .is_err()
@@ -309,7 +304,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
                     &block,
                     &description,
                     true,
-                    &OldMachineTerm::constant(1),
+                    count_word(1).operand_view(),
                     &assumptions
                 ),
                 Err(CreationRefusal::MissingAuthority)
@@ -326,10 +321,10 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
 
 #[test]
 fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
-    let quantity = OldMachineTerm::var(Variable(940_131));
+    let quantity = count_variable(940_131);
     let description = member_description(AddressBase::ExternalArgument);
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+        count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
         true,
     );
     for born_batch in [false, true] {
@@ -346,7 +341,7 @@ fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
                     .import_opaque_contract_population_inner(
                         &unrelated,
                         0,
-                        Some(OldMachineTerm::constant(0)),
+                        Some(count_word(0)),
                         None,
                         None,
                     )
@@ -357,7 +352,7 @@ fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
                     &description,
                     0,
                     Some(if born_batch {
-                        OldMachineTerm::constant(0)
+                        count_word(0)
                     } else {
                         quantity.clone()
                     }),
@@ -376,7 +371,7 @@ fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
                             &AddressBase::ExternalArgument,
                             &description,
                             true,
-                            &quantity,
+                            quantity.operand_view(),
                             &assumptions,
                         )
                         .unwrap()
@@ -388,7 +383,7 @@ fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
                             &child,
                             &description,
                             false,
-                            &quantity,
+                            quantity.operand_view(),
                             &assumptions,
                         )
                         .unwrap()
@@ -398,7 +393,7 @@ fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
                     &entry,
                     &description,
                     false,
-                    &quantity,
+                    quantity.operand_view(),
                     &assumptions,
                 )
                 .unwrap()
@@ -438,7 +433,7 @@ fn opaque_population_lookup_and_exchange_ignore_unrelated_imports() {
                 .import_opaque_contract_population_inner(
                     &description_at(id),
                     1,
-                    Some(OldMachineTerm::constant(3)),
+                    Some(count_word(3)),
                     None,
                     None,
                 )
@@ -562,7 +557,7 @@ fn count_lookup_does_not_scan_unrelated_authority_heads() {
             .import_opaque_contract_population_inner(
                 &description,
                 2,
-                Some(OldMachineTerm::constant(7)),
+                Some(count_word(7)),
                 None,
                 None,
             )
@@ -607,7 +602,7 @@ fn count_lookup_does_not_scan_unrelated_authority_heads() {
 fn exact_symbolic_births_use_numeric_custody_and_scale() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
-    let quantity = OldMachineTerm::var(Variable(990_001));
+    let quantity = count_variable(990_001);
     let samples = [16, 64, 256].map(|size| {
         let mut entry = CreationEvents::new();
         let mut facts = PureFactContext::new();
@@ -621,15 +616,16 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
                 .import_opaque_contract_population_inner(
                     &unrelated,
                     0,
-                    Some(OldMachineTerm::constant(0)),
+                    Some(count_word(0)),
                     None,
                     None,
                 )
                 .unwrap();
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(991_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                count_compare(
+                    CompareRelation::Equal,
+                    &count_variable(991_000 + index),
+                    &count_word(index as u32),
                 ),
                 true,
             );
@@ -638,26 +634,39 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
             .import_opaque_contract_population_inner(
                 &description,
                 0,
-                Some(OldMachineTerm::constant(0)),
+                Some(count_word(0)),
                 None,
                 None,
             )
             .unwrap();
         facts = facts.assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                quantity.clone(),
-                OldMachineTerm::constant(1_000_000_000),
+            count_compare(
+                CompareRelation::Equal,
+                &quantity,
+                &count_word(1_000_000_000),
             ),
             true,
         );
         PureFactContext::reset_exact_constant_fact_visits();
         let (born, work) = crate::instrumentation::measure_deterministic_work(|| {
             let first = entry
-                .checked_member_exchange_quantity(&block, &description, true, &quantity, &facts)
+                .checked_member_exchange_quantity(
+                    &block,
+                    &description,
+                    true,
+                    quantity.operand_view(),
+                    &facts,
+                )
                 .unwrap()
                 .0;
             first
-                .checked_member_exchange_quantity(&block, &description, true, &quantity, &facts)
+                .checked_member_exchange_quantity(
+                    &block,
+                    &description,
+                    true,
+                    quantity.operand_view(),
+                    &facts,
+                )
                 .unwrap()
                 .0
         });
@@ -675,18 +684,37 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
                 .is_none()
         );
         assert!(
-            born.checked_member_exchange_quantity(&block, &description, true, &quantity, &facts,)
-                .is_err(),
+            born.checked_member_exchange_quantity(
+                &block,
+                &description,
+                true,
+                quantity.operand_view(),
+                &facts,
+            )
+            .is_err(),
             "a third billion must not wrap the population"
         );
         let child = born.enter_call();
         let sent = child
             .transfer_call_fact(&born, &child, &description, true)
             .unwrap()
-            .transfer_call_fact_quantity(&born, &child, &description, false, &quantity, &facts)
+            .transfer_call_fact_quantity(
+                &born,
+                &child,
+                &description,
+                false,
+                quantity.operand_view(),
+                &facts,
+            )
             .unwrap();
         let spent = sent
-            .checked_member_exchange_quantity(&block, &description, false, &quantity, &facts)
+            .checked_member_exchange_quantity(
+                &block,
+                &description,
+                false,
+                quantity.operand_view(),
+                &facts,
+            )
             .unwrap()
             .0;
         let returned = spent
@@ -702,10 +730,7 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
         work
     });
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -716,9 +741,9 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
         let _session = crate::kernel::VerificationSession::enter();
         let block = AddressBase::ExternalArgument;
         let description = member_description(block.clone());
-        let first_quantity = OldMachineTerm::var(Variable(992_001));
-        let second_quantity = OldMachineTerm::var(Variable(992_002));
-        let total = OldMachineTerm::add(first_quantity.clone(), second_quantity.clone());
+        let first_quantity = count_variable(992_001);
+        let second_quantity = count_variable(992_002);
+        let total = count_sum(&first_quantity, &second_quantity);
         let mut entry = CreationEvents::new();
         let mut facts = PureFactContext::new();
         for index in 0..size {
@@ -731,15 +756,16 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                 .import_opaque_contract_population_inner(
                     &unrelated,
                     0,
-                    Some(OldMachineTerm::constant(0)),
+                    Some(count_word(0)),
                     None,
                     None,
                 )
                 .unwrap();
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(993_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                count_compare(
+                    CompareRelation::Equal,
+                    &count_variable(993_000 + index),
+                    &count_word(index as u32),
                 ),
                 true,
             );
@@ -748,17 +774,14 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             .import_opaque_contract_population_inner(
                 &description,
                 0,
-                Some(OldMachineTerm::constant(0)),
+                Some(count_word(0)),
                 None,
                 None,
             )
             .unwrap();
         for quantity in [&first_quantity, &second_quantity] {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    quantity.clone(),
-                    OldMachineTerm::constant(0),
-                ),
+                count_compare(CompareRelation::GreaterEqual, quantity, &count_word(0)),
                 true,
             );
         }
@@ -767,7 +790,13 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             .transfer_call_fact(&entry, &child, &description, true)
             .unwrap();
         let first = authorized
-            .checked_member_exchange_quantity(&block, &description, true, &first_quantity, &facts)
+            .checked_member_exchange_quantity(
+                &block,
+                &description,
+                true,
+                first_quantity.operand_view(),
+                &facts,
+            )
             .unwrap()
             .0;
         assert_eq!(
@@ -776,32 +805,30 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     &block,
                     &description,
                     true,
-                    &second_quantity,
+                    second_quantity.operand_view(),
                     &facts,
                 )
                 .unwrap_err(),
             CreationRefusal::InvalidQuantity,
             "nonnegative quantities alone do not establish a non-wrapping total"
         );
-        let current = OldMachineTerm::add(OldMachineTerm::constant(0), first_quantity.clone());
-        facts = facts.assume_condition_field(
-            StoredConditionTerm::signed_add_overflows(current, second_quantity.clone()),
-            false,
-        );
+        let current = count_sum(&count_word(0), &first_quantity);
+        facts =
+            facts.assume_condition_field(count_add_overflows(&current, &second_quantity), false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let born = first
                 .checked_member_exchange_quantity(
                     &block,
                     &description,
                     true,
-                    &second_quantity,
+                    second_quantity.operand_view(),
                     &facts,
                 )
                 .unwrap()
                 .0;
             assert_eq!(
                 born.observe_symbolic(&description).unwrap().symbolic_delta,
-                Some((true, total.clone().into()))
+                Some((true, total.clone()))
             );
             assert_eq!(
                 born.0.opaque_holders.get(&child.0.opaque_actor),
@@ -814,7 +841,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     &entry,
                     &description,
                     false,
-                    &first_quantity,
+                    first_quantity.operand_view(),
                     &facts,
                 )
                 .unwrap_err(),
@@ -822,14 +849,21 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                 "a coalesced batch cannot silently split"
             );
             let sent = born
-                .transfer_call_fact_quantity(&child, &entry, &description, false, &total, &facts)
+                .transfer_call_fact_quantity(
+                    &child,
+                    &entry,
+                    &description,
+                    false,
+                    total.operand_view(),
+                    &facts,
+                )
                 .unwrap();
             assert!(
                 sent.checked_member_exchange_quantity(
                     &block,
                     &description,
                     true,
-                    &second_quantity,
+                    second_quantity.operand_view(),
                     &facts,
                 )
                 .is_err(),
@@ -841,7 +875,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     &entry,
                     &description,
                     false,
-                    &total,
+                    total.operand_view(),
                     &facts,
                 )
                 .unwrap_err(),
@@ -859,13 +893,10 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     .observe_symbolic(&description)
                     .unwrap()
                     .symbolic_delta,
-                Some((true, total.clone().into()))
+                Some((true, total.clone()))
             );
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    total.clone(),
-                    OldMachineTerm::constant(0),
-                ),
+                count_compare(CompareRelation::GreaterEqual, &total, &count_word(0)),
                 true,
             );
             assert!(
@@ -874,7 +905,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                         &block,
                         &description,
                         false,
-                        &first_quantity,
+                        first_quantity.operand_view(),
                         &facts,
                     )
                     .is_err(),
@@ -883,7 +914,13 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             let consumer = returned.enter_call();
             assert!(
                 consumer
-                    .checked_member_exchange_quantity(&block, &description, false, &total, &facts,)
+                    .checked_member_exchange_quantity(
+                        &block,
+                        &description,
+                        false,
+                        total.operand_view(),
+                        &facts,
+                    )
                     .is_err(),
                 "consumption requires transferred authority"
             );
@@ -895,12 +932,18 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     &consumer,
                     &description,
                     false,
-                    &total,
+                    total.operand_view(),
                     &facts,
                 )
                 .unwrap();
             let spent = authorized
-                .checked_member_exchange_quantity(&block, &description, false, &total, &facts)
+                .checked_member_exchange_quantity(
+                    &block,
+                    &description,
+                    false,
+                    total.operand_view(),
+                    &facts,
+                )
                 .unwrap()
                 .0;
             assert_eq!(
@@ -913,7 +956,13 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             );
             assert!(
                 spent
-                    .checked_member_exchange_quantity(&block, &description, false, &total, &facts,)
+                    .checked_member_exchange_quantity(
+                        &block,
+                        &description,
+                        false,
+                        total.operand_view(),
+                        &facts,
+                    )
                     .is_err(),
                 "retirement cannot be repeated"
             );
@@ -928,10 +977,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
         work
     });
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -978,7 +1024,8 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
         let count = entry
             .observe_symbolic(&description)
             .unwrap()
-            .written_entry_count();
+            .written_entry_count()
+            .clone();
         let (_, work) = crate::persistent::measure_persistent_work(|| {
             assert!(
                 entry
@@ -1004,7 +1051,7 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
             );
             let two = one.checked_imported_instance_consumption(&right).unwrap();
             let observed = two.observe_symbolic(&description).unwrap();
-            assert_eq!(observed.written_entry_count(), count);
+            assert_eq!(observed.written_entry_count(), &count);
             assert_eq!(observed.entry_owned_members, 2);
             assert_eq!(
                 two.0
@@ -1085,12 +1132,10 @@ fn imported_named_lifecycle_keeps_entry_bounds_and_scales_with_unrelated_imports
             let count = entry
                 .observe_symbolic(&scope)
                 .unwrap()
-                .written_entry_count();
+                .written_entry_count()
+                .clone();
             let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-                StoredConditionTerm::signed_add_overflows(
-                    count.clone(),
-                    OldMachineTerm::constant(1),
-                ),
+                count_add_overflows(&count, &count_word(1)),
                 false,
             ));
             let (_, work) = crate::persistent::measure_persistent_work(|| {
@@ -1140,7 +1185,7 @@ fn imported_named_lifecycle_keeps_entry_bounds_and_scales_with_unrelated_imports
                     .checked_imported_instance_consumption(&second)
                     .unwrap();
                 let observed = spent.observe_symbolic(&scope).unwrap();
-                assert_eq!(observed.written_entry_count(), count);
+                assert_eq!(observed.written_entry_count(), &count);
                 assert_eq!(observed.entry_owned_members, 2);
                 assert_eq!(observed.combined_delta(), Some((false, 2u32.into())));
                 if wildcard {

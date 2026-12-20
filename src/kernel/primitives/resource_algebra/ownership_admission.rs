@@ -69,7 +69,7 @@ impl ResourceContext {
         facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
     ) -> OwnershipAdmission {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("admit_without_discovery");
         self.admit_selected_occurrences_without_discovery(
             facts.into_iter().map(|fact| (fact, None)),
@@ -84,7 +84,7 @@ impl ResourceContext {
         facts: impl IntoIterator<Item = (ResourceFact, Option<ResourceOccurrenceId>)>,
         assumptions: &PureFactContext,
     ) -> OwnershipAdmission {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("admit_without_discovery");
         if self.storage.facts.is_empty() {
             self.synchronize_memory_equalities(assumptions);
@@ -195,7 +195,7 @@ impl ResourceContext {
         member: &crate::kernel::borrows::RecoveredEscrow,
         assumptions: &PureFactContext,
     ) -> Result<Self, ResourceContextValidityError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("restore checked escrow");
         if self
             .storage
@@ -279,7 +279,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("returned output partition");
         let (retained, frame, outputs) = transfer.into_parts();
         if frame.storage.facts.is_empty() {

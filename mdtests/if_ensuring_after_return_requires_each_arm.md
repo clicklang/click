@@ -23,5 +23,5 @@ int32 id(int32 x) {
 ```
 
 ```expect
-fail: requires the current goal as an available semantic fact
+fail: `if ensuring` did not establish fact `result <= 0`
 ```

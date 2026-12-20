@@ -226,10 +226,10 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
                     apply(separation::contains_refl(memory(victim->rb_right)));
                     apply(separation::separate_restrict(at(before_l, l_in), memory(victim->rb_right), statement(2).statement(0).footprint, memory(victim->rb_right)));
                     have defined(victim->rb_right) by {
-                        preserve(memory(victim->rb_right), statement(2).statement(0));
+                        close();
                     }
                     have victim->rb_right == at(before_l, victim->rb_right) by {
-                        preserve(memory(victim->rb_right), statement(2).statement(0));
+                        close();
                     }
                     have victim->rb_right == old(victim->rb_right) by {
                         rewrite(victim->rb_right, at(before_l, victim->rb_right));
@@ -424,10 +424,10 @@ void rb_replace_node_rcu(struct rb_node* victim, struct rb_node* new, struct rb_
                     apply(separation::contains_refl(memory(victim->rb_right)));
                     apply(separation::separate_restrict(at(before_l, l_in), memory(victim->rb_right), statement(2).statement(0).footprint, memory(victim->rb_right)));
                     have defined(victim->rb_right) by {
-                        preserve(memory(victim->rb_right), statement(2).statement(0));
+                        close();
                     }
                     have victim->rb_right == at(before_l, victim->rb_right) by {
-                        preserve(memory(victim->rb_right), statement(2).statement(0));
+                        close();
                     }
                     have victim->rb_right == old(victim->rb_right) by {
                         rewrite(victim->rb_right, at(before_l, victim->rb_right));

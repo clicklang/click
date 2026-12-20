@@ -5,11 +5,11 @@ use crate::kernel::machine_integer::{
     comparison::{NativeComparisonView, comparison_field_view, condition_for_operand_views},
 };
 use crate::kernel::{
-    BooleanOperandView, CompareRelation as R, MachineBinaryOp as Op, MachineIntegerType as T,
-    MachineOperandView as V, OldMachineTerm as B, StoredConditionTerm,
+    BooleanOperandView, CompareRelation as R, KernelTerm, MachineBinaryOp as Op,
+    MachineIntegerType as T, MachineOperandView as V, StoredConditionTerm,
 };
 
-fn order(condition: BooleanOperandView<'_>) -> Option<NativeComparisonView<'_>> {
+fn order(condition: BooleanOperandView<'_>) -> Option<NativeComparisonView> {
     // Native rules historically accept only these written directions.
     if matches!(
         condition.comparison(),
@@ -29,14 +29,7 @@ fn binary(operand: V<'_>, op: Op) -> Option<[V<'_>; 2]> {
 
 fn same(a: V<'_>, b: V<'_>) -> bool {
     match (a, b) {
-        (V::Old(a), V::Old(b)) => a == b,
         (V::Shared(a), V::Shared(b)) => a == b,
-        (V::Shared(shared), V::Old(legacy)) | (V::Old(legacy), V::Shared(shared)) => {
-            crate::kernel::KernelTermImport::default()
-                .machine_arithmetic(T::UInt64, legacy)
-                .as_ref()
-                == Some(shared)
-        }
     }
 }
 
@@ -67,7 +60,10 @@ impl BooleanOperandView<'_> {
             return Some(compare(
                 R::LessEqual,
                 a,
-                V::Old(&B::uint64_constant(u64::MAX - 1)),
+                V::Shared(&KernelTerm::machine_word(
+                    T::UInt64,
+                    u128::from(u64::MAX - 1),
+                )),
             ));
         }
         if view.relation == Relation::LessEqual {
@@ -106,7 +102,13 @@ impl BooleanOperandView<'_> {
         let [n, d] = binary(a, Op::Remainder)?;
         ((view.relation == Relation::LessEqual && same(n, b))
             || (view.relation == Relation::Less && same(d, b)))
-        .then(|| compare(R::LessThan, V::Old(&B::uint64_constant(0)), d))
+        .then(|| {
+            compare(
+                R::LessThan,
+                V::Shared(&KernelTerm::machine_word(T::UInt64, 0)),
+                d,
+            )
+        })
     }
 
     /// `(n - k) <= upper` follows from `k <= n <= upper`.
@@ -174,108 +176,120 @@ mod tests {
     #[test]
     fn shared_wide_guards_preserve_native_premises_and_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
-        let n = B::uint64_add(B::var(Variable(998121)), B::var(Variable(998124)));
-        let k = B::uint64_add(B::var(Variable(998122)), B::var(Variable(998125)));
-        let r = B::var(Variable(998123));
-        let next = B::uint64_add(k.clone(), B::uint64_constant(1));
-        let difference = B::uint64_subtract(n.clone(), k.clone());
+        use crate::kernel::test_terms::{uint64_binary, uint64_literal as word, uint64_var};
+        let var = |id| uint64_var(Variable(id));
+        let n = uint64_binary(Op::Add, var(998121), var(998124));
+        let k = uint64_binary(Op::Add, var(998122), var(998125));
+        let r = var(998123);
+        let next = uint64_binary(Op::Add, k.clone(), word(1));
+        let difference = uint64_binary(Op::Subtract, n.clone(), k.clone());
+        let remainder = uint64_binary(Op::Remainder, n.clone(), k.clone());
+        let lt = |a: &KernelTerm, b: &KernelTerm| compare(R::LessThan, V::Shared(a), V::Shared(b));
+        let le = |a: &KernelTerm, b: &KernelTerm| compare(R::LessEqual, V::Shared(a), V::Shared(b));
+        // Each relation specifies the only applicable guard and all its premises.
+        // None means that every guard must refuse.
         let cases = [
-            (k.clone(), next.clone(), 0),
-            (next.clone(), n.clone(), 0),
-            (B::uint64_subtract(n.clone(), next), difference.clone(), 0),
-            (B::uint64_constant(0), difference.clone(), 1),
-            (difference.clone(), n.clone(), 1),
             (
-                B::uint64_subtract(n.clone(), B::uint64_constant(2)),
-                n.clone(),
-                1,
+                k.clone(),
+                next.clone(),
+                Some((0, vec![le(&k, &word(u64::MAX - 1))])),
+                Some((0, vec![le(&k, &word(u64::MAX - 1))])),
             ),
-            (B::uint64_remainder(n.clone(), k.clone()), n.clone(), 2),
-            (B::uint64_remainder(n.clone(), k.clone()), k.clone(), 2),
-            (difference.clone(), r.clone(), 3),
-            (B::uint64_add(difference.clone(), k.clone()), r.clone(), 4),
-            (B::uint64_add(r.clone(), difference), n.clone(), 4),
-            (n.clone(), r.clone(), 5),
+            (next.clone(), n.clone(), None, Some((0, vec![lt(&k, &n)]))),
+            (
+                uint64_binary(Op::Subtract, n.clone(), next.clone()),
+                difference.clone(),
+                Some((0, vec![lt(&k, &n)])),
+                Some((3, vec![le(&next, &n), le(&n, &difference)])),
+            ),
+            (
+                word(0),
+                difference.clone(),
+                Some((1, vec![lt(&k, &n)])),
+                None,
+            ),
+            (
+                difference.clone(),
+                n.clone(),
+                None,
+                Some((1, vec![le(&k, &n)])),
+            ),
+            (
+                uint64_binary(Op::Subtract, n.clone(), word(2)),
+                n.clone(),
+                Some((1, vec![le(&word(2), &n)])),
+                Some((1, vec![le(&word(2), &n)])),
+            ),
+            (
+                remainder.clone(),
+                n.clone(),
+                None,
+                Some((2, vec![lt(&word(0), &k)])),
+            ),
+            (
+                remainder,
+                k.clone(),
+                Some((2, vec![lt(&word(0), &k)])),
+                None,
+            ),
+            (
+                difference.clone(),
+                r.clone(),
+                None,
+                Some((3, vec![le(&k, &n), le(&n, &r)])),
+            ),
+            (
+                uint64_binary(Op::Add, difference.clone(), k.clone()),
+                r.clone(),
+                None,
+                Some((4, vec![le(&k, &n), le(&k, &k), le(&n, &r)])),
+            ),
+            (
+                uint64_binary(Op::Add, r.clone(), difference),
+                n.clone(),
+                None,
+                Some((4, vec![le(&k, &n), le(&r, &k), le(&n, &n)])),
+            ),
+            (n.clone(), r.clone(), None, None),
         ];
-        let mut exercised = [false; 5];
-        for (a, b, expected_rule) in cases {
-            for relation in [R::LessThan, R::LessEqual] {
-                let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        for (a, b, strict, inclusive) in cases {
+            for (relation, rule) in [(R::LessThan, strict), (R::LessEqual, inclusive)] {
+                let mut expected = vec![None; 5];
+                if let Some((index, premises)) = rule {
+                    expected[index] = Some(premises);
+                }
+                let native = StoredConditionTerm::written_machine_comparison(
                     T::UInt64,
                     relation,
-                    [&a, &b],
+                    [V::Shared(&a), V::Shared(&b)],
                 );
-                let expected = guards(native.producer_view());
-                if expected_rule < 5 && expected[expected_rule].is_some() {
-                    exercised[expected_rule] = true;
-                }
-                let a = SharedMachineIntegerTerm::from_shared(
-                    T::UInt64,
-                    crate::kernel::KernelTermImport::default()
-                        .machine_arithmetic(T::UInt64, &a)
-                        .unwrap(),
-                )
-                .unwrap();
-                let b = SharedMachineIntegerTerm::from_shared(
-                    T::UInt64,
-                    crate::kernel::KernelTermImport::default()
-                        .machine_arithmetic(T::UInt64, &b)
-                        .unwrap(),
-                )
-                .unwrap();
-                let observed = match relation {
-                    R::LessThan => crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                        IntegerTerm::Machine(a.clone()),
-                        IntegerTerm::Machine(b.clone()),
-                    ),
-                    _ => crate::kernel::IntegerComparisonOperator::LessEqual.condition(
-                        IntegerTerm::Machine(a.clone()),
-                        IntegerTerm::Machine(b.clone()),
-                    ),
+                assert_eq!(guards(native.producer_view()), expected, "{native:?}");
+                let a = SharedMachineIntegerTerm::from_shared(T::UInt64, a.clone()).unwrap();
+                let b = SharedMachineIntegerTerm::from_shared(T::UInt64, b.clone()).unwrap();
+                let op = match relation {
+                    R::LessThan => crate::kernel::IntegerComparisonOperator::LessThan,
+                    _ => crate::kernel::IntegerComparisonOperator::LessEqual,
                 };
+                let observed = op.condition(
+                    IntegerTerm::Machine(a.clone()),
+                    IntegerTerm::Machine(b.clone()),
+                );
                 let exports = KernelTermExport::machine_export_count();
-                let actual = guards(observed.producer_view());
-                assert_eq!(KernelTermExport::machine_export_count(), exports);
-                // Fixed-size atoms may use native comparison constructors;
-                // the arithmetic operands must remain shared.
+                assert_eq!(guards(observed.producer_view()), expected, "{observed:?}");
+                // Arithmetic operands must remain shared through guard selection.
                 for operand in [&a, &b] {
                     assert!(
                         operand.operand_view().binary().is_none() || !operand.has_boxed_operand(),
                         "cached arithmetic operand for {native:?}"
                     );
                 }
-                for (actual, expected) in actual.into_iter().zip(expected) {
-                    match (actual, expected) {
-                        (None, None) => {}
-                        (Some(actual), Some(expected)) => {
-                            assert_eq!(actual.len(), expected.len());
-                            for (actual, expected) in actual.iter().zip(&expected) {
-                                match (
-                                    comparison_field_view(actual.producer_view(), true),
-                                    comparison_field_view(expected.producer_view(), true),
-                                ) {
-                                    (Some(a), Some(b)) => {
-                                        assert_eq!(a.format, b.format);
-                                        assert_eq!(a.relation, b.relation);
-                                        for (a, b) in a.operands.iter().zip(&b.operands) {
-                                            assert!(same(a.operand_view(), b.operand_view()));
-                                        }
-                                    }
-                                    _ => assert_eq!(actual, expected),
-                                }
-                            }
-                        }
-                        _ => panic!("different guard selection for {native:?}"),
-                    }
-                }
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
-        assert!(exercised.into_iter().all(|hit| hit));
-        let reversed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let reversed = StoredConditionTerm::written_machine_comparison(
             T::UInt64,
             R::GreaterEqual,
-            [&n, &k],
+            [V::Shared(&n), V::Shared(&k)],
         );
         assert!(guards(reversed.producer_view()).iter().all(Option::is_none));
     }

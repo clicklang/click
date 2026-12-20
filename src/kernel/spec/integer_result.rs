@@ -30,19 +30,10 @@ impl IntegerResult {
     }
     pub(super) fn conditional(condition: KernelTerm, then_value: Self, else_value: Self) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        match condition.node() {
-            KernelTermNode::BoolLiteral(true) => return then_value,
-            KernelTermNode::BoolLiteral(false) => return else_value,
-            _ => {}
-        }
-        if then_value.same_native_syntax(&else_value) {
-            return then_value;
-        }
-        Self(KernelTerm::integer_if_raw([
-            condition,
-            then_value.0,
-            else_value.0,
-        ]))
+        Self(
+            KernelTerm::conditional([condition, then_value.0, else_value.0])
+                .expect("typed conditional operands"),
+        )
     }
 
     fn same_native_syntax(&self, other: &Self) -> bool {
@@ -85,9 +76,7 @@ impl IntegerResult {
         self.0
     }
     pub(super) fn old_form(&self) -> SharedIntegerTerm {
-        KernelTermExport::default()
-            .integer(&self.0)
-            .expect("Integer result compatibility boundary")
+        SharedIntegerTerm::from_operand(&self.0).expect("Integer result")
     }
     // The census attributes this native reading to its caller.
     #[cfg_attr(feature = "omt-census", track_caller)]
@@ -131,18 +120,13 @@ impl KernelTerm {
                 ) if a == b => {
                     pending.extend(aa.iter().zip(ba));
                 }
-                (
-                    KernelTermNode::IntegerIf { arguments: a },
-                    KernelTermNode::IntegerIf { arguments: b },
-                ) => {
+                (KernelTermNode::If { arguments: a }, KernelTermNode::If { arguments: b }) => {
                     if a[0].condition_storage_key() != b[0].condition_storage_key() {
                         return false;
                     }
                     pending.extend(a[1..].iter().zip(&b[1..]));
                 }
-                // These leaves retain their separate compatibility contracts.
-                // The machine case reconstructs only an observation handle;
-                // call/fold/match payload migration remains separately scoped.
+                // Exact Integer handles already retain these producers.
                 (
                     KernelTermNode::MachineObservation { .. },
                     KernelTermNode::MachineObservation { .. },
@@ -150,9 +134,8 @@ impl KernelTerm {
                 | (KernelTermNode::Call { .. }, KernelTermNode::Call { .. })
                 | (KernelTermNode::Fold(_), KernelTermNode::Fold(_))
                 | (KernelTermNode::Match(_), KernelTermNode::Match(_)) => {
-                    let mut export = KernelTermExport::default();
-                    if export.integer(left).expect("Integer equality leaf")
-                        != export.integer(right).expect("Integer equality leaf")
+                    if SharedIntegerTerm::from_root(left.clone())
+                        != SharedIntegerTerm::from_root(right.clone())
                     {
                         return false;
                     }
@@ -179,9 +162,10 @@ mod tests {
     #[test]
     fn integer_result_holds_the_same_root_as_its_source() {
         let _session = VerificationSession::enter();
-        let observation = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        use crate::kernel::test_terms::{int32_variable, shared_machine};
+        let observation = IntegerTerm::Machine(shared_machine(
             MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(1009701)),
+            int32_variable(1009701),
         ));
         let expected = IntegerTerm::Add(observation.into(), IntegerTerm::constant_i64(7).into());
         let source: SharedIntegerTerm = expected.clone().into();
@@ -255,7 +239,7 @@ mod conditional_contract_tests {
         let call = |constant: bool| {
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "integer_conditional_pointer".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(
                     pointer
                         .clone()
                         .with_declared_object_class(constant.then_some(
@@ -286,35 +270,42 @@ mod conditional_contract_tests {
             calls[1].clone(),
         ];
         let retained: Vec<_> = values.iter().cloned().map(IntegerResult::from).collect();
-        for condition in [
-            crate::kernel::StoredConditionTerm::constant(true),
-            crate::kernel::StoredConditionTerm::constant(false),
-            crate::kernel::StoredConditionTerm::variable(Variable(1009892)),
-        ] {
-            for (i, left) in values.iter().enumerate() {
-                for (j, right) in values.iter().enumerate() {
-                    assert_eq!(
-                        retained[i] == retained[j],
-                        left == right,
-                        "result equality {i}/{j}"
-                    );
-                    let expected = IntegerTerm::if_then_else_stored(
-                        condition.clone(),
-                        left.clone(),
-                        right.clone(),
-                    );
-                    let result = IntegerResult::conditional(
-                        condition.kernel_operand(),
-                        retained[i].clone(),
-                        retained[j].clone(),
-                    );
-                    assert_eq!(result.clone().into_native_compat(), expected, "{i}/{j}");
-                    if condition.operand_view().constant() != Some(false) && left == right {
-                        assert_eq!(
-                            result.0, retained[i].0,
-                            "equal arms retain the left producer"
-                        );
-                    }
+        // Only the two call entries share syntax across distinct producers.
+        for truth in [Some(true), Some(false), None] {
+            let guard = match truth {
+                Some(value) => KernelTerm::boolean_literal(value),
+                None => KernelTerm::variable(KernelType::Bool, Variable(1009892)),
+            };
+            for (i, left) in retained.iter().enumerate() {
+                for (j, right) in retained.iter().enumerate() {
+                    let equal = i == j || (i >= 4 && j >= 4);
+                    assert_eq!(left == right, equal, "result equality {i}/{j}");
+                    let result =
+                        IntegerResult::conditional(guard.clone(), left.clone(), right.clone());
+                    let expected = match truth {
+                        Some(false) => right.0.clone(),
+                        Some(true) => left.0.clone(),
+                        None if equal => left.0.clone(),
+                        None => KernelTerm::integer_if_raw([
+                            guard.clone(),
+                            left.0.clone(),
+                            right.0.clone(),
+                        ]),
+                    };
+                    assert_eq!(result.0, expected, "{i}/{j} with {truth:?}");
+                    let syntax = match truth {
+                        Some(false) => values[j].clone(),
+                        Some(true) => values[i].clone(),
+                        None if equal => values[i].clone(),
+                        None => IntegerTerm::If {
+                            condition: crate::kernel::StoredConditionTerm::variable(Variable(
+                                1009892,
+                            )),
+                            then_term: values[i].clone().into(),
+                            else_term: values[j].clone().into(),
+                        },
+                    };
+                    assert_eq!(result.into_native_compat(), syntax, "{i}/{j}");
                 }
             }
         }

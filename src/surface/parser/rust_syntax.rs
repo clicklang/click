@@ -68,8 +68,9 @@ pub(super) fn rewrite_function_values<V>(
             if !matches!(
                 tokens.get(end),
                 Some(Token::LParen | Token::LessThan | Token::ColonColon)
-            ) && !(tokens.get(end) == Some(&Token::Dot)
-                && matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "fn"))
+            ) && !matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "verify")
+                && !(tokens.get(end) == Some(&Token::Dot)
+                    && matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "fn"))
                 && functions.contains_key(&name)
             {
                 out_tokens.push(Token::Amp);
@@ -89,7 +90,9 @@ pub(super) fn rewrite_function_values<V>(
 
 impl Parser {
     fn parse_rust_closure_contract_name(&mut self, owner: &str) -> Result<String, ClickError> {
-        use crate::languages::rust::source_statements::{ClosureExpression, ClosureSite};
+        use crate::languages::rust::source_statements::{
+            ClosureExpression, ClosureSite, closure_contract_name,
+        };
         let mut statements = Vec::new();
         while self.chained_region_follows(&["statement"]) {
             self.expect(Token::Dot)?;
@@ -114,11 +117,13 @@ impl Parser {
             self.expect(Token::RParen)?;
             ClosureExpression::Argument { call, argument }
         };
-        Ok(ClosureSite {
-            statements,
-            expression,
-        }
-        .contract_name(owner))
+        Ok(closure_contract_name(
+            &ClosureSite {
+                statements,
+                expression,
+            },
+            owner,
+        ))
     }
 
     /// Read a Rust signature, including a closure's written expression path.
@@ -708,9 +713,9 @@ impl Parser {
                     }
                 }
                 let pointee = self.expect_ident("type argument")?;
-                if rust_scalar_type(&pointee).is_none() {
+                if pointee != "str" && rust_scalar_type(&pointee).is_none() {
                     return Err(self.error(
-                        "a reference type argument is a shared reference to a scalar, `&u8`",
+                        "a reference type argument must be a shared scalar reference or `&str`",
                     ));
                 }
                 arguments.push(format!("&{pointee}"));
@@ -1378,8 +1383,7 @@ impl Parser {
         else {
             return;
         };
-        if !matches!(super::generics::primitive_instance_of(value_type.name()), Some((primitive, _)) if primitive == "Vec")
-        {
+        if !matches!(value_type.primitive_instance(), Some(app) if app.name() == "Vec") {
             return;
         }
         self.rust_vec_params.insert(
@@ -1534,6 +1538,22 @@ impl Parser {
             .map_err(|message| self.error(message))
     }
 
+    pub(super) fn take_slice_projection(&mut self) -> Option<bool> {
+        if self.peek() != Some(&Token::Dot)
+            || self.tokens.get(self.position + 2) != Some(&Token::LParen)
+            || self.tokens.get(self.position + 3) != Some(&Token::RParen)
+        {
+            return None;
+        }
+        let length = match self.peek_next() {
+            Some(Token::Ident(method)) if method == "len" => true,
+            Some(Token::Ident(method)) if method == "as_ptr" => false,
+            _ => return None,
+        };
+        self.position += 4;
+        Some(length)
+    }
+
     /// `name.len()` or `name.as_ptr()` where `name` is a Rust `fn`'s slice
     /// parameter or slice local: consumes the method and answers the
     /// component it reads, `SliceLength(name)` or `SliceData(name)`, of the
@@ -1545,19 +1565,10 @@ impl Parser {
         name: &str,
         qualified: bool,
     ) -> Option<SyntaxTerm> {
-        if self.peek() != Some(&Token::Dot)
-            || self.tokens.get(self.position + 2) != Some(&Token::LParen)
-            || self.tokens.get(self.position + 3) != Some(&Token::RParen)
-            || !self.is_rust_slice_name(name)
-        {
+        if !self.is_rust_slice_name(name) {
             return None;
         }
-        let length = match self.peek_next() {
-            Some(Token::Ident(method)) if method == "len" => true,
-            Some(Token::Ident(method)) if method == "as_ptr" => false,
-            _ => return None,
-        };
-        self.position += 4;
+        let length = self.take_slice_projection()?;
         // A slice local that may hide a slice parameter of its spelling is
         // read, in a proof or when qualified, as the program resolves it
         // where it is read, its innermost live declaration (`program::name`).
@@ -1926,14 +1937,10 @@ impl Parser {
         if self.peek() == Some(&Token::LParen) {
             let at = self.error_context();
             let components = self.parse_tuple_components(|parser| {
-                if parser.peek() == Some(&Token::Amp) {
-                    let lifetime =
-                        usize::from(matches!(parser.peek_next(), Some(Token::Lifetime(_))));
-                    let referent = parser.tokens.get(parser.position + 1 + lifetime);
-                    let string = referent == Some(&Token::Ident("str".into()));
-                    if let Some(slice) = parser.take_rust_slice_value_type()? {
-                        return Ok((!string).then(|| slice.to_kernel_type()));
-                    }
+                if parser.peek() == Some(&Token::Amp)
+                    && let Some(slice) = parser.take_rust_slice_value_type()?
+                {
+                    return Ok(Some(slice.to_kernel_type()));
                 }
                 let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;
@@ -1958,7 +1965,7 @@ impl Parser {
                 return Err(self.error_at(
                     at,
                     "a tuple in a `fn` signature holds integers, `bool`s and slices only: a \
-                     `&str`, reference, struct, enum or tuple component is not supported yet",
+                     reference to a sized value, struct, enum or tuple component is not supported yet",
                 ));
             };
             return Ok(scalar(InterfaceType::Parameter(
@@ -2256,19 +2263,8 @@ impl Parser {
             // historical `old(...)` and `at(...)` values, or be a value of
             // the Click library such as `iter.len()`. Other targets stay
             // current C expressions.
-            let integer_target = matches!(
-                target_type,
-                ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-            );
+            let integer_target =
+                crate::kernel::MachineIntegerType::from_program_type(target_type).is_some();
             if !integer_target && contract_expression_as_program_expression(&operand).is_none() {
                 return Err(self.error("scalar cast expects a current C expression; put old(...) around the whole cast for an entry-state value"));
             }
@@ -2284,9 +2280,6 @@ impl Parser {
         }
     }
 }
-
-/// The name of Click's untyped pointer type, `Pointer(Opaque)`.
-pub(super) const UNTYPED_POINTER_TYPE: &str = "Pointer";
 
 /// The numeric type a bare Click cast target names, `x as uint32` or `x as float`.
 pub(super) fn click_numeric_cast_type(name: &str) -> Option<ProgramType> {

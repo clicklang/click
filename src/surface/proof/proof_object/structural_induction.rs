@@ -246,13 +246,11 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Preserve constructor-specific goals inside the arm and return to the
-    /// original scrutinee spelling before running a shared continuation.
+    /// The arm proves the goal with its constructor substituted. The join restores the parent goal.
     pub(in crate::surface::proof) fn refine_structural_case_goal(
         &self,
         source: &SyntaxTerm,
         arm: &ProofInductionArm,
-        reverse: bool,
     ) -> Result<Self, ClickError> {
         if self
             .goal()
@@ -260,31 +258,29 @@ impl<'a> Proof<'a> {
         {
             return Ok(self.clone());
         }
-        let mut equality = self.structural_case_equality(source, arm);
-        if reverse && let SyntaxProposition::Comparison { left, right, .. } = &mut equality {
-            std::mem::swap(left, right);
-        }
-        if self
-            .surface_goal()
-            .and_then(|goal| rewrite_click_proposition_by_surface_equality(goal, &equality))
-            .is_none()
+        let equality = self.structural_case_equality(source, arm);
+        // A goal that does not mention the scrutinee has nothing to
+        // specialize; the kernel rewrite says so from the kernel goal.
+        let Some(goal) = self.goal() else {
+            return Ok(self.clone());
+        };
+        // The equality is lowered once, in the written order `rewrite` uses.
+        let kernel_equality = crate::kernel::KernelTerm::with_written_address_order(|| {
+            self.lower_cited_surface_proposition(&equality, "`rewrite` equality")
+        })?;
+        if !crate::kernel::proof::equality_rewrite::equality_rewrite_applies(goal, &kernel_equality)
         {
             return Ok(self.clone());
         }
-        let mut transition = self.apply_pure_rewrite(&equality)?;
+        let mut transition = self.finish_rewrite(
+            Box::new(goal.clone()),
+            Box::new(kernel_equality),
+            &equality,
+            || self.diagnostic_naming_tables(),
+        )?;
         transition.clear_existential_projection();
         let state = self.publish_checked_transition(transition)?;
-        let mut proof = self.with_kernel_state(state);
-        if reverse {
-            // Expansion moves the shared continuation into each arm. Retain
-            // this already checked rewrite so replay reaches that same goal.
-            proof.node = ProofNode::step_child(
-                &self.node,
-                self.focused_branch_id(),
-                Arc::new(ProofStep::Rewrite(equality)),
-            );
-        }
-        Ok(proof)
+        Ok(self.with_kernel_state(state))
     }
 
     /// Constructor coverage and fresh field identities come from the ordinary

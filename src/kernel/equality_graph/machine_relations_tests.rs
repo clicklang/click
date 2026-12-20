@@ -6,14 +6,61 @@
 
 use super::*;
 use crate::kernel::MachineIntegerType as Ty;
+use crate::kernel::MachineOperandView as V;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::{
+    folded_add, int32_literal, int32_var, machine_literal, machine_variable, uint32_literal,
+    uint64_literal,
+};
+use crate::kernel::{KernelTermNode, MachineBinaryOp, MachineCastSpelling as E};
 
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+/// The variable `id` at `format`.
+fn var(format: Ty, id: u64) -> KernelTerm {
+    machine_variable(format, Variable(id))
 }
 
-fn cast(source: Ty, destination: Ty, value: OldMachineTerm) -> OldMachineTerm {
-    OldMachineTerm::machine_integer_cast(source, destination, value)
+/// The integral conversion `machine_integer_cast` builds.
+fn cast(source: Ty, destination: Ty, value: KernelTerm) -> KernelTerm {
+    value
+        .with_machine_observation_type(source)
+        .checking_machine_cast(source, destination)
+}
+
+/// `left op right` at `format`, folded as `machine_binary` folds it.
+fn binary(format: Ty, op: MachineBinaryOp, left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
+    KernelTerm::machine_binary_folded(format, op, [V::Shared(left), V::Shared(right)])
+}
+
+/// The legacy conversion of `spelling`, folded as its old constructor folds it.
+fn legacy(spelling: E, value: &KernelTerm) -> KernelTerm {
+    let (source, destination) = spelling.legacy_formats().expect("a legacy spelling");
+    KernelTerm::machine_cast_folded(spelling, source, destination, V::Shared(value))
+}
+
+/// The low word of a 64-bit value (`uint32_from_64`).
+fn low(value: &KernelTerm) -> KernelTerm {
+    legacy(E::UInt32From64, value)
+}
+
+/// Admits `left == right` between two native values of `width`.
+fn add_typed_equality(
+    terms: &mut terms::TermClasses,
+    width: crate::kernel::CarrierWidth,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> bool {
+    terms.add_machine_equality(width, [V::Shared(left), V::Shared(right)])
+}
+
+/// Whether two native values of `width` share a class.
+fn are_typed_equal(
+    terms: &mut terms::TermClasses,
+    width: crate::kernel::CarrierWidth,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> bool {
+    let [left, right] = terms.machine_classes(width, [V::Shared(left), V::Shared(right)]);
+    terms.class_root(left) == terms.class_root(right)
 }
 
 /// R-dist at the low word: the low word of a 64-bit sum, difference,
@@ -32,17 +79,15 @@ fn the_low_word_distributes_over_the_sign_free_64_bit_operators() {
             Op::BitwiseOr,
             Op::BitwiseXor,
         ] {
-            let (a, b) = (var(181_001), var(181_002));
-            let wide = OldMachineTerm::machine_binary(format, op, a.clone(), b.clone());
-            let low = OldMachineTerm::uint32_from_64(wide);
-            let narrow = OldMachineTerm::machine_binary(
-                Ty::Int32,
-                op,
-                OldMachineTerm::uint32_from_64(a),
-                OldMachineTerm::uint32_from_64(b),
-            );
+            let (a, b) = (var(format, 181_001), var(format, 181_002));
+            let wide = binary(format, op, &a, &b);
+            let low_word = low(&wide);
+            let narrow = binary(Ty::Int32, op, &low(&a), &low(&b));
             let graph = EqualityGraph::default();
-            assert!(graph.are_int32_equal(&low, &narrow), "{format:?} {op:?}");
+            assert!(
+                graph.are_int32_equal(&low_word, &narrow),
+                "{format:?} {op:?}"
+            );
         }
     }
 }
@@ -54,21 +99,11 @@ fn the_low_word_does_not_distribute_over_division_or_the_right_shift() {
     let _session = VerificationSession::enter();
     use crate::kernel::MachineBinaryOp as Op;
     for op in [Op::Divide, Op::Remainder, Op::ShiftRight] {
-        let (a, b) = (var(181_011), var(181_012));
-        let low = OldMachineTerm::uint32_from_64(OldMachineTerm::machine_binary(
-            Ty::UInt64,
-            op,
-            a.clone(),
-            b.clone(),
-        ));
-        let narrow = OldMachineTerm::machine_binary(
-            Ty::UInt32,
-            op,
-            OldMachineTerm::uint32_from_64(a),
-            OldMachineTerm::uint32_from_64(b),
-        );
+        let (a, b) = (var(Ty::UInt64, 181_011), var(Ty::UInt64, 181_012));
+        let low_word = low(&binary(Ty::UInt64, op, &a, &b));
+        let narrow = binary(Ty::UInt32, op, &low(&a), &low(&b));
         let graph = EqualityGraph::default();
-        assert!(!graph.are_int32_equal(&low, &narrow), "{op:?}");
+        assert!(!graph.are_int32_equal(&low_word, &narrow), "{op:?}");
     }
 }
 
@@ -77,12 +112,14 @@ fn the_low_word_does_not_distribute_over_division_or_the_right_shift() {
 #[test]
 fn the_64_bit_reinterpretation_distributes_over_a_sum() {
     let _session = VerificationSession::enter();
-    let (a, b) = (var(181_021), var(181_022));
-    let reinterpreted =
-        OldMachineTerm::uint64_from_int64(OldMachineTerm::int64_add(a.clone(), b.clone()));
-    let unsigned = OldMachineTerm::uint64_add(
-        OldMachineTerm::uint64_from_int64(a),
-        OldMachineTerm::uint64_from_int64(b),
+    use crate::kernel::MachineBinaryOp as Op;
+    let (a, b) = (var(Ty::Int64, 181_021), var(Ty::Int64, 181_022));
+    let reinterpreted = legacy(E::UInt64FromInt64, &binary(Ty::Int64, Op::Add, &a, &b));
+    let unsigned = binary(
+        Ty::UInt64,
+        Op::Add,
+        &legacy(E::UInt64FromInt64, &a),
+        &legacy(E::UInt64FromInt64, &b),
     );
     let graph = EqualityGraph::default();
     assert!(graph.are_uint64_equal(&reinterpreted, &unsigned));
@@ -94,14 +131,16 @@ fn the_64_bit_reinterpretation_distributes_over_a_sum() {
 #[test]
 fn the_low_word_of_a_value_learned_equal_to_a_sum_distributes() {
     let _session = VerificationSession::enter();
+    use crate::kernel::MachineBinaryOp as Op;
     for intern_first in [false, true] {
-        let (a, b, y) = (var(181_031), var(181_032), var(181_033));
-        let sum = OldMachineTerm::uint64_add(a.clone(), b.clone());
-        let low_y = OldMachineTerm::uint32_from_64(y.clone());
-        let low_sum = OldMachineTerm::add(
-            OldMachineTerm::uint32_from_64(a),
-            OldMachineTerm::uint32_from_64(b),
+        let (a, b, y) = (
+            var(Ty::UInt64, 181_031),
+            var(Ty::UInt64, 181_032),
+            var(Ty::UInt64, 181_033),
         );
+        let sum = binary(Ty::UInt64, Op::Add, &a, &b);
+        let low_y = low(&y);
+        let low_sum = folded_add(low(&a), low(&b));
         let mut graph = EqualityGraph::default();
         if intern_first {
             assert!(!graph.are_int32_equal(&low_y, &low_sum));
@@ -118,17 +157,13 @@ fn the_low_word_of_a_value_learned_equal_to_a_sum_distributes() {
 fn a_narrow_truncation_of_a_sum_depends_only_on_the_operands_truncations() {
     let _session = VerificationSession::enter();
     for destination in [Ty::UInt8, Ty::Int8, Ty::UInt16, Ty::Int16] {
-        let (a, c, b) = (var(181_041), var(181_042), var(181_043));
-        let left = cast(
-            Ty::UInt32,
-            destination,
-            OldMachineTerm::add(a.clone(), b.clone()),
+        let (a, c, b) = (
+            int32_var(Variable(181_041)),
+            int32_var(Variable(181_042)),
+            int32_var(Variable(181_043)),
         );
-        let right = cast(
-            Ty::UInt32,
-            destination,
-            OldMachineTerm::add(c.clone(), b.clone()),
-        );
+        let left = cast(Ty::UInt32, destination, folded_add(a.clone(), b.clone()));
+        let right = cast(Ty::UInt32, destination, folded_add(c.clone(), b.clone()));
         let mut graph = EqualityGraph::default();
         assert!(!graph.are_int32_equal(&left, &right), "{destination:?}");
         graph.add_int32_equality(
@@ -145,12 +180,17 @@ fn a_narrow_truncation_of_a_sum_depends_only_on_the_operands_truncations() {
 fn a_narrow_truncation_distributes_over_a_short_left_shift_only() {
     let _session = VerificationSession::enter();
     for (count, distributes) in [(3u32, true), (9, false)] {
-        let (a, c) = (var(181_051), var(181_052));
-        let shifted = |value: OldMachineTerm| {
+        let (a, c) = (int32_var(Variable(181_051)), int32_var(Variable(181_052)));
+        let shifted = |value: KernelTerm| {
             cast(
                 Ty::UInt32,
                 Ty::UInt8,
-                OldMachineTerm::shift_left(value, OldMachineTerm::constant(count)),
+                binary(
+                    Ty::Int32,
+                    MachineBinaryOp::ShiftLeft,
+                    &value,
+                    &int32_literal(count),
+                ),
             )
         };
         let mut graph = EqualityGraph::default();
@@ -173,41 +213,42 @@ fn a_narrow_truncation_distributes_over_a_short_left_shift_only() {
 #[test]
 fn conversions_compose_through_a_class() {
     let _session = VerificationSession::enter();
-    let x = var(181_061);
-    for extended in [
-        OldMachineTerm::int64_from_32(x.clone()),
-        OldMachineTerm::uint64_from_32(x.clone()),
-    ] {
-        let y = var(181_062);
+    let x = int32_var(Variable(181_061));
+    for extended in [legacy(E::Int64From32, &x), legacy(E::UInt64From32, &x)] {
+        let y = var(Ty::UInt64, 181_062);
         let mut graph = EqualityGraph::default();
-        assert!(!graph.are_int32_equal(&OldMachineTerm::uint32_from_64(y.clone()), &x));
+        assert!(!graph.are_int32_equal(&low(&y), &x));
         graph.add_uint64_equality(&y, &extended);
-        assert!(graph.are_int32_equal(&OldMachineTerm::uint32_from_64(y), &x));
+        assert!(graph.are_int32_equal(&low(&y), &x));
     }
     // `y` is a 16-bit value, equated at its width; the two byte casts are
     // 8-bit values compared at theirs.
-    let y = var(181_063);
+    let y = var(Ty::Int16, 181_063);
     let graph = EqualityGraph::default();
     let mut state = graph.state.lock().expect("equality graph");
-    state.terms.add_typed_equality(
+    add_typed_equality(
+        &mut state.terms,
         crate::kernel::CarrierWidth::Bits16,
         &y,
         &cast(Ty::UInt32, Ty::Int16, x.clone()),
     );
-    assert!(state.terms.are_typed_equal(
+    assert!(are_typed_equal(
+        &mut state.terms,
         crate::kernel::CarrierWidth::Bits8,
         &cast(Ty::Int16, Ty::UInt8, y.clone()),
         &cast(Ty::UInt32, Ty::UInt8, x.clone())
     ));
     // A widening of a truncation keeps the truncation's sign, not the
     // operand's: it is not the operand's conversion. `z` is an 8-bit value.
-    let z = var(181_064);
-    state.terms.add_typed_equality(
+    let z = var(Ty::UInt8, 181_064);
+    add_typed_equality(
+        &mut state.terms,
         crate::kernel::CarrierWidth::Bits8,
         &z,
         &cast(Ty::UInt32, Ty::UInt8, x.clone()),
     );
-    assert!(!state.terms.are_typed_equal(
+    assert!(!are_typed_equal(
+        &mut state.terms,
         crate::kernel::CarrierWidth::Bits16,
         &cast(Ty::UInt8, Ty::Int16, z),
         &cast(Ty::UInt32, Ty::Int16, x)
@@ -222,7 +263,7 @@ fn conversions_compose_through_a_class() {
 fn a_narrow_same_width_conversion_is_not_inverted() {
     let _session = VerificationSession::enter();
     for (source, destination) in [(Ty::Int16, Ty::UInt16), (Ty::UInt8, Ty::Int8)] {
-        let (a, b) = (var(181_071), var(181_072));
+        let (a, b) = (int32_var(Variable(181_071)), int32_var(Variable(181_072)));
         let mut graph = EqualityGraph::default();
         graph.add_int32_equality(
             &cast(source, destination, a.clone()),
@@ -243,15 +284,19 @@ fn a_narrow_same_width_conversion_is_not_inverted() {
 fn the_32_bit_sign_cast_is_a_node_related_by_r0_and_r_dist() {
     use crate::kernel::MachineBinaryOp as Op;
     let _session = VerificationSession::enter();
-    let sigma = |source: Ty, value: OldMachineTerm| {
+    let sigma = |source: Ty, value: KernelTerm| {
         let destination = if source == Ty::Int32 {
             Ty::UInt32
         } else {
             Ty::Int32
         };
-        OldMachineTerm::sign_cast32(source, destination, value)
+        cast(source, destination, value)
     };
-    let (x, y, u) = (var(181_081), var(181_082), var(181_083));
+    let (x, y, u) = (
+        int32_var(Variable(181_081)),
+        int32_var(Variable(181_082)),
+        int32_var(Variable(181_083)),
+    );
     let graph = EqualityGraph::default();
     assert!(!graph.are_int32_equal(&sigma(Ty::Int32, x.clone()), &x));
     // R0: equal σ means equal operands, and `u == σ(x)` is `σ(u) == x`.
@@ -271,12 +316,12 @@ fn the_32_bit_sign_cast_is_a_node_related_by_r0_and_r_dist() {
         Op::BitwiseAnd,
         Op::BitwiseXor,
     ] {
-        let signed = OldMachineTerm::machine_binary(Ty::Int32, op, x.clone(), y.clone());
-        let unsigned = OldMachineTerm::machine_binary(
+        let signed = binary(Ty::Int32, op, &x, &y);
+        let unsigned = binary(
             Ty::UInt32,
             op,
-            sigma(Ty::Int32, x.clone()),
-            sigma(Ty::Int32, y.clone()),
+            &sigma(Ty::Int32, x.clone()),
+            &sigma(Ty::Int32, y.clone()),
         );
         assert!(
             graph.are_int32_equal(&sigma(Ty::Int32, signed.clone()), &unsigned),
@@ -289,11 +334,8 @@ fn the_32_bit_sign_cast_is_a_node_related_by_r0_and_r_dist() {
     }
     // σ of a class learned to hold a constant is that constant.
     let mut graph = EqualityGraph::default();
-    graph.add_int32_equality(&x, &OldMachineTerm::constant(u32::MAX));
-    assert!(graph.are_int32_equal(
-        &sigma(Ty::Int32, x.clone()),
-        &OldMachineTerm::uint32_constant(u32::MAX)
-    ));
+    graph.add_int32_equality(&x, &int32_literal(u32::MAX));
+    assert!(graph.are_int32_equal(&sigma(Ty::Int32, x.clone()), &uint32_literal(u32::MAX)));
 }
 
 /// The carrier width of an 8- or 16-bit format.
@@ -325,14 +367,14 @@ fn a_native_narrow_operator_meets_its_promoted_spelling() {
                 if op == Op::ShiftLeft && word == Ty::UInt32 {
                     continue;
                 }
-                let (a, b) = (var(181_081), var(181_082));
-                let count = var(181_083);
+                let (a, b) = (var(format, 181_081), var(format, 181_082));
+                let count = int32_var(Variable(181_083));
                 let right = if op == Op::ShiftLeft {
                     count.clone()
                 } else {
                     b.clone()
                 };
-                let native = OldMachineTerm::machine_binary(format, op, a.clone(), right);
+                let native = binary(format, op, &a, &right);
                 let promoted_right = if op == Op::ShiftLeft {
                     count
                 } else {
@@ -341,7 +383,7 @@ fn a_native_narrow_operator_meets_its_promoted_spelling() {
                 let promoted = cast(
                     word,
                     format,
-                    OldMachineTerm::machine_binary(word, op, cast(format, word, a), promoted_right),
+                    binary(word, op, &cast(format, word, a), &promoted_right),
                 );
                 for native_first in [true, false] {
                     let graph = EqualityGraph::default();
@@ -352,32 +394,32 @@ fn a_native_narrow_operator_meets_its_promoted_spelling() {
                         (&promoted, &native)
                     };
                     assert!(
-                        state
-                            .terms
-                            .are_typed_equal(narrow_width(format), first, second),
+                        are_typed_equal(&mut state.terms, narrow_width(format), first, second),
                         "{format:?} {op:?} {word:?} {native_first}"
                     );
                 }
             }
         }
         // The complement too.
-        let a = var(181_084);
-        let native = OldMachineTerm::machine_unary(
+        let a = var(format, 181_084);
+        let native = KernelTerm::machine_unary_folded(
             format,
             crate::kernel::MachineUnaryOp::BitwiseNot,
-            a.clone(),
+            V::Shared(&a),
         );
         let promoted = cast(
             Ty::Int32,
             format,
-            OldMachineTerm::bitwise_not_at(Ty::Int32, cast(format, Ty::Int32, a)),
+            KernelTerm::machine_unary_folded(
+                Ty::Int32,
+                crate::kernel::MachineUnaryOp::BitwiseNot,
+                V::Shared(&cast(format, Ty::Int32, a)),
+            ),
         );
         let graph = EqualityGraph::default();
         let mut state = graph.state.lock().expect("equality graph");
         assert!(
-            state
-                .terms
-                .are_typed_equal(narrow_width(format), &native, &promoted),
+            are_typed_equal(&mut state.terms, narrow_width(format), &native, &promoted),
             "{format:?} ~"
         );
     }
@@ -389,25 +431,26 @@ fn a_native_narrow_operator_meets_its_promoted_spelling() {
 fn a_native_narrow_operator_is_not_another_operators_promotion() {
     let _session = VerificationSession::enter();
     use crate::kernel::MachineBinaryOp as Op;
-    let (a, b) = (var(181_091), var(181_092));
-    let native = OldMachineTerm::machine_binary(Ty::UInt8, Op::Add, a.clone(), b.clone());
+    let (a, b) = (var(Ty::UInt8, 181_091), var(Ty::UInt8, 181_092));
+    let native = binary(Ty::UInt8, Op::Add, &a, &b);
     let promoted = cast(
         Ty::Int32,
         Ty::UInt8,
-        OldMachineTerm::machine_binary(
+        binary(
             Ty::Int32,
             Op::Subtract,
-            cast(Ty::UInt8, Ty::Int32, a),
-            cast(Ty::UInt8, Ty::Int32, b),
+            &cast(Ty::UInt8, Ty::Int32, a),
+            &cast(Ty::UInt8, Ty::Int32, b),
         ),
     );
     let graph = EqualityGraph::default();
     let mut state = graph.state.lock().expect("equality graph");
-    assert!(
-        !state
-            .terms
-            .are_typed_equal(crate::kernel::CarrierWidth::Bits8, &native, &promoted)
-    );
+    assert!(!are_typed_equal(
+        &mut state.terms,
+        crate::kernel::CarrierWidth::Bits8,
+        &native,
+        &promoted
+    ));
 }
 
 #[cfg(test)]
@@ -419,13 +462,13 @@ mod scaling_tests {
 fn wide_cast_composition_is_an_equality_without_erasing_the_terms() {
     let _session = VerificationSession::enter();
     for source in [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64] {
-        let original = var(189_001);
+        let original = var(source, 189_001);
         let wide = cast(source, Ty::UInt128, original.clone());
         let signed = cast(Ty::UInt128, Ty::Int128, wide);
         let restored = cast(Ty::Int128, source, signed);
         assert_ne!(restored, original, "the cast structure must survive");
         let graph = EqualityGraph::default();
-        let equal = if source.format().bits() == 32 {
+        let equal = if source.bits() == 32 {
             graph.are_int32_equal(&restored, &original)
         } else {
             graph.are_uint64_equal(&restored, &original)
@@ -434,7 +477,7 @@ fn wide_cast_composition_is_an_equality_without_erasing_the_terms() {
     }
     // A narrow intermediate loses bits. Widening afterwards cannot restore
     // equality with an arbitrary original 64-bit value.
-    let original = var(189_002);
+    let original = var(Ty::Int64, 189_002);
     let narrow = cast(Ty::Int64, Ty::Int32, original.clone());
     let wide = cast(Ty::Int32, Ty::Int128, narrow);
     let restored = cast(Ty::Int128, Ty::Int64, wide);
@@ -446,18 +489,13 @@ fn explicit_wide_add_sub_nodes_cancel_in_the_comparison_graph() {
     let _session = VerificationSession::enter();
     use crate::kernel::MachineBinaryOp as Op;
     for format in [Ty::Int64, Ty::UInt64] {
-        let base = var(989_779);
-        let literal = |n| {
-            crate::kernel::machine_integer::range::constant_word(
-                format,
-                &num_bigint::BigInt::from(n),
-            )
-            .unwrap()
+        let base = var(format, 989_779);
+        let literal = |n: u128| machine_literal(format, n);
+        let logical = |op, left: &KernelTerm, right: &KernelTerm| {
+            KernelTerm::logical_machine_binary(format, op, [V::Shared(left), V::Shared(right)])
         };
-        let sum = OldMachineTerm::logical_machine_binary(format, Op::Add, base.clone(), literal(1));
-        let difference = |n| {
-            OldMachineTerm::logical_machine_binary(format, Op::Subtract, sum.clone(), literal(n))
-        };
+        let sum = logical(Op::Add, &base, &literal(1));
+        let difference = |n| logical(Op::Subtract, &sum, &literal(n));
         let graph = EqualityGraph::default();
         for (op, left, right, expected) in [
             (Op::Add, literal(0), base.clone(), base.clone()),
@@ -467,20 +505,20 @@ fn explicit_wide_add_sub_nodes_cancel_in_the_comparison_graph() {
             (Op::Multiply, base.clone(), literal(0), literal(0)),
             (Op::Multiply, base.clone(), literal(1), base.clone()),
         ] {
-            let term = OldMachineTerm::logical_machine_binary(format, op, left, right);
+            let term = logical(op, &left, &right);
             assert!(
                 graph.are_uint64_equal(&term, &expected),
                 "{format:?} {op:?}: {term:?} != {expected:?}"
             );
-            assert!(matches!(term, OldMachineTerm::RetainedBinary { .. }));
+            assert!(matches!(term.node(), KernelTermNode::MachineBinary { .. }));
         }
         assert!(graph.are_uint64_equal(&difference(1), &base));
         assert!(!graph.are_uint64_equal(&difference(2), &base));
         assert!(
             matches!(
-                difference(1),
-                OldMachineTerm::RetainedBinary {
-                    op: Op::Subtract,
+                difference(1).node(),
+                KernelTermNode::MachineBinary {
+                    operator: Op::Subtract,
                     ..
                 }
             ),
@@ -513,19 +551,19 @@ fn a_widening_of_a_constant_class_is_its_extended_word() {
     for value in [0, 5, -3, i32::MIN] {
         for (source, destination, word) in widenings_of(value) {
             for learned_late in [false, true] {
-                let x = var(197_001);
+                let x = int32_var(Variable(197_001));
                 let widened = cast(source, destination, x.clone());
-                let constant = OldMachineTerm::constant(value as u32);
+                let constant = int32_literal(value as u32);
                 let mut graph = EqualityGraph::default();
                 if learned_late {
                     assert!(
-                        !graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(word)),
+                        !graph.are_uint64_equal(&widened, &uint64_literal(word)),
                         "{source:?} -> {destination:?} of {value} before its fact"
                     );
                 }
                 graph.add_int32_equality(&x, &constant);
                 assert!(
-                    graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(word)),
+                    graph.are_uint64_equal(&widened, &uint64_literal(word)),
                     "{source:?} -> {destination:?} of {value}, learned late: {learned_late}"
                 );
                 let other = if word == i64::from(value) as u64 {
@@ -535,7 +573,7 @@ fn a_widening_of_a_constant_class_is_its_extended_word() {
                 };
                 if other != word {
                     assert!(
-                        !graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(other)),
+                        !graph.are_uint64_equal(&widened, &uint64_literal(other)),
                         "{source:?} -> {destination:?} of {value} took the other extension"
                     );
                 }
@@ -552,19 +590,16 @@ fn a_widening_of_a_constant_class_is_its_extended_word() {
 fn a_folded_widening_reaches_a_congruent_term() {
     let _session = VerificationSession::enter();
     use crate::kernel::MachineBinaryOp as Op;
-    let (a, b, c) = (var(197_101), var(197_102), var(197_103));
-    let bit = |word: &OldMachineTerm| {
-        OldMachineTerm::machine_binary(
-            Ty::UInt64,
-            Op::BitwiseAnd,
-            word.clone(),
-            OldMachineTerm::uint64_constant(1),
-        )
-    };
+    let (a, b, c) = (
+        var(Ty::UInt64, 197_101),
+        var(Ty::UInt64, 197_102),
+        int32_var(Variable(197_103)),
+    );
+    let bit = |word: &KernelTerm| binary(Ty::UInt64, Op::BitwiseAnd, word, &uint64_literal(1));
     let mut graph = EqualityGraph::default();
     graph.add_uint64_equality(&a, &b);
     graph.add_uint64_equality(&bit(&b), &cast(Ty::Int32, Ty::UInt64, c.clone()));
-    assert!(!graph.are_uint64_equal(&bit(&a), &OldMachineTerm::uint64_constant(0)));
-    graph.add_int32_equality(&c, &OldMachineTerm::constant(0));
-    assert!(graph.are_uint64_equal(&bit(&a), &OldMachineTerm::uint64_constant(0)));
+    assert!(!graph.are_uint64_equal(&bit(&a), &uint64_literal(0)));
+    graph.add_int32_equality(&c, &int32_literal(0));
+    assert!(graph.are_uint64_equal(&bit(&a), &uint64_literal(0)));
 }

@@ -165,39 +165,39 @@ int32 input_cursor_clone(
         deduce(separate(memory(target->pos), memory(source->pos)));
     }
     have at(statement(0).exit, source->pos) == at(statement(0).entry, source->pos) by {
-        preserve(memory(source->pos), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(source->len)) by {
         deduce(separate(memory(target->pos), memory(source->len)));
     }
     have at(statement(0).exit, source->len) == at(statement(0).entry, source->len) by {
-        preserve(memory(source->len), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(source->data)) by {
         deduce(separate(memory(target->pos), memory(source->data)));
     }
     have source->data == at(statement(0).entry, source->data) by {
-        preserve(memory(source->data), statement(0));
+        close();
     }
     step();
     have separate(statement(1).footprint, memory(source->pos)) by {
         deduce(separate(memory(target->len), memory(source->pos)));
     }
     have at(statement(1).exit, source->pos) == at(statement(1).entry, source->pos) by {
-        preserve(memory(source->pos), statement(1));
+        close();
     }
     have separate(statement(1).footprint, memory(source->len)) by {
         deduce(separate(memory(target->len), memory(source->len)));
     }
     have at(statement(1).exit, source->len) == at(statement(1).entry, source->len) by {
-        preserve(memory(source->len), statement(1));
+        close();
     }
     have separate(statement(1).footprint, memory(source->data)) by {
         deduce(separate(memory(target->len), memory(source->data)));
     }
     have source->data == at(statement(0).entry, source->data) by {
         have source->data == at(statement(1).entry, source->data) by {
-            preserve(memory(source->data), statement(1));
+            close();
         }
         rewrite(source->data, at(statement(1).entry, source->data));
         close();
@@ -207,20 +207,20 @@ int32 input_cursor_clone(
         deduce(separate(memory(target->data), memory(source->pos)));
     }
     have at(statement(2).exit, source->pos) == at(statement(2).entry, source->pos) by {
-        preserve(memory(source->pos), statement(2));
+        close();
     }
     have separate(statement(2).footprint, memory(source->len)) by {
         deduce(separate(memory(target->data), memory(source->len)));
     }
     have at(statement(2).exit, source->len) == at(statement(2).entry, source->len) by {
-        preserve(memory(source->len), statement(2));
+        close();
     }
     have separate(statement(2).footprint, memory(source->data)) by {
         deduce(separate(memory(target->data), memory(source->data)));
     }
     have source->data == at(statement(0).entry, source->data) by {
         have source->data == at(statement(2).entry, source->data) by {
-            preserve(memory(source->data), statement(2));
+            close();
         }
         rewrite(source->data, at(statement(2).entry, source->data));
         close();
@@ -282,7 +282,7 @@ int32 input_cursor_shared_pipeline(
             statement(4).call(input_cursor_init, 0).footprint, memory(left->pos)));
     }
     have left->pos == at(statement(4).entry, left->pos) by {
-        preserve(memory(left->pos), statement(4).call(input_cursor_init, 0));
+        close();
     }
     have contains(memory(*left), memory(left->len)) by close();
     have separate(statement(4).call(input_cursor_init, 0).footprint, memory(left->len)) by {
@@ -290,7 +290,7 @@ int32 input_cursor_shared_pipeline(
             statement(4).call(input_cursor_init, 0).footprint, memory(left->len)));
     }
     have left->len == at(statement(4).entry, left->len) by {
-        preserve(memory(left->len), statement(4).call(input_cursor_init, 0));
+        close();
     }
     have contains(memory(*left), memory(left->data)) by close();
     have separate(statement(4).call(input_cursor_init, 0).footprint, memory(left->data)) by {
@@ -298,7 +298,7 @@ int32 input_cursor_shared_pipeline(
             statement(4).call(input_cursor_init, 0).footprint, memory(left->data)));
     }
     have left->data == at(statement(4).entry, left->data) by {
-        preserve(memory(left->data), statement(4).call(input_cursor_init, 0));
+        close();
     }
     step();
     have left->pos < left->len by { close(); }
@@ -321,7 +321,7 @@ int32 input_cursor_shared_pipeline(
             statement(5).call(input_cursor_take, 0).footprint, memory(right->pos)));
     }
     have right->pos == at(statement(5).entry, right->pos) by {
-        preserve(memory(right->pos), statement(5).call(input_cursor_take, 0));
+        close();
     }
     have contains(memory(*right), memory(right->len)) by close();
     have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->len)) by {
@@ -329,7 +329,7 @@ int32 input_cursor_shared_pipeline(
             statement(5).call(input_cursor_take, 0).footprint, memory(right->len)));
     }
     have right->len == at(statement(5).entry, right->len) by {
-        preserve(memory(right->len), statement(5).call(input_cursor_take, 0));
+        close();
     }
     have contains(memory(*right), memory(right->data)) by close();
     have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->data)) by {
@@ -337,7 +337,7 @@ int32 input_cursor_shared_pipeline(
             statement(5).call(input_cursor_take, 0).footprint, memory(right->data)));
     }
     have right->data == at(statement(5).entry, right->data) by {
-        preserve(memory(right->data), statement(5).call(input_cursor_take, 0));
+        close();
     }
     step();
     have right->len == length by { close(); }

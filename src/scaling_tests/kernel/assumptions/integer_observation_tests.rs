@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as roots;
 // Scaling tests of native fact queries through exact Integer observations.
 
 #[test]
@@ -9,9 +10,9 @@ fn native_observation_queries_use_the_selected_fact_index() {
         let mut context = PureFactContext::new().assume_condition_field(native, truth);
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    word(890_000 + index),
-                    OldMachineTerm::constant(7),
+                roots::root_condition::int32_equal(
+                    roots::int32_variable(890_000 + index),
+                    roots::int32_literal(7),
                 ),
                 true,
             );
@@ -65,7 +66,11 @@ fn filing_an_integer_reading_through_an_operation_visits_only_its_own_bounds() {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::signed_subtract_overflows(word(3), word(4)).producer_view()
+                roots::root_condition::signed_subtract_overflows(
+                    roots::int32_variable(3),
+                    roots::int32_variable(4)
+                )
+                .producer_view()
             ),
             Some(false)
         );
@@ -146,7 +151,9 @@ fn admitting_modular_equalities_does_not_export_shared_operands() {
                         exact.into(),
                         IntegerTerm::from_machine(
                             format,
-                            crate::kernel::OldMachineTerm::var(Variable(983000 + step as u64)),
+                            crate::kernel::MachineOperandView::Shared(&roots::int32_var(Variable(
+                                983000 + step as u64,
+                            ))),
                         )
                         .unwrap()
                         .into(),
@@ -158,24 +165,16 @@ fn admitting_modular_equalities_does_not_export_shared_operands() {
         });
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }
 
 #[test]
 fn inverse_operation_mapping_retains_shared_prefixes() {
-    use crate::kernel::machine_integer::identity::machine_operation_of_integer_value;
+    use crate::kernel::machine_integer::identity::machine_operation_of_integer_value_shared;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, SharedMachineIntegerTerm};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for unrelated in [0, 128] {
             let _unrelated = (0..unrelated)
                 .map(|i| KernelTerm::variable(KernelType::Integer, Variable(984000 + i)))
@@ -208,8 +207,9 @@ fn inverse_operation_mapping_retains_shared_prefixes() {
                             ),
                         ] {
                             let (result, _) =
-                                machine_operation_of_integer_value(&exact, format).unwrap();
-                            let IntegerTerm::Machine(result) = result else {
+                                machine_operation_of_integer_value_shared(&exact.into(), format)
+                                    .unwrap();
+                            let crate::kernel::IntegerNode::Machine(result) = result.node() else {
                                 panic!("operation observation")
                             };
                             assert!(!machine.has_boxed_operand());
@@ -217,16 +217,16 @@ fn inverse_operation_mapping_retains_shared_prefixes() {
                         }
                         let multiply =
                             IntegerTerm::Multiply(observation.clone().into(), observation.into());
-                        assert!(machine_operation_of_integer_value(&multiply, format).is_none());
+                        assert!(
+                            machine_operation_of_integer_value_shared(&multiply.into(), format)
+                                .is_none()
+                        );
                         assert!(!machine.has_boxed_operand());
                     }
                 });
                 samples.push((size, work));
             }
-            for pair in samples.windows(2) {
-                let [(small, sw), (large, lw)] = pair else {
-                    unreachable!()
-                };
+            for [(small, sw), (large, lw)] in samples.array_windows() {
                 assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
             }
         }
@@ -319,13 +319,13 @@ fn observation_alias_source_lookup_does_not_scan_supports() {
                     true,
                 );
             }
-            let hit = StoredConditionTerm::unsigned_less_equal(
-                word(991900),
-                OldMachineTerm::constant(100),
+            let hit = roots::root_condition::unsigned_less_equal(
+                roots::int32_variable(991900),
+                roots::int32_literal(100),
             );
-            let miss = StoredConditionTerm::unsigned_less_equal(
-                word(991900),
-                OldMachineTerm::constant(101),
+            let miss = roots::root_condition::unsigned_less_equal(
+                roots::int32_variable(991900),
+                roots::int32_literal(101),
             );
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert!(index.source(hit.producer_view(), true).is_some());
@@ -373,10 +373,7 @@ fn shared_contradiction_admission_updates_only_new_additive_structure() {
         });
         (size as usize, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 2 <= sw * large * 3, "{samples:?}");
     }
 }
@@ -408,10 +405,7 @@ fn repeated_shared_comparison_admission_is_near_linear() {
         });
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 2 <= sw * large * 3, "{samples:?}");
     }
 }
@@ -496,30 +490,31 @@ fn constant_bound_selection_rejects_shared_symbolic_candidates_without_export() 
 #[test]
 fn shared_bound_source_selection_uses_existing_index_across_branches() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView};
+    use crate::kernel::{KernelTermExport, MachineOperandView};
     let samples = [16u64, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let term = OldMachineTerm::add(word(189141), word(189142));
-        let zero = OldMachineTerm::constant(0);
+        let term = roots::folded_add(roots::int32_variable(189141), roots::int32_variable(189142));
+        let zero = roots::int32_literal(0);
         let source = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(zero.clone(), term.clone()),
+            roots::root_condition::signed_less_equal(zero.clone(), term.clone()),
             true,
         );
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &term)
-            .unwrap();
+        let root = term;
         let goal = condition_for_operand_views(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             [
-                MachineOperandView::Old(&zero),
+                MachineOperandView::Shared(&zero),
                 MachineOperandView::Shared(&root),
             ],
         );
         let mut child = PureFactContext::new();
         for n in 0..size {
             child = child.assume_condition_field(
-                StoredConditionTerm::signed_less_equal(zero.clone(), word(189150 + n)),
+                roots::root_condition::signed_less_equal(
+                    zero.clone(),
+                    roots::int32_variable(189150 + n),
+                ),
                 true,
             );
         }

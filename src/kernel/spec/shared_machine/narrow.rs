@@ -4,23 +4,25 @@ use super::*;
 fn operand(format: MachineIntegerType, value: &SpecValue) -> Option<KernelTerm> {
     let (source, view) = value.machine()?;
     if source == format {
-        return Some(retained_operand(format, view));
+        return Some(view.with_machine_observation_type(format));
     }
     // Unsuffixed literals have type int32. Only literals the narrow format
     // holds are accepted, exactly as at the existing native input boundary.
     if source != MachineIntegerType::Int32 {
         return None;
     }
-    let (MachineIntegerType::Int32, bits) = view.written_literal_bits()? else {
+    let (MachineIntegerType::Int32, bits) =
+        MachineOperandView::Shared(view).written_literal_bits()?
+    else {
         return None;
     };
     let literal = crate::kernel::MachineIntegerConstant::from_term_bits(
-        source.format(),
+        source,
         u128::from(crate::kernel::constant_u32(bits)),
     );
     Some(KernelTerm::machine_word(
         format,
-        literal.checked_convert(format.format())?.bits(),
+        literal.checked_convert(format)?.bits(),
     ))
 }
 
@@ -74,13 +76,13 @@ pub(super) fn execution_shift_left(
     let written = match count {
         SpecValue::Native(value) => Some(value),
         SpecValue::Shared(root) => match root.written_argument() {
-            Some(PureFunctionArgument::Value(value)) => Some(value),
+            Some(crate::kernel::program_argument!(value)) => Some(value),
             _ => None,
         },
     };
     let (count_format, count) = match written.map(ProgramValue::numeric_value) {
         Some(value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_))) => {
-            value.written_integer_operand()?
+            value.written_integer_root()?
         }
         Some(_) => return None,
         None => count.machine()?,
@@ -95,6 +97,7 @@ pub(super) fn execution_shift_left(
     if let Some((written_format, bits)) = MachineOperandView::Shared(&left).written_literal_bits()
         && written_format == format
     {
+        let count = MachineOperandView::Shared(count);
         let count_bits = count
             .written_literal_bits()
             .and_then(|(ty, n)| (ty == format).then_some(n))
@@ -111,10 +114,7 @@ pub(super) fn execution_shift_left(
     Some(KernelTerm::machine_binary_shared(
         format,
         op,
-        [
-            left,
-            KernelTerm::retained_machine_operand(count_format, count),
-        ],
+        [left, count.with_machine_observation_type(count_format)],
     ))
 }
 

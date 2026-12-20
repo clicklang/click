@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::AlgebraicValueType;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::check_program_function_contract_refinement_obligations;
@@ -44,9 +43,9 @@ pub(in crate::surface) fn theorem_requirement_propositions(
 /// Proves `theorem_definitions` in order. Each proof may apply the theorems of
 /// `dependencies` and the definitions before it. Dependencies are declarations
 /// proved elsewhere, such as the standard library, and are not re-proved here.
-pub(in crate::surface) fn verify_theorem_definitions(
+pub(in crate::surface) fn verify_theorem_definitions<'a>(
     dependencies: TheoremEnvironment,
-    theorem_definitions: &[TheoremDefinition],
+    theorem_definitions: impl IntoIterator<Item = &'a TheoremDefinition>,
     spec_definitions: SpecDefinitions<'_>,
     function_environment: Option<&ExecutionEnvironment>,
     resource_environment: &ResourceEnvironment,
@@ -56,7 +55,7 @@ pub(in crate::surface) fn verify_theorem_definitions(
     let mut theorem_environment = dependencies;
     for theorem in theorem_definitions {
         if theorem.is_interface_export() {
-            theorem_environment.insert(clone_theorem_definition_iteratively(theorem));
+            theorem_environment.insert(theorem.clone());
             continue;
         }
         crate::surface::enter_ambient_declaration(theorem.name());
@@ -74,7 +73,7 @@ pub(in crate::surface) fn verify_theorem_definitions(
                 )
                 .map_err(ClickError::located_by_ambient_source)?,
             );
-            theorem_environment.insert(clone_theorem_definition_iteratively(theorem));
+            theorem_environment.insert(theorem.clone());
             continue;
         }
         let started = std::time::Instant::now();
@@ -95,7 +94,7 @@ pub(in crate::surface) fn verify_theorem_definitions(
                 elapsed: started.elapsed(),
             },
         );
-        theorem_environment.insert(clone_theorem_definition_iteratively(theorem));
+        theorem_environment.insert(theorem.clone());
     }
     Ok(verified)
 }
@@ -205,6 +204,26 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
     #[cfg(test)]
     crate::kernel::search::record_discovery("verify_concrete_theorem_definition");
     debug_assert!(theorem.type_parameters().is_empty());
+    let mut functions;
+    let bound;
+    let (theorem, spec_definitions) = if theorem
+        .parameters()
+        .iter()
+        .any(|p| matches!(p.click_type(), ClickType::Function { .. }))
+    {
+        functions = spec_definitions.functions.clone();
+        bound = lambdas::abstract_theorem_callbacks(theorem, &mut functions)
+            .map_err(ClickError::new)?;
+        (
+            &bound,
+            SpecDefinitions {
+                functions: &functions,
+                ..spec_definitions
+            },
+        )
+    } else {
+        (theorem, spec_definitions)
+    };
     let context = pure_theorem_context(theorem, spec_definitions)?;
     theorem
         .ensures()
@@ -431,17 +450,11 @@ impl PureTheoremContext {
 /// conclusion generalizes the value: the value's machine format, `Bool`,
 /// or its pointer type.
 fn let_value_sort(name: &str, ty: ProgramType) -> Result<crate::kernel::Sort, ClickError> {
-    if let Some(integer) = MachineIntegerType::from_program_type(ty) {
-        Ok(crate::kernel::Sort::machine_integer(integer))
-    } else if ty == ProgramType::Bool {
-        Ok(crate::kernel::Sort::Condition)
-    } else if ty.is_pointer() {
-        Ok(crate::kernel::Sort::ProgramPointer(ty))
-    } else {
-        Err(ClickError::new(format!(
+    crate::kernel::Sort::for_program_value(ty).ok_or_else(|| {
+        ClickError::new(format!(
             "contract `let {name}` has no type a proof can name its value at"
-        )))
-    }
+        ))
+    })
 }
 
 /// Whether `value` is an unsuffixed integer literal, possibly negated.
@@ -622,7 +635,10 @@ pub(super) fn pure_induction_hypothesis(
         substitute_int32_variable_in_proposition(
             proposition,
             *current_variable,
-            OldMachineTerm::var(variable),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                variable,
+            ),
         )
     };
     let mut body = substitute(&opaque_goal);
@@ -668,11 +684,7 @@ pub(super) fn pure_induction_hypothesis(
     crate::kernel::quantifiers::close_forall(
         Default::default(),
         variable,
-        if unsigned {
-            Sort::ProgramInteger(MachineIntegerType::UInt64)
-        } else {
-            Sort::ProgramInt32
-        },
+        Sort::ProgramInteger(format),
         &body,
     )
     .ok_or_else(|| ClickError::new("the induction hypothesis's quantifier does not close"))
@@ -793,12 +805,6 @@ fn prepare_pure_induction_setup(
         theorem_name: theorem.name().to_string(),
         generic_pointer_parameters: theorem.generic_pointer_parameters.clone(),
     }))
-}
-
-pub(super) fn click_type_from_algebraic_value_type(
-    value_type: &AlgebraicValueType,
-) -> Result<ClickType, ClickError> {
-    Ok(generics::click_type_from_algebraic_value_type(value_type))
 }
 
 pub(super) fn pure_theorem_context(
@@ -949,6 +955,8 @@ fn theorem_statement_error(
             ExecutionLimit::BoolArithmetic
             | ExecutionLimit::BoolComparedWithInteger
             | ExecutionLimit::BoolOrdered
+            | ExecutionLimit::PureFunctionArity { .. }
+            | ExecutionLimit::PureFunctionArgumentType(_)
             | ExecutionLimit::MixedBoolArms,
             _,
         ) => diagnostic.with_proof_refusal(ProofRefusal::Contract),
@@ -993,77 +1001,50 @@ fn theorem_symbolic_value(
     variable: Variable,
     pointer_variable: Variable,
 ) -> ProgramValue {
-    match interface_type {
-        InterfaceType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
-        InterfaceType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
-        InterfaceType::Parameter(name) => {
-            crate::kernel::symbolic_call_result(ProgramType::Parameter(name), variable)
-        }
-        InterfaceType::Pointer(interned!(InterfaceType::Parameter(_))) => {
-            crate::kernel::symbolic_call_result(interface_type.to_kernel_type(), variable)
-        }
-        // A slice parameter is one value named by its binder
-        // (`design/rust-slice-values.md`).
-        ty if ty.is_slice_pointer() => {
-            crate::kernel::symbolic_call_result(ty.to_kernel_type(), variable)
-        }
-        InterfaceType::Void => unreachable!("pure theorem parameters cannot be void"),
-        // A `Bool` parameter is a binder of the kernel sort (Stage 5),
-        // carried as its cast to `uint8` (rule C1).
-        InterfaceType::Bool => ProgramValue::bool_variable(variable),
-        InterfaceType::Pointer(interned!(InterfaceType::Void))
-        | InterfaceType::Pointer(
-            interned!(InterfaceType::Pointer(interned!(InterfaceType::Void))),
-        )
-        | InterfaceType::Pointer(interned!(InterfaceType::Opaque)) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
-            ),
-            interface_type.to_kernel_type(),
-        ),
-        InterfaceType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
-        InterfaceType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
-        InterfaceType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
-        InterfaceType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
-        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
-            MachineIntegerType::UInt8.symbolic_value(variable)
-        }
-        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-            MachineIntegerType::Int8.symbolic_value(variable)
-        }
-        InterfaceType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
-        InterfaceType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
-        InterfaceType::Int64(_) => MachineIntegerType::Int64.symbolic_value(variable),
-        InterfaceType::UInt64(_) => MachineIntegerType::UInt64.symbolic_value(variable),
-        InterfaceType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
-        InterfaceType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
-        InterfaceType::Pointer(interned!(InterfaceType::Function(_))) => {
-            ProgramValue::typed_pointer(
-                Address::symbolic_function(variable),
-                interface_type.to_kernel_type(),
-            )
-        }
-        InterfaceType::Pointer(t) | InterfaceType::Array(t, _) => {
-            let element = t.get().to_kernel_type();
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(
-                        OldMachineTerm::var(pointer_variable),
-                        i64::from(element.byte_width().max(1)),
-                    ),
-                ),
-                element.ptr(),
-            )
-        }
-        InterfaceType::Struct(_)
-        | InterfaceType::Union(_)
-        | InterfaceType::Slice(_)
-        | InterfaceType::Str
-        | InterfaceType::Opaque
-        | InterfaceType::Function(_) => unreachable!("not a value type"),
+    if let Some((program_type, element_width)) = theorem_parameter_pointer_shape(interface_type) {
+        return theorem_parameter_pointer(program_type, element_width, pointer_variable);
     }
+    if interface_type == InterfaceType::Void {
+        unreachable!("pure theorem parameters cannot be void");
+    }
+    crate::kernel::symbolic_call_result(interface_type.to_kernel_type(), variable)
+}
+
+/// The external-argument pointer a theorem parameter of this type is: its
+/// kernel type and the element width that scales its pointer variable, the
+/// whole input of [`theorem_parameter_pointer`] besides that variable.
+/// `None` for a parameter whose value is not such a pointer.
+fn theorem_parameter_pointer_shape(interface_type: InterfaceType) -> Option<(ProgramType, i64)> {
+    let element = match interface_type {
+        InterfaceType::Pointer(t) | InterfaceType::Array(t, _) => t.get(),
+        _ => return None,
+    };
+    match element {
+        InterfaceType::Function(_)
+        | InterfaceType::Parameter(_)
+        | InterfaceType::Str
+        | InterfaceType::Slice(_) => None,
+        // Plain char parameters always use unsigned bytes at this boundary.
+        InterfaceType::Char(_) => Some((ProgramType::UInt8.ptr(), 1)),
+        element => {
+            let ty = element.to_kernel_type().ptr();
+            Some((ty, i64::from(ty.pointee_width().unwrap_or(1))))
+        }
+    }
+}
+
+fn theorem_parameter_pointer(
+    program_type: ProgramType,
+    element_width: i64,
+    pointer_variable: Variable,
+) -> ProgramValue {
+    ProgramValue::typed_pointer(
+        Address::new(
+            AddressBase::ExternalArgument,
+            scale_int32_variable(pointer_variable, element_width),
+        ),
+        program_type,
+    )
 }
 
 fn pure_theorem_parameter_values_with_generic_pointers(
@@ -1075,20 +1056,45 @@ fn pure_theorem_parameter_values_with_generic_pointers(
         .enumerate()
         .filter_map(|(index, parameter)| {
             let interface_type = parameter.click_type().interface_type()?;
-            let value = theorem_symbolic_value(
-                interface_type,
-                Variable(index as u64),
-                Variable::produced(crate::kernel::Producer::PointerArgument, index as u64),
-            );
-            let value = if generic_pointers.contains(parameter.name()) {
-                match value {
-                    ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
-                        pointer.with_declared_object_class(parameter.pointer_object_class()),
-                    ),
-                    value => value,
+            let pointer_variable =
+                Variable::produced(crate::kernel::Producer::PointerArgument, index as u64);
+            let class = parameter.pointer_object_class();
+            let generic = generic_pointers.contains(parameter.name());
+            let build = || {
+                let value = theorem_symbolic_value(
+                    interface_type,
+                    Variable(index as u64),
+                    pointer_variable,
+                );
+                if generic {
+                    match value {
+                        ProgramValue::Pointer(pointer) => {
+                            ProgramValue::Pointer(pointer.with_declared_object_class(class.clone()))
+                        }
+                        value => value,
+                    }
+                } else {
+                    value.with_pointer_object_class(class.clone())
                 }
-            } else {
-                value.with_pointer_object_class(parameter.pointer_object_class())
+            };
+            // A pointer parameter's value reads only its shape, its pointer
+            // variable, its object class and whether it is generic: theorems
+            // over the same parameters share one allocation of it.
+            let value = match theorem_parameter_pointer_shape(interface_type) {
+                Some((program_type, element_width)) => {
+                    ProgramValue::Pointer(crate::kernel::Pointer::session_theorem_parameter(
+                        program_type,
+                        element_width,
+                        pointer_variable,
+                        class.clone(),
+                        generic,
+                        || match build() {
+                            ProgramValue::Pointer(pointer) => pointer,
+                            _ => unreachable!("a pointer parameter's value is a pointer"),
+                        },
+                    ))
+                }
+                None => build(),
             };
             Some((parameter.name().to_string(), value))
         })
@@ -1455,7 +1461,7 @@ fn verify_theorem_ensure(
         _ => None,
     };
     Ok(VerifiedPureTheorem {
-        theorem_definition: clone_theorem_definition_iteratively(theorem),
+        theorem_definition: theorem.clone(),
         ensure_index,
         ensure_clause: ensure_clause.clone(),
         proof_kind,
@@ -1518,6 +1524,8 @@ fn refinement_preparation_error(
                 | ExecutionLimit::BoolComparedWithInteger
                 | ExecutionLimit::BoolOrdered
                 | ExecutionLimit::BoolArithmetic
+                | ExecutionLimit::PureFunctionArity { .. }
+                | ExecutionLimit::PureFunctionArgumentType(_)
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional
@@ -2091,7 +2099,7 @@ fn check_direct_pure_goal_with_proof(
         TraceOrigin::enter(Some("solve"))
     };
     let (result, checks) = crate::surface::proof_diagnostics::capture_check_observations(|| {
-        crate::kernel::search::ProofSearch::try_solve_closure(&root)
+        crate::surface::proof::ProofSearch::try_solve_closure(&root)
     });
     let result = match result {
         Ok(result) => result,
@@ -2256,23 +2264,20 @@ fn verify_kernel_standard_theorem_axiom(
         law @ ("click::separation::separate_elements" | "click::separation::distinct_elements"),
     ) = theorem.name().split("::<").next()
     {
-        let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
-        {
-            Some(ProgramValue::Int32(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::Int32, word))
-                .ok_or_else(|| ClickError::new("elements index has no written int32 word")),
-            Some(ProgramValue::Int64(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::Int64, word))
-                .ok_or_else(|| ClickError::new("elements index has no written int64 word")),
-            Some(ProgramValue::UInt64(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::UInt64, word))
-                .ok_or_else(|| ClickError::new("elements index has no written uint64 word")),
-            _ => Err(ClickError::new(
-                "elements indices must be int32, int64, or uint64",
-            )),
+        let parameter = |index: usize| {
+            context
+                .values
+                .get(theorem.parameters()[index].name())
+                .and_then(ProgramValue::written_integer_operand)
+                .filter(|(format, _)| {
+                    matches!(
+                        format,
+                        MachineIntegerType::Int32
+                            | MachineIntegerType::Int64
+                            | MachineIntegerType::UInt64
+                    )
+                })
+                .ok_or_else(|| ClickError::new("elements indices must be int32, int64, or uint64"))
         };
         let Some(ProgramValue::Pointer(pointer)) =
             context.values.get(theorem.parameters()[0].name())
@@ -2305,19 +2310,18 @@ fn verify_kernel_standard_theorem_axiom(
                 | "click::separation::separate_adjacent_ranges"
         )
     ) {
-        let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
-        {
-            Some(ProgramValue::Int32(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::Int32, word))
-                .ok_or_else(|| ClickError::new("interval bound has no written int32 word")),
-            Some(ProgramValue::UInt64(value)) => value
-                .export_written_word()
-                .map(|word| (MachineIntegerType::UInt64, word))
-                .ok_or_else(|| ClickError::new("interval bound has no written uint64 word")),
-            _ => Err(ClickError::new(
-                "interval law bounds must be int32 or uint64",
-            )),
+        let parameter = |index: usize| {
+            context
+                .values
+                .get(theorem.parameters()[index].name())
+                .and_then(ProgramValue::written_integer_root)
+                .filter(|(format, _)| {
+                    matches!(
+                        format,
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt64
+                    )
+                })
+                .ok_or_else(|| ClickError::new("interval law bounds must be int32 or uint64"))
         };
         let Some(ProgramValue::Pointer(pointer)) =
             context.values.get(theorem.parameters()[0].name())
@@ -2353,9 +2357,9 @@ fn verify_kernel_standard_theorem_axiom(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
-                bounds[2].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
+                bounds[2].1,
                 law == Some("click::separation::contains_joined_ranges"),
             )
         } else if theorem.name().split("::<").next() == Some("click::separation::contains_rebase") {
@@ -2363,8 +2367,8 @@ fn verify_kernel_standard_theorem_axiom(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
             )
         } else if theorem.name().split("::<").next() == Some("click::separation::contains_element")
         {
@@ -2372,19 +2376,19 @@ fn verify_kernel_standard_theorem_axiom(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
-                bounds[2].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
+                bounds[2].1,
             )
         } else {
             crate::kernel::prove_separation_subrange(
                 pointer.clone(),
                 width,
                 format,
-                bounds[0].1.clone(),
-                bounds[1].1.clone(),
-                bounds[2].1.clone(),
-                bounds[3].1.clone(),
+                bounds[0].1,
+                bounds[1].1,
+                bounds[2].1,
+                bounds[3].1,
             )
         }
     } else if resource_law_shape(theorem.name()).is_some() {
@@ -2471,12 +2475,9 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt64(value)) => value.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written uint64 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::UInt64(value)) => Ok(crate::kernel::MachineOperandView::Shared(
+                    value.operand_root(),
+                )),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint64",
                     parameter.name()
@@ -2494,12 +2495,7 @@ fn verify_kernel_standard_theorem_axiom(
         let uint32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt32(term)) => term.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written uint32 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::UInt32(term)) => Ok(term.operand_view()),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint32",
                     parameter.name()
@@ -2542,12 +2538,7 @@ fn verify_kernel_standard_theorem_axiom(
         let int32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::Int32(term)) => term.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written int32 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::Int32(term)) => Ok(term.operand_view()),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be int32",
                     parameter.name()
@@ -3251,7 +3242,7 @@ fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn theorem_array_parameter_retains_the_theorem_point() {
@@ -3268,6 +3259,40 @@ mod tests {
             .expect("the theorem array parameter");
         assert!(context.point.id().is_some());
         assert_eq!(array.point.id(), context.point.id());
+    }
+
+    /// Theorems over the same pointer parameters hold one allocation of each
+    /// parameter's pointer within a session, so a term one theorem interned
+    /// is the term the other lowers. A new session builds its own.
+    #[test]
+    fn theorems_over_the_same_pointer_parameters_share_one_pointer() {
+        let file = crate::surface::parse(
+            "theorem first(node: int32*, bytes: uint8*) { ensures true; }\n\
+             theorem second(node: int32*, bytes: uint8*) { ensures true; }",
+        )
+        .unwrap();
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let pointer = |theorem: &TheoremDefinition, name: &str| {
+            let context =
+                pure_theorem_context(theorem, SpecDefinitions::new(&predicates, &functions))
+                    .unwrap();
+            match context.values.get(name) {
+                Some(ProgramValue::Pointer(pointer)) => pointer.clone(),
+                other => panic!("pointer parameter `{name}`, found {other:?}"),
+            }
+        };
+        let [first, second] = [0, 1].map(|index| &file.theorem_definitions()[index]);
+        let earlier = {
+            let _session = crate::kernel::VerificationSession::enter();
+            for name in ["node", "bytes"] {
+                assert!(pointer(first, name).shared() == pointer(second, name).shared());
+            }
+            assert!(pointer(first, "node").shared() != pointer(first, "bytes").shared());
+            pointer(first, "node")
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        assert!(pointer(first, "node").shared() != earlier.shared());
     }
 
     #[test]
@@ -3307,17 +3332,23 @@ mod tests {
     fn axiom_comparison_states_each_order_as_less_than_or_less_equal() {
         use crate::kernel::{MachineOperandView, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let word = |index| OldMachineTerm::var(crate::kernel::Variable(index));
+        let word = crate::kernel::test_terms::int32_variable;
+        let wide = |index| {
+            crate::kernel::test_terms::machine_variable(
+                MachineIntegerType::UInt64,
+                crate::kernel::Variable(index),
+            )
+        };
         let fact = |condition| Proposition::condition_is(condition, true);
         let signed_greater = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterThan,
-            [&word(0), &word(1)].map(MachineOperandView::Old),
+            [&word(0), &word(1)].map(MachineOperandView::Shared),
         );
         let unsigned_at_least = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::GreaterEqual,
-            [&word(2), &word(3)].map(MachineOperandView::Old),
+            [&wide(2), &wide(3)].map(MachineOperandView::Shared),
         );
         let greater = Proposition::Implies(
             Box::new(Proposition::condition_is(signed_greater.clone(), true)),
@@ -3327,30 +3358,30 @@ mod tests {
             )))),
         );
         let less = Proposition::Implies(
-            Box::new(fact(raw_machine_comparison(
+            Box::new(fact(raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 &word(1),
                 &word(0),
             ))),
-            Box::new(Proposition::Not(Box::new(fact(raw_machine_comparison(
+            Box::new(Proposition::Not(Box::new(fact(raw_root_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                &word(3),
-                &word(2),
+                &wide(3),
+                &wide(2),
             ))))),
         );
         assert_eq!(oriented_order_comparisons(&greater), less);
         assert_eq!(oriented_order_comparisons(&less), less);
         // Orientation swaps operands; it does not reverse the order.
-        let reversed = fact(raw_machine_comparison(
+        let reversed = fact(raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             &word(0),
             &word(1),
         ));
         assert_ne!(
-            oriented_order_comparisons(&fact(raw_machine_comparison(
+            oriented_order_comparisons(&fact(raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterThan,
                 &word(0),
@@ -3378,12 +3409,8 @@ mod tests {
                 "theorem guarded({parameters}) {{ {guard} {observation} ensures to_integer({expression}) == 1 by {{ close(); }} }}"
             );
             crate::surface::verify_c_sources(&source, &[]).unwrap();
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures to_integer("),
-            )
-            .unwrap();
+            let expanded =
+                crate::surface::claim_labels::expand_claim(&source, &[], "ensures to_integer(");
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
             for invalid in [
                 source.replace(&guard, ""),
@@ -3480,12 +3507,7 @@ mod tests {
             "ensures x == 0 by { apply(identity(x)); rewrite(x, 0); close(); }",
             "ensures x == 0 by { have x == 0 by close(); rewrite(x, 0); close(); }",
         ] {
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                source,
-                &[],
-                &crate::surface::claim_labels::claim(source, &[], label),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(source, &[], label);
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
         }
     }
@@ -3550,12 +3572,8 @@ mod tests {
         );
         for source in [source.to_string(), global_before_local] {
             crate::surface::verify_c_sources(&source, &[]).unwrap();
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures countdown(n)"),
-            )
-            .unwrap();
+            let expanded =
+                crate::surface::claim_labels::expand_claim(&source, &[], "ensures countdown(n)");
             crate::surface::proof::without_implicit_solve(|| {
                 crate::surface::verify_c_sources(&expanded, &[])
             })
@@ -3618,12 +3636,8 @@ mod tests {
             .unwrap()
             .0;
         crate::surface::verify_c_sources(source, &[]).unwrap();
-        let expanded = crate::surface::expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures guarded_countdown(n)"),
-        )
-        .unwrap();
+        let expanded =
+            crate::surface::claim_labels::expand_claim(source, &[], "ensures guarded_countdown(n)");
         crate::surface::verify_c_sources(&expanded, &[]).unwrap();
         let missing_evidence = source
             .lines()
@@ -3682,14 +3696,12 @@ mod tests {
         let verified = verify_instantiation_theorem(source).unwrap();
         assert!(matches!(verified.proof_certificate().unwrap().steps(),
             [ProofStep::Induct { .. }, ProofStep::Match { arms, .. }] if arms.len() == 2));
+        let joining = source.replace("match xs {", "match xs ensuring { fact xs == xs; } {");
+        verify_instantiation_theorem(&joining).expect("structural match can export facts");
         for (bad, diagnostic) in [
             (
                 source.replace("match xs", "match ys"),
                 "immediate recursive field",
-            ),
-            (
-                source.replace("match xs {", "match xs ensuring { fact xs == xs; } {"),
-                "does not take `ensuring`",
             ),
             (
                 source.replace("apply(ih(tail));", "let inner = induct(tail);"),
@@ -3724,12 +3736,7 @@ mod tests {
             "theorem branch_before_declaration(xs: Chain, n: int32) {\n    requires n >= 0;\n    ‸ensures",
             "theorem branch_after_declaration(xs: Chain, n: int32) {\n    requires n >= 0;\n    ‸ensures",
         ] {
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                source,
-                &[],
-                &crate::surface::claim_labels::claim(source, &[], theorem),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(source, &[], theorem);
             crate::surface::without_implicit_solve(|| {
                 crate::surface::verify_c_sources(&expanded, &[])
             })
@@ -3759,12 +3766,7 @@ mod tests {
             census.iter().all(|line| line.starts_with("raised\t")),
             "{census:#?}"
         );
-        let expanded = crate::surface::expand_c_claim_source_by_label(
-            continuation,
-            &[],
-            &crate::surface::claim_labels::claim(continuation, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(continuation, &[], "ensures");
         crate::surface::without_implicit_solve(|| crate::surface::verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
         let dangling =
@@ -3772,6 +3774,54 @@ mod tests {
         assert!(
             crate::surface::verify_c_sources(&dangling, &[]).is_err(),
             "match fields remain arm-local"
+        );
+    }
+
+    /// A range quantifier lowers to the same kernel universal and membership
+    /// guard as a written `forall ... implies`. Its lowering records the range,
+    /// so its goal raises as written, and `intro` opens the guard with the
+    /// binder; the written universal keeps its own form and its explicit guard.
+    #[test]
+    fn a_written_range_goal_raises_and_opens_as_a_range() {
+        let range = "function same(x: int32) -> int32 { x } theorem check(lo: int32, hi: int32) { requires lo < hi; ensures (lo..hi).all(|i| { i < hi }) by { reveal(same(lo)); intro() { close(); } } }";
+        let census = crate::surface::proof::raise_lower_census::capture(|| {
+            crate::surface::verify_c_sources(range, &[])
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        });
+        assert!(
+            census
+                .iter()
+                .any(|line| line.starts_with("raised\tspelling\t")
+                    && line.contains("(lo..hi).all(|i|")),
+            "{census:#?}"
+        );
+        let unsigned = "function same(x: uint64) -> uint64 { x } theorem check(n: uint64) { ensures (0u64..n).all(|k| { k < n }) by { reveal(same(n)); intro() { close(); } } }";
+        let census = crate::surface::proof::raise_lower_census::capture(|| {
+            crate::surface::verify_c_sources(unsigned, &[])
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        });
+        assert!(
+            census
+                .iter()
+                .any(|line| line.starts_with("raised\tspelling\t")
+                    && line.contains("(0u64..n).all(|k|")),
+            "{census:#?}"
+        );
+        let universal = "function same(x: int32) -> int32 { x } theorem check(lo: int32, hi: int32) { requires lo < hi; ensures forall (i: int32) { lo <= i and i < hi implies i < hi } by { reveal(same(lo)); intro() { intro() { close(); } } } }";
+        let census = crate::surface::proof::raise_lower_census::capture(|| {
+            crate::surface::verify_c_sources(universal, &[])
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        });
+        assert!(
+            census
+                .iter()
+                .any(|line| line.starts_with("raised\tspelling\t")
+                    && line.contains("forall (i: int32)")),
+            "{census:#?}"
+        );
+        assert!(
+            census.iter().all(|line| !line.contains(".all(")),
+            "{census:#?}"
         );
     }
 
@@ -3899,13 +3949,7 @@ mod tests {
     #[test]
     fn obtained_machine_witness_scope_retains_authority_and_expands() {
         let fixture = include_str!("../../../mdtests/obtain_pure_witness_scope.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let verified = verify_instantiation_theorem(source)
             .expect("obtained witnesses must resolve in later pure tactics");
         assert!(verified.kernel_authority.is_some());
@@ -4166,7 +4210,6 @@ mod tests {
                         instantiate(forall (k: int32) { k <= 0 }, x);
                         close();
                     }
-                    close();
                 }
             }
         "#;
@@ -4174,8 +4217,8 @@ mod tests {
             .replace("if flag == 0 {", "cases {\n flag == 0 => {")
             .replace("} else {", "}\n flag != 0 => {")
             .replace(
-                "                    }\n                    close();",
-                "                    }\n }\n                    close();",
+                "                    }\n                }",
+                "                    }\n }\n                }",
             );
         for source in [source, cases.as_str()] {
             let verified = verify_instantiation_theorem(source).unwrap();
@@ -4214,6 +4257,99 @@ mod tests {
                 source.replacen("instantiate(forall (k: int32) { k <= 0 }, x);", "", 1);
             let error = verify_instantiation_theorem(&wrong_sibling).unwrap_err();
             assert!(error.message().contains("close()"), "{}", error.message());
+        }
+    }
+
+    // Supply a primitive through the environment, as an imported
+    // library does. There is no body or theorem to reason from.
+    fn verify_mixed_function(source: &str) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+        let mut file = crate::surface::parser::parse_file_items(source)?;
+        let parameters = file.theorem_definitions()[0].parameters()[..4].to_vec();
+        file.click_function_definitions
+            .push(crate::surface::ClickFunctionDefinition {
+                name: "observe".into(),
+                type_parameters: Vec::new(),
+                parameters,
+                return_type: ClickType::Integer,
+                return_object_class: None,
+                decreases: None,
+                body: None,
+            });
+        crate::surface::validation::validate_click_definitions(&file)?;
+        crate::surface::verification::verify_click_file_theorems(&file)
+    }
+
+    fn mixed_function_theorems() -> impl Iterator<Item = (String, String)> {
+        let params = [
+            ("x", "int32"),
+            ("n", "Integer"),
+            ("flag", "Bool"),
+            ("p", "int32*"),
+        ];
+        let signature = params
+            .iter()
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let arguments = params.map(|(name, _)| name);
+        let first = format!("observe({})", arguments.join(", "));
+        params
+            .into_iter()
+            .enumerate()
+            .map(move |(position, (name, ty))| {
+                let mut changed = arguments;
+                changed[position] = "other";
+                let second = format!("observe({})", changed.join(", "));
+                let theorem = |assumption: &str, goal: &str| {
+                    format!(
+                        "theorem substitute_{position}({signature}, other: {ty}) {{
+                     requires {assumption};
+                     ensures {goal} by {{ close(); }}
+                 }}"
+                    )
+                };
+                let premise = format!("{name} == other");
+                let conclusion = format!("{first} == {second}");
+                (
+                    theorem(&premise, &conclusion),
+                    theorem(&conclusion, &premise),
+                )
+            })
+    }
+
+    #[test]
+    fn fresh_mixed_function_substitutes_and_replays() {
+        let claims: Vec<_> = mixed_function_theorems().map(|(claim, _)| claim).collect();
+        let source = claims.join("\n");
+        let verified =
+            verify_mixed_function(&source).unwrap_or_else(|e| panic!("{}\n{source}", e.report()));
+        assert_eq!(verified.len(), 4);
+        let expanded = claims
+            .iter()
+            .zip(verified)
+            .map(|(claim, theorem)| {
+                let certificate = format_proof_certificate(theorem.proof.as_ref().unwrap());
+                let (head, _) = claim.split_once(" by {").unwrap();
+                format!("{head} {certificate} }}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let replayed = crate::surface::without_proof_search(|| {
+            verify_mixed_function(&expanded).map_err(|e| e.report())
+        })
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+        assert_eq!(replayed.len(), 4);
+    }
+
+    #[test]
+    fn fresh_mixed_function_is_not_assumed_injective() {
+        for (_, converse) in mixed_function_theorems() {
+            let error = verify_mixed_function(&converse).unwrap_err();
+            assert!(
+                error.message().contains("close()") && error.message().contains("could not"),
+                "{}\n{converse}",
+                error.report()
+            );
         }
     }
 
@@ -4832,12 +4968,8 @@ pub(super) fn largest_constant_argument(application: &ClickFunctionApplication) 
 fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTerm> {
     let value = match ty {
         None => return Some(SyntaxTerm::IntegerLiteral(value.to_string())),
-        Some(ConstantType::Int8) => {
-            crate::kernel::int8(OldMachineTerm::constant(i8::try_from(value).ok()? as u32))
-        }
-        Some(ConstantType::UInt8) => crate::kernel::uint8(OldMachineTerm::constant(u32::from(
-            u8::try_from(value).ok()?,
-        ))),
+        Some(ConstantType::Int8) => crate::kernel::int8(i8::try_from(value).ok()? as u32),
+        Some(ConstantType::UInt8) => crate::kernel::uint8(u32::from(u8::try_from(value).ok()?)),
         Some(ConstantType::Int32) => crate::kernel::int32(i32::try_from(value).ok()? as u32),
         Some(ConstantType::UInt32) => crate::kernel::uint32(u32::try_from(value).ok()?),
         Some(ConstantType::Int64) => ProgramValue::int64_literal(i64::try_from(value).ok()?),

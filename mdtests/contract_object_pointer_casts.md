@@ -56,7 +56,7 @@ void sized_copy(struct rb_node* rb_old, struct rb_node* rb_new) {
     step();
     have separate(statement(2).footprint, memory((&old->size)[0..1])) by { close(); }
     have old->size == at(statement(2).entry, old->size) by {
-        preserve(memory((&old->size)[0..1]), statement(2));
+        close();
     }
 }
 struct sized_node* identity(struct rb_node* p) {

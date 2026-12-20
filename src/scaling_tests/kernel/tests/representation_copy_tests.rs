@@ -78,12 +78,8 @@ fn replacing_copy_initialization_visits_only_the_copied_runs() {
                 entry = entry.with_initialized_object(&source.offset_by_bytes(2 * index), 1);
             }
             entry = entry.with_initialized_object(&destination, 2 * count + 1);
-            let range = MemoryRange::new_with_element_width(
-                destination.clone(),
-                0u32.into(),
-                (2 * count).into(),
-                1,
-            );
+            let range =
+                crate::kernel::test_terms::int32_width_range(destination.clone(), 0, 2 * count, 1);
             let copy = crate::kernel::primitives::RepresentationCopyRange {
                 destination: destination.clone(),
                 source: source.clone(),

@@ -44,6 +44,14 @@ function checked_add(a: uint16, b: uint16) -> Option<uint16> {
     }
 }
 
+function checked_mul(a: uint16, b: uint16) -> Option<uint16> {
+    if to_integer(a) * to_integer(b) <= 65535 {
+        Option<uint16>::Some((a * b) as uint16)
+    } else {
+        Option<uint16>::None
+    }
+}
+
 function checked_sub(a: uint16, b: uint16) -> Option<uint16> {
     if b <= a { Option<uint16>::Some((a - b) as uint16) } else { Option<uint16>::None }
 }

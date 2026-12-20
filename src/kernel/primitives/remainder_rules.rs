@@ -1,13 +1,11 @@
 //! Local Euclidean remainder identities for machine integers. Every signed
 //! identity carries nonnegative, non-wrapping guards; uint64 divisors are
 //! checked at their full width.
-use super::{OldMachineTerm as B, StoredConditionTerm};
+use super::StoredConditionTerm;
 use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{MachineCastSpelling, cast_term};
 
 impl crate::kernel::BooleanOperandView<'_> {
     /// In the nonnegative signed-word range, both signed and unsigned
@@ -23,7 +21,7 @@ impl crate::kernel::BooleanOperandView<'_> {
     }
 }
 
-impl crate::kernel::machine_integer::comparison::NativeComparisonView<'_> {
+impl crate::kernel::machine_integer::comparison::NativeComparisonView {
     pub(crate) fn nonnegative_division_bound_guards(
         &self,
     ) -> Option<Vec<super::StoredConditionTerm>> {
@@ -56,14 +54,19 @@ impl crate::kernel::machine_integer::comparison::NativeComparisonView<'_> {
             if format != source {
                 return None;
             }
-            cast_operands = operands.map(|operand| signed_division_guard_operand(operand));
-            cast_operands.each_ref().map(DivisionGuardOperand::view)
+            // The same prefix can occur in each successive division guard.
+            // Keep checking casts compositional across those queries.
+            cast_operands = operands.map(|operand| {
+                crate::kernel::KernelTerm::retained_machine_operand(source, operand)
+                    .checking_machine_cast_preserving_sign_pairs(source, destination)
+            });
+            cast_operands.each_ref().map(V::Shared)
         };
         let compare = StoredConditionTerm::signed_word32_comparison_views;
-        let zero = B::constant(0);
+        let zero = crate::kernel::KernelTerm::int32_literal(0);
         let mut guards = vec![
-            compare(CompareRelation::LessEqual, V::Old(&zero), n),
-            compare(CompareRelation::LessThan, V::Old(&zero), d),
+            compare(CompareRelation::LessEqual, V::Shared(&zero), n),
+            compare(CompareRelation::LessThan, V::Shared(&zero), d),
         ];
         if let Some(upper) = upper
             && !same_division_guard_operand(n, upper)
@@ -78,21 +81,14 @@ fn same_division_guard_operand(
     left: crate::kernel::MachineOperandView<'_>,
     right: crate::kernel::MachineOperandView<'_>,
 ) -> bool {
-    use crate::kernel::{KernelTermImport, MachineOperandView as V};
+    use crate::kernel::MachineOperandView as V;
     if crate::kernel::machine_operand_syntax_cmp(left, right).is_eq() {
         return true;
     }
     match (left, right) {
-        (V::Old(a), V::Old(b)) => a == b,
         (V::Shared(a), V::Shared(b)) => {
             a.with_machine_observation_type(MachineIntegerType::Int32)
                 == b.with_machine_observation_type(MachineIntegerType::Int32)
-        }
-        (V::Shared(shared), V::Old(native)) | (V::Old(native), V::Shared(shared)) => {
-            KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, native)
-                .as_ref()
-                == Some(&shared.with_machine_observation_type(MachineIntegerType::Int32))
         }
     }
 }
@@ -112,278 +108,115 @@ fn division_operands(
     })
 }
 
-enum DivisionGuardOperand {
-    Native(B),
-    Shared(crate::kernel::SharedMachineIntegerTerm),
-}
-impl DivisionGuardOperand {
-    fn view(&self) -> crate::kernel::MachineOperandView<'_> {
-        match self {
-            Self::Native(value) => crate::kernel::MachineOperandView::Old(value),
-            Self::Shared(value) => value.operand_view(),
-        }
-    }
-}
-
-// Preserve the native checking constructor's constant and cast-composition
-// conventions. This is a checking premise, not a rewrite of a stored term.
-fn signed_division_guard_operand(
-    operand: crate::kernel::MachineOperandView<'_>,
-) -> DivisionGuardOperand {
-    use crate::kernel::MachineOperandView as V;
-    use MachineIntegerType::{Int32, UInt32};
-    match operand {
-        V::Old(value) => DivisionGuardOperand::Native(B::sign_cast32(UInt32, Int32, value.clone())),
-        V::Shared(root) if let Some(word @ B::Cast { .. }) = root.retained_machine_input() => {
-            DivisionGuardOperand::Native(B::sign_cast32(UInt32, Int32, word.clone()))
-        }
-        V::Shared(_) => {
-            DivisionGuardOperand::Shared(operand.retain(UInt32).checking_cast_operand(Int32))
-        }
-    }
-}
-
-impl B {
-    pub(crate) fn guarded_remainder_rewrite(
-        &self,
-    ) -> Option<(Vec<super::StoredConditionTerm>, Self)> {
-        match self {
-            B::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: _,
-                right: d,
-            } if d.uint64_as_const() == Some(1) => Some((Vec::new(), B::uint64_constant(0))),
-            // `n - n % d` is a multiple of `d`: the difference does not wrap,
-            // since a remainder is at most its dividend.
-            B::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: n,
-                right: d,
-            } if d.uint64_as_const().is_some_and(|d| d != 0)
-                && matches!(
-                    n.as_ref(),
-                    B::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Subtract, left: original, right: tail }
-                        if matches!(
-                            tail.as_ref(),
-                            B::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Remainder, left: tail_original, right: tail_d }
-                                if tail_original == original && tail_d == d
-                        )
-                ) =>
-            {
-                Some((Vec::new(), B::uint64_constant(0)))
-            }
-            // `(n - d) % d` is `n % d` when `d <= n`, where the difference
-            // does not wrap.
-            B::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: n,
-                right: d,
-            } if d.uint64_as_const().is_some_and(|d| d != 0)
-                && matches!(n.as_ref(), B::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Subtract, left: _, right: step } if step == d) =>
-            {
-                let B::RetainedBinary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Subtract,
-                    left: original,
-                    right: _,
-                } = n.as_ref()
-                else {
-                    unreachable!("matched above")
-                };
-                Some((
-                    vec![StoredConditionTerm::uint64_less_equal(
-                        d.as_ref().clone(),
-                        original.as_ref().clone(),
-                    )],
-                    B::uint64_remainder(original.as_ref().clone(), d.as_ref().clone()),
-                ))
-            }
-            B::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: n,
-                right: d,
-            } => Some((
-                vec![StoredConditionTerm::uint64_less_than(
-                    n.as_ref().clone(),
-                    d.as_ref().clone(),
-                )],
-                n.as_ref().clone(),
-            )),
-            binary_term!(Int32, Remainder, _, d) if d.as_const() == Some(1) => {
-                Some((Vec::new(), B::constant(0)))
-            }
-            binary_term!(Int32, Remainder, n, d) => {
-                let k = d.as_const()? as i32;
-                if k <= 0 {
-                    return None;
-                }
-                // The low word is a word of no signedness; σ of it, `x as
-                // uint32 as int32`, has its bits.
-                let low = match n.as_ref() {
-                    B::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value,
-                        from: MachineIntegerType::UInt32,
-                        to: MachineIntegerType::Int32,
-                    } => value.as_ref(),
-                    n => n,
-                };
-                if let cast_term!(UInt32From64, wide) = low
-                    && let B::RetainedBinary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Subtract,
-                        left: original,
-                        right: tail,
-                    } = wide.as_ref()
-                    && let B::RetainedBinary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Remainder,
-                        left: other_original,
-                        right: other_d,
-                    } = tail.as_ref()
-                    && original == other_original
-                    && other_d.uint64_as_const() == Some(k as u64)
-                {
-                    return Some((
-                        vec![StoredConditionTerm::uint64_less_equal(
-                            original.as_ref().clone(),
-                            B::uint64_constant(i32::MAX as u64),
-                        )],
-                        B::constant(0),
-                    ));
-                }
-                if let binary_term!(Int32, Subtract, original, step) = n.as_ref()
-                    && step == d
-                {
-                    return Some((
-                        vec![StoredConditionTerm::signed_less_equal(
-                            d.as_ref().clone(),
-                            original.as_ref().clone(),
-                        )],
-                        B::remainder(original.as_ref().clone(), d.as_ref().clone()),
-                    ));
-                }
-                Some((
-                    vec![
-                        StoredConditionTerm::signed_less_equal(B::constant(0), n.as_ref().clone()),
-                        StoredConditionTerm::signed_less_than(
-                            n.as_ref().clone(),
-                            d.as_ref().clone(),
-                        ),
-                    ],
-                    n.as_ref().clone(),
-                ))
-            }
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Variable;
     use crate::kernel::proof::term_rewrite::TermRewrite;
+    use crate::kernel::test_terms::{
+        binary, conditions, int32_literal, int32_var, legacy_cast, uint64_literal, uint64_var,
+    };
+    use crate::kernel::{KernelTerm, Variable};
     use std::collections::HashMap;
 
     #[test]
-    fn shared_division_bounds_keep_native_guard_shapes_without_exports() {
-        use crate::kernel::machine_integer::comparison::{
-            condition_for_operand_views, structural_native_comparison_of_integer_observation,
-        };
-        use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+    fn division_bounds_use_the_signed_values_of_both_unsigned_operands() {
+        use crate::kernel::{KernelTermExport, test_terms as t};
+        use CompareRelation::{Equal, GreaterEqual, LessEqual, LessThan};
+        use MachineIntegerType::{Int32, UInt16, UInt32};
         let _session = crate::kernel::VerificationSession::enter();
-        let n = B::add(B::var(Variable(990101)), B::var(Variable(990102)));
-        let d = B::add(B::var(Variable(990103)), B::constant(1));
-        let narrow = B::machine_integer_cast(
-            MachineIntegerType::UInt16,
-            MachineIntegerType::UInt32,
-            B::var(Variable(990104)),
+        let signed = |from, operand| {
+            t::machine_cast_spelled(MachineCastSpelling::Generic, from, Int32, operand)
+        };
+        let field = |relation, left: &KernelTerm, right: &KernelTerm| {
+            conditions::written_comparison(Int32, relation, [left, right])
+        };
+        let guards =
+            |goal: StoredConditionTerm| goal.producer_view().nonnegative_division_bound_guards();
+        let x = t::machine_variable(UInt32, Variable(990101));
+        let y = t::machine_variable(UInt32, Variable(990102));
+        let sum = binary(UInt32, MachineBinaryOp::Add, x, y);
+        let small = t::machine_variable(UInt16, Variable(990104));
+        let widened =
+            t::machine_cast_spelled(MachineCastSpelling::Generic, UInt16, UInt32, small.clone());
+        let denominator = binary(
+            UInt32,
+            MachineBinaryOp::Add,
+            t::machine_variable(UInt32, Variable(990103)),
+            KernelTerm::machine_word(UInt32, 1),
         );
-        for n in [n, narrow, B::constant(5)] {
-            for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-                for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
-                    let result = B::written_binary(format, op, n.clone(), d.clone());
-                    let mut results = vec![result.clone()];
-                    if format == MachineIntegerType::UInt32 {
-                        results.push(B::sign_cast32(format, MachineIntegerType::Int32, result));
-                    }
-                    for result in results {
-                        for (left, right) in [
-                            (B::constant(0), result.clone()),
-                            (result.clone(), n.clone()),
-                            (result, B::constant(99)),
-                        ] {
-                            for relation in [
-                                CompareRelation::LessEqual,
-                                CompareRelation::GreaterEqual,
-                                CompareRelation::LessThan,
-                                CompareRelation::Equal,
-                            ] {
-                                let native = crate::kernel::StoredConditionTerm::machine_compare(
-                                    MachineIntegerType::Int32,
-                                    relation,
-                                    left.clone(),
-                                    right.clone(),
-                                );
-                                let expected =
-                                    native.producer_view().nonnegative_division_bound_guards();
-                                let [a, b] = [&left, &right].map(|term| {
-                                    KernelTermImport::default()
-                                        .machine_arithmetic(MachineIntegerType::Int32, term)
-                                        .unwrap()
-                                });
-                                let shared = condition_for_operand_views(
-                                    MachineIntegerType::Int32,
-                                    relation,
-                                    [V::Shared(&a), V::Shared(&b)],
-                                );
-                                let exports = KernelTermExport::machine_export_count();
-                                let actual =
-                                    shared.producer_view().nonnegative_division_bound_guards();
-                                assert_eq!(KernelTermExport::machine_export_count(), exports);
-                                let actual = actual.map(|guards| {
-                                    guards
-                                        .into_iter()
-                                        .map(|condition| {
-                                            structural_native_comparison_of_integer_observation(
-                                                condition.producer_view(),
-                                                true,
-                                            )
-                                            .map(|(native, truth)| {
-                                                assert!(truth);
-                                                native
-                                            })
-                                            .unwrap_or(condition)
-                                        })
-                                        .collect::<Vec<_>>()
-                                });
-                                assert_eq!(actual, expected, "{native:?}");
-                            }
-                        }
-                    }
+        let d = signed(UInt32, denominator.clone());
+        let zero = int32_literal(0);
+        let upper = int32_literal(99);
+        let exports = KernelTermExport::machine_export_count();
+        for (n, reading) in [
+            (sum.clone(), signed(UInt32, sum)),
+            (widened, signed(UInt16, small)),
+            (KernelTerm::machine_word(UInt32, 5), int32_literal(5)),
+        ] {
+            for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
+                let quotient = binary(UInt32, op, n.clone(), denominator.clone());
+                let result = signed(UInt32, quotient);
+                let mut expected = vec![
+                    conditions::signed_less_equal(zero.clone(), reading.clone()),
+                    field(LessThan, &zero, &d),
+                ];
+                for goal in [
+                    field(LessEqual, &zero, &result),
+                    field(GreaterEqual, &result, &zero),
+                    field(LessEqual, &result, &reading),
+                ] {
+                    assert_eq!(guards(goal).as_ref(), Some(&expected));
                 }
+                expected.push(conditions::signed_less_equal(
+                    reading.clone(),
+                    upper.clone(),
+                ));
+                assert_eq!(guards(field(LessEqual, &result, &upper)), Some(expected));
+                for relation in [Equal, LessThan] {
+                    assert!(guards(field(relation, &result, &upper)).is_none());
+                }
+                let wrong_format = binary(Int32, op, n.clone(), denominator.clone());
+                let invalid = signed(UInt32, wrong_format.with_machine_observation_type(UInt32));
+                assert!(guards(field(LessEqual, &zero, &invalid)).is_none());
             }
         }
+        assert_eq!(exports, KernelTermExport::machine_export_count());
     }
 
     #[test]
     fn quotient_and_remainder_bounds_need_every_signed_range_guard() {
-        let n = B::var(Variable(100));
-        let d = B::var(Variable(101));
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = int32_var(Variable(100));
+        let d = int32_var(Variable(101));
         for result in [
-            binary_node!(Int32, Divide, n.clone(), d.clone()),
-            binary_node!(UInt32, Divide, n.clone(), d.clone()),
-            binary_node!(Int32, Remainder, n.clone(), d.clone()),
-            binary_node!(UInt32, Remainder, n.clone(), d.clone()),
+            binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Divide,
+                n.clone(),
+                d.clone(),
+            ),
+            binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Divide,
+                n.clone(),
+                d.clone(),
+            ),
+            binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Remainder,
+                n.clone(),
+                d.clone(),
+            ),
+            binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Remainder,
+                n.clone(),
+                d.clone(),
+            ),
         ] {
             for goal in [
-                StoredConditionTerm::signed_less_equal(B::constant(0), result.clone()),
-                StoredConditionTerm::signed_less_equal(result, B::constant(65535)),
+                conditions::signed_less_equal(int32_literal(0), result.clone()),
+                conditions::signed_less_equal(result, int32_literal(65535)),
             ] {
                 let guards = goal
                     .producer_view()
@@ -421,82 +254,95 @@ mod tests {
         }
     }
 
+    fn rewrite_remainder(
+        input: &KernelTerm,
+        facts: &HashMap<StoredConditionTerm, bool>,
+    ) -> KernelTerm {
+        let premises = HashMap::new();
+        let mut rewrite = TermRewrite::for_decided_guards(&premises, facts);
+        let output = rewrite
+            .shared_machine_operand(input)
+            .expect("remainder rewrite");
+        assert_eq!(rewrite.refusal(), None);
+        output
+    }
+
     #[test]
     fn remainder_rewrites_require_nonnegative_and_full_width_guards() {
-        let n = B::var(Variable(100));
-        let d = B::constant(4);
-        let input = B::remainder(B::subtract(n.clone(), d.clone()), d.clone());
-        let guard = StoredConditionTerm::signed_less_equal(d.clone(), n.clone());
+        use MachineBinaryOp::{Remainder, Subtract};
+        use MachineIntegerType::{Int32, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = int32_var(Variable(100));
+        let d = int32_literal(4);
+        let input = binary(
+            Int32,
+            Remainder,
+            binary(Int32, Subtract, n.clone(), d.clone()),
+            d.clone(),
+        );
+        let guard = conditions::signed_less_equal(d.clone(), n.clone());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        assert_eq!(rewrite_remainder(&input, &HashMap::new()), input);
         assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
+            rewrite_remainder(&input, &HashMap::from([(guard.clone(), false)])),
             input
         );
         assert_eq!(
-            TermRewrite::for_decided_guards(
-                &HashMap::new(),
-                &HashMap::from([(guard.clone(), false)])
-            )
-            .bits(&input),
-            input
-        );
-        assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::from([(guard, true)]))
-                .bits(&input),
-            B::remainder(n.clone(), d)
+            rewrite_remainder(&input, &HashMap::from([(guard, true)])),
+            binary(Int32, Remainder, n.clone(), d)
         );
 
-        let wide_d = B::uint64_constant(4);
-        let complete = B::uint32_from_64(B::uint64_subtract(
-            n.clone(),
-            B::uint64_remainder(n.clone(), wide_d),
-        ));
-        let input = B::remainder(complete, B::constant(4));
-        let guard =
-            StoredConditionTerm::uint64_less_equal(n.clone(), B::uint64_constant(i32::MAX as u64));
-        assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
-            input
+        let wide = uint64_var(Variable(100));
+        let tail = binary(UInt64, Remainder, wide.clone(), uint64_literal(4));
+        let complete = legacy_cast(
+            MachineCastSpelling::UInt32From64,
+            binary(UInt64, Subtract, wide.clone(), tail),
         );
+        let input = binary(Int32, Remainder, complete, int32_literal(4));
+        let guard = conditions::uint64_less_equal(wide, uint64_literal(i32::MAX as u64));
+        assert_eq!(rewrite_remainder(&input, &HashMap::new()), input);
         assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::from([(guard, true)]))
-                .bits(&input),
-            B::constant(0)
+            rewrite_remainder(&input, &HashMap::from([(guard, true)])),
+            int32_literal(0)
         );
 
         for divisor in [0u32, u32::MAX] {
-            let input = B::remainder(
-                B::subtract(n.clone(), B::constant(divisor)),
-                B::constant(divisor),
+            let d = int32_literal(divisor);
+            let input = binary(
+                Int32,
+                Remainder,
+                binary(Int32, Subtract, n.clone(), d.clone()),
+                d,
             );
-            assert_eq!(
-                TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
-                input
-            );
+            assert_eq!(rewrite_remainder(&input, &HashMap::new()), input);
         }
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
     }
 
     #[test]
     fn remainder_small_dividend_needs_both_signed_bounds() {
-        let n = B::var(Variable(100));
-        let input = B::remainder(n.clone(), B::constant(4));
-        let lower = StoredConditionTerm::signed_less_equal(B::constant(0), n.clone());
-        let upper = StoredConditionTerm::signed_less_than(n.clone(), B::constant(4));
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = int32_var(Variable(100));
+        let input = binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Remainder,
+            n.clone(),
+            int32_literal(4),
+        );
+        let lower = conditions::signed_less_equal(int32_literal(0), n.clone());
+        let upper = conditions::signed_less_than(n.clone(), int32_literal(4));
         for facts in [
             HashMap::new(),
             HashMap::from([(lower.clone(), true)]),
             HashMap::from([(upper.clone(), true)]),
         ] {
-            assert_eq!(
-                TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input),
-                input
-            );
+            assert_eq!(rewrite_remainder(&input, &facts), input);
         }
         assert_eq!(
-            TermRewrite::for_decided_guards(
-                &HashMap::new(),
-                &HashMap::from([(lower, true), (upper, true)])
-            )
-            .bits(&input),
+            rewrite_remainder(&input, &HashMap::from([(lower, true), (upper, true)])),
             n
         );
     }

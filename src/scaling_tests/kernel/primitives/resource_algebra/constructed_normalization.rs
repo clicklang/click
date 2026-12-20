@@ -21,11 +21,13 @@ fn constructed_normalization_bounds_neighbours_and_ignores_alias_classes() {
             let context = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(
                 (0..ranges).map(|index| {
                     let start = if axis == "duplicates" { 0 } else { index };
-                    ResourceFact::View(Resource::Memory(MemoryRange::new(
-                        pointer.clone(),
-                        start.into(),
-                        (start + 1).into(),
-                    )))
+                    ResourceFact::View(Resource::Memory(
+                        crate::kernel::test_terms::int32_literal_range(
+                            pointer.clone(),
+                            start,
+                            start + 1,
+                        ),
+                    ))
                 }),
             );
             let (normalized, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -63,7 +65,8 @@ fn singleton_normalization_retains_occurrences_without_alias_discovery() {
                 true,
             )
         });
-        let owner = ResourceFact::own_memory(MemoryRange::new(p, 0u32.into(), 1u32.into()));
+        let owner =
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1));
         let context =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone());
         let occurrence = context.unique_owned_occurrence_for_fact(&owner).unwrap().0;
@@ -87,30 +90,31 @@ fn singleton_normalization_retains_occurrences_without_alias_discovery() {
 
 #[test]
 fn constructed_normalization_omits_only_proven_empty_ranges() {
-    let start = OldMachineTerm::var(Variable(8_968_000));
-    let end = OldMachineTerm::var(Variable(8_968_001));
-    let range = ResourceFact::own_memory(MemoryRange::new(
+    use crate::kernel::test_terms as t;
+    let start = t::int32_variable(8_968_000);
+    let end = t::int32_variable(8_968_001);
+    let range = ResourceFact::own_memory(t::int32_width_range(
         Address::symbolic(Variable(8_968_002)),
-        start.clone(),
-        end.clone(),
+        &start,
+        &end,
+        4,
     ));
     let equal = |left, right| {
         StoredConditionTerm::machine_compare(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            left,
-            right,
+            [t::view(&left), t::view(&right)],
         )
     };
     let work = [4_u64, 16, 64].map(|count| {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = (0..count).fold(PureFactContext::new(), |facts, index| {
-            let adjacent = OldMachineTerm::var(Variable(8_968_100 + index));
-            let unrelated = OldMachineTerm::var(Variable(8_968_200 + index));
+            let adjacent = t::int32_variable(8_968_100 + index);
+            let unrelated = t::int32_variable(8_968_200 + index);
             facts
                 .assume_condition_field(equal(end.clone(), adjacent), true)
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(0u32.into(), unrelated),
+                    t::root_condition::signed_less_equal(t::int32_literal(0), unrelated),
                     true,
                 )
         });

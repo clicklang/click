@@ -130,7 +130,7 @@
                 "stdarg.h": "e0f7e6bc4f5706ebb1b7f68cce89a96ef335d84dc32cc68982551e7032fdc3c8",
                 "stddef.h": "6842e2bdc6186d40ba5893cfb07b56ea55f2a2426360041487cad189cafc119d",
                 "stdlib.h": "d262f01d2bd57f6e9a7f4f266672ba070d60a460e0aa538190ea84b01bd4f692",
-                "string.h": "42e1f77a451e1c3f375e66af8f44fd8294f9807112f5d74477f64f567ac163d0",
+                "string.h": "5ae67b9e316a847eb0523839b3ce192613ebb48061f9676d5fb19908454777ac",
                 "sys/types.h": "007fe1ae0ba0a2f54101c6828a01cd1da67c56a647d4f7c50c6543253c77ff1a"
               },
               "local_dependencies": {},
@@ -304,11 +304,11 @@
         "sources": {
           "adler32.c": {
             "artifact": {
-              "bytes": 13861,
+              "bytes": 13905,
               "path": ".click/captures/zlib/adler32.c.i",
-              "sha256": "1e8251d8babf9c04372d45f434c00aef159d08e4bc4819bd2feded09c5c5226b"
+              "sha256": "6fc9a120d65001ea9da01ae68d99aeb4a335e254e7091c9a226c8604da801e07"
             },
-            "identity": "39b061847a122f23160ee93c382325c41140a1bb210ea505b2e487672e05c5a7",
+            "identity": "64df8592c330850d51ea67b319bfa53e107ca5cdd8650aa588375e9a7773d227",
             "inputs": {
               "$unit/zconf.h": "f5134250a67d57459234b63858f0d9d3ef8dcc48e9e1028d3f4fdcf6eae677ae",
               "$unit/zlib.h": "8a5579af72ea4f427ff00a4150f0ccb3fc5c1e4379f726e101133b1ab9fc600c",
@@ -340,7 +340,7 @@
                 "stdarg.h": "e0f7e6bc4f5706ebb1b7f68cce89a96ef335d84dc32cc68982551e7032fdc3c8",
                 "stddef.h": "6842e2bdc6186d40ba5893cfb07b56ea55f2a2426360041487cad189cafc119d",
                 "stdlib.h": "d262f01d2bd57f6e9a7f4f266672ba070d60a460e0aa538190ea84b01bd4f692",
-                "string.h": "42e1f77a451e1c3f375e66af8f44fd8294f9807112f5d74477f64f567ac163d0",
+                "string.h": "5ae67b9e316a847eb0523839b3ce192613ebb48061f9676d5fb19908454777ac",
                 "sys/types.h": "007fe1ae0ba0a2f54101c6828a01cd1da67c56a647d4f7c50c6543253c77ff1a"
               },
               "local_dependencies": {},
@@ -515,11 +515,11 @@
         "sources": {
           "project/zlib/incremental.c": {
             "artifact": {
-              "bytes": 15706,
+              "bytes": 15750,
               "path": ".click/captures/zlib_incremental/project/zlib/incremental.c.i",
-              "sha256": "4110d19221188b5e212339465545874072ce8821520daad3bee14a6772cdb3ca"
+              "sha256": "644fa4ad84a2e76668c126420b7417d848c9d7eeb38552b28b5e9e011871c9bc"
             },
-            "identity": "0eee93b8e99a395044b4ad5d781149f24b5ed485cfb890efedbd3e169d7c9455",
+            "identity": "0a51c9d574ea2ee578c8c07c0d31e2409dc2e28511b2876ebcf5b7d9a0fa8aec",
             "inputs": {
               "$unit/vendor/zlib-1.3.1/adler32.c": "9cd1443a24ff2a3053961695bd432035c58347386a420d3388232376ebabe211",
               "$unit/vendor/zlib-1.3.1/zconf.h": "f5134250a67d57459234b63858f0d9d3ef8dcc48e9e1028d3f4fdcf6eae677ae",

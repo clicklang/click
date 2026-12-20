@@ -174,6 +174,7 @@ void rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 color) {
     have aligned(p, 4) by { deduce(aligned(p, 8)); }
     step_until(function.exit);
     if color == 0 {
+        finish();
         have rb->__rb_parent_color == address(p) by {
             rewrite(rb->__rb_parent_color, (address(p) + (color as uint64)) as uint64);
             rewrite(color, 0);
@@ -193,6 +194,7 @@ void rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 color) {
         have ((rb->__rb_parent_color & ~3) as (struct rb_node *)) == p by close();
         close();
     } else {
+        finish();
         have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
         have rb->__rb_parent_color == ((address(p) + 1u64) as uint64) by {
             rewrite(rb->__rb_parent_color, (address(p) + (color as uint64)) as uint64);
@@ -323,10 +325,10 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 deduce(at(statement(0).entry, separate(memory(root->rb_node), memory(old->__rb_parent_color))));
             }
             have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
-                preserve(memory(old->__rb_parent_color), statement(0).statement(1));
+                close();
             }
             have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
-                preserve(memory(old->__rb_parent_color), statement(0).statement(1));
+                close();
             }
             let after = fold(ctx_at(new, root), { model: Context::Top });
             close();
@@ -348,14 +350,14 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 deduce(at(statement(0).entry, separate(memory(parent->rb_left), memory(old->__rb_parent_color))));
             }
             have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
-                preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0));
+                close();
             }
             have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
-                preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0));
+                close();
             }
             have separate(statement(0).statement(0).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
             have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
-                preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(0));
+                close();
             }
             have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                 rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -393,14 +395,14 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                         deduce(at(statement(0).entry, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
                     }
                     have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();
                     have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                         rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -434,14 +436,14 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                         deduce(at(statement(0).entry, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
                     }
                     have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();
                     have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                         rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -486,7 +488,7 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                 have separate(statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                 have at(statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                     == at(statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                    preserve(memory(old->__rb_parent_color), statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                    close();
                 }
                 have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                 let after = fold(ctx_at(new, root), { model: Context::Top });
@@ -498,7 +500,7 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                     have separate(statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                     have at(statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).exit, load<uint64 *>(old))
                         == at(statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(1).statement(2).statement(0).statement(1).statement(0));
+                        close();
                     }
                     have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                     let after = fold(ctx_at(new, root), { model: Context::Top });
@@ -509,7 +511,7 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                     have separate(statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                     have at(statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                         == at(statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                        close();
                     }
                     have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                     let after = fold(ctx_at(new, root), { model: Context::Top });
@@ -536,13 +538,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                 have separate(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                 have at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                     == at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                    preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                    close();
                 }
                 have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                 have separate(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                 have at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, identity->__rb_parent_color)
                     == at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                    preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                    close();
                 }
                 have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                     rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -560,13 +562,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                     have separate(statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                     have at(statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0).exit, load<uint64 *>(old))
                         == at(statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0));
+                        close();
                     }
                     have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                     have separate(statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                     have at(statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0).exit, identity->__rb_parent_color)
                         == at(statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(0).statement(2).statement(0).statement(1).statement(0));
+                        close();
                     }
                     have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                         rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -583,13 +585,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                     have separate(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                     have at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                         == at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                        close();
                     }
                     have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                     have separate(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                     have at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, identity->__rb_parent_color)
                         == at(statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(0).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                        close();
                     }
                     have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                         rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -631,13 +633,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                         have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                         have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                             == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                            preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                            close();
                         }
                         have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                         have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                         have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, identity->__rb_parent_color)
                             == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                            preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                            close();
                         }
                         have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                             rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -655,13 +657,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).exit, load<uint64 *>(old))
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                                preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0));
+                                close();
                             }
                             have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).exit, identity->__rb_parent_color)
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                                preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0));
+                                close();
                             }
                             have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                                 rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -678,13 +680,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                                preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                                close();
                             }
                             have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, identity->__rb_parent_color)
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                                preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                                close();
                             }
                             have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                                 rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -722,13 +724,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                         have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                         have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                             == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                            preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                            close();
                         }
                         have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                         have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                         have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, identity->__rb_parent_color)
                             == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                            preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                            close();
                         }
                         have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                             rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -746,13 +748,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).exit, load<uint64 *>(old))
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                                preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0));
+                                close();
                             }
                             have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).exit, identity->__rb_parent_color)
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                                preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(0).statement(1).statement(0));
+                                close();
                             }
                             have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                                 rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -769,13 +771,13 @@ void __rb_change_child_rcu(struct rb_node* old, struct rb_node* new,
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(old->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, load<uint64 *>(old))
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, load<uint64 *>(old)) by {
-                                preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                                close();
                             }
                             have load<uint64 *>(old) == old(load<uint64 *>(old)) by close();
                             have separate(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
                             have at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).exit, identity->__rb_parent_color)
                                 == at(statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0).entry, identity->__rb_parent_color) by {
-                                preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1).statement(2).statement(1).statement(1).statement(2).statement(1).statement(0));
+                                close();
                             }
                             have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
                                 rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));

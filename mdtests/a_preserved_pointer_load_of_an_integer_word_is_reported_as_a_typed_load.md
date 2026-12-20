@@ -28,10 +28,10 @@ void g(struct node* old, struct node* new) {
         deduce(separate(memory(old->pc), memory(new->pc)));
     }
     have new->pc == at(s1, new->pc) by {
-        preserve(memory(new->pc), statement(1));
+        close();
     }
     have load<uint64 *>(new) == at(s1, load<uint64 *>(new)) by {
-        preserve(memory(new->pc), statement(1));
+        close();
     }
     have new->pc == 5 by close();
     step_until(function.exit);

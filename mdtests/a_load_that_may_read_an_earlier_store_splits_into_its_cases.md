@@ -59,7 +59,7 @@ int32 planned(int32 u) {
                 deduce(separate(memory(g[u]), memory(g[0])));
             }
             have g[0] == at(statement(1).region(1).entry, g[0]) by {
-                preserve(memory(g[0]), statement(1));
+                close();
             }
             close();
         }
@@ -87,7 +87,7 @@ int32 stepped(int32 u) {
                 deduce(separate(memory(g[u]), memory(g[0])));
             }
             have g[0] == at(statement(1).region(1).entry, g[0]) by {
-                preserve(memory(g[0]), statement(1));
+                close();
             }
             close();
         }

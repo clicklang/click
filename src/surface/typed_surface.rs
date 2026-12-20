@@ -132,13 +132,13 @@ pub(crate) enum SurfaceTerm {
     /// elaboration instantiated for this call: an Integer parameter's
     /// argument is typed, any other's stays as written.
     AlgebraicApply {
-        definition: Box<super::ClickFunctionDefinition>,
+        definition: std::sync::Arc<super::SurfaceFunction>,
         arguments: Vec<SurfaceArgument>,
     },
-    /// `Variant(fields...)` of the algebraic type `algebraic_type`, each
-    /// field at the kind the type's definition gives it.
+    /// `Variant(fields...)` retains the declaration that selected the
+    /// field types. Lowering needs no further name or schema lookup.
     AlgebraicConstructor {
-        algebraic_type: super::AlgebraicTypeApplication,
+        algebraic_type: crate::kernel::AlgebraicType,
         variant: String,
         fields: Vec<SurfaceField>,
     },
@@ -404,7 +404,7 @@ pub(crate) enum SurfaceTerm {
     /// elaboration instantiated for this call: an Integer parameter's
     /// argument is typed, any other's stays as written.
     Apply {
-        definition: Box<super::ClickFunctionDefinition>,
+        definition: std::sync::Arc<super::SurfaceFunction>,
         arguments: Vec<SurfaceArgument>,
     },
     /// An Integer application lowering inlines, because the function takes
@@ -460,7 +460,7 @@ pub(crate) enum SurfaceTerm {
     /// elaboration instantiated for this call: an Integer parameter's
     /// argument is typed, any other's stays as written.
     NativeApply {
-        definition: Box<super::ClickFunctionDefinition>,
+        definition: std::sync::Arc<super::SurfaceFunction>,
         arguments: Vec<SurfaceArgument>,
     },
     /// `to_int32(operand)` and the other conversions of an Integer operand

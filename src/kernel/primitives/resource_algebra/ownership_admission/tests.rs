@@ -4,11 +4,8 @@ fn at(id: u64) -> Address {
     Address::symbolic(Variable(8_770_000 + id))
 }
 fn owner(base: Address, start: u32, end: u32) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new_with_element_width(
-        base,
-        start.into(),
-        end.into(),
-        1,
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+        base, start, end, 1,
     ))
 }
 fn guard() -> ResourceFact {
@@ -197,19 +194,16 @@ fn checked_output_composition_carries_the_sources_occurrences_and_projections() 
 
 #[test]
 fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
-    let quantity = OldMachineTerm::var(Variable(8_770_099));
+    use crate::kernel::test_terms::{int32_literal, int32_var, root_condition, stored};
+
+    let quantity = int32_var(Variable(8_770_099));
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(quantity.clone(), 1u32.into()),
+        root_condition::int32_equal(quantity.clone(), int32_literal(1)),
         true,
     );
     let output = ResourceFact::Own(
-        Resource::Memory(MemoryRange::new_with_element_width(
-            at(0),
-            0u32.into(),
-            4u32.into(),
-            1,
-        )),
-        Box::new(quantity.into()),
+        Resource::Memory(crate::kernel::test_terms::int32_width_range(at(0), 0, 4, 1)),
+        Box::new(stored(quantity)),
     );
     for retained in [
         ResourceFact::own_composite("frame".into(), Vec::new()),
@@ -245,11 +239,12 @@ fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
 #[test]
 fn explicit_symbolic_boundary_covers_the_actual_partition_and_stays_branch_local() {
     let _session = crate::kernel::VerificationSession::enter();
-    let n = OldMachineTerm::var(Variable(8_770_210));
-    let m = OldMachineTerm::var(Variable(8_770_211));
-    let span = |a, b| ResourceFact::own_memory(MemoryRange::new_with_element_width(at(0), a, b, 1));
-    let left = span(0u32.into(), n.clone());
-    let right = span(m.clone(), 16u32.into());
+    use crate::kernel::test_terms as t;
+    let n = t::int32_variable(8_770_210);
+    let m = t::int32_variable(8_770_211);
+    let span = |a, b| ResourceFact::own_memory(t::int32_width_range(at(0), a, b, 1));
+    let left = span(t::int32_literal(0), n.clone());
+    let right = span(m.clone(), t::int32_literal(16));
     let output = span(n, m);
     let facts = PureFactContext::new();
     let frame = ResourceContext::new_with_equalities(&facts)
@@ -426,11 +421,11 @@ fn legacy_composition_checks_only_new_ownership_and_keeps_untouched_occurrences(
     // Raw descriptions still need the relationship to this exact frame.
     assert!(matches!(
         frame.clone().try_compose_with_fact(
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 at(0),
-                1u32.into(),
-                OldMachineTerm::var(Variable(8_770_999)),
                 1,
+                crate::kernel::test_terms::int32_var(Variable(8_770_999)),
+                1
             )),
             &facts
         ),

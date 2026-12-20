@@ -1,3 +1,5 @@
+use crate::kernel::proof::term_rewrite::TermRewrite;
+
 #[test]
 fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
     for ty in [T::Int32, T::UInt64] {
@@ -13,14 +15,13 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                         KernelTerm::variable(KernelType::Program(ty.program_type()), y);
                     let goal = |root: KernelTerm| {
                         let value = if fold {
-                            let start = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(x))
-                                // The endpoint wrapper currently uses an Int32
-                                // observation tag even for UInt64 fold syntax.
-                                .with_shared_operand(root.with_machine_observation_type(T::Int32))
-                                .unwrap();
-                            let end = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(
-                                Variable(1006303),
-                            ));
+                            let start = SharedIntegerRangeEndpoint::from_shared(
+                                root.with_machine_observation_type(T::Int32),
+                            )
+                            .unwrap();
+                            let end =
+                                SharedIntegerRangeEndpoint::from_shared(int32_variable(1006303))
+                                    .unwrap();
                             IntegerTerm::RangeFold {
                                 index: if ty == T::Int32 {
                                     IntegerRangeFoldIndex::Int32 { start, end }
@@ -45,11 +46,17 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                             true,
                         )
                     };
+                    let format = if ty == T::Int32 { T::Int32 } else { T::Int64 };
+                    let operands = [x, y].map(|id| {
+                        KernelTerm::variable(KernelType::Program(format.program_type()), id)
+                    });
                     let equality = Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                            if ty == T::Int32 { T::Int32 } else { T::Int64 },
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
+                            format,
                             CompareRelation::Equal,
-                            [&OldMachineTerm::var(x), &OldMachineTerm::var(y)],
+                            operands
+                                .each_ref()
+                                .map(crate::kernel::MachineOperandView::Shared),
                         ),
                         true,
                     );
@@ -98,13 +105,14 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
             let mut samples = Vec::new();
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
-                let x = OldMachineTerm::var(Variable(1006500));
-                let to = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006501)),
-                    then_term: x.clone().into(),
-                    else_term: OldMachineTerm::var(Variable(1006502)).into(),
-                };
-                let mut root = imported(ty, &x);
+                let source = crate::kernel::test_terms::int32_variable(1006500);
+                let condition = crate::kernel::StoredConditionTerm::variable(Variable(1006501));
+                let to = crate::kernel::test_terms::machine_if(
+                    &condition,
+                    source.clone(),
+                    crate::kernel::test_terms::int32_variable(1006502),
+                );
+                let mut root = crate::kernel::test_terms::machine_variable(ty, Variable(1006500));
                 for _ in 0..size {
                     root = KernelTerm::machine_binary_shared(ty, O::Add, [root.clone(), root]);
                 }
@@ -114,15 +122,9 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
                 let exports = KernelTermExport::machine_export_count();
                 let (mut result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        rewrite(&root, &x, &to, |leaf| {
-                            super::super::super::rewrite_term(leaf, &x, &to)
-                        })
-                        .unwrap()
+                        rewrite(&root, &source, &to).unwrap()
                     } else {
-                        let mut rewrite =
-                            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                                &x, &to,
-                            );
+                        let mut rewrite = TermRewrite::for_bits_checked(&source, &to);
                         let IntegerTerm::Machine(value) = rewrite.integer(&input) else {
                             panic!("observation")
                         };
@@ -138,7 +140,7 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
                     assert_eq!(arguments[0], arguments[1]);
                     result = arguments[0].clone();
                 }
-                assert_eq!(KernelTermExport::machine(&result).unwrap(), to);
+                assert_eq!(result, to.with_machine_observation_type(ty));
                 samples.push(work);
             }
             for pair in samples.windows(2) {
@@ -156,19 +158,21 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
                 let ty = T::Int32;
-                let leaf = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006700)),
-                    then_term: OldMachineTerm::var(Variable(1006701)).into(),
-                    else_term: OldMachineTerm::var(Variable(1006702)).into(),
-                };
+                let leaf = crate::kernel::test_terms::machine_if(
+                    &crate::kernel::StoredConditionTerm::variable(Variable(1006700)),
+                    crate::kernel::test_terms::int32_variable(1006701),
+                    crate::kernel::test_terms::int32_variable(1006702),
+                );
                 let mut source = leaf.clone();
                 for n in 0..size {
-                    source =
-                        OldMachineTerm::add(source, OldMachineTerm::var(Variable(1006800 + n)));
+                    source = crate::kernel::test_terms::int32_add(
+                        source,
+                        crate::kernel::test_terms::int32_variable(1006800 + n),
+                    );
                 }
-                let mut root = retained(ty, if hit { &source } else { &leaf });
-                let to = OldMachineTerm::var(Variable(1006703));
-                let mut expected = if hit { imported(ty, &to) } else { root.clone() };
+                let mut root = if hit { source.clone() } else { leaf };
+                let to = crate::kernel::test_terms::int32_variable(1006703);
+                let mut expected = if hit { to.clone() } else { root.clone() };
                 for _ in 0..size {
                     root = KernelTerm::machine_binary_shared(ty, O::Add, [root.clone(), root]);
                     expected =
@@ -180,15 +184,9 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
                 let exports = KernelTermExport::machine_export_count();
                 let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        rewrite(&root, &source, &to, |leaf| {
-                            super::super::super::rewrite_term(leaf, &source, &to)
-                        })
-                        .unwrap()
+                        rewrite(&root, &source, &to).unwrap()
                     } else {
-                        let mut rewrite =
-                            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                                &source, &to,
-                            );
+                        let mut rewrite = TermRewrite::for_bits_checked(&source, &to);
                         let IntegerTerm::Machine(value) = rewrite.integer(&input) else {
                             panic!("observation")
                         };
@@ -208,4 +206,26 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
             }
         }
     }
+}
+
+/// Rewriting by an equality whose source no leaf mentions costs the same
+/// work per leaf whatever the term's size, and exports nothing.
+#[test]
+fn unrelated_leaf_rewrite_is_linear_in_the_leaves() {
+    let mut work = Vec::new();
+    for leaves in [8u64, 16, 32] {
+        let _session = VerificationSession::enter();
+        let root = variable_sum(997_000, leaves);
+        let from = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998_000));
+        let to = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998_001));
+        let conversions = crate::omt_census::conversion_count();
+        let (result, measured) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite(&root, &from, &to).unwrap()
+        });
+        assert_eq!(result, root);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        work.push(measured);
+    }
+    // Equal increments per doubling of the leaves.
+    assert_eq!(work[2] - work[1], 2 * (work[1] - work[0]), "{work:?}");
 }

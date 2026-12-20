@@ -1,7 +1,6 @@
 //! Constant discovery uses shared class annotations. Contextual arithmetic
 //! retains selected exact source premises when implicit consulted premises are requested.
 use super::*;
-use crate::kernel::OldMachineTerm;
 use crate::kernel::assumptions::record_implicit_consulted_premises;
 use crate::kernel::{MachineCastSpelling as Cast, MachineOperandView as V, PureFactContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,7 +67,6 @@ impl EqualityGraph {
                             crate::kernel::assumptions::implicit_consulted_premises_capturing(),
                         )
                     }),
-                V::Old(_) => None,
             };
             if miss_key.is_some_and(|key| {
                 SHARED_WIDE_CONSTANT_MISSES.with(|memo| memo.borrow().contains(&key))
@@ -76,7 +74,6 @@ impl EqualityGraph {
                 return None;
             }
             let identity = match term {
-                V::Old(term) => (false, term as *const OldMachineTerm as usize as u64),
                 V::Shared(term) => (true, term.id()),
             };
             if let Some(memoized) = memo.get(&identity) {
@@ -228,13 +225,11 @@ impl EqualityGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Proposition;
     use crate::kernel::assumptions::{
         capture_implicit_consulted_premises, collect_consulted_premises,
     };
-    use crate::kernel::{
-        IntegerTerm, KernelTerm, KernelTermImport, KernelType, SharedMachineIntegerTerm,
-    };
+    use crate::kernel::{IntegerTerm, KernelTerm, KernelType, SharedMachineIntegerTerm};
+    use crate::kernel::{Proposition, test_terms as terms};
 
     #[test]
     fn shared_wide_constants_keep_exact_sources_and_branch_scope() {
@@ -291,25 +286,21 @@ mod tests {
     fn wide_source_index_keeps_a_written_endpoint_when_canonicalization_changes_it() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let written = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: format,
-            to: format,
-            value: Box::new(OldMachineTerm::var(Variable(995879))),
-        };
-        assert_ne!(crate::kernel::canonical_term(&written), written);
-        let operand = SharedMachineIntegerTerm::from_shared(
+        // The same-format conversion of a variable is rewritten by
+        // canonicalization; the index must keep the written endpoint.
+        let written = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
             format,
-            KernelTermImport::default()
-                .machine_arithmetic(format, &written)
-                .unwrap(),
-        )
-        .unwrap();
+            format,
+            crate::kernel::test_terms::machine_variable(format, Variable(995879)),
+        );
+        assert_ne!(crate::kernel::eval::canonical_root(&written), written);
+        let operand = SharedMachineIntegerTerm::from_shared(format, written.clone()).unwrap();
         let source = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::root_condition::written_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&written, &OldMachineTerm::uint64_constant(7)],
+                [&written, &crate::kernel::test_terms::uint64_literal(7)],
             ),
             true,
         );
@@ -327,64 +318,59 @@ mod tests {
     #[test]
     fn shared_wide_casts_preserve_sign_extension_and_low_words() {
         let _session = crate::kernel::VerificationSession::enter();
+        use MachineCastSpelling::*;
         use MachineIntegerType as Ty;
-        for (ty, written, expected) in [
+        for (encoding, source, ty, bits, expected) in [
             (
+                Int64From32,
+                Ty::Int32,
                 Ty::Int64,
-                OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::Int64From32,
-                    Box::new(OldMachineTerm::constant(u32::MAX)),
-                ),
+                u32::MAX as u128,
                 u64::MAX,
             ),
             (
+                UInt64FromInt32,
+                Ty::Int32,
                 Ty::UInt64,
-                OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::UInt64FromInt32,
-                    Box::new(OldMachineTerm::constant(u32::MAX)),
-                ),
+                u32::MAX as u128,
                 u64::MAX,
             ),
             (
+                Int64FromUInt32,
+                Ty::UInt32,
                 Ty::Int64,
-                OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::Int64FromUInt32,
-                    Box::new(OldMachineTerm::uint32_constant(u32::MAX)),
-                ),
+                u32::MAX as u128,
                 u32::MAX as u64,
             ),
             (
+                UInt64From32,
+                Ty::UInt32,
                 Ty::UInt64,
-                OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::UInt64From32,
-                    Box::new(OldMachineTerm::uint32_constant(u32::MAX)),
-                ),
+                u32::MAX as u128,
                 u32::MAX as u64,
             ),
             (
+                UInt64FromInt64,
+                Ty::Int64,
                 Ty::UInt64,
-                OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::UInt64FromInt64,
-                    Box::new(OldMachineTerm::int64_constant(-3)),
-                ),
+                (-3i64) as u64 as u128,
                 (-3i64) as u64,
             ),
             (
+                UInt32From64,
+                Ty::UInt64,
                 Ty::UInt32,
-                OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::UInt32From64,
-                    Box::new(OldMachineTerm::uint64_constant(0x1234567887654321)),
-                ),
+                0x1234567887654321,
                 0x87654321,
             ),
         ] {
-            let shared = SharedMachineIntegerTerm::from_shared(
+            let root = terms::machine_cast_spelled(
+                encoding,
+                source,
                 ty,
-                KernelTermImport::default()
-                    .machine_arithmetic(ty, &written)
-                    .unwrap(),
-            )
-            .unwrap();
+                KernelTerm::machine_word(source, bits),
+            );
+            let shared = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
             let context = PureFactContext::new();
             assert_eq!(
                 capture_implicit_consulted_premises(
@@ -394,7 +380,7 @@ mod tests {
             );
             assert_eq!(
                 capture_implicit_consulted_premises(
-                    || context.wide_constant_from_equalities(&written)
+                    || context.wide_constant_from_equalities_view(V::Shared(&root))
                 ),
                 Some(expected)
             );
@@ -418,21 +404,13 @@ mod tests {
             (Ty::Int64, Op::Remainder, (-9i64) as u64, 4, Some(u64::MAX)),
             (Ty::UInt64, Op::BitwiseXor, 5, 3, Some(6)),
         ] {
-            let literal = |value| {
-                if ty == Ty::Int64 {
-                    OldMachineTerm::int64_constant(value as i64)
-                } else {
-                    OldMachineTerm::uint64_constant(value)
-                }
-            };
-            let written = OldMachineTerm::written_binary(ty, op, literal(a), literal(b));
-            let shared = SharedMachineIntegerTerm::from_shared(
+            let root = terms::machine_binary(
                 ty,
-                KernelTermImport::default()
-                    .machine_arithmetic(ty, &written)
-                    .unwrap(),
-            )
-            .unwrap();
+                op,
+                KernelTerm::machine_word(ty, a.into()),
+                KernelTerm::machine_word(ty, b.into()),
+            );
+            let shared = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
             let actual = capture_implicit_consulted_premises(|| {
                 context.wide_constant_from_equalities_view(shared.operand_view())
             });
@@ -440,7 +418,7 @@ mod tests {
             assert!(!shared.has_boxed_operand());
             assert_eq!(
                 capture_implicit_consulted_premises(
-                    || context.wide_constant_from_equalities(&written)
+                    || context.wide_constant_from_equalities_view(V::Shared(&root))
                 ),
                 expected
             );
@@ -454,24 +432,30 @@ mod tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let p = OldMachineTerm::var(Variable(995_901));
-        let m = OldMachineTerm::var(Variable(995_902));
-        let one = OldMachineTerm::uint64_constant(1);
-        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+        let p = terms::uint64_var(Variable(995_901));
+        let m = terms::uint64_var(Variable(995_902));
+        let one = terms::uint64_literal(1);
+        let equal = |left: &KernelTerm, right: &KernelTerm| {
             Proposition::condition_is(
                 StoredConditionTerm::written_machine_comparison(
                     ty,
                     CompareRelation::Equal,
-                    [left, right].map(MachineOperandView::Old),
+                    [left, right].map(MachineOperandView::Shared),
                 ),
                 true,
             )
         };
         // p and m define each other; only p has a literal.
         let facts = [
-            equal(&p, &OldMachineTerm::add_at(ty, m.clone(), one.clone())),
-            equal(&m, &OldMachineTerm::subtract_at(ty, p.clone(), one.clone())),
-            equal(&p, &OldMachineTerm::uint64_constant(3)),
+            equal(
+                &p,
+                &terms::machine_binary(ty, MachineBinaryOp::Add, m.clone(), one.clone()),
+            ),
+            equal(
+                &m,
+                &terms::machine_binary(ty, MachineBinaryOp::Subtract, p.clone(), one.clone()),
+            ),
+            equal(&p, &terms::uint64_literal(3)),
         ];
         let context = || {
             facts
@@ -479,18 +463,44 @@ mod tests {
                 .cloned()
                 .fold(PureFactContext::new(), PureFactContext::assume_proposition)
         };
-        let doubled =
-            OldMachineTerm::multiply_at(ty, m.clone(), OldMachineTerm::uint64_constant(2));
-        let query = OldMachineTerm::add_at(ty, doubled.clone(), one);
+        let doubled = terms::machine_binary(
+            ty,
+            MachineBinaryOp::Multiply,
+            m.clone(),
+            terms::uint64_literal(2),
+        );
+        let query = terms::machine_binary(ty, MachineBinaryOp::Add, doubled.clone(), one);
         EqualityGraph::clear_constant_query_memos();
-        assert_eq!(context().wide_constant_from_equalities(&query), Some(5));
+        assert_eq!(
+            context().wide_constant_from_equalities_view(
+                crate::kernel::MachineOperandView::Shared(&query)
+            ),
+            Some(5)
+        );
         EqualityGraph::clear_constant_query_memos();
         // Evaluating p first reaches m through p's own definition, where the
         // cycle back to p is cut; m's miss there is specific to that path.
         let facts_context = context();
-        facts_context.wide_constant_from_equalities(&OldMachineTerm::add_at(ty, p, doubled));
-        assert_eq!(facts_context.wide_constant_from_equalities(&query), Some(5));
-        assert_eq!(context().wide_constant_from_equalities(&query), Some(5));
+        facts_context.wide_constant_from_equalities_view(
+            crate::kernel::MachineOperandView::Shared(&terms::machine_binary(
+                ty,
+                MachineBinaryOp::Add,
+                p,
+                doubled,
+            )),
+        );
+        assert_eq!(
+            facts_context.wide_constant_from_equalities_view(
+                crate::kernel::MachineOperandView::Shared(&query)
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            context().wide_constant_from_equalities_view(
+                crate::kernel::MachineOperandView::Shared(&query)
+            ),
+            Some(5)
+        );
     }
 
     /// A cycle cut inside one query is that query's own: it keeps the cut
@@ -504,15 +514,15 @@ mod tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let p = OldMachineTerm::var(Variable(995_911));
-        let m = OldMachineTerm::var(Variable(995_912));
-        let one = OldMachineTerm::uint64_constant(1);
-        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+        let p = terms::uint64_var(Variable(995_911));
+        let m = terms::uint64_var(Variable(995_912));
+        let one = terms::uint64_literal(1);
+        let equal = |left: &KernelTerm, right: &KernelTerm| {
             Proposition::condition_is(
                 StoredConditionTerm::written_machine_comparison(
                     ty,
                     CompareRelation::Equal,
-                    [left, right].map(MachineOperandView::Old),
+                    [left, right].map(MachineOperandView::Shared),
                 ),
                 true,
             )
@@ -520,25 +530,42 @@ mod tests {
         // p and m define each other and neither has a literal: every
         // evaluation of p cuts the cycle back to p.
         let context = [
-            equal(&p, &OldMachineTerm::add_at(ty, m.clone(), one.clone())),
-            equal(&m, &OldMachineTerm::subtract_at(ty, p.clone(), one)),
+            equal(
+                &p,
+                &terms::machine_binary(ty, MachineBinaryOp::Add, m.clone(), one.clone()),
+            ),
+            equal(
+                &m,
+                &terms::machine_binary(ty, MachineBinaryOp::Subtract, p.clone(), one),
+            ),
         ]
         .into_iter()
         .fold(PureFactContext::new(), PureFactContext::assume_proposition);
-        let query = OldMachineTerm::add_at(
+        let query = terms::machine_binary(
             ty,
+            MachineBinaryOp::Add,
             p,
-            OldMachineTerm::multiply_at(ty, m, OldMachineTerm::uint64_constant(2)),
+            terms::machine_binary(ty, MachineBinaryOp::Multiply, m, terms::uint64_literal(2)),
         );
         EqualityGraph::clear_constant_query_memos();
         let epoch = crate::kernel::assumptions::incomplete_reasoning_epoch();
-        assert_eq!(context.wide_constant_from_equalities(&query), None);
+        assert_eq!(
+            context.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Shared(
+                &query
+            )),
+            None
+        );
         assert_eq!(
             crate::kernel::assumptions::incomplete_reasoning_epoch(),
             epoch,
             "a query's own cycle cut must not reach enclosing memos"
         );
-        assert_eq!(context.wide_constant_from_equalities(&query), None);
+        assert_eq!(
+            context.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Shared(
+                &query
+            )),
+            None
+        );
     }
 }
 

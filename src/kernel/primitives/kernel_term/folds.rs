@@ -3,18 +3,18 @@
 //! their scope. Construction reads no facts and performs no fold reduction.
 use super::*;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum KernelFoldIndex {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum KernelFoldIndex {
     Int32,
     UInt64,
     Integer,
 }
 
 impl KernelFoldIndex {
-    pub(crate) fn ty(self) -> KernelType {
+    pub fn ty(self) -> KernelType {
         match self {
-            Self::Int32 => KernelType::Program(MachineIntegerType::Int32.program_type()),
-            Self::UInt64 => KernelType::Program(MachineIntegerType::UInt64.program_type()),
+            Self::Int32 => KernelType::machine_integer(MachineIntegerType::Int32),
+            Self::UInt64 => KernelType::machine_integer(MachineIntegerType::UInt64),
             Self::Integer => KernelType::Integer,
         }
     }
@@ -23,15 +23,27 @@ impl KernelFoldIndex {
 /// A shallow payload: expression children are common handles, not native
 /// expression trees. Exact binder identities remain distinct from alpha keys.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct KernelFold {
-    pub(crate) index: KernelFoldIndex,
-    pub(crate) accumulator: Variable,
-    pub(crate) item: Variable,
+pub struct KernelFold(FoldParts);
+
+/// The validated parts remain readable for visitors, but replacing a child
+/// or a binder goes through the fold's own formation rules.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct FoldParts {
+    pub index: KernelFoldIndex,
+    pub accumulator: Variable,
+    pub item: Variable,
     /// Start, end, initial value, body, in that order.
-    pub(crate) arguments: [KernelTerm; 4],
+    pub arguments: [KernelTerm; 4],
     /// The accumulator's and item's written names, kept from the fold's
     /// lowering for raising. They take no part in identity or interning.
-    pub(crate) names: FoldBinderNames,
+    pub names: FoldBinderNames,
+}
+
+impl std::ops::Deref for KernelFold {
+    type Target = FoldParts;
+    fn deref(&self) -> &FoldParts {
+        &self.0
+    }
 }
 
 enum Int32FoldBody {
@@ -41,7 +53,16 @@ enum Int32FoldBody {
 }
 
 impl KernelFold {
-    pub(crate) fn new(
+    /// Typed declarations introduced after the endpoints and initial value.
+    /// Equal variable numbers in different domains are different binders.
+    pub(in crate::kernel) fn body_binders(&self) -> [(Variable, KernelType); 2] {
+        [
+            (self.accumulator, self.result_type().clone()),
+            (self.item, self.index.ty()),
+        ]
+    }
+
+    pub fn new(
         index: KernelFoldIndex,
         accumulator: Variable,
         item: Variable,
@@ -60,18 +81,41 @@ impl KernelFold {
         {
             return Err("unsupported fold result type");
         }
-        Ok(Self {
+        if accumulator == item && arguments[2].ty() == &index.ty() {
+            return Err("fold accumulator and item must be distinct binders in the same domain");
+        }
+        Ok(Self(FoldParts {
             index,
             accumulator,
             item,
             arguments,
             names: FoldBinderNames::default(),
-        })
+        }))
+    }
+
+    /// A rewrite can rename the two bound variables and rewrite their
+    /// body. It cannot switch between a program fold and an Integer fold.
+    pub(in crate::kernel) fn rewritten(
+        &self,
+        accumulator: Variable,
+        item: Variable,
+        arguments: [KernelTerm; 4],
+    ) -> Option<Self> {
+        if arguments[2].ty() != self.result_type() {
+            return None;
+        }
+        Self::new(self.index, accumulator, item, arguments)
+            .ok()
+            .map(|fold| fold.with_names(self.names.clone()))
+    }
+
+    pub(in crate::kernel) fn with_arguments(&self, arguments: [KernelTerm; 4]) -> Option<Self> {
+        self.rewritten(self.accumulator, self.item, arguments)
     }
 
     /// This fold with the accumulator and item spelled as written.
-    pub(crate) fn with_names(mut self, names: FoldBinderNames) -> Self {
-        self.names = names;
+    pub fn with_names(mut self, names: FoldBinderNames) -> Self {
+        self.0.names = names;
         self
     }
 
@@ -145,9 +189,9 @@ impl KernelFold {
         if !root.has_machine_folds() {
             return None;
         }
-        let reduced = crate::kernel::memory_history::map_shared_machine_substitution_with_cache(
-            value,
-            |leaf| Some(leaf.clone()),
+        let reduced = crate::kernel::memory_history::map_machine_root(
+            root,
+            |node| Some(node.clone()),
             crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
             |node| node.has_machine_folds() && !matches!(node.node(), KernelTermNode::Fold(_)),
             |node| {
@@ -156,10 +200,10 @@ impl KernelFold {
                     _ => None,
                 })
             },
+            |guard| Some(guard.clone()),
             reads,
         )?;
-        let reduced = reduced.shared_operand()?;
-        (reduced != root).then(|| reduced.clone())
+        (reduced != *root).then_some(reduced)
     }
 
     fn literal_machine_bounds(&self) -> Option<(i32, i32)> {
@@ -169,7 +213,7 @@ impl KernelFold {
 
     /// Existing machine fold evaluation, used only by checking. Construction
     /// and lowering keep a symbolic fold unchanged.
-    pub(crate) fn simplify_machine(&self) -> Option<KernelTerm> {
+    pub fn simplify_machine(&self) -> Option<KernelTerm> {
         if let Some(result) = self.trivial_int32_result() {
             return Some(result);
         }
@@ -187,10 +231,7 @@ impl KernelFold {
         let accumulator = KernelTerm::variable(ty.clone(), self.accumulator);
         let item = KernelTerm::variable(ty, self.item);
         let substitute = |body: &KernelTerm, binder: &KernelTerm, value: &KernelTerm| {
-            let mut rewrite = TermRewrite::for_bits(
-                MachineOperandView::Shared(binder),
-                MachineOperandView::Shared(value),
-            );
+            let mut rewrite = TermRewrite::for_bits(binder, value);
             rewrite.enable_registered_load_resolution();
             let result = rewrite.shared_machine_operand(body);
             let refusal = rewrite.refusal();
@@ -203,24 +244,24 @@ impl KernelFold {
             let index = KernelTerm::int32_literal(index as u32);
             let step = substitute(body, &item, &index)?;
             let result = substitute(&step, &accumulator, &value)?;
-            let retained =
-                SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, result)?;
-            value = crate::kernel::memory_history::map_shared_pointer_index(
-                &retained,
-                |leaf| Some(leaf.clone()),
+            value = crate::kernel::memory_history::map_machine_root(
+                &result,
+                |node| Some(node.clone()),
                 crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
-            )?
-            .shared_operand()?
-            .clone();
+                |node| !matches!(node.node(), KernelTermNode::Fold(_)),
+                |_| Ok(None),
+                |guard| Some(guard.clone()),
+                &mut std::collections::HashMap::new(),
+            )?;
         }
         Some(value)
     }
 
-    pub(crate) fn into_term(self) -> KernelTerm {
+    pub fn into_term(self) -> KernelTerm {
         KernelTerm::intern(self.result_type().clone(), KernelTermNode::Fold(self))
     }
 
-    pub(crate) fn result_type(&self) -> &KernelType {
+    pub fn result_type(&self) -> &KernelType {
         self.arguments[2].ty()
     }
 
@@ -287,91 +328,16 @@ impl KernelFold {
         )
     }
 
-    pub(crate) fn import_machine(source: &OldMachineTerm) -> Option<Self> {
-        Self::import_machine_in(&mut KernelTermImport::default(), source)
-    }
-
-    pub(crate) fn import_machine_in(
-        import: &mut KernelTermImport,
-        source: &OldMachineTerm,
-    ) -> Option<Self> {
-        let OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } = source
-        else {
-            return None;
-        };
-        Some(Self::from_machine_parts(
-            import,
-            *accumulator,
-            *item,
-            [start, end, initial, body],
-        ))
-    }
-
-    pub(in crate::kernel) fn from_owned_machine_parts(
-        accumulator: Variable,
-        item: Variable,
-        arguments: [OldMachineTerm; 4],
-    ) -> Self {
-        let arguments = arguments
-            .map(|word| KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, word));
-        Self::new(KernelFoldIndex::Int32, accumulator, item, arguments)
-            .expect("native machine fold types")
-    }
-
-    pub(crate) fn from_machine_parts(
-        import: &mut KernelTermImport,
-        accumulator: Variable,
-        item: Variable,
-        arguments: [&OldMachineTerm; 4],
-    ) -> Self {
-        let arguments = arguments.map(|term| {
-            KernelTerm::retained_machine_operand_in(
-                import,
-                MachineIntegerType::Int32,
-                MachineOperandView::Old(term),
-            )
-        });
-        Self::new(KernelFoldIndex::Int32, accumulator, item, arguments)
-            .expect("native machine fold types")
-    }
-
-    /// Written result for tests exercising native proof entry points.
-    #[cfg(test)]
-    pub(in crate::kernel) fn checked_machine_word(
-        start: OldMachineTerm,
-        end: OldMachineTerm,
-        initial: OldMachineTerm,
-        accumulator: Variable,
-        item: Variable,
-        body: OldMachineTerm,
-    ) -> OldMachineTerm {
-        let fold = Self::from_machine_parts(
-            &mut KernelTermImport::for_exact_field_inputs(),
-            accumulator,
-            item,
-            [&start, &end, &initial, &body],
-        );
-        let result = fold.simplify_machine().unwrap_or_else(|| fold.into_term());
-        KernelTermExport::machine(&result).expect("written int32 fold result")
-    }
-
-    /// Explicit compatibility boundary for the remaining Integer consumers.
-    /// Machine endpoints retain common operands instead of exporting prefixes.
-    pub(crate) fn integer_compatibility(
-        &self,
-        export: &mut KernelTermExport,
-    ) -> Result<IntegerTerm, &'static str> {
+    /// All four inputs already have handles. A rule inspecting a fold
+    /// needs neither an Integer output nor an exported body.
+    pub fn integer_parts(&self) -> Result<IntegerFoldNode, &'static str> {
         if self.result_type() != &KernelType::Integer {
             return Err("expected Integer fold result");
         }
         let [start, end, initial, body] = &self.arguments;
+        let integer = |arg: &KernelTerm| {
+            SharedIntegerTerm::from_operand(arg).ok_or("expected Integer kernel term")
+        };
         let index = match self.index {
             KernelFoldIndex::Int32 | KernelFoldIndex::UInt64 => {
                 let start = SharedIntegerRangeEndpoint::from_shared(start.clone())
@@ -385,65 +351,34 @@ impl KernelFold {
                 }
             }
             KernelFoldIndex::Integer => IntegerRangeFoldIndex::Integer {
-                start: export.integer(start)?,
-                end: export.integer(end)?,
+                start: integer(start)?,
+                end: integer(end)?,
             },
         };
-        Ok(IntegerTerm::RangeFold {
+        Ok(IntegerFoldNode {
             index,
-            initial: export.integer(initial)?,
+            initial: integer(initial)?,
             accumulator: self.accumulator,
             item: self.item,
-            body: export.integer(body)?,
+            body: integer(body)?,
         })
     }
 
-    /// Build the boxed reference term used by the native fold tests.
-    #[cfg(test)]
-    pub(crate) fn export_integer(
-        &self,
-        export: &mut KernelTermExport,
-    ) -> Result<IntegerTerm, &'static str> {
-        if self.result_type() != &KernelType::Integer {
-            return Err("expected Integer fold result");
-        }
-        let [start, end, initial, body] = &self.arguments;
-        let index = match self.index {
-            KernelFoldIndex::Int32 | KernelFoldIndex::UInt64 => {
-                let start = SharedIntegerRangeEndpoint::intern(KernelTermExport::machine(start)?);
-                let end = SharedIntegerRangeEndpoint::intern(KernelTermExport::machine(end)?);
-                if self.index == KernelFoldIndex::Int32 {
-                    IntegerRangeFoldIndex::Int32 { start, end }
-                } else {
-                    IntegerRangeFoldIndex::UInt64 { start, end }
-                }
-            }
-            KernelFoldIndex::Integer => IntegerRangeFoldIndex::Integer {
-                start: export.integer(start)?,
-                end: export.integer(end)?,
-            },
-        };
+    // A caller asking specifically for the native Integer output.
+    pub(crate) fn integer_compatibility(&self) -> Result<IntegerTerm, &'static str> {
+        let IntegerFoldNode {
+            index,
+            initial,
+            accumulator,
+            item,
+            body,
+        } = self.integer_parts()?;
         Ok(IntegerTerm::RangeFold {
             index,
-            initial: export.integer(initial)?,
-            accumulator: self.accumulator,
-            item: self.item,
-            body: export.integer(body)?,
-        })
-    }
-
-    pub(crate) fn export_machine(&self) -> Result<OldMachineTerm, &'static str> {
-        if self.result_type() != &KernelType::Program(ProgramType::Int32) {
-            return Err("expected int32 fold result");
-        }
-        let [start, end, initial, body] = &self.arguments;
-        Ok(OldMachineTerm::RangeFold {
-            start: Box::new(KernelTermExport::machine(start)?),
-            end: Box::new(KernelTermExport::machine(end)?),
-            initial: Box::new(KernelTermExport::machine(initial)?),
-            accumulator: self.accumulator,
-            item: self.item,
-            body: Box::new(KernelTermExport::machine(body)?),
+            initial,
+            accumulator,
+            item,
+            body,
         })
     }
 }
@@ -454,8 +389,11 @@ mod tests {
 
     #[test]
     fn fold_payload_roundtrips_preserve_ranges_binders_and_unreduced_bodies() {
-        let start = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(10)));
-        let end = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0));
+        let start = SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::int32_var(
+            Variable(10),
+        ))
+        .unwrap();
+        let end = crate::kernel::test_terms::int32_fold_endpoint(0);
         let indices = [
             IntegerRangeFoldIndex::Int32 {
                 start: start.clone(),
@@ -479,35 +417,55 @@ mod tests {
                 )
                 .into(),
             };
+            let exports = KernelTermExport::machine_export_count();
             let common =
                 KernelFold::import_integer(&mut KernelTermImport::default(), &native).unwrap();
-            assert_eq!(
-                common
-                    .export_integer(&mut KernelTermExport::default())
-                    .unwrap(),
-                native
-            );
+            let root = common.clone().into_term();
+            let before = crate::omt_census::conversion_count();
+            let key = root.integer_exact_key().unwrap();
+            assert_eq!(crate::omt_census::conversion_count(), before);
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(key, native.shallow_key());
+            assert_eq!(common.integer_compatibility().unwrap(), native);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(common.result_type(), &KernelType::Integer);
-            assert!(common.export_machine().is_err());
-            let mut changed = common.clone();
-            changed.item = Variable(13);
+            assert!(StoredMachineTerm::from_root(common.clone().into_term()).is_none());
+            let changed = common
+                .rewritten(common.accumulator, Variable(13), common.arguments.clone())
+                .unwrap();
             assert_ne!(common, changed);
         }
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(9)),
-            end: Box::new(OldMachineTerm::constant(2)),
-            initial: Box::new(OldMachineTerm::constant(7)),
-            accumulator: Variable(11),
-            item: Variable(12),
-            body: Box::new(OldMachineTerm::var(Variable(11))),
-        };
-        let common = KernelFold::import_machine(&native).unwrap();
-        assert_eq!(common.export_machine().unwrap(), native);
-        assert!(
-            common
-                .export_integer(&mut KernelTermExport::default())
-                .is_err()
+        use crate::kernel::test_terms::{int32_literal, int32_var};
+        let exports = KernelTermExport::machine_export_count();
+        let args = [
+            int32_literal(9),
+            int32_literal(2),
+            int32_literal(7),
+            int32_var(Variable(11)),
+        ];
+        let common = KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(11),
+            Variable(12),
+            args.clone(),
+        )
+        .unwrap();
+        let root = common.clone().into_term();
+        let (accumulator, item, inputs) = MachineOperandView::Shared(&root).fold().unwrap();
+        assert_eq!((accumulator, item), (Variable(11), Variable(12)));
+        let restored = inputs.map(|input| {
+            let MachineOperandView::Shared(term) = input;
+            term.clone()
+        });
+        assert_eq!(restored, args);
+        assert_eq!(
+            KernelFold::new(KernelFoldIndex::Int32, accumulator, item, restored)
+                .unwrap()
+                .into_term(),
+            root
         );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(common.integer_compatibility().is_err());
     }
 
     #[test]
@@ -532,6 +490,44 @@ mod tests {
         assert_eq!(written, renamed);
         assert_eq!(written.clone().into_term().id(), renamed.into_term().id());
         assert_eq!(written.names[0].as_str(), Some("total"));
+    }
+
+    #[test]
+    fn fold_rewriting_preserves_the_index_result_and_binder_scopes() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let bound = KernelTerm::int32_literal(0);
+        let word = KernelTerm::int32_literal(1);
+        let integer = KernelTerm::integer_literal(1.into());
+        let fold = KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(2),
+            Variable(3),
+            [bound.clone(), bound.clone(), word.clone(), word],
+        )
+        .unwrap();
+        assert!(
+            fold.rewritten(Variable(2), Variable(2), fold.arguments.clone())
+                .is_none()
+        );
+        assert!(
+            fold.with_arguments([
+                bound.clone(),
+                bound.clone(),
+                integer.clone(),
+                integer.clone()
+            ])
+            .is_none()
+        );
+        // Equal identities in separate numeric domains denote distinct binders.
+        assert!(
+            KernelFold::new(
+                KernelFoldIndex::Int32,
+                Variable(2),
+                Variable(2),
+                [bound.clone(), bound, integer.clone(), integer]
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -571,42 +567,42 @@ mod scaling_tests {
 #[cfg(test)]
 mod producer_tests {
     use super::*;
+    use crate::kernel::test_terms::*;
 
     #[test]
-    fn fold_syntax_order_preserves_native_conditional_bodies() {
+    fn fold_syntax_order_preserves_conditional_bodies() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
         let _session = crate::kernel::VerificationSession::enter();
-        let make = |guard, branch| OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(Variable(991131))),
-            initial: Box::new(OldMachineTerm::constant(0)),
-            accumulator: Variable(991132),
-            item: Variable(991133),
-            body: Box::new(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::variable(Variable(guard)),
-                then_term: Box::new(OldMachineTerm::var(Variable(branch))),
-                else_term: Box::new(OldMachineTerm::var(Variable(991132))),
-            }),
+        let make = |guard, branch| {
+            int32_fold_node(
+                int32_literal(0),
+                int32_variable(991131),
+                int32_literal(0),
+                Variable(991132),
+                Variable(991133),
+                int32_if(
+                    &crate::kernel::StoredConditionTerm::variable(Variable(guard)),
+                    int32_variable(branch),
+                    int32_variable(991132),
+                ),
+            )
         };
         let first = make(991134, 991135);
-        for second in [first.clone(), make(991136, 991135), make(991134, 991137)] {
-            let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &first);
-            let other = KernelTermImport::default().machine(MachineIntegerType::Int32, &second);
+        for (second, expected) in [
+            (make(991134, 991135), Equal),
+            (make(991136, 991135), Less),
+            (make(991134, 991137), Less),
+            (make(991133, 991135), Greater),
+        ] {
             let before = KernelTermExport::machine_export_count();
-            for (a, b) in [
-                (
-                    MachineOperandView::Shared(&root),
-                    MachineOperandView::Old(&second),
-                ),
-                (
-                    MachineOperandView::Shared(&root),
-                    MachineOperandView::Shared(&other),
-                ),
-            ] {
-                assert_eq!(
-                    crate::kernel::machine_operand_syntax_cmp(a, b),
-                    first.cmp(&second)
-                );
-            }
+            assert_eq!(
+                crate::kernel::machine_operand_syntax_cmp(view(&first), view(&second)),
+                expected
+            );
+            assert_eq!(
+                crate::kernel::machine_operand_syntax_cmp(view(&second), view(&first)),
+                expected.reverse()
+            );
             assert_eq!(KernelTermExport::machine_export_count(), before);
         }
     }
@@ -616,21 +612,23 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let free = Variable(991121);
         let acc = Variable(991122);
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(free)),
-            initial: Box::new(OldMachineTerm::var(acc)),
-            accumulator: acc,
-            item: Variable(991123),
-            body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::var(free),
-                OldMachineTerm::var(acc),
-            )),
+        use crate::kernel::test_terms::{int32_literal, int32_range_fold, int32_sum, int32_var};
+        let item = Variable(991123);
+        let fold = |binder, outer| {
+            int32_range_fold(
+                binder,
+                item,
+                [
+                    int32_literal(0),
+                    int32_var(outer),
+                    int32_var(acc),
+                    int32_sum(int32_var(outer), int32_var(binder)),
+                ],
+            )
         };
-        let replacement = OldMachineTerm::var(acc);
-        let expected =
-            crate::kernel::reasoning::substitute_bitvector_variable(&native, free, &replacement);
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+        let root = fold(acc, free);
+        let expected = fold(Variable(991124), acc);
+        let replacement = crate::kernel::proof::term_rewrite::machine_variable_root(acc);
         let offset = AddressOffset::int32_scaled(
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
             4,
@@ -645,9 +643,11 @@ mod producer_tests {
         let crate::kernel::OffsetView::Int32Scaled { index: value, .. } = result.view() else {
             panic!("fold index")
         };
-        let actual = KernelTermExport::machine(value.shared_operand().unwrap()).unwrap();
         assert_eq!(
-            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&actual, &expected),
+            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
+                value.shared_operand().unwrap(),
+                &expected
+            ),
             Some(true)
         );
     }
@@ -657,31 +657,20 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(991141);
         let item = Variable(991142);
-        let seed = OldMachineTerm::var(item);
-        let body = OldMachineTerm::add(OldMachineTerm::var(accumulator), seed.clone());
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(2)),
-            end: Box::new(OldMachineTerm::constant(3)),
-            initial: Box::new(seed.clone()),
+        let seed = int32_var(item);
+        let body = int32_add(int32_var(accumulator), seed.clone());
+        let fold = KernelFold::new(
+            KernelFoldIndex::Int32,
             accumulator,
             item,
-            body: Box::new(body.clone()),
-        };
-        let fold = KernelFold::import_machine(&native).unwrap();
-        let checked = fold.bounded_int32_result().unwrap();
-        let expected = OldMachineTerm::add(seed.clone(), OldMachineTerm::constant(2));
-        assert_eq!(KernelTermExport::machine(&checked).unwrap(), expected);
-        assert_eq!(
-            crate::kernel::KernelFold::checked_machine_word(
-                OldMachineTerm::constant(2),
-                OldMachineTerm::constant(3),
-                seed,
-                accumulator,
-                item,
-                body,
-            ),
-            expected
-        );
+            [int32_literal(2), int32_literal(3), seed.clone(), body],
+        )
+        .unwrap();
+        let expected = int32_add(seed, int32_literal(2));
+        let before = KernelTermExport::machine_export_count();
+        assert_eq!(fold.bounded_int32_result(), Some(expected.clone()));
+        assert_eq!(fold.simplify_machine(), Some(expected));
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
@@ -689,48 +678,58 @@ mod producer_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(991101);
         let item = Variable(991102);
-        let body = OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item));
-        for (start, end) in [(0, 0), (0, 1), (0, 4), (4, 0), ((-2_i32) as u32, 1)] {
-            let native = OldMachineTerm::RangeFold {
-                start: Box::new(OldMachineTerm::constant(start)),
-                end: Box::new(OldMachineTerm::constant(end)),
-                initial: Box::new(OldMachineTerm::constant(7)),
+        let body = int32_add(int32_var(accumulator), int32_var(item));
+        for (start, end, sum) in [
+            (0, 0, 7),
+            (0, 1, 7),
+            (0, 4, 13),
+            (4, 0, 7),
+            ((-2_i32) as u32, 1, 4),
+        ] {
+            let fold = KernelFold::new(
+                KernelFoldIndex::Int32,
                 accumulator,
                 item,
-                body: Box::new(body.clone()),
-            };
-            let fold = KernelFold::import_machine(&native).unwrap();
+                [
+                    int32_literal(start),
+                    int32_literal(end),
+                    int32_literal(7),
+                    body.clone(),
+                ],
+            )
+            .unwrap();
             let before = KernelTermExport::machine_export_count();
-            let result = fold.simplify_machine().unwrap();
+            assert_eq!(fold.simplify_machine(), Some(int32_literal(sum)));
             assert_eq!(KernelTermExport::machine_export_count(), before);
-            let sum =
-                (start as i32..end as i32).fold(7u32, |acc, item| acc.wrapping_add(item as u32));
-            let expected = OldMachineTerm::constant(sum);
-            assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
         }
     }
 
     #[test]
     fn machine_fold_observations_keep_opaque_endpoint_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::PureFunctionApplication {
-                name: "fold_end".into(),
-                arguments: vec![OldMachineTerm::var(Variable(991111))],
-            }),
-            initial: Box::new(OldMachineTerm::constant(0)),
-            accumulator: Variable(991112),
-            item: Variable(991113),
-            body: Box::new(OldMachineTerm::var(Variable(991112))),
+        let make = |id| {
+            int32_fold_node(
+                int32_literal(0),
+                KernelTerm::written_word_call(
+                    MachineIntegerType::Int32,
+                    "fold_end".into(),
+                    [WrittenWordSlot::from(stored(int32_variable(id)))],
+                ),
+                int32_literal(0),
+                Variable(991112),
+                Variable(991113),
+                int32_variable(991112),
+            )
         };
-        let first = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        let second = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+        let first = make(991111);
+        let second = make(991111);
+        let different = make(991114);
         let before = KernelTermExport::machine_export_count();
         let observe = |root| {
             SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, root).unwrap()
         };
         assert_eq!(observe(first.clone()), observe(second.clone()));
+        assert_ne!(observe(first.clone()), observe(different));
         assert!(crate::kernel::shared_machine_syntax_equal(&first, &second));
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
@@ -778,21 +777,37 @@ mod producer_tests {
     #[test]
     fn opaque_integer_fold_endpoints_keep_their_existing_observation_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = OldMachineTerm::PureFunctionApplication {
-            name: "opaque_fold_bound".into(),
-            arguments: vec![OldMachineTerm::var(Variable(990001))],
+        let exports = KernelTermExport::machine_export_count();
+        let observe = |id| {
+            let variable = crate::kernel::test_terms::int32_variable(id);
+            let input = KernelTerm::written_word_call(
+                MachineIntegerType::Int32,
+                "opaque_fold_bound".into(),
+                [WrittenWordSlot::rewritten_argument(variable).unwrap()],
+            );
+            let observation =
+                SharedMachineIntegerTerm::from_retained_input(MachineIntegerType::Int32, &input)
+                    .unwrap();
+            let (_, supplied) = input.node().written_word_slots().unwrap();
+            let (_, retained) = observation.written_call_parts().unwrap();
+            assert!(std::ptr::eq(supplied, retained));
+            SharedIntegerRangeEndpoint::from_shared(KernelTerm::machine_observation_leaf(
+                MachineIntegerType::UInt64,
+                observation,
+            ))
+            .unwrap()
         };
-        let endpoint = SharedIntegerRangeEndpoint::intern(call.clone());
+        let endpoint = observe(990001);
         assert!(endpoint.machine_operand().shared_operand().is_none());
         let input = KernelFold::import_endpoint(MachineIntegerType::UInt64, &endpoint);
         assert!(std::ptr::eq(
-            input.retained_machine_input().unwrap(),
-            endpoint.value(),
+            input.retained_observation_producer(),
+            endpoint.machine_operand().producer(),
         ));
         let produce = |end| {
             IntegerTerm::range_fold(
                 IntegerRangeFoldIndex::UInt64 {
-                    start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
+                    start: crate::kernel::test_terms::int32_fold_endpoint(0),
                     end,
                 },
                 IntegerTerm::constant_i64(0),
@@ -802,19 +817,16 @@ mod producer_tests {
             )
         };
         let first = produce(endpoint);
-        let second = produce(SharedIntegerRangeEndpoint::intern(call));
+        let second = produce(observe(990001));
         let first_root = KernelTermImport::default().integer(&first.into());
         let second_root = KernelTermImport::default().integer(&second.into());
         assert_eq!(first_root, second_root);
-        let changed = produce(SharedIntegerRangeEndpoint::intern(
-            OldMachineTerm::PureFunctionApplication {
-                name: "opaque_fold_bound".into(),
-                arguments: vec![OldMachineTerm::var(Variable(990004))],
-            },
-        ));
+        let changed = produce(observe(990004));
         assert_ne!(
             first_root,
             KernelTermImport::default().integer(&changed.into())
         );
+        assert!(!input.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

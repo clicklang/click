@@ -317,10 +317,13 @@ fn discovery_failures_explain_missing_listed_prerequisites() {
 
 #[test]
 fn discovery_binds_a_missing_argument_from_a_listed_premise() {
-    let proof = "by { deduce(shifted(bad) == value, shifted(k) == value, 0 <= k, 0 <= value); }";
+    let proof = "by {
+        have h: shifted(bad) == value and shifted(k) == value;
+        deduce(h, 0 <= k, 0 <= value);
+    }";
     let source = format!(
         "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires x == shifted(witness); requires 0 <= witness; requires 0 <= x; ensures 7 <= shifted(x) by {{ reveal(shifted(x)); close(); }} }}
-         theorem test(value: Integer, bad: Integer, k: Integer) {{ requires shifted(bad) == value; requires shifted(k) == value; requires 0 <= k; requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
+         theorem test(value: Integer, bad: Integer, k: Integer) {{ requires shifted(bad) == value and shifted(k) == value; requires 0 <= k; requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
     );
     let verified = verify_click_theorems(&source).unwrap_or_else(|e| panic!("{}", e.report()));
     let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
@@ -382,11 +385,48 @@ fn matcher_reports_exhaustion_once_instead_of_a_structural_miss() {
         panic!()
     };
     crate::instrumentation::with_run_work_limit(0, || {
-        let mut outcomes = theorem_conclusion_matches(theorem, 0, goal, &[]);
+        let mut outcomes = theorem_conclusion_matches(theorem, goal, goal, &[]);
         assert!(matches!(
             outcomes.next(),
             Some(TheoremConclusionMatch::Exhausted)
         ));
         assert!(outcomes.next().is_none());
     });
+}
+
+#[test]
+fn conjunction_index_keeps_whole_goals_and_respects_other_connectives() {
+    let file = parser::parse("theorem law(x: Integer) { ensures (x == 1 or x == 2) and (x == 3 implies x == 4); } theorem probe(x: Integer) { ensures x == 4; }").unwrap();
+    let law = &file.theorem_definitions()[0];
+    let Ensure::Proposition(whole) = law.ensures()[0].ensure() else {
+        panic!()
+    };
+    let Ensure::Proposition(hidden) = file.theorem_definitions()[1].ensures()[0].ensure() else {
+        panic!()
+    };
+    let mut index = TheoremConclusionIndex::default();
+    index.insert(law, 0);
+    assert_eq!(index.candidates(whole, 1).count(), 1);
+    assert_eq!(index.candidates(hidden, 1).count(), 0);
+}
+
+#[test]
+fn deduce_prefers_a_library_step_to_arithmetic_but_keeps_exact_citations() {
+    let source = "theorem useful(x: int32) {
+        requires x <= 7;
+        ensures x <= 10 by { close(); }
+    }
+    theorem test(x: int32) {
+        requires x <= 7;
+        ensures x <= 10 by { deduce(x <= 7); }
+    }";
+    let verified = verify_click_theorems(source).unwrap();
+    let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
+    assert!(expanded.contains("apply(useful(x));"), "{expanded}");
+    let exact = source
+        .replace("requires x <= 7;", "requires x <= 7; requires x <= 10;")
+        .replace("deduce(x <= 7);", "deduce(x <= 7, x <= 10);");
+    let verified = verify_click_theorems(&exact).unwrap();
+    let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
+    assert!(!expanded.contains("apply(useful(x));"), "{expanded}");
 }

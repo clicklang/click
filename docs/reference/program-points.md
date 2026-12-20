@@ -49,7 +49,7 @@ A predicate takes a population count by value. For example,
 creating the first ticket, even after creating a second ticket at the same
 program point (`mdtests/predicate_retains_an_explicit_population_count.md`).
 
-Where a resource is expected, in `separate(...)`, `contains(...)`, `preserve(...)`
+Where a resource is expected, in `separate(...)`, `contains(...)`,
 or a `Resource` theorem argument, `at(point, resource)` evaluates the resource
 descriptor at that point. It accepts memory, named instances, resource parameters,
 and resource constructors using the same grammar. Parentheses only group:
@@ -328,7 +328,7 @@ to freed memory (`mdtests/an_allocation_result_keeps_its_name_after_reassignment
 A recorded region exposes `R.footprint`, a resource descriptor for its effects:
 writes, mutable call resources, and allocation lifetime changes. It grants no
 ownership. `separate(R.footprint, B)` is the preservation premise consumed by
-[`preserve(...)`](tactics/index.md#preservation). Effects
+[`close()`](tactics/index.md#preservation). Effects
 are recorded during execution; this property does not reconstruct history.
 The current simple separation rule handles one checked transition. Longer
 transports use individual transition footprints and explicit equality composition;

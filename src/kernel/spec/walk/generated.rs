@@ -69,19 +69,10 @@ impl Gen {
             },
         ]
         .into();
-        AlgebraicType {
-            rigid: false,
-            name: "Choice".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Choice".into(),
-                    arguments: vec![],
-                },
-                variants,
-            )]))),
-        }
+        AlgebraicType::test_definition(
+            AlgebraicValueType::application("Choice".into(), vec![]),
+            variants,
+        )
     }
 
     fn memory(&mut self) -> SpecPoint {
@@ -190,9 +181,11 @@ impl Gen {
                 body: Box::new(self.expr(d)),
             },
             10 => SpecExpression::PureFunctionApplication {
-                name: "f".into(),
-                arguments: vec![self.arg(d), self.arg(d)],
-                result_type: ProgramType::Int32,
+                call: crate::kernel::SpecPureCall::fixture(
+                    "f".into(),
+                    crate::kernel::KernelType::Program(ProgramType::Int32),
+                    vec![self.arg(d), self.arg(d)],
+                ),
                 pointer_result: None,
                 result_object_class: None,
             },
@@ -267,8 +260,11 @@ impl Gen {
                 Box::new(self.int(d)),
             ),
             5 => SpecIntegerExpression::PureFunctionApplication {
-                name: "g".into(),
-                arguments: vec![self.arg(d)],
+                call: crate::kernel::SpecPureCall::fixture(
+                    "g".into(),
+                    crate::kernel::KernelType::Integer,
+                    vec![self.arg(d)],
+                ),
             },
             6 => SpecIntegerExpression::RangeFold {
                 names: Default::default(),
@@ -351,12 +347,15 @@ impl Gen {
                     }
                 }
                 4 => SpecAlgebraicExpressionNode::PureFunctionApplication {
-                    name: if self.pick(3) == 0 {
-                        "to_nat".into()
-                    } else {
-                        "h".into()
-                    },
-                    arguments: vec![self.arg(d)],
+                    call: crate::kernel::SpecPureCall::fixture(
+                        if self.pick(3) == 0 {
+                            "to_nat".into()
+                        } else {
+                            "h".into()
+                        },
+                        crate::kernel::KernelType::Algebraic(algebraic_type.clone()),
+                        vec![self.arg(d)],
+                    ),
                 },
                 _ => SpecAlgebraicExpressionNode::Binding("b".into()),
             }
@@ -453,6 +452,7 @@ impl Gen {
                 SpecProposition::ForAllInt32 {
                     name: "k".into(),
                     variable,
+                    written_range: false,
                     body,
                 }
             }

@@ -15,17 +15,17 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  step_until(statement(1).entry);
  have separate(statement(0).footprint, memory(buf[0u64..len])) by close();
  have viewable(buf[0u64..len]) by {
-  preserve(memory(buf[0u64..len]), statement(0));
+  close();
  }
  step_until(statement(2).entry);
  have separate(statement(1).footprint, memory(buf[0u64..len])) by close();
  have viewable(buf[0u64..len]) by {
-  preserve(memory(buf[0u64..len]), statement(1));
+  close();
  }
  step_until(statement(3).entry);
  have separate(statement(2).footprint, memory(buf[0u64..len])) by close();
  have viewable(buf[0u64..len]) by {
-  preserve(memory(buf[0u64..len]), statement(2));
+  close();
  }
  step_until(loop(3).entry);
  have viewable(buf[0u64..len]) by close();

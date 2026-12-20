@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn wide_storage_exact_load_and_validation_work_ignore_unrelated_memory() {
@@ -24,14 +25,14 @@ fn wide_storage_exact_load_and_validation_work_ignore_unrelated_memory() {
                 literal(crate::kernel::program_expression::int32_literal(index)),
             );
         }
-        let raw = OldMachineTerm::read_named(
+        let raw = roots::read_word(
             ProgramPoint::at(&(intern_memory(memory.clone()))),
             Box::new(address(0)),
             LoadKind::UInt128,
         );
         let state = ExecutionState::new().with_memory(memory);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(MachineIntegerType::UInt128.accepts_wide_term(&raw));
+            assert!(MachineIntegerType::UInt128.accepts_wide_operand(roots::view(&raw)));
             paths(&state, &load(address(0), ProgramType::UInt128))
         });
         assert_eq!(result[0].outcome, ExpressionOutcome::Value(value.clone()));

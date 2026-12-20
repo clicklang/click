@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms::int32_sum;
 
 #[test]
 fn compound_premise_and_goal_evidence_scales_with_expression_size() {
@@ -12,20 +12,20 @@ fn compound_premise_and_goal_evidence_scales_with_expression_size() {
         let mut a = var(1);
         let mut b = var(2);
         for _ in 0..depth {
-            a = binary_node!(Int32, Add, a, constant(0));
-            b = binary_node!(Int32, Add, b, constant(0));
+            a = plus(a, constant(0));
+            b = plus(b, constant(0));
         }
         let premises = [
             le(
-                OldMachineTerm::add(a.clone(), b.clone()),
-                OldMachineTerm::add(constant(1000), b),
+                int32_sum(a.clone(), b.clone()),
+                int32_sum(constant(1000), b),
             ),
             le(constant(0), var(1)),
             le(var(1), constant(2000)),
             le(constant(1), var(2)),
             le(var(2), constant(1000)),
         ];
-        let goal = le(OldMachineTerm::add(a, constant(1)), constant(1001));
+        let goal = le(int32_sum(a, constant(1)), constant(1001));
         let (plan, measured) =
             crate::instrumentation::measure_deterministic_work(|| check_plan(&goal, &premises));
         assert!(plan.nodes.len() <= 20 * depth + 64);
@@ -45,11 +45,11 @@ fn checked_affine_premise_evidence_scales_with_both_expression_roots() {
         let mut a = var(1);
         let mut b = var(2);
         for _ in 0..depth {
-            a = binary_node!(Int32, Add, a, constant(0));
-            b = binary_node!(Int32, Add, b, constant(0));
+            a = plus(a, constant(0));
+            b = plus(b, constant(0));
         }
-        let sum = binary_node!(Int32, Add, a, b.clone());
-        let difference = binary_node!(Int32, Add, constant(1000), b);
+        let sum = plus(a, b.clone());
+        let difference = plus(constant(1000), b);
         let premises = [
             le(sum, difference),
             le(constant(0), var(1)),
@@ -78,11 +78,11 @@ fn two_sided_compound_affine_evidence_scales_with_shared_depth() {
         let mut left_base = var(1);
         let mut right_base = var(2);
         for _ in 0..depth {
-            left_base = binary_node!(Int32, Add, left_base, constant(0));
-            right_base = binary_node!(Int32, Add, right_base, constant(0));
+            left_base = plus(left_base, constant(0));
+            right_base = plus(right_base, constant(0));
         }
-        let left = binary_node!(Int32, Add, left_base, constant(1));
-        let right = binary_node!(Int32, Add, right_base, constant(1));
+        let left = plus(left_base, constant(1));
+        let right = plus(right_base, constant(1));
         let goal = le(left, right);
         let premises = vec![
             le(var(1), var(2)),
@@ -111,7 +111,9 @@ fn two_sided_compound_affine_evidence_scales_with_shared_depth() {
 
 #[test]
 fn scale_factor_work_charges_large_coefficients_and_key_lookups() {
-    let atom = SignedArithmeticAtom::from_term(&var(31)).unwrap();
+    let root = crate::kernel::test_terms::int32_var(Variable(31));
+    let atom = SignedArithmeticAtom::from_operand(crate::kernel::MachineOperandView::Shared(&root))
+        .unwrap();
     let source = SignedArithmeticClaim {
         carrier: SignedArithmeticCarrier::SignedInt32,
         relation: SignedArithmeticRelation::LessEqual,

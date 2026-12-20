@@ -40,7 +40,9 @@ a whole kernel tree.
   shared models/resources and verified Click contracts directly against the
   pinned `inputs/lib/rbtree.c` translation unit:
   - [`rbtree_link.click`](rbtree_link.click) checks `rb_link_node` on a
-    supplied empty slot and produces the owned red leaf.
+    supplied empty slot and produces the owned red leaf. Two verified
+    tactics connect this contract to `rb_insert_color` at a caller-selected
+    position. See [Insertion](#insertion).
   - `rbtree_helpers.click`: `rb_red_parent`, `rb_set_black`, `rb_set_parent`,
     `rb_set_parent_color`, `dummy_copy`, `dummy_propagate`, `dummy_rotate`,
     `__rb_change_child`, and `__rb_change_child_rcu`.
@@ -63,6 +65,120 @@ a whole kernel tree.
   the recorded 637,604 bytes.
 - [`make-closure.py`](make-closure.py): rebuilds the archive from a configured
   tree.
+
+## Insertion
+
+The caller supplies a fresh, aligned node and identifies an empty position
+in a valid tree. The caller chooses the position according to its own key
+ordering. The proof tracks node identities in traversal order.
+
+1. `open_insert_slot` splits `ctx_at(0, root)` into the empty pointer and
+   an `insert_frame` that retains the rest of the tree. The pointer is
+   `&root->rb_node` at the top, `&parent->rb_left` on the left or
+   `&parent->rb_right` on the right. The parent must match the context.
+2. `rb_link_node` initializes all three node fields and writes the new
+   node to that pointer. The caller retains the frame across this call.
+3. `close_insert_slot` uses the same pointer, the frame and the returned
+   leaf to produce `ctx_at(node, root)` with the original context model.
+   Given parent consistency and red-black validity at the empty position,
+   it establishes every model requirement of `rb_insert_color`.
+4. `rb_insert_color` restores balance and parent consistency while preserving
+   the in-order sequence of the context filled with the new leaf.
+
+[Check the two calls together](check-insertion.sh) from the repository root
+with `CLICK=target/release/click integrations/linux-rbtree/check-insertion.sh`.
+The script adds a two-call client to a temporary copy of the translation
+unit and verifies its contract against the imported contracts. It uses the
+project compiler by default. Set `CC` to an absolute GCC path for a local
+smoke test with another compiler. The separate locked checks below verify
+the original function bodies.
+
+## Writable subtree-size callbacks
+
+Run the [augmentation checks](check-augmentation.py) from the repository root
+after building Click. They need Python 3.12+, GCC and GNU patch.
+
+```sh
+python3 integrations/linux-rbtree/check-augmentation.py --click target/release/click
+```
+
+The runner extracts the kernel closure into a temporary project. It compiles the
+[example size callbacks](../../examples/rbtree/rbtree-augmented/) in a separate
+C unit using `/usr/bin/gcc` (override with `--cc`). It checks the callback
+implementations and their callable contracts, then uses `--locked` for the
+Linux proofs. The Linux translation unit retains its recorded GCC 13 capture.
+The [proof patch](size-kbuild.patch) adapts the shared Click scripts to the
+kernel's expanded `WRITE_ONCE`, parent decoding and packed color arithmetic.
+All changes apply to temporary proof files. Both C units keep their original
+function bodies.
+
+- Insertion checks `__rb_insert`, `__rb_insert_augmented` and
+  `rb_insert_augmented`. The no-rotation cases cover a root, a black parent
+  and arbitrary chains of color flips ending at either boundary. Rotation
+  cases retain an owned ancestor context. In each direction the
+  checks cover a three-node single rotation, a single rotation with nonempty
+  middle and uncle subtrees, a three-node double rotation, a double rotation
+  with a nonempty first transfer and empty second transfer and uncle, and a
+  double rotation with both transfers and the uncle nonempty and black.
+  The last case allows arbitrary descendants under all three black nodes.
+  The [combined proof](insert-flip-rotation.click.template) checks any number
+  of flips followed by either a single or a double rotation in each direction
+  when the uncle and all transferred subtrees have nonempty black roots.
+  Each flip can take any of the four branches. The loop tracks the resulting
+  focus and path separately so the rotation acts on the node reached after
+  the flips. The runner reuses the corresponding proof steps from the
+  standalone cases and checks the complete loop and both wrappers together.
+  [ReparentBlack](rbtree_size_reparent_black.click.in) keeps the transferred
+  subtree's valid size through a single rotation. In both double rotations,
+  [ReparentSized](rbtree_size_reparent_named.click.in)
+  derives the subtree contract from the same packed-word specification used
+  for color flips. The source alias in `&insert::rb_set_parent_color` selects
+  the kernel helper even when a callback unit defines its own copy.
+  The double-rotation proof uses the first callback's repaired tree to prepare
+  the second call. These cases establish cache and shape properties under
+  their individual input conditions.
+- Both `__rb_erase_augmented` and `rb_erase_augmented` cover a black root
+  with [zero or one red leaf](rbtree_size_erase_small.click.in) as well as
+  [two red leaves](rbtree_size_erase_pair.click.in). With zero or one child,
+  the result is empty or the sole child becomes a black root. The proof checks
+  the call to `propagate(NULL, NULL)` with the already valid result.
+  With two children, the victim has size three. Copy writes three to the
+  immediate successor before its left link changes. Propagation returns a
+  valid size of two at the new black root, with the original left leaf
+  reparented to it. The removed node's fields and size return separately.
+- Below the root, erasure covers a [red leaf](rbtree_size_erase_leaf.click.in)
+  and a [black node with one red leaf](rbtree_size_erase_only_child.click.in)
+  on either side, at arbitrary depth. The replacement is empty or a black
+  leaf. The root pointer stays fixed. Propagation starts at the parent and
+  restores valid sizes along the path to the root. These contracts require
+  the resulting size to fit in a signed 32-bit cache.
+- The [internal leaf splice](rbtree_size_erase_splice_leaf.click.in) also
+  covers black leaves at arbitrary depth.
+  It returns the parent for repair on black and null on red. The public
+  red-leaf proof uses the null case.
+- [Color repair](rbtree_size_erase_repair.click.in) separately checks
+  `____rb_erase_color` and `__rb_erase_color` after a black leaf is
+  removed from a three-node all-black tree. On either side, the sibling
+  turns red and the root stays black. The caches remain two and one.
+  With a red parent and a black leaf sibling, the same repair functions
+  turn the parent black and the sibling red, preserving both counts and
+  the root link. Neither case needs a rotation.
+- The [black-leaf wrapper](rbtree_size_erase_black.click.in) checks
+  `rb_erase_augmented` through both propagation and repair for this case.
+  The [intermediate tree proof](rbtree_size_erase_bridge.click.in) uses
+  shape and valid counts to identify the two cached nodes after propagation.
+  The wrapper returns ownership of those nodes and the removed leaf.
+- The [general chain proof](rbtree_size_erase_chain.click.in) checks
+  `rb_erase_augmented` when every parent up to the root is black and each
+  sibling is black with empty or black-rooted children. A
+  [route](rbtree_size_erase_route.click.in) identifies the vacant slot in
+  the tree after size propagation. The [repair loop](rbtree_size_erase_flips.click.in)
+  checks Linux case 2 on either side at each level. It turns each sibling
+  red and preserves the updated counts all the way to the root.
+
+The general structural proofs below still use non-writing callbacks.
+The [launch requirements](../../roadmap/rbtree-example.md#augmented) track
+the remaining cases.
 
 ## Verify the pinned proofs
 

@@ -46,14 +46,26 @@ fn wide_pointer_components_ignore_unrelated_facts() {
         let context = context.assume_condition(complete_equal(&s, &t), true);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                s.shared().element_count_operand().unwrap().variable(),
+                s.shared()
+                    .element_count_root()
+                    .map(crate::kernel::MachineOperandView::Shared)
+                    .unwrap()
+                    .variable(),
                 Some(&Variable(955_010))
             );
             assert!(s.as_ptr().len().is_none());
-            assert!(context.equality_graph.are_uint64_equal(
-                s.shared().element_count_operand().unwrap(),
-                t.shared().element_count_operand().unwrap()
-            ));
+            assert!(
+                context.equality_graph.are_uint64_equal(
+                    s.shared()
+                        .element_count_root()
+                        .map(crate::kernel::MachineOperandView::Shared)
+                        .unwrap(),
+                    t.shared()
+                        .element_count_root()
+                        .map(crate::kernel::MachineOperandView::Shared)
+                        .unwrap()
+                )
+            );
         });
         work
     });
@@ -81,7 +93,10 @@ fn wide_pointer_value_matches_stay_flat() {
         // Related input: the counts are equal through a chain of `size`.
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(count(958_000 + index), count(958_001 + index)),
+                crate::kernel::test_terms::root_condition::uint64_equal(
+                    count(958_000 + index),
+                    count(958_001 + index),
+                ),
                 true,
             );
         }

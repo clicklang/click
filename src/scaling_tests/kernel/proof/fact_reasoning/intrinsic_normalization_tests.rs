@@ -1,22 +1,18 @@
 // Fixed intrinsic normalization beside growing related and unrelated facts.
+
 #[test]
 fn intrinsic_integer_normalization_reads_only_selected_bounds() {
-    use crate::kernel::{IntegerTerm, MachineBinaryOp, OldMachineTerm, SharedIntegerTerm};
+    use crate::kernel::{IntegerTerm, MachineBinaryOp, SharedIntegerTerm};
     use num_bigint::BigInt;
     let ty = MachineIntegerType::UInt64;
-    let word = OldMachineTerm::var(Variable(973_001));
-    let a: SharedIntegerTerm = IntegerTerm::from_machine(ty, word.clone()).unwrap().into();
+    let word = int32_var(Variable(973_001));
+    let a: SharedIntegerTerm = integer_observation(ty, word.clone()).unwrap().into();
     let b: SharedIntegerTerm = IntegerTerm::Variable(Variable(973_002)).into();
     let one: SharedIntegerTerm = IntegerTerm::constant_i64(1).into();
     let sum: SharedIntegerTerm = IntegerTerm::Add(a.clone(), one).into();
-    let actual: SharedIntegerTerm = IntegerTerm::from_machine(
+    let actual: SharedIntegerTerm = integer_observation(
         ty,
-        OldMachineTerm::written_binary(
-            ty,
-            MachineBinaryOp::Add,
-            word,
-            OldMachineTerm::uint64_constant(1),
-        ),
+        binary(ty, MachineBinaryOp::Add, word, uint64_literal(1)),
     )
     .unwrap()
     .into();

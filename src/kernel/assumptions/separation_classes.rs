@@ -4,11 +4,11 @@ use std::sync::Mutex;
 
 type Pair = (u64, u64);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! { static SOURCE_VISITS: Cell<usize> = const { Cell::new(0) }; }
 
 fn source_visit() {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     SOURCE_VISITS.with(|visits| visits.set(visits.get() + 1));
 }
 

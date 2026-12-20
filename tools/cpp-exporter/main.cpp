@@ -144,6 +144,7 @@ struct Options {
   std::string logical_source;
   std::string logical_source_path;
   std::vector<std::string> functions;
+  std::set<std::string> interfaces;
   std::string source;
   std::string dependency_root;
   std::string compilation_database;
@@ -177,6 +178,8 @@ std::optional<Options> parse_options(int argc, const char **argv) {
       result.logical_source = value;
     } else if (option == "--logical-source-path") {
       result.logical_source_path = value;
+    } else if (option == "--interface") {
+      result.interfaces.insert(value);
     } else if (option == "--function") {
       if (value.empty() || result.functions.size() >= 64 ||
           std::find(result.functions.begin(), result.functions.end(), value) !=
@@ -272,6 +275,7 @@ public:
   SemanticExporter(clang::CompilerInstance &compiler, std::string logical_source,
                    std::string logical_source_path,
                    std::vector<std::string> selected_names,
+                   std::set<std::string> interfaces,
                    std::string dependency_root,
                    std::string compilation_directory,
                    std::string compilation_file,
@@ -286,6 +290,7 @@ public:
         logical_source_(std::move(logical_source)),
         logical_source_path_(std::move(logical_source_path)),
         selected_names_(std::move(selected_names)),
+        interfaces_(std::move(interfaces)),
         dependency_root_(std::move(dependency_root)),
         compilation_directory_(std::move(compilation_directory)),
         compilation_file_(std::move(compilation_file)),
@@ -513,6 +518,11 @@ private:
       return lower_axiom(declaration, /*external=*/true);
     if (!refuse_optimizer_promises(declaration))
       return std::nullopt;
+    // Clang has checked the definition. Keep its real signature, and
+    // leave the body and its outgoing calls outside this capture.
+    if (interfaces_.count(declaration->getQualifiedNameAsString()) &&
+        !declaration->isImplicit() && declaration->getBuiltinID() == 0)
+      return lower_axiom(declaration, /*external=*/true);
     auto source = executable_source(declaration->getLocation());
     if (!source) {
       fail(declaration->getLocation(), "reachable C++ definitions require a selected or dependency source");
@@ -1237,6 +1247,7 @@ private:
         (context_.hasSameType(unqualified, context_.IntTy) ||
          context_.hasSameType(unqualified, context_.UnsignedIntTy) ||
          context_.hasSameType(unqualified, context_.UnsignedCharTy) ||
+         context_.hasSameType(unqualified, context_.CharTy) ||
          (supported_byte_enum(type) &&
           type->getAs<clang::EnumType>()->getDecl()->getQualifiedNameAsString() == "std::byte"));
   }
@@ -1304,6 +1315,7 @@ private:
   bool supported_integer_type(clang::QualType type) const {
     return type->isIntegerType() &&
         (context_.hasSameType(type.getUnqualifiedType(), context_.UnsignedCharTy) ||
+         context_.hasSameType(type.getUnqualifiedType(), context_.CharTy) ||
          context_.getTypeSize(type) == 32 || context_.getTypeSize(type) == 64 ||
          context_.getTypeSize(type) == 128);
   }
@@ -5173,6 +5185,31 @@ private:
       result["span"] = span(cast->getSourceRange());
       return Json(std::move(result));
     }
+    // Preserve the compiler's decoded execution bytes (including embedded
+    // NULs). The implicit terminator belongs to the array, not getBytes().
+    if (const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(expression);
+        cast && cast->getCastKind() == clang::CK_ArrayToPointerDecay) {
+      const auto *literal = llvm::dyn_cast<clang::StringLiteral>(
+          cast->getSubExpr()->IgnoreParens());
+      if (literal) {
+        if (!literal->isOrdinary() || literal->getCharByteWidth() != 1 ||
+            literal->getByteLength() > 4096) {
+          fail(cast->getExprLoc(), "expected an ordinary narrow C++ string literal of at most 4096 bytes");
+          return std::nullopt;
+        }
+        auto pointer = lower_type(cast->getType(), cast->getExprLoc());
+        if (!pointer) return std::nullopt;
+        llvm::json::Array bytes;
+        for (unsigned char byte : literal->getBytes())
+          bytes.push_back(static_cast<std::int64_t>(byte));
+        llvm::json::Object result;
+        result["kind"] = "string_literal";
+        result["bytes"] = std::move(bytes);
+        result["value_type"] = std::move(*pointer);
+        result["span"] = span(literal->getSourceRange());
+        return Json(std::move(result));
+      }
+    }
     // Only literal null conversions are total, effect-free pointer values.
     // A nullptr_t call or variable still has evaluation behavior and is not
     // silently folded to a literal by this boundary.
@@ -7248,6 +7285,7 @@ private:
   std::string function_source_;
   std::string logical_source_path_;
   std::vector<std::string> selected_names_;
+  std::set<std::string> interfaces_;
   std::string dependency_root_;
   std::string compilation_directory_;
   std::string compilation_file_;
@@ -7300,7 +7338,7 @@ public:
   ExportConsumer(clang::CompilerInstance &compiler, const Options &options,
                  ExportState &state)
       : exporter_(compiler, options.logical_source, options.logical_source_path,
-                  options.functions, options.dependency_root,
+                  options.functions, options.interfaces, options.dependency_root,
                   options.compilation_directory, options.compilation_file,
                   options.compilation_command, options.exception_behavior,
                   options.library_assertions, options.layout_free_library_records,

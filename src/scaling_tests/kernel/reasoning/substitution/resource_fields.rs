@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::uint64_literal;
 use crate::kernel::{
     KernelFold, KernelFoldIndex, KernelIntegerOperator, KernelTermExport, KernelType,
     SharedMachineIntegerTerm, VerificationSession,
@@ -32,7 +33,7 @@ fn mixed_resource_fields_substitute_without_exporting_the_integer_dag() {
         };
         let scoped = |body| {
             let call =
-                KernelTerm::checked_call(KernelType::Integer, "integer_cell".into(), vec![body]);
+                KernelTerm::fixture_call(KernelType::Integer, "integer_cell".into(), vec![body]);
             let zero = KernelTerm::integer_literal(0.into());
             KernelFold::new(
                 KernelFoldIndex::Integer,
@@ -73,11 +74,7 @@ fn mixed_resource_fields_substitute_without_exporting_the_integer_dag() {
         );
         assert_eq!(field(substituted_pointer), original);
         let (substituted_word, work) = crate::instrumentation::measure_deterministic_work(|| {
-            substitute_bitvector_variable_in_resource(
-                &resource,
-                variable,
-                &OldMachineTerm::uint64_constant(7),
-            )
+            substitute_bitvector_variable_in_resource(&resource, variable, &uint64_literal(7))
         });
         assert_eq!(
             field(substituted_word),

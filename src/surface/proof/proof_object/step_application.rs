@@ -1,10 +1,9 @@
 //! Simple-step dispatch (`apply_step`) and checked frame application.
 
 use super::*;
-use crate::kernel::binary_term;
+use crate::kernel::MachineBinaryOp;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{LoweringIntroduction, MachineOperandView, StoredConditionTerm};
-use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Shift the existing aliases for this one name by one lexical level.
 fn shift_intro_outer_bindings<T: Clone>(
@@ -32,137 +31,128 @@ fn is_positive_predecessor_goal(proposition: &crate::kernel::Proposition) -> boo
         crate::kernel::CompareRelation::LessThan,
         [left, right],
         true,
-    )) = proposition.written_machine_comparison()
+    )) = proposition.machine_comparison_operands()
     else {
         return false;
     };
-    let binary_term!(Int32, Subtract, value, amount) = left else {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [value, amount])) =
+        left.binary()
+    else {
         return false;
     };
-    signed_atom_matches(value, right)
-        && matches!(
-            amount.as_ref().written_literal_bits(),
-            Some((
-                crate::kernel::MachineIntegerType::Int32
-                    | crate::kernel::MachineIntegerType::UInt32,
-                1
-            ))
-        )
+    signed_atom_matches(value, right) && amount.written_word32() == Some(1)
 }
 
-fn signed_atom_matches(
-    left: &crate::kernel::OldMachineTerm,
-    right: &crate::kernel::OldMachineTerm,
-) -> bool {
-    let left = crate::kernel::canonical_term(left);
-    let right = crate::kernel::canonical_term(right);
-    let mut pending = vec![(&left, &right)];
+fn signed_atom_matches(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
+    use crate::kernel::proof::signed_arithmetic::{SignedArithmeticAtom, canonical_atom_operand};
+    use MachineBinaryOp as Op;
+    use MachineIntegerType as T;
+    let (Some(left), Some(right)) = (canonical_atom_operand(left), canonical_atom_operand(right))
+    else {
+        return false;
+    };
+    let mut pending = vec![(
+        MachineOperandView::Shared(&left),
+        MachineOperandView::Shared(&right),
+    )];
     let mut visited = 0usize;
     while let Some((left, right)) = pending.pop() {
         visited += 1;
         if visited > 4096 {
             return false;
         }
-        match (left, right) {
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::Int32, left)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::Int32, right)) =
-                        &right_word.written_literal_bits()
-                    && constant_u32(*left) == constant_u32(*right) => {}
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::Int64, left)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::Int64, right)) =
-                        &right_word.written_literal_bits()
-                    && constant_i64(*left) == constant_i64(*right) => {}
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::UInt64, left)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::UInt64, right)) =
-                        &right_word.written_literal_bits()
-                    && constant_u64(*left) == constant_u64(*right) => {}
-            (
-                crate::kernel::OldMachineTerm::RetainedVariable(left),
-                crate::kernel::OldMachineTerm::RetainedVariable(right),
-            ) if left.variable() == right.variable() => {}
-            (left, right)
-                if let (Some(left), Some(right)) = (
-                    crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_term(left),
-                    crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom::from_term(right),
-                ) =>
-            {
-                if left != right {
-                    return false;
-                }
-            }
-            (
-                binary_term!(Int32, Add, left, right),
-                binary_term!(Int32, Add, other_left, other_right),
-            )
-            | (
-                binary_term!(Int32, Subtract, left, right),
-                binary_term!(Int32, Subtract, other_left, other_right),
-            )
-            | (
-                binary_term!(Int32, Multiply, left, right),
-                binary_term!(Int32, Multiply, other_left, other_right),
-            )
-            | (
-                binary_term!(Int32, Remainder, left, right),
-                binary_term!(Int32, Remainder, other_left, other_right),
-            ) => {
-                pending.push((left, other_left));
-                pending.push((right, other_right));
-            }
-            _ => return false,
+        if let Some(literal @ (T::Int32 | T::Int64 | T::UInt64, _)) = left.written_literal_bits()
+            && right.written_literal_bits() == Some(literal)
+        {
+            continue;
         }
+        if let Some(name) = left.variable()
+            && right.variable() == Some(name)
+        {
+            continue;
+        }
+        if let (Some(a), Some(b)) = (
+            SignedArithmeticAtom::from_operand(left),
+            SignedArithmeticAtom::from_operand(right),
+        ) {
+            if a != b {
+                return false;
+            }
+            continue;
+        }
+        let (
+            Some((T::Int32, op @ (Op::Add | Op::Subtract | Op::Multiply | Op::Remainder), [a, b])),
+            Some((T::Int32, other, [c, d])),
+        ) = (left.binary(), right.binary())
+        else {
+            return false;
+        };
+        if op != other {
+            return false;
+        }
+        pending.push((a, c));
+        pending.push((b, d));
     }
     true
 }
 
-fn signed_term_constant_value(term: &crate::kernel::OldMachineTerm) -> Option<i64> {
+fn signed_term_constant_value(term: MachineOperandView<'_>) -> Option<i64> {
+    use MachineBinaryOp as Op;
     enum Task<'a> {
-        Visit(&'a crate::kernel::OldMachineTerm),
-        Combine(bool),
+        Visit(MachineOperandView<'a>),
+        Combine(Option<u64>, Op),
     }
     let mut pending = vec![Task::Visit(term)];
-    let mut values = Vec::new();
+    let mut values = Vec::<i64>::new();
+    let mut known = std::collections::HashMap::new();
     while let Some(task) = pending.pop() {
         match task {
-            Task::Visit(term) => match term {
-                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                    values.push(Some(constant_u32(*value) as i32 as i64));
+            Task::Visit(term) => {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(bits) = term.written_word32() {
+                    values.push(i64::from(bits as i32));
+                    continue;
                 }
-                binary_term!(Int32, Add, left, right) => {
-                    pending.push(Task::Combine(true));
+                let id = match term {
+                    MachineOperandView::Shared(root) => Some(root.id()),
+                };
+                if let Some(id) = id
+                    && let Some(value) = known.get(&id)
+                {
+                    values.push(*value);
+                    continue;
+                }
+                let (MachineIntegerType::Int32, op @ (Op::Add | Op::Subtract), [left, right]) =
+                    term.binary()?
+                else {
+                    return None;
+                };
+                if op == Op::Subtract && signed_atom_matches(left, right) {
+                    values.push(0);
+                } else {
+                    pending.push(Task::Combine(id, op));
                     pending.push(Task::Visit(right));
                     pending.push(Task::Visit(left));
                 }
-                binary_term!(Int32, Subtract, left, right) => {
-                    if signed_atom_matches(left, right) {
-                        values.push(Some(0));
-                    } else {
-                        pending.push(Task::Combine(false));
-                        pending.push(Task::Visit(right));
-                        pending.push(Task::Visit(left));
-                    }
-                }
-                _ => values.push(None),
-            },
-            Task::Combine(add) => {
-                let right = values.pop()??;
-                let left = values.pop()??;
-                values.push(if add {
-                    left.checked_add(right)
+            }
+            Task::Combine(id, op) => {
+                let right = values.pop()?;
+                let left = values.pop()?;
+                let value = if op == Op::Add {
+                    left.checked_add(right)?
                 } else {
-                    left.checked_sub(right)
-                });
+                    left.checked_sub(right)?
+                };
+                if let Some(id) = id {
+                    known.insert(id, value);
+                }
+                values.push(value);
             }
         }
     }
-    values.pop().flatten()
+    values.pop()
 }
+
 /// What arithmetic over the empty list of `deduce()` says in place of
 /// "the listed premises": it listed none, and it never reads the context for
 /// them.
@@ -222,59 +212,64 @@ fn describe_integer_premise_reading(
 /// small, iterative shape scan keeps the established diagnostics useful for
 /// unsupported nonlinear products and for goals whose machine operations lack
 /// enough definedness evidence.
-fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, bool)> {
+pub(super) fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, bool)> {
     // Both polarities have the same operand shape.
     let inner = match goal {
         Proposition::Not(body) => body.as_ref(),
         other => other,
     };
     let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, [left, right], _) =
-        inner.written_machine_comparison()?
+        inner.machine_comparison_operands()?
     else {
         return None;
     };
     let mut machine_operation = false;
     let mut nonlinear = false;
+    use MachineBinaryOp as Op;
+    use MachineIntegerType as T;
     let mut pending = vec![left, right];
+    let mut seen = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
-        match term {
-            binary_term!(Int32, Add, left, right)
-            | binary_term!(Int32, Subtract, left, right)
-            | binary_term!(Int32, Multiply, left, right)
-            | binary_term!(Int32, Divide, left, right)
-            | binary_term!(Int32, Remainder, left, right)
-            | binary_term!(Int32, ShiftLeft, left, right)
-            | binary_term!(Int32, ShiftRight, left, right)
-            | binary_term!(UInt32, ShiftRight, left, right) => {
+        if let MachineOperandView::Shared(root) = term
+            && !seen.insert(root.id())
+        {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        match term.binary() {
+            Some((
+                T::Int32,
+                op @ (Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Remainder
+                | Op::ShiftLeft
+                | Op::ShiftRight),
+                [left, right],
+            ))
+            | Some((T::UInt32, op @ Op::ShiftRight, [left, right])) => {
                 machine_operation = true;
-                if matches!(term, binary_term!(Int32, Multiply, _, _))
+                if op == Op::Multiply
                     && signed_term_constant_value(left).is_none()
                     && signed_term_constant_value(right).is_none()
                 {
                     nonlinear = true;
                 }
-                pending.push(left);
-                pending.push(right);
+                pending.extend([left, right]);
             }
-            // Bitwise operations are total. Inspect their operands for
-            // partial arithmetic, but do not invent an overflow obligation
-            // for the mask or the unsigned-order sign-bit xor itself.
-            binary_term!(Int32, BitwiseAnd, left, right)
-            | binary_term!(Int32, BitwiseOr, left, right)
-            | binary_term!(Int32, BitwiseXor, left, right) => {
-                pending.push(left);
-                pending.push(right);
+            Some((T::Int32, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor, children)) => {
+                pending.extend(children)
             }
-            crate::kernel::OldMachineTerm::RetainedUnary(unary)
-                if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-            {
-                let inner = unary.written_child();
-                pending.push(inner);
+            _ => {
+                if let Some((T::Int32, _, inner)) = term.unary() {
+                    pending.push(inner);
+                } else if let Some((_, arguments)) = term.word_call() {
+                    for index in 0..arguments.len() {
+                        pending.push(arguments.get(index)?);
+                    }
+                }
             }
-            crate::kernel::OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                pending.extend(arguments.iter());
-            }
-            _ => {}
         }
     }
     Some((nonlinear, machine_operation))
@@ -282,8 +277,8 @@ fn signed_goal_shape_flags(goal: &crate::kernel::Proposition) -> Option<(bool, b
 
 /// Whether a held `uint32` order goal has a plain variable as an operand.
 fn unsigned_order_names_a_variable(goal: &crate::kernel::Proposition) -> bool {
-    matches!(goal.written_machine_comparison(), Some((MachineIntegerType::UInt32, relation, operands, true)) if
-        relation != CompareRelation::Equal && operands.iter().any(|operand| matches!(operand, OldMachineTerm::RetainedVariable(_))))
+    matches!(goal.machine_comparison_operands(), Some((MachineIntegerType::UInt32, relation, operands, true)) if
+        relation != CompareRelation::Equal && operands.iter().any(|operand| operand.variable().is_some()))
 }
 
 /// The bare application that a planned theorem step proposes for expansion.
@@ -324,7 +319,7 @@ impl<'a> Proof<'a> {
             // so the proof and its report are the run's without it.
             let scope = crate::surface::proof::attempt::search_scope("raise-lower census");
             let spelled = crate::instrumentation::without_charging(|| {
-                crate::kernel::search::ProofSearch::resolve_solve_premises(
+                crate::surface::proof::ProofSearch::resolve_solve_premises(
                     next,
                     std::slice::from_ref(fact),
                     &[],
@@ -344,7 +339,7 @@ impl<'a> Proof<'a> {
         }
         if let Some(goal) = next.goal() {
             census::record(
-                next.surface_goal().is_some(),
+                next.written_goal().is_some(),
                 "goal",
                 &census::kind(goal),
                 self.claim_label().as_str(),
@@ -352,6 +347,21 @@ impl<'a> Proof<'a> {
                 written,
                 &next.render_kernel_proposition(goal),
             );
+            // The goal's on-demand spelling, as expansion would write it.
+            let scope = crate::surface::proof::attempt::search_scope("raise-lower census");
+            let spelling = crate::instrumentation::without_charging(|| next.goal_spelling());
+            drop(scope.finish());
+            if let Some(spelling) = spelling {
+                census::record(
+                    true,
+                    "spelling",
+                    &census::kind(goal),
+                    self.claim_label().as_str(),
+                    tactic,
+                    written,
+                    &crate::surface::printing::source_click_proposition(&spelling),
+                );
+            }
         }
     }
 
@@ -633,8 +643,8 @@ impl<'a> Proof<'a> {
             // initialization and resource preparation, which the frontier alone
             // need not represent.
             if let (Some(old), Some(new)) = (
-                before.core.execution_evidence.get(0),
-                after.core.execution_evidence.get(0),
+                before.core.execution_evidence().get(0),
+                after.core.execution_evidence().get(0),
             ) {
                 for event in new.recent(new.len().saturating_sub(old.len())) {
                     let crate::kernel::proof::CheckedExecutionEvent::Statement(theorem) = event
@@ -687,8 +697,89 @@ impl<'a> Proof<'a> {
         );
     }
 
-    /// Apply exact facts and the selected live-partition separation rule.
-    /// No ambient compositions or candidate resources are enumerated.
+    /// Select the observed cell from the goal and replay the checked frame rule.
+    /// No ambient compositions or candidate resources are enumerated. The
+    /// regions come from the kernel goal's reads and memory states; a
+    /// resource field is selected by lowering the goal's raised spelling.
+    fn close_separated_observation(&self) -> Option<KernelProofHandle> {
+        let goal = self.goal()?;
+        let observation = match goal {
+            Proposition::Equal(..)
+            | Proposition::ResourceViewable { .. }
+            | Proposition::MemoryLoadable { .. }
+            | Proposition::MemoryReadDefined { .. } => true,
+            _ => crate::kernel::proof::preservation::compares_observations(goal),
+        };
+        if !observation {
+            return None;
+        }
+        let facts = self.facts().implicit_transport_assumptions();
+        if !facts.has_nonmemory_separations() {
+            return None;
+        }
+        let view = self.premise_fixed_state_view()?;
+        let records = view.fixed_state.recorded_states;
+        let mut regions =
+            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
+        if let Some(index) = records.latest_statement() {
+            regions.push(CodeRegionRef::Region(index));
+        }
+        if let Some(region) = records.region_writing_memory(&crate::kernel::intern_memory_ref(
+            view.fixed_state.state.memory(),
+        )) {
+            regions.push(region.clone());
+        }
+        if let Some(ok) = self.preserve_from_regions(facts, records, &regions, None) {
+            return Some(ok);
+        }
+        // A resource field is selected while lowering; the term holds only
+        // the field's value. Lower the raised spelling to select it.
+        let spelling = self.goal_spelling()?;
+        let fields = crate::kernel::TransportFieldScope::enter();
+        self.lower_surface_proposition(&spelling, "frame goal")
+            .ok()?;
+        let field = fields.selected().ok()??;
+        self.preserve_from_regions(facts, records, &regions, Some(field))
+    }
+
+    /// Replay the frame rule over each region's footprint and the observed
+    /// cell or field.
+    fn preserve_from_regions(
+        &self,
+        facts: &PureFactContext,
+        records: &RecordedStates,
+        regions: &[CodeRegionRef],
+        field: Option<crate::kernel::TransportFieldSelection>,
+    ) -> Option<KernelProofHandle> {
+        let goal = self.goal()?;
+        let mut seen = BTreeSet::new();
+        for region in regions {
+            let Ok(fp) = records.footprint(region) else {
+                continue;
+            };
+            if !seen.insert(fp.clone()) {
+                continue;
+            }
+            let cell = crate::kernel::proof::preservation::observation_resource(&fp, goal, field);
+            let indexed = match &cell {
+                Some(Resource::Memory(range)) => facts.separated_access(&fp, range.start_pointer()),
+                None => facts.separated_view(&fp, goal),
+                _ => None,
+            };
+            for resource in cell.iter().chain(indexed) {
+                let sep = Proposition::ResourceSeparate {
+                    left: Box::new(fp.clone()),
+                    right: Box::new(resource.clone()),
+                };
+                if let Ok(ok) = self.state.apply_preserve(&sep, field) {
+                    return Some(ok);
+                }
+            }
+        }
+        None
+    }
+
+    /// Prefer ordinary facts and partition separation before lowering the read again.
     pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
         let context = match self.context.as_ref() {
             ProofContext::FixedState(_) => PropositionKnownContext::Pure,
@@ -724,6 +815,7 @@ impl<'a> Proof<'a> {
         };
         state
             .apply_close_by_fact(context)
+            .or_else(|err|self.close_separated_observation().ok_or(err))
             .map_err(|error| match error {
                 PropositionCloseError::NotProposition => {
                     self.step_error("`close()` requires a proposition goal")
@@ -881,25 +973,6 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    /// One explicit footprint-preservation operation. No premise discovery.
-    fn apply_preserve(
-        &self,
-        separation: &SyntaxProposition,
-    ) -> Result<KernelProofHandle, ClickError> {
-        let separation =
-            self.lower_surface_proposition_direct(separation, "preserve separation")?;
-        let _reads = crate::kernel::TransportReadScope::enter();
-        let fields = crate::kernel::TransportFieldScope::enter();
-        let goal = self.surface_goal().ok_or_else(|| {
-            self.step_error("preserve requires a spelled read-equality or definedness goal")
-        })?;
-        self.lower_surface_proposition_direct(goal, "preserve goal")?;
-        let field = fields.selected().map_err(|e| self.step_error(e))?;
-        self.state
-            .apply_preserve(&separation, field)
-            .map_err(|e| self.step_error(e))
-    }
-
     pub(in crate::surface::proof) fn lower_integer_surface_proposition(
         &self,
         surface: &SyntaxProposition,
@@ -935,9 +1008,9 @@ impl<'a> Proof<'a> {
                 // alias no longer identifies their signed or unsigned type.
                 // The Integer-only path above remains independent of unrelated
                 // theorem state.
-                self.lower_surface_proposition_direct(&promoted, description)
+                self.lower_surface_proposition(&promoted, description)
             }
-            _ => self.lower_surface_proposition_direct(surface, description),
+            _ => self.lower_surface_proposition(surface, description),
         }
     }
 
@@ -1064,8 +1137,10 @@ impl<'a> Proof<'a> {
             )));
         }
         // A range quantifier keeps its variable in the lambda:
-        // `(lo..hi).all(|k| { ... })`.
-        let (binder, body, c_typed) = match self.surface_goal() {
+        // `(lo..hi).all(|k| { ... })`. The goal is raised from the kernel
+        // goal's retained binder names and range records.
+        let spelled = self.goal_spelling();
+        let (binder, body, c_typed) = match spelled.as_ref() {
             Some(SyntaxProposition::ForAll {
                 click_type,
                 name: binder,
@@ -1099,7 +1174,7 @@ impl<'a> Proof<'a> {
         if let Some(name) = name.written() {
             let mut referenced = BinderSet::new();
             crate::surface::lowering::collect_click_proposition_referenced_binders(
-                self.surface_goal().expect("matched above"),
+                spelled.as_ref().expect("matched above"),
                 &mut referenced,
             );
             for reference in referenced {
@@ -1118,7 +1193,7 @@ impl<'a> Proof<'a> {
                 }
             }
         }
-        let range_bounds = match self.surface_goal() {
+        let range_bounds = match spelled.as_ref() {
             Some(SyntaxProposition::RangeAll { start, end, .. }) => Some((
                 crate::surface::lowering::substitute_contract_expression(start, &shadowing)
                     .map_err(|message| self.step_error(message))?,
@@ -1141,7 +1216,7 @@ impl<'a> Proof<'a> {
         }
         let body = crate::surface::lowering::substitute_click_proposition(body, &shadowing)
             .map_err(|message| self.step_error(message))?;
-        Ok(match self.surface_goal() {
+        Ok(match spelled.as_ref() {
             Some(SyntaxProposition::RangeAll { .. }) => {
                 let (start, end) = range_bounds.expect("matched range bounds");
                 SyntaxProposition::RangeAll {
@@ -1175,7 +1250,7 @@ impl<'a> Proof<'a> {
         let inherited_name = if rename.is_none()
             && matches!(self.goal(), Some(Proposition::ForAll { .. }))
         {
-            match self.surface_goal() {
+            match self.goal_spelling().as_ref() {
                 Some(SyntaxProposition::ForAll {
                     name, written_name, ..
                 })
@@ -1207,6 +1282,13 @@ impl<'a> Proof<'a> {
         let renamed_surface = surface_name
             .map(|name| self.universal_goal_renamed_for_intro(name))
             .transpose()?;
+        // The binder a universal introduces is named from the goal raised
+        // from its kernel term; the written copy only keeps message text.
+        let raised_goal = if renamed_surface.is_none() {
+            self.goal_spelling()
+        } else {
+            None
+        };
         let mut locals = self.state.locals().clone();
         let mut shadowed = false;
         let mut integer_binding = None;
@@ -1217,7 +1299,7 @@ impl<'a> Proof<'a> {
             .state
             .apply_intro(|current, introduction, introduced| {
                 let mut surface_bindings = current.surface_bindings.clone();
-                let mut introduced_antecedents = current.introduced_antecedents.clone();
+                let mut introduced_antecedents = current.introduced_antecedents;
                 let renamed_recorded = match (surface_name, current.introductions.head()) {
                     (
                         Some(name),
@@ -1225,6 +1307,7 @@ impl<'a> Proof<'a> {
                             variable,
                             pointer,
                             integer,
+                            range,
                             ..
                         }),
                     ) => Some(LoweringIntroduction::WrittenUniversal {
@@ -1232,6 +1315,7 @@ impl<'a> Proof<'a> {
                         variable: *variable,
                         pointer: *pointer,
                         integer: *integer,
+                        range: *range,
                     }),
                     _ => None,
                 };
@@ -1241,7 +1325,8 @@ impl<'a> Proof<'a> {
                 let current_surface = renamed_surface
                     .as_ref()
                     .or(current.surface.as_deref());
-                let introduced_name = match (&introduction, recorded, current_surface) {
+                let naming_goal = renamed_surface.as_ref().or(raised_goal.as_ref());
+                let introduced_name = match (&introduction, recorded, naming_goal) {
                     (
                         PropositionIntroduction::Universal { .. },
                         Some(LoweringIntroduction::WrittenUniversal { name, .. }),
@@ -1250,15 +1335,28 @@ impl<'a> Proof<'a> {
                     (
                         PropositionIntroduction::Universal { .. },
                         _,
-                        Some(SyntaxProposition::ForAll { name, .. }),
-                    ) => Some(SurfaceBinder::from(name)),
+                        Some(SyntaxProposition::ForAll {
+                            name, written_name, ..
+                        }),
+                    ) => Some(
+                        written_name
+                            .as_ref()
+                            .map_or_else(|| SurfaceBinder::from(name), SurfaceBinder::from),
+                    ),
                     (
                         PropositionIntroduction::Universal { .. },
                         None,
-                        Some(SyntaxProposition::RangeAll { item, .. }),
-                    ) => Some(item.clone()),
+                        Some(SyntaxProposition::RangeAll {
+                            item, written_item, ..
+                        }),
+                    ) => Some(
+                        written_item
+                            .as_ref()
+                            .map_or_else(|| item.clone(), SurfaceBinder::from),
+                    ),
                     _ => None,
                 };
+                let bound_name = introduced_name.clone();
                 if let Some(name) = introduced_name {
                     if let PropositionIntroduction::Universal { variable, .. } = &introduction
                         && let Some(Proposition::ForAll { sort, .. }) = self.goal()
@@ -1272,6 +1370,45 @@ impl<'a> Proof<'a> {
                     if let Some(name) = name.written() {
                         self.retain_intro_outer_bindings(name, &mut locals, &mut surface_bindings);
                         shadowed = true;
+                    }
+                }
+                // Where lowering recorded no head chain, the introduced name
+                // is bound from the raised goal's binder and the kernel
+                // binder's sort; the written copy only keeps message text.
+                let raised_range = matches!(naming_goal, Some(SyntaxProposition::RangeAll { .. }));
+                if recorded.is_none()
+                    && let PropositionIntroduction::Universal {
+                        variable, algebraic, ..
+                    } = &introduction
+                    && let Some(name) = bound_name.as_ref()
+                    && !(raised_range && algebraic.is_some())
+                {
+                    let variable = *variable;
+                    if let Some(algebraic_type) = algebraic {
+                        algebraic_binding =
+                            Some((name.clone(), variable, algebraic_type.clone()));
+                        surface_bindings =
+                            surface_bindings.with_inserted(name.clone(), name.reference());
+                    } else if !raised_range
+                        && matches!(
+                            self.goal(),
+                            Some(Proposition::ForAll {
+                                sort: crate::kernel::Sort::Integer,
+                                ..
+                            })
+                        )
+                    {
+                        integer_binding = Some((name.kernel_name(), variable));
+                    } else {
+                        surface_bindings = surface_bindings.with_inserted(
+                            name.clone(),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
+                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
+                                },
+                            )),
+                        );
                     }
                 }
                 let surface = match (recorded, introduction, current_surface) {
@@ -1288,27 +1425,21 @@ impl<'a> Proof<'a> {
                         PropositionIntroduction::Implication,
                         Some(surface),
                     ) => Some(Arc::new(surface.clone())),
-                    // A written implication consumes the written connective.
-                    // The pair `intro` just checked is retained here, with
-                    // its structural conjuncts, so a later citation does not
-                    // re-lower the antecedent under the fact context this
-                    // step changed.
+                    // A written implication consumes the written connective;
+                    // the written consequent stays as the goal's text for
+                    // messages, and the antecedent is counted for `finish()`.
                     (
                         Some(LoweringIntroduction::WrittenImplication),
                         PropositionIntroduction::Implication,
                         Some(surface),
                     ) => match written_implication_consequent(surface) {
                         Some(WrittenAntecedent::Implication {
-                            antecedent,
+                            antecedent: _,
                             consequent,
                         }) => {
                             if let Some(kernel) = introduced {
-                                introduced_antecedents = retain_introduced_antecedent(
-                                    &introduced_antecedents,
-                                    &antecedent,
-                                    kernel,
-                                );
-                                antecedent_spelling = Some((antecedent.clone(), kernel.clone()));
+                                introduced_antecedents += 1;
+                                antecedent_spelling = Some(kernel.clone());
                             }
                             Some(Arc::new(consequent))
                         }
@@ -1374,41 +1505,9 @@ impl<'a> Proof<'a> {
                     }
                     (
                         None,
-                        PropositionIntroduction::Universal {
-                            variable,
-                            algebraic,
-                            ..
-                        },
-                        Some(SyntaxProposition::ForAll { name, body, .. }),
-                    ) => {
-                        if let Some(algebraic_type) = algebraic {
-                            algebraic_binding =
-                                Some((SurfaceBinder::from(name), variable, algebraic_type.clone()));
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SurfaceBinder::from(name).reference(),
-                            );
-                        } else if matches!(
-                            self.goal(),
-                            Some(Proposition::ForAll {
-                                sort: crate::kernel::Sort::Integer,
-                                ..
-                            })
-                        ) {
-                            integer_binding = Some((name.kernel_name(), variable));
-                        } else {
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                    match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                        Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                        _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                    },
-                                )),
-                            );
-                        }
-                        Some(Arc::new(body.as_ref().clone()))
-                    }
+                        PropositionIntroduction::Universal { .. },
+                        Some(SyntaxProposition::ForAll { body, .. }),
+                    ) => Some(Arc::new(body.as_ref().clone())),
                     // A range quantifier stated where no lowering head chain
                     // was recorded (a `have` at an execution frontier) names
                     // its variable like a written `forall`. Its range guard
@@ -1418,7 +1517,6 @@ impl<'a> Proof<'a> {
                     (
                         None,
                         PropositionIntroduction::Universal {
-                            variable,
                             algebraic: None,
                             ..
                         },
@@ -1430,15 +1528,6 @@ impl<'a> Proof<'a> {
                             ..
                         }),
                     ) => {
-                        surface_bindings = surface_bindings.with_inserted(
-                            item.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                },
-                            )),
-                        );
                         let bound = item.reference();
                         let guard = SyntaxProposition::And(
                             Box::new(SyntaxProposition::Comparison {
@@ -1465,6 +1554,7 @@ impl<'a> Proof<'a> {
                     introductions: current.introductions.advanced(),
                     introduced_antecedents,
                     both_children: None,
+                    loop_entry: None,
                     witness_refinement_kernel: current.witness_refinement_kernel.clone(),
                     generated_surface: current.generated_surface,
                 }
@@ -1539,9 +1629,11 @@ impl<'a> Proof<'a> {
         // pure `have` is; see `ProofLocals::surface_facts`. A spelling is an
         // index, not authority: one that does not record is left out rather
         // than failing the step.
-        if let Some((surface, kernel)) = &antecedent_spelling {
+        if let Some(kernel) = &antecedent_spelling
+            && let Some(surface) = self.structural_goal_spelling(kernel)
+        {
             let mut spelled = locals.surface_facts.clone();
-            if spelled.record_lowering(surface, kernel).is_ok() {
+            if spelled.record_lowering(&surface, kernel).is_ok() {
                 locals.surface_facts = spelled;
             }
         }
@@ -1576,7 +1668,7 @@ impl<'a> Proof<'a> {
                 .structural_root
                 .as_ref()
                 .expect("checked structural parameter");
-            if value.algebraic_type.rigid {
+            if value.algebraic_type.is_rigid() {
                 return Err(self.step_error("structural induction requires a datatype; this is a Click library primitive type with no constructors"));
             }
             let mut locals = self.state().locals().clone();
@@ -1597,19 +1689,22 @@ impl<'a> Proof<'a> {
                         CompareRelation::GreaterEqual,
                         [
                             current.operand_view(),
-                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                            MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(
+                                0,
+                            )),
                         ],
                     ),
                     true,
                 );
-                if !self.facts().contains(&nonnegative)
-                    && !current
-                        .export_written_word()
-                        .is_some_and(|word| self.facts().has_nonnegative_induction_domain(&word))
+                let domain = ProofObligation::verification_condition(nonnegative);
+                if !self.facts().contains(domain.proposition())
+                    && !self
+                        .facts()
+                        .has_nonnegative_induction_domain(current.operand_view())
                 {
                     return Err(self.step_error(format!(
                         "`induct({parameter})` requires a proof that `{parameter}` is nonnegative"
-                    )));
+                    )).with_unresolved_requirement(&domain));
                 }
             }
             // Every native unsigned value is in the well-founded domain.
@@ -1902,11 +1997,12 @@ impl<'a> Proof<'a> {
         for fact in &added {
             facts = facts.with_kernel_checked_fact(fact.clone());
         }
-        let complete = self.goal().is_some_and(|goal| facts.contains(goal));
+        // Like scalar induction, this publishes the instance even when
+        // the current goal is already known. Only a closer discharges it.
         Ok(self.checked_fact_transition(
             self.state().locals().clone(),
             facts,
-            complete,
+            false,
             added.clone(),
             added,
         ))

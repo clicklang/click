@@ -183,9 +183,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
                 ));
             }
             bytes = (bytes + unrelated as u32 * 4).div_ceil(8) * 8;
-            let layout =
-                RecordLayout::from_explicit_fields_with_structs(fields, bytes, 8, &layouts)
-                    .unwrap();
+            let layout = RecordLayout::with_structs_for_test(fields, bytes, 8, &layouts).unwrap();
             layouts.insert(name.clone(), layout);
             previous = name;
         }
@@ -258,4 +256,47 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
             "depth {depth}: {work}"
         );
     }
+}
+
+#[test]
+fn qualified_function_address_uses_only_the_selected_definition() {
+    use crate::kernel::ProgramType;
+    let signature = ProgramType::function_pointer_signature(ProgramType::Int32, &[]);
+    let samples = [1, 16, 256].map(|size| {
+        let mut parser = Parser::new("&selected::helper").unwrap();
+        for index in 0..size {
+            let source = format!("unit{index}.c");
+            parser
+                .source_aliases
+                .insert(format!("unit{index}"), source.clone());
+            // Both other definitions with this name and unrelated names in the same unit.
+            for key in [
+                (source, "helper".into()),
+                ("unit0.c".into(), format!("other{index}")),
+            ] {
+                parser.qualified_functions.insert(
+                    key,
+                    QualifiedFunction {
+                        execution: format!("helper{index}"),
+                        signature: Some(signature),
+                    },
+                );
+            }
+        }
+        parser
+            .source_aliases
+            .insert("selected".into(), "unit0.c".into());
+        let (term, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_contract_expression().unwrap()
+        });
+        assert_eq!(
+            crate::surface::contract_expression_function_address(&term),
+            Some("helper0")
+        );
+        work
+    });
+    assert!(
+        samples[0] > 0 && samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
 }

@@ -4,8 +4,6 @@
 //! `docs/internals/resource-tracker.md` and `docs/internals/memory-dag.md`.
 
 #[cfg(test)]
-use crate::kernel::binary_node;
-#[cfg(test)]
 use crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence;
 use crate::kernel::primitives::*;
 use crate::kernel::reasoning::*;
@@ -247,8 +245,8 @@ pub(in crate::kernel) fn unsigned_index_in_range(
         return None;
     }
     let index = value.clone();
-    let end_term = OldMachineTerm::uint64_constant(end as u64);
-    let last = OldMachineTerm::uint64_constant((end - 1) as u64);
+    let end_term = KernelTerm::machine_word(MachineIntegerType::UInt64, end as u128);
+    let last = KernelTerm::machine_word(MachineIntegerType::UInt64, (end - 1) as u128);
     let written_atom = matches!(
         index.operand_view().written_leaf(),
         Some(
@@ -266,7 +264,7 @@ pub(in crate::kernel) fn unsigned_index_in_range(
     .into_iter()
     .map(move |(relation, bound, reverse)| {
         let index = guard_index.operand_view();
-        let mut operands = [index, MachineOperandView::Old(&bound)];
+        let mut operands = [index, MachineOperandView::Shared(&bound)];
         if reverse {
             operands.swap(0, 1);
         }
@@ -399,8 +397,6 @@ pub(in crate::kernel) struct SeparatedRangeEvidence {
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
 
-impl SeparatedRangeEvidence {}
-
 /// A complete mutable footprint and read selected from one live borrowed
 /// view/owner partition. The selected members are explicit certificate input;
 /// checking never rediscovers them among unrelated resources.
@@ -411,8 +407,6 @@ pub(in crate::kernel) struct BorrowPartitionRangeEvidence {
     pub(in crate::kernel) access_member: MemoryRange,
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
-
-impl BorrowPartitionRangeEvidence {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::kernel) enum PositiveTermEvidence {
@@ -444,7 +438,7 @@ impl PositiveTermEvidence {
         }
         let exact = crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             term,
         );
         if assumptions.selected_stored_comparison_value(&exact) == Some(true) {
@@ -452,15 +446,13 @@ impl PositiveTermEvidence {
         }
         let lower_bound = crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
             term,
         );
         (assumptions.selected_stored_comparison_value(&lower_bound) == Some(true))
             .then_some(Self::OneLowerBound(lower_bound))
     }
 }
-
-impl RangeDisjointFromPointerEvidence {}
 
 impl MemoryDagCell {
     pub(in crate::kernel) fn has_only_typed_hops(&self) -> bool {
@@ -666,7 +658,7 @@ impl PointerInRangeEvidence {
         // the program's index. Keep the existing bound spelling and
         // align only this selected access through checked address
         // equality; the spelling supplies no range authority.
-        let (start, _) = range.int32_bounds()?;
+        let [start, _] = range.int32_stored_bounds()?;
         let index = pointer
             .shared_element_index_from_base_with_width(range.base(), range.element_width())?;
         let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
@@ -674,7 +666,7 @@ impl PointerInRangeEvidence {
         else {
             return None;
         };
-        let start = MachineOperandView::Old(start);
+        let start = start.operand_view();
         let candidates = [[start, right], [left, start]].map(|operands| {
             MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
@@ -791,7 +783,7 @@ pub(in crate::kernel) fn retirement_inside_its_call_havoc(step: &MemoryDerivatio
     else {
         return false;
     };
-    retired_allocation_inside_call_havoc(base, allocation_base, bytes.bytes())
+    retired_allocation_inside_call_havoc(base, allocation_base, bytes.byte_operand())
 }
 
 /// Whether a retirement of `allocation_base[0..bytes]` taken from `base` may
@@ -817,7 +809,7 @@ pub(in crate::kernel) fn retirement_inside_its_call_havoc(step: &MemoryDerivatio
 pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
     base: &SharedMemory,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
     retired_allocation_inside_call_havoc(base, allocation_base, bytes)
 }
@@ -825,7 +817,7 @@ pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
 fn retired_allocation_inside_call_havoc(
     base: &SharedMemory,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
     let mut current = base.clone();
     loop {
@@ -852,33 +844,37 @@ fn retired_allocation_inside_call_havoc(
 fn range_structurally_covers_allocation(
     range: &MemoryRange,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
+    // Structural identity of two byte counts: one interned root, or one
+    // written word.
+    let same = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| match (left, right) {
+        (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
+    };
+    let (start, end) = range.retained_bounds();
     // A wide byte range `[0, n)` covers an allocation of exactly `n` bytes,
     // as an object of symbolic size is; other wide ranges are undecided by
     // this rule, which uses signed 32-bit indices.
-    if let Some((start, end)) = range.wide_bounds() {
+    if range.has_wide_bounds() {
         return range.base() == allocation_base
             && range.element_width() == 1
-            && start.uint64_as_const() == Some(0)
-            && end == bytes;
+            && start.operand_view().uint64_constant() == Some(0)
+            && same(end.operand_view(), bytes);
     }
-    if range.base() != allocation_base || range.start() != &OldMachineTerm::constant(0) {
+    if range.base() != allocation_base
+        || start.operand_view().written_literal_bits() != Some((MachineIntegerType::Int32, 0))
+    {
         return false;
     }
-    let covered = memory_range_byte_count(
-        range.start().clone(),
-        range.end().clone(),
-        range.element_width(),
-    );
-    if &covered == bytes {
+    let covered = range.loadable_byte_count();
+    if same(covered.operand_view(), bytes) {
         return true;
     }
     // Both sizes constant: the range covers the allocation when it spans at
     // least as many bytes. A count that does not fit a non-negative `i32` is
     // not read as a size.
     match (
-        signed_bitvector_constant(&covered),
+        signed_bitvector_constant(covered.operand_view()),
         signed_bitvector_constant(bytes),
     ) {
         (Some(covered), Some(bytes)) => bytes >= 0 && covered >= bytes,
@@ -951,9 +947,17 @@ mod wide_range_reader_tests {
     use super::*;
     #[test]
     fn a_record_member_access_has_to_fit_to_its_last_byte() {
-        let base = Address::symbolic(Variable(984_310))
-            .offset_by_int32_elements(OldMachineTerm::var(Variable(984_311)));
-        let range = MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 1u32.into(), 16);
+        let base = Address::symbolic(Variable(984_310)).offset_by_int32_elements(
+            crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_var(Variable(
+                984_311,
+            ))),
+        );
+        let range = MemoryRange::new_with_element_width(
+            base.clone(),
+            &crate::kernel::test_terms::int32_literal(0u32),
+            &crate::kernel::test_terms::int32_literal(1u32),
+            16,
+        );
         let facts = PureFactContext::new();
         let covered = |at, bytes: u32| {
             let access = base.offset_by_bytes(at);
@@ -978,23 +982,24 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_300));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            &crate::kernel::test_terms::uint64_literal(0),
+            &crate::kernel::test_terms::uint64_literal(1 << 33),
             4,
         );
         let facts = PureFactContext::new();
-        let signed_index = binary_node!(
+        let signed_index = crate::kernel::test_terms::binary_root!(
             Int32,
             Add,
-            OldMachineTerm::var(Variable(984_301)),
-            OldMachineTerm::var(Variable(984_302)),
+            crate::kernel::test_terms::int32_var(Variable(984_301)),
+            crate::kernel::test_terms::int32_var(Variable(984_302)),
         );
-        let signed_access = base.offset_by_elements(signed_index, 4);
+        let signed_access =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Shared(&signed_index), 4);
         assert!(PointerInRangeEvidence::for_pointer(&signed_access, &wide, &facts).is_none());
         assert!(!range_structurally_covers_allocation(
             &wide,
             &base,
-            &OldMachineTerm::constant(4)
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(4))
         ));
     }
 }
@@ -1026,43 +1031,35 @@ mod separated_range_frame_tests {
         PureFactContext,
         Vec<Proposition>,
     ) {
-        let word = |id| OldMachineTerm::var(Variable(id));
+        use crate::kernel::test_terms::{binary_root, conditions, int32_literal, int32_var};
+        let word = |id| int32_var(Variable(id));
         let start = word(9_941_001);
         let loaded_start = word(9_941_002);
         let end = word(9_941_003);
         let index = word(9_941_004);
-        let model_index = binary_node!(Int32, Add, start.clone(), index.clone());
-        let actual_index = binary_node!(Int32, Add, loaded_start.clone(), index);
+        let model_index = binary_root!(Int32, Add, start.clone(), index.clone());
+        let actual_index = binary_root!(Int32, Add, loaded_start.clone(), index);
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let data = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(word(9_941_005), 4),
+            crate::kernel::test_terms::scaled_int32_node(word(9_941_005), 4),
         );
-        let backing = MemoryRange::new(data.clone(), start.clone(), end.clone());
-        let descriptor = MemoryRange::new(field.clone(), 0u32.into(), 4u32.into());
+        let backing = MemoryRange::new(data.clone(), &start, &end);
+        let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 4);
         let facts = vec![
             Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(backing)),
                 right: Box::new(Resource::Memory(descriptor)),
             },
+            Proposition::condition_is(conditions::int32_equal(loaded_start, start.clone()), true),
             Proposition::condition_is(
-                StoredConditionTerm::int32_equal(loaded_start, start.clone()),
+                conditions::signed_less_equal(start.clone(), model_index.clone()),
                 true,
             ),
+            Proposition::condition_is(conditions::signed_less_than(model_index, end.clone()), true),
+            Proposition::condition_is(conditions::signed_less_equal(int32_literal(0), start), true),
             Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(start.clone(), model_index.clone()),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(model_index, end.clone()),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(0u32.into(), start),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(end, 1024u32.into()),
+                conditions::signed_less_equal(end, int32_literal(1024)),
                 true,
             ),
         ];
@@ -1073,8 +1070,8 @@ mod separated_range_frame_tests {
         let initial = SymbolicMemory::new();
         let before = crate::kernel::intern_memory_ref(&initial);
         let after = crate::kernel::intern_memory(initial.store(
-            data.offset_by_elements(actual_index, 4),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            data.offset_by_elements(crate::kernel::MachineOperandView::Shared(&actual_index), 4),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         (
             Address::loaded_value(&before, &field),
@@ -1105,7 +1102,7 @@ mod separated_range_frame_tests {
         }
         let partial = crate::kernel::intern_memory(memory.memory().clone().store(
             field.offset_by_bytes(4),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(2u32.into())),
+            crate::kernel::test_terms::int32_literal_value(2),
         ));
         let overwritten = Address::loaded_value(&partial, &field);
         assert!(
@@ -1121,8 +1118,9 @@ mod separated_range_frame_tests {
     #[test]
     fn separated_read_start_does_not_frame_an_overlapping_wide_read() {
         let field = Address::new("separated-frame".into(), AddressOffset::constant(0));
-        let backing = MemoryRange::new(field.offset_by_bytes(8), 0u32.into(), 1u32.into());
-        let descriptor = MemoryRange::new(field.clone(), 0u32.into(), 2u32.into());
+        let backing =
+            crate::kernel::test_terms::int32_literal_range(field.offset_by_bytes(8), 0, 1);
+        let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 2);
         let context = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(backing.clone())),
             right: Box::new(Resource::Memory(descriptor)),
@@ -1154,26 +1152,26 @@ mod unsigned_index_membership_tests {
 
     /// `base[k]` for an unsigned 64-bit `k`, one byte per element.
     fn byte_at(base: &Address, index: Variable) -> Address {
-        base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(index),
+        base.with_offset(crate::kernel::test_terms::scaled_int64_node(
+            crate::kernel::test_terms::uint64_var(index),
             1,
             true,
         ))
     }
 
     fn below(index: Variable, end: u64) -> crate::kernel::StoredConditionTerm {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::test_terms::conditions::written_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             [
-                &OldMachineTerm::var(index),
-                &OldMachineTerm::uint64_constant(end),
+                &crate::kernel::test_terms::uint64_var(index),
+                &crate::kernel::test_terms::uint64_literal(end),
             ],
         )
     }
 
     fn bytes(base: &Address, end: u32) -> MemoryRange {
-        MemoryRange::new_with_element_width(base.clone(), 0u32.into(), end.into(), 1)
+        crate::kernel::test_terms::int32_width_range(base.clone(), 0, end, 1)
     }
 
     #[test]
@@ -1189,15 +1187,16 @@ mod unsigned_index_membership_tests {
             upper.root().is_some(),
             "unsigned range bound has a typed root"
         );
-        let word = OldMachineTerm::var(k);
-        let end = OldMachineTerm::uint64_constant(4);
         let (format, relation, [left, right]) = upper.producer_view().comparison().unwrap();
         assert_eq!(
             (format, relation),
             (MachineIntegerType::UInt64, CompareRelation::LessThan)
         );
-        assert_eq!(left.written_predicate_operand().as_ref(), &word);
-        assert_eq!(right.written_predicate_operand().as_ref(), &end);
+        assert_eq!(left.variable(), Some(&k));
+        assert_eq!(
+            right.written_literal_bits(),
+            Some((MachineIntegerType::UInt64, 4))
+        );
 
         let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
         let membership = PointerInRangeEvidence::for_pointer(&read, &range, &context)
@@ -1209,10 +1208,13 @@ mod unsigned_index_membership_tests {
         ));
         // `k <= 3` is the same bound written inclusively.
         let inclusive = PureFactContext::new().assume_condition_field(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::conditions::written_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                [&OldMachineTerm::var(k), &OldMachineTerm::uint64_constant(3)],
+                [
+                    &crate::kernel::test_terms::uint64_var(k),
+                    &crate::kernel::test_terms::uint64_literal(3),
+                ],
             ),
             true,
         );
@@ -1259,16 +1261,16 @@ mod unsigned_index_membership_tests {
         let k = Variable(984_431);
         let range = bytes(&base, 4);
         let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
-        let signed = base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(k),
+        let signed = base.with_offset(crate::kernel::test_terms::scaled_int64_node(
+            crate::kernel::test_terms::uint64_var(k),
             1,
             false,
         ));
         assert!(unsigned_index_in_range(&signed, &range).is_none());
         // Four-byte elements of a one-byte range: the scale is not the
         // range's element width.
-        let wide = base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(k),
+        let wide = base.with_offset(crate::kernel::test_terms::scaled_int64_node(
+            crate::kernel::test_terms::uint64_var(k),
             4,
             true,
         ));
@@ -1291,18 +1293,19 @@ mod empty_range_frame_tests {
     fn empty_frames_cover_every_access_width_but_not_nonempty_ranges() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(9_951_000));
-        let bound = OldMachineTerm::var(Variable(9_951_001));
+        let bound = crate::kernel::test_terms::int32_var(Variable(9_951_001));
+        let wide_bound = crate::kernel::test_terms::uint64_var(Variable(9_951_001));
         let context = PureFactContext::new();
         let ranges = [
-            MemoryRange::new(base.clone(), bound.clone(), bound.clone()),
-            MemoryRange::new_wide(base.clone(), bound.clone(), bound, 4),
+            MemoryRange::new(base.clone(), &bound, &bound),
+            MemoryRange::new_wide(base.clone(), &wide_bound, &wide_bound, 4),
         ];
         let nonempty = [
-            MemoryRange::new(base.clone(), 0u32.into(), 1u32.into()),
+            crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
             MemoryRange::new_wide(
                 base.clone(),
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(1),
+                &crate::kernel::test_terms::uint64_literal(0),
+                &crate::kernel::test_terms::uint64_literal(1),
                 4,
             ),
         ];
@@ -1345,10 +1348,7 @@ mod shared_range_bound_evidence_tests {
         let next = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Add,
-            [
-                product.clone(),
-                KernelTermImport::default().machine(format, &OldMachineTerm::constant(1)),
-            ],
+            [product.clone(), KernelTerm::machine_word(format, 1)],
         );
         let observed = SharedMachineIntegerTerm::from_shared(format, product.clone()).unwrap();
         let compare = |a, b| {

@@ -44,24 +44,7 @@ impl Adapter<'_> {
             .ok_or_else(|| unsupported("missing Iterator method"))?;
         if !Self::is_core_iterator(tr)
             || method.skip_binder.name.0 != "next"
-            || !imp.item_meta.is_local
-            || imp.is_unsafe
-            || imp.is_negative
-            || !matches!(imp.src, a::TraitImplSource::Normal)
-            || imp.impl_trait.id != trait_ref.id
-            || !imp.generics.types.is_empty()
-            || !imp.generics.const_generics.is_empty()
-            || imp
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.id != f.def_id)
-            || !f.item_meta.is_local
-            || !matches!(f.body, a::Body::Unstructured(_))
-            || f.signature.is_unsafe
-            || f.signature.is_variadic
-            || f.signature.abi != a::Abi::Rust
-            || !f.generics.types.is_empty()
-            || !f.generics.const_generics.is_empty()
+            || !local_trait_method(f, imp, trait_ref.id, *item_id)
             || !local_impl_method_path(
                 &f.item_meta.name,
                 &self.krate.crate_name,
@@ -115,13 +98,7 @@ impl BodyAdapter<'_, '_> {
             return Ok(None);
         };
         let tr = &self.adapter.krate.trait_decls[trait_ref.id];
-        if tr.item_meta.is_local
-            || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
-            || !protocol::path(
-                &tr.item_meta.name,
-                &["core", "iter", "traits", "collect", "IntoIterator"],
-            )
-        {
+        if tr.item_meta.is_local || !protocol::is_into_iterator(tr) {
             return Ok(None);
         }
         let [a::Operand::Move(source)] = call.args.as_slice() else {

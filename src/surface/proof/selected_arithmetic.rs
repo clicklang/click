@@ -16,8 +16,6 @@ use super::wide_arithmetic::{
     Carrier, Relation, have, operation_identity, relate, relation_parts, to_integer, type_range,
 };
 use super::*;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::surface::checking::{IntegerRefutation, refute_integer_goal};
 
@@ -146,15 +144,13 @@ enum Establish {
         right: SyntaxTerm,
         subtract: bool,
         /// The operation's machine format.
-        format: crate::kernel::MachineIntegerFormat,
+        format: crate::kernel::MachineIntegerType,
     },
 }
 
 /// The format of the machine `+` or `-` whose observation an identity
 /// `to_integer(a op b) == to_integer(a) op to_integer(b)` states.
-fn observed_operation_format(
-    identity: &Proposition,
-) -> Option<crate::kernel::MachineIntegerFormat> {
+fn observed_operation_format(identity: &Proposition) -> Option<crate::kernel::MachineIntegerType> {
     let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
         &identity.written_integer_comparison()
     else {
@@ -165,7 +161,7 @@ fn observed_operation_format(
         crate::kernel::machine_integer::identity::additive_mathematical(
             &crate::kernel::IntegerTerm::Machine(side.machine()?),
         )
-        .map(|(ty, _)| ty.format())
+        .map(|(ty, _)| ty)
     })
 }
 
@@ -219,7 +215,7 @@ impl Drop for OperationBridgeScope {
 
 /// The type range of the observation of `value`, a machine value of
 /// `format`.
-fn range_items(value: &SyntaxTerm, format: crate::kernel::MachineIntegerFormat) -> Vec<Carried> {
+fn range_items(value: &SyntaxTerm, format: crate::kernel::MachineIntegerType) -> Vec<Carried> {
     let (minimum, maximum) = format.bounds();
     let (minimum, maximum) = (minimum.to_string(), maximum.to_string());
     [
@@ -283,7 +279,7 @@ fn is_rewrite_equality(kernel: &Proposition) -> bool {
                 op,
                 operands.each_ref(),
             )
-            .is_some_and(|view| view.format.format().bits() <= 64);
+            .is_some_and(|view| view.format.bits() <= 64);
     }
     if let Some((format, relation, truth)) = kernel.machine_comparison_kind() {
         return truth
@@ -579,18 +575,7 @@ mod tests {
     fn retained_machine_rewrite_candidates_keep_the_native_scope() {
         use crate::kernel::{IntegerTerm, KernelTerm, KernelType, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-            MachineIntegerType::UInt128,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS {
             let side = |id| {
                 IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(
@@ -608,7 +593,7 @@ mod tests {
                 crate::kernel::IntegerComparisonOperator::Equal.written(side(995450), side(995451));
             assert_eq!(
                 is_rewrite_equality(&Proposition::condition_is(equality.clone(), true)),
-                format.format().bits() <= 64
+                format.bits() <= 64
             );
             assert!(!is_rewrite_equality(&Proposition::condition_is(
                 equality, false
@@ -860,9 +845,11 @@ theorem successor_identity(x: int32) {
         let column = source.lines().nth(line).unwrap().find("close()").unwrap();
         let expanded =
             crate::surface::expand_c_tactic_source_at(source, &[], line + 1, column + 1).unwrap();
-        // The source's outer have and one generated identity proof.
+        // The generated identity can spell the type of the signed sum
+        // explicitly. Count it together with the source's outer have.
         assert_eq!(
             expanded
+                .replace("((x + 1) as int32)", "(x + 1)")
                 .matches("have to_integer((x + 1)) == (to_integer(x) + 1) by")
                 .count(),
             2,
@@ -953,15 +940,16 @@ theorem black_color_is_black(color: Color) {
 
     #[test]
     fn native_rewrite_operands_survive_integer_source_expansion() {
-        let used = OldMachineTerm::var(Variable(920_001));
-        let capacity = OldMachineTerm::var(Variable(920_002));
-        let slots = OldMachineTerm::var(Variable(920_003));
+        use crate::kernel::test_terms as t;
+        let used = t::int32_variable(920_001);
+        let capacity = t::int32_variable(920_002);
+        let slots = t::int32_variable(920_003);
         let kernel = Proposition::condition_is(
-            crate::surface::tests::raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &capacity,
-                &binary_node!(Int32, Add, used, slots),
+                &t::int32_add(used, slots),
             ),
             true,
         );

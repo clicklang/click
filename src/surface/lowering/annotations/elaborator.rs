@@ -139,16 +139,9 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> bool {
-        let mut depth = 0;
-        let mut current = expression;
-        while let SyntaxTerm::Add(left, right) = current {
-            if !matches!(right.as_ref(), SyntaxTerm::IntegerLiteral(_)) {
-                break;
-            }
-            depth += 1;
-            current = left;
-        }
-        if depth > 128 && matches!(current, SyntaxTerm::IntegerLiteral(_)) {
+        if crate::surface::validation::deep_add_operands(expression).is_some_and(|mut operands| {
+            operands.all(|term| matches!(term, SyntaxTerm::IntegerLiteral(_)))
+        }) {
             return false;
         }
         self.contract_expression_click_type(expression, typing)
@@ -413,11 +406,11 @@ impl Elaborator<'_> {
                     return None;
                 };
                 let variants = algebraic_type
-                    .variants
+                    .variants()
                     .iter()
                     .map(|variant| (variant.name.as_str(), variant))
                     .collect::<BTreeMap<_, _>>();
-                crate::instrumentation::record_deterministic_work(algebraic_type.variants.len());
+                crate::instrumentation::record_deterministic_work(algebraic_type.variants().len());
                 let mut result_type = None;
                 let mut has_contextual_literal = false;
                 for arm in arms {
@@ -1228,25 +1221,14 @@ impl Elaborator<'_> {
         if definition.type_parameters().is_empty() {
             return Ok(definition.clone());
         }
-        let argument_types = definition
-            .parameters()
-            .iter()
-            .zip(arguments)
-            .map(|(parameter, argument)| {
-                self.infer_call_argument_type(parameter.click_type(), argument, typing)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let substitution = generics::infer_type_substitution(
+        let substitution = self.infer_call_substitution(
             "function",
             definition.name(),
             definition.type_parameters(),
-            definition
-                .parameters()
-                .iter()
-                .map(|parameter| parameter.click_type().clone()),
-            argument_types,
-        )
-        .inspect_err(|message| self.record_type_inference_failure(message))?;
+            definition.parameters(),
+            arguments,
+            typing,
+        )?;
         generics::instantiate_function(definition, &substitution)
     }
 
@@ -1261,26 +1243,43 @@ impl Elaborator<'_> {
         if definition.type_parameters().is_empty() {
             return Ok(definition.clone());
         }
-        let argument_types = definition
-            .parameters()
+        let substitution = self.infer_call_substitution(
+            "predicate",
+            definition.name(),
+            definition.type_parameters(),
+            definition.parameters(),
+            arguments,
+            typing,
+        )?;
+        generics::instantiate_predicate(definition, &substitution)
+    }
+
+    fn infer_call_substitution(
+        &self,
+        kind: &str,
+        name: &str,
+        type_parameters: &[String],
+        parameters: &[FunctionParameter],
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<generics::TypeSubstitution, String> {
+        let argument_types = parameters
             .iter()
             .zip(arguments)
             .map(|(parameter, argument)| {
                 self.infer_call_argument_type(parameter.click_type(), argument, typing)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let substitution = generics::infer_type_substitution(
-            "predicate",
-            definition.name(),
-            definition.type_parameters(),
-            definition
-                .parameters()
+        generics::infer_type_substitution(
+            kind,
+            name,
+            type_parameters,
+            parameters
                 .iter()
                 .map(|parameter| parameter.click_type().clone()),
             argument_types,
         )
-        .inspect_err(|message| self.record_type_inference_failure(message))?;
-        generics::instantiate_predicate(definition, &substitution)
+        .inspect_err(|message| self.record_type_inference_failure(message))
     }
 
     pub(super) fn infer_call_argument_type(

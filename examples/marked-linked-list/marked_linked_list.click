@@ -148,7 +148,7 @@ uint32 list_count_live(struct node* node) {
             close();
         }
         have load<Pointer>(&node->word) == at(statement(1).entry, load<Pointer>(&node->word)) by {
-            preserve(memory(node->word), statement(1).region(0));
+            close();
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
         have separate(marked_list(child), memory(node->word)) by { close(); }
@@ -157,7 +157,7 @@ uint32 list_count_live(struct node* node) {
         apply(separation::contains_refl(memory(node->word)));
         apply(separation::separate_restrict(marked_list(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
         have load<Pointer>(&node->word) == at(statement(1).call(list_count_live, 0).entry, load<Pointer>(&node->word)) by {
-            preserve(memory(node->word), statement(1).region(1));
+            close();
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
         step();

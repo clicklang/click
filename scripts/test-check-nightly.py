@@ -67,11 +67,35 @@ esac
         assert len(runs) == 2, log.read_text()
         assert "--no-capture" not in runs[0] and "--no-capture" in runs[1], runs
         assert all("--run-ignored all --profile nightly" in line for line in runs), runs
+        for package in ["click-kernel", "click-verifier"]:
+            setting = f"--config profile.test.package.{package}.opt-level=1"
+            assert all(setting in line for line in runs), runs
         # Each phase is recorded for the nightly report with its own status.
         phases = [line.split("\t") for line in (report / "phases.tsv").read_text().splitlines()]
         assert [(name, status) for name, _, status in phases] == [
             ("clippy", str(clippy)), ("tests", str(units)), ("fixtures", str(fixtures))
         ], phases
+    # Every unit selection keeps the same targets and gets one nextest
+    # partition. Clippy and the unpartitioned fixture run belong to shard 1.
+    unit_run, fixture_run = runs
+    for index in range(1, 4):
+        log.write_text("")
+        shutil.rmtree(report, ignore_errors=True)
+        shard = f"{index}/3"
+        env.update(CHECK_TEST_UNITS="42", CHECK_TEST_FIXTURES="0")
+        result = subprocess.run(
+            ["bash", str(scripts / "check.sh"), "--nightly", "--shard", shard, "--no-fail-fast"],
+            env=env, capture_output=True, text=True,
+        )
+        assert result.returncode == 42, result.stdout + result.stderr
+        commands = log.read_text().splitlines()
+        runs = [line for line in commands if line.startswith("nextest run ")]
+        assert runs[0].replace(f" --partition hash:{shard}", "") == unit_run, runs
+        assert f"--partition hash:{shard}" in runs[0], runs
+        assert runs[1:] == ([fixture_run] if index == 1 else []), runs
+        assert any(line.startswith("clippy ") for line in commands) == (index == 1)
+        phases = [line.split("\t")[0] for line in (report / "phases.tsv").read_text().splitlines()]
+        assert phases == (["clippy", "tests-1/3", "fixtures"] if index == 1 else [f"tests-{shard}"])
     env = dict(os.environ, PATH=f"{binaries}:{os.environ['PATH']}",
                CHECK_TEST_LOG=str(log), CHECK_TEST_UNITS="0", CHECK_TEST_FIXTURES="0")
     for name in ["CLICK_CHARON", "CLICK_NIGHTLY", "CLICK_REQUIRE_FRONTENDS"]:
@@ -125,6 +149,51 @@ exit "$CHECK_TEST_AUDIT_STATUS"
         assert int(seconds) >= 0
         count_file = report / "counts.tsv"
         assert (count_file.read_text() if count_file.exists() else "") == counts
-print("nightly driver: all four failure-aggregation and phase-record checks passed")
+
+    # Both nextest modes must reuse the first test build's profile and then
+    # select the entire workspace. Only nextest may write to stdout.
+    # Exercise the wrapper selected by each build stage, including delegation
+    # to an existing workspace wrapper.
+    executable(binaries / "previous-wrapper", """
+echo "wrapped $*"
+""")
+    executable(binaries / "cargo", """
+compile() {
+    CARGO_PKG_NAME="$1" "$RUSTC_WORKSPACE_WRAPPER" rustc -C opt-level=1 "$2"
+}
+[[ "$(compile click-kernel --test)" == "wrapped rustc -C opt-level=1 --test -C opt-level=0" ]]
+[[ "$(compile click-kernel --crate-type=lib)" == "wrapped rustc -C opt-level=1 --crate-type=lib" ]]
+[[ "$(compile click-verifier --test)" == "wrapped rustc -C opt-level=1 --test" ]]
+printf '%s %s %s %s %s %s\\n' "$CARGO_BUILD_JOBS" "$CARGO_INCREMENTAL" \\
+    "$CARGO_PROFILE_TEST_OPT_LEVEL" "$CARGO_PROFILE_TEST_LTO" "$CARGO_PROFILE_TEST_CODEGEN_UNITS" "$*"
+""")
+    targets = "--workspace --lib --features fast-gate"
+    kernel = "--config profile.test.package.click-kernel.opt-level=1"
+    archive = f"archive {targets} --archive-file gate.tar.zst"
+    for arguments, jobs, low_memory, command in [
+        ([], "5", "1", f"list {targets} --list-type binaries-only --message-format json"),
+        (["--archive", "gate.tar.zst"], "1", "1", archive),
+        (["--archive", "gate.tar.zst"], "4", "", archive),
+    ]:
+        build = subprocess.run(
+            ["bash", str(Path(__file__).with_name("fast-gate-build.sh")), *arguments],
+            env=dict(env, RUSTC_WORKSPACE_WRAPPER=str(binaries / "previous-wrapper"),
+                     CLICK_LOW_MEMORY=low_memory, CARGO_BUILD_JOBS=jobs, CARGO_INCREMENTAL="1",
+                     CARGO_PROFILE_TEST_OPT_LEVEL="0", CARGO_PROFILE_TEST_LTO="false",
+                     CARGO_PROFILE_TEST_CODEGEN_UNITS="256"),
+            check=True, capture_output=True, text=True,
+        )
+        # Automatic selection can also stage builds on a small host. The
+        # normal parallel CI build needs the same optimized kernel either way.
+        if low_memory or build.stderr:
+            profile = f"{min(2, int(jobs))} 0 0 off 128"
+            first_stage = f"{profile} test -p clicklang --lib --features fast-gate --features click-program/test-support {kernel} --no-run"
+            assert build.stderr.strip() == first_stage, build.stderr
+            profile = "1 0 0 off 128"
+        else:
+            profile = f"{jobs} 1 0 off 256"
+        assert build.stdout.strip() == f"{profile} nextest {command} {kernel}", build.stdout
+
+print("nightly driver: failure aggregation, phase recording and shard selection passed")
 print("local gate: Charon selection checks passed")
 print("audit driver: exit status and counts recorded independently")

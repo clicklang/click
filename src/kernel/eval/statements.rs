@@ -328,17 +328,7 @@ fn execute_program_lvalue_update_paths(
             paths.push(StatementExecutionPath::new(outcome, facts, obligations));
             continue;
         };
-        let supported_integer_update = matches!(
-            lvalue.value_type,
-            ProgramType::Int8
-                | ProgramType::Int16
-                | ProgramType::Int32
-                | ProgramType::UInt8
-                | ProgramType::UInt16
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        );
+        let supported_integer_update = lvalue.value_type.is_integer_up_to_64_bits();
         let supported_float_update = matches!(
             (lvalue.value_type, operator),
             (
@@ -550,24 +540,15 @@ fn storage_range(pointer: &Address, bytes: crate::kernel::LayoutSize) -> MemoryR
     match bytes.bytes() {
         // A zero-sized object's storage is the empty range: it holds no
         // byte, so writing it touches nothing.
-        Some(0) => MemoryRange::new_with_element_width(
+        Some(0) => MemoryRange::object(pointer.clone(), crate::kernel::LayoutSize::Bytes(0)),
+        Some(bytes) => MemoryRange::from_bound_operands(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(0),
-            1,
-        ),
-        Some(bytes) => MemoryRange::new_with_element_width(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0u32.into(),
+            1u32.into(),
             bytes,
+            crate::kernel::RangeIndexKind::Int32,
         ),
-        None => MemoryRange::new_with_element_width(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            bytes.term(),
-            1,
-        ),
+        None => AllocationSize::of_layout(bytes).local_storage_range(pointer.clone()),
     }
 }
 
@@ -713,22 +694,10 @@ fn write_program_lvalue_paths_for_initialization(
         )]);
     }
     let value = if value.shared().is_some()
-        && value.program_type() == lvalue.value_type
-        && matches!(
-            value.program_type(),
-            ProgramType::Bool
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Parameter(_)
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        ) {
+        && value
+            .program_type()
+            .can_reuse_shared_value_as(lvalue.value_type)
+    {
         value
     } else {
         let Some(converted) = crate::kernel::eval::coerce_program_value_to_type(
@@ -831,11 +800,12 @@ fn write_program_lvalue_paths_for_initialization(
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::RuntimeError(RuntimeError::MissingResource {
                         resource: Box::new(ResourceFact::own_memory(
-                            MemoryRange::new_with_element_width(
+                            MemoryRange::from_bound_operands(
                                 pointer.clone(),
                                 0u32.into(),
                                 1u32.into(),
                                 value.program_type().byte_width(),
+                                crate::kernel::RangeIndexKind::Int32,
                             ),
                         )),
                     }),
@@ -859,8 +829,8 @@ fn write_program_lvalue_paths_for_initialization(
                     // Name the declared slot with the same carrier as `&name`.
                     let range = MemoryRange::from_pointer_value(
                         &Pointer::new(pointer.clone(), ProgramType::Void.ptr()),
-                        0u32.into(),
-                        1u32.into(),
+                        &crate::kernel::KernelTerm::int32_literal(0),
+                        &crate::kernel::KernelTerm::int32_literal(1),
                         bytes,
                     );
                     memory_write_obligation_outcome(
@@ -1559,10 +1529,10 @@ fn stage_aggregate_step_lifetimes(
         ) {
             return Err(error);
         }
-        let Some(bytes) = next.memory().block_size(&pointer.base).cloned() else {
+        let Some(bytes) = next.memory().block_allocation_size(&pointer.base) else {
             continue;
         };
-        let range = MemoryRange::new_with_element_width(pointer.clone(), 0.into(), bytes, 1);
+        let range = bytes.local_storage_range(pointer.clone());
         if let Some(error) = next.automatic_storage_borrow_refusal(&pointer.base) {
             return Err(error);
         }
@@ -1603,14 +1573,10 @@ fn execute_program_aggregate_step_paths(
         allocated
             .resources
             .clone()
-            .unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    pointer.clone(),
-                    0.into(),
-                    layout.size_bytes().into(),
-                    1,
-                ),
-            ));
+            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+                pointer.clone(),
+                crate::kernel::LayoutSize::Bytes(layout.size_bytes()),
+            )));
     let result = ProgramValue::typed_pointer(pointer.clone(), layout.address_type());
     let mut paths = execute_program_aggregate_copy_paths(
         &allocated,
@@ -1656,7 +1622,7 @@ fn memory_region_write_obligation_outcome(
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<StatementOutcome> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _fast =
         crate::kernel::search::FastOperationScope::enter("memory region write borrow check");
     let storage = storage_range(pointer, bytes.into());
@@ -1775,15 +1741,9 @@ fn execute_program_aggregate_copy_paths(
                         target_pointer.clone(),
                         ProgramType::UInt8.ptr(),
                     );
-                    let range = MemoryRange::from_pointer_value(
-                        &byte_pointer,
-                        0u32.into(),
-                        layout
-                            .size()
-                            .bytes()
-                            .map_or_else(|| layout.size().term(), Into::into),
-                        1,
-                    );
+                    let range = AllocationSize::of_layout(layout.size())
+                        .local_storage_range(byte_pointer.address().clone())
+                        .with_pointer_carrier(&byte_pointer);
                     memory_region_write_obligation_outcome(
                         state,
                         target_pointer.address(),
@@ -1884,14 +1844,13 @@ fn missing_aggregate_copy_write_resource(
             )
             .is_none()
         {
-            return Some(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    pointer,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                    bytes,
-                ),
-            ));
+            return Some(ResourceFact::own_memory(MemoryRange::from_bound_operands(
+                pointer,
+                0u32.into(),
+                1u32.into(),
+                bytes,
+                crate::kernel::RangeIndexKind::Int32,
+            )));
         }
     }
     None
@@ -1948,14 +1907,13 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
             field.program_type().byte_width(),
             assumptions,
         ) {
-            return Some(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    source.offset_by_layout(field.offset()),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                    field.program_type().byte_width(),
-                ),
-            ));
+            return Some(ResourceFact::view_memory(MemoryRange::from_bound_operands(
+                source.offset_by_layout(field.offset()),
+                0u32.into(),
+                1u32.into(),
+                field.program_type().byte_width(),
+                crate::kernel::RangeIndexKind::Int32,
+            )));
         }
     }
     for union in layout.unions() {
@@ -1967,14 +1925,13 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
             union.size_bytes(),
             assumptions,
         ) {
-            return Some(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
-                    pointer,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                    union.size_bytes(),
-                ),
-            ));
+            return Some(ResourceFact::view_memory(MemoryRange::from_bound_operands(
+                pointer,
+                0u32.into(),
+                1u32.into(),
+                union.size_bytes(),
+                crate::kernel::RangeIndexKind::Int32,
+            )));
         }
     }
     None
@@ -2043,6 +2000,31 @@ pub(super) fn execute_program_heap_allocate_paths(
     )
 }
 
+fn heap_allocation_target(
+    target: Option<ProgramType>,
+    object_type: Option<&(crate::kernel::effective_type::CAccessClass, u32, u32)>,
+) -> Result<(ProgramType, u32), Vec<StatementExecutionPath>> {
+    let Some(target_type) = target.filter(|ty| ty.is_object_pointer()) else {
+        return Err(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
+    };
+    // The destination type alone never establishes a record extent.
+    // Untyped allocations use byte ranges until a layout is available.
+    let width = target_type
+        .pointee_width()
+        .or_else(|| {
+            object_type
+                .map(|(_, width, _)| *width)
+                .filter(|width| *width != 0)
+        })
+        .unwrap_or(1);
+
+    Ok((target_type, width))
+}
+
 fn execute_program_heap_allocate_to_paths(
     state: &ExecutionState,
     target: AllocationDestination<'_>,
@@ -2053,26 +2035,11 @@ fn execute_program_heap_allocate_to_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
-    let Some(target_type) = target
-        .program_type(state)
-        .filter(|ty| ty.is_object_pointer())
-    else {
-        return Ok(vec![StatementExecutionPath::new(
-            StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
-            Vec::new().into(),
-            Vec::new(),
-        )]);
-    };
-    // The destination type alone never establishes a record extent.
-    // Untyped allocations use byte ranges until a layout is available.
-    let element_width = target_type
-        .pointee_width()
-        .or_else(|| {
-            object_type
-                .map(|(_, width, _)| *width)
-                .filter(|width| *width != 0)
-        })
-        .unwrap_or(1);
+    let (target_type, element_width) =
+        match heap_allocation_target(target.program_type(state), object_type) {
+            Ok(target) => target,
+            Err(paths) => return Ok(paths),
+        };
 
     // calloc's size is its count of `count_width`-byte elements: the count
     // alone is evaluated, never the product (`design/heap-allocation-sizes.md`,
@@ -2115,7 +2082,7 @@ fn execute_program_heap_allocate_to_paths(
             && let Some((format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), word)) =
                 value.machine()
             && let Some(refusal) = word_allocation_size_validity_refusal(
-                word,
+                word.into(),
                 format == MachineIntegerType::UInt32,
                 format == MachineIntegerType::UInt32,
                 count_width,
@@ -2351,9 +2318,13 @@ struct RequestedAllocationSize {
 
 impl RequestedAllocationSize {
     /// A 32-bit size of the given signedness.
-    fn int32(term: OldMachineTerm, unsigned: bool, needs_size_bound: bool) -> Self {
+    fn int32(term: KernelTerm, unsigned: bool, needs_size_bound: bool) -> Self {
         Self {
-            amount: AllocationSize::int32(term),
+            amount: AllocationSize::from_stored(crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::Int32,
+                term,
+            ))
+            .expect("an int32 size"),
             unsigned,
             needs_size_bound,
             wraps: false,
@@ -2362,8 +2333,15 @@ impl RequestedAllocationSize {
 
     /// A symbolic 64-bit size as C's `size_t` argument: a `long` is read as
     /// its conversion, so a negative one is above `PTRDIFF_MAX`.
-    fn uint64(term: OldMachineTerm, wraps: bool) -> Self {
-        Self::wide(AllocationSize::new(term, AllocationSizeKind::UInt64), wraps)
+    fn uint64(term: KernelTerm, wraps: bool) -> Self {
+        Self::wide(
+            AllocationSize::from_stored(crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::UInt64,
+                term,
+            ))
+            .expect("a uint64 size"),
+            wraps,
+        )
     }
 
     fn wide(size: AllocationSize, wraps: bool) -> Self {
@@ -2447,7 +2425,7 @@ impl RequestedAllocationSize {
     /// The size as a constant byte count, in either format.
     fn constant_bytes(&self) -> Option<u64> {
         match self.amount.kind() {
-            AllocationSizeKind::Int32 => self.amount.bytes().as_const().map(u64::from),
+            AllocationSizeKind::Int32 => self.amount.constant_bytes().map(u64::from),
             AllocationSizeKind::UInt64 => self.amount.byte_operand().written_unsigned64_constant(),
         }
     }
@@ -2458,13 +2436,13 @@ impl RequestedAllocationSize {
             (AllocationSizeKind::UInt64, _) => {
                 uint64_size_at_least(self.amount.byte_operand(), u64::from(bytes))
             }
-            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_equal(
-                OldMachineTerm::constant(bytes),
-                self.amount.bytes().clone(),
-            ),
-            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(bytes),
-                self.amount.bytes().clone(),
+            (AllocationSizeKind::Int32, unsigned) => size_compare32(
+                unsigned,
+                CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&super::operators::int32_literal(bytes)),
+                    self.amount.byte_operand(),
+                ],
             ),
         }
     }
@@ -2484,13 +2462,13 @@ impl RequestedAllocationSize {
                     MachineOperandView::Shared(&bound),
                 )
             }
-            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
-                self.amount.bytes().clone(),
-                OldMachineTerm::constant(bytes),
-            ),
-            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_than(
-                self.amount.bytes().clone(),
-                OldMachineTerm::constant(bytes),
+            (AllocationSizeKind::Int32, unsigned) => size_compare32(
+                unsigned,
+                CompareRelation::LessThan,
+                [
+                    self.amount.byte_operand(),
+                    MachineOperandView::Shared(&super::operators::int32_literal(bytes)),
+                ],
             ),
         }
     }
@@ -2520,7 +2498,7 @@ fn realloc_zeroed_prefix(
     assumptions: &PureFactContext,
 ) -> Option<u32> {
     let old_constant = match old_prefix.kind() {
-        AllocationSizeKind::Int32 => old_prefix.bytes().as_const().map(u64::from),
+        AllocationSizeKind::Int32 => old_prefix.constant_bytes().map(u64::from),
         AllocationSizeKind::UInt64 => old_prefix.byte_operand().written_unsigned64_constant(),
     };
     let prefix = match (old_constant, new_size.constant_bytes()) {
@@ -2534,9 +2512,13 @@ fn realloc_zeroed_prefix(
         (None, Some(new)) => {
             let new = u32::try_from(new).ok()?;
             let shrinks = match old_prefix.kind() {
-                AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(
-                    OldMachineTerm::constant(new),
-                    old_prefix.bytes().clone(),
+                AllocationSizeKind::Int32 => size_compare32(
+                    true,
+                    CompareRelation::LessEqual,
+                    [
+                        MachineOperandView::Shared(&super::operators::int32_literal(new)),
+                        old_prefix.byte_operand(),
+                    ],
                 ),
                 AllocationSizeKind::UInt64 => {
                     uint64_size_at_least(old_prefix.byte_operand(), u64::from(new))
@@ -2608,7 +2590,7 @@ fn allocation_size_value(value: ProgramValue) -> Option<RequestedAllocationSize>
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(
-            term.old_form().clone(),
+            KernelTerm::boolean_cast(MachineIntegerType::Int32, term.truth()),
             true,
             false,
         )),
@@ -2618,27 +2600,34 @@ fn allocation_size_value(value: ProgramValue) -> Option<RequestedAllocationSize>
         | ProgramValue::UInt16(_)) => {
             let (_, word) = value.written_integer_operand()?;
             Some(RequestedAllocationSize::int32(
-                word.written_predicate_operand().into_owned(),
+                KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, word),
                 false,
                 false,
             ))
         }
         ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(
-            term.export_written_word()?,
+            term.operand_root().clone(),
             false,
             false,
         )),
         ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(
-            term.export_written_word()?,
+            KernelTerm::written_machine_operand_view(
+                MachineIntegerType::Int32,
+                term.operand_view(),
+            ),
             true,
             true,
         )),
-        ref value @ ProgramValue::Int64(ref term) => Some(
+        ProgramValue::Int64(term) => Some(
             match MachineOperandView::Shared(term.operand_root()).int64_constant() {
                 Some(value) => fixed_allocation_size(value as u64, false),
                 None => RequestedAllocationSize::uint64(
-                    crate::kernel::spec::program_value_bitvector_term(value)
-                        .map(OldMachineTerm::uint64_from_int64)?,
+                    KernelTerm::machine_cast_folded(
+                        crate::kernel::MachineCastSpelling::UInt64FromInt64,
+                        MachineIntegerType::Int64,
+                        MachineIntegerType::UInt64,
+                        MachineOperandView::Shared(term.operand_root()),
+                    ),
                     false,
                 ),
             },
@@ -2664,9 +2653,25 @@ fn allocation_size_value(value: ProgramValue) -> Option<RequestedAllocationSize>
 
 fn fixed_allocation_size(value: u64, wraps: bool) -> RequestedAllocationSize {
     match u32::try_from(value) {
-        Ok(value) => RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false),
-        Err(_) => RequestedAllocationSize::uint64(OldMachineTerm::uint64_constant(value), wraps),
+        Ok(value) => {
+            RequestedAllocationSize::int32(super::operators::int32_literal(value), false, false)
+        }
+        Err(_) => RequestedAllocationSize::uint64(super::operators::uint64_literal(value), wraps),
     }
+}
+
+/// `left relation right` over a 32-bit size, at `uint32` or `int32`.
+fn size_compare32(
+    unsigned: bool,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> StoredConditionTerm {
+    let format = if unsigned {
+        MachineIntegerType::UInt32
+    } else {
+        MachineIntegerType::Int32
+    };
+    StoredConditionTerm::word32_compare_views(format, relation, operands)
 }
 
 /// `calloc(n, w)`'s count `n` and constant element size `w`: the C front end
@@ -2788,19 +2793,19 @@ pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: MachineOperandView<'_>, width: u64| {
-        let bound = OldMachineTerm::uint64_constant(i64::MAX as u64 / width);
+        let bound = super::operators::uint64_literal(i64::MAX as u64 / width);
         holds(StoredConditionTerm::unsigned_word64_order_views(
             crate::kernel::CompareRelation::LessEqual,
             term,
-            MachineOperandView::Old(&bound),
+            MachineOperandView::Shared(&bound),
         ))
     };
     let positive = |term: MachineOperandView<'_>| {
-        let zero = OldMachineTerm::uint64_constant(0);
+        let zero = super::operators::uint64_literal(0);
         holds(StoredConditionTerm::unsigned_word64_order_views(
             crate::kernel::CompareRelation::GreaterThan,
             term,
-            MachineOperandView::Old(&zero),
+            MachineOperandView::Shared(&zero),
         ))
     };
     // A symbolic layout's size: an object type's size is at most
@@ -2869,11 +2874,11 @@ fn word_allocation_size_validity_refusal(
         MachineIntegerType::Int32
     };
     let holds = |relation, bound| {
-        let bound = OldMachineTerm::constant(bound);
+        let bound = super::operators::int32_literal(bound);
         let check = StoredConditionTerm::machine_compare_views(
             format,
             relation,
-            [term, MachineOperandView::Old(&bound)],
+            [term, MachineOperandView::Shared(&bound)],
         );
         assumptions.decide_boolean_operand(check.producer_view()) == Some(true)
     };
@@ -2901,6 +2906,7 @@ fn heap_pointer_argument(value: &ExecutionValue, null_type: ProgramType) -> Opti
     let (MachineIntegerType::Int32, operand) = value.machine()? else {
         return None;
     };
+    let operand = MachineOperandView::Shared(operand);
     if operand.word_call().is_some() {
         return None;
     }
@@ -2927,14 +2933,10 @@ fn execute_program_realloc_result_paths(
             Vec::new(),
         )]);
     };
-    let Some(target_type) = result_type.filter(|ty| ty.is_object_pointer()) else {
-        return Ok(vec![StatementExecutionPath::new(
-            StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
-            Vec::new().into(),
-            Vec::new(),
-        )]);
+    let (target_type, element_width) = match heap_allocation_target(result_type, None) {
+        Ok(target) => target,
+        Err(paths) => return Ok(paths),
     };
-    let element_width = target_type.pointee_width().unwrap_or(1);
     let element_count_expression = heap_element_count_expression(size_expression, element_width);
 
     let mut paths = Vec::new();
@@ -3641,6 +3643,28 @@ fn execute_program_heap_free_paths(
     Ok(paths)
 }
 
+fn rebase_allocation_locals(state: &mut ExecutionState, base: &Address, resolved_base: &Address) {
+    // Snapshot the indexed names before insert_binding moves them to the new address.
+    let Some(names) = state.locals.pointer_objects_by_address.get(base).cloned() else {
+        return;
+    };
+    for (name, ()) in names.iter() {
+        let mut binding = state
+            .locals
+            .bindings
+            .get(name)
+            .expect("indexed pointer binding")
+            .clone();
+        let LocalBinding::Object { value, .. } = &mut binding else {
+            unreachable!("only pointer objects are indexed by address")
+        };
+        let pointer = value.pointer().expect("indexed pointer value");
+        *value =
+            ProgramValue::Pointer(rebase_resolved_allocation(pointer, base, resolved_base)).into();
+        state.locals.insert_binding(name.clone(), binding);
+    }
+}
+
 /// Resolve one path, letting its caller record or discharge any retirement
 /// prerequisites before the corresponding old allocation is retired.
 /// Resolves `state`'s pending heap allocations whose success `assumptions`
@@ -3655,11 +3679,11 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
         .memory()
         .heap
         .pending_allocations
-        .iter()
-        .map(|(base, bytes)| (base.clone(), bytes.clone()))
+        .keys()
+        .cloned()
         .collect::<Vec<_>>();
     let mut state = state.clone();
-    for (base, _) in pending {
+    for base in pending {
         let Some(is_null) = assumptions
             .decide_boolean_operand(pointer_is_null_condition(base.clone()).producer_view())
         else {
@@ -3688,34 +3712,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
                 .resolve_pending_heap_reallocation(&base, !is_null, assumptions)
                 .expect("collected pending reallocation should still exist");
             state.stage_memory(memory);
-            let rebound = state
-                .locals
-                .bindings
-                .iter()
-                .filter_map(|(name, binding)| {
-                    let mut binding = binding.clone();
-                    let LocalBinding::Object { value, .. } = &mut binding else {
-                        return None;
-                    };
-                    if value.pointer()?.address() != &base {
-                        return None;
-                    }
-                    let native = value.native();
-                    let ProgramValue::Pointer(pointer) = native.as_ref() else {
-                        unreachable!()
-                    };
-                    *value = ProgramValue::Pointer(rebase_resolved_allocation(
-                        pointer,
-                        &base,
-                        &resolved_base,
-                    ))
-                    .into();
-                    Some((name.clone(), binding))
-                })
-                .collect::<Vec<_>>();
-            for (name, binding) in rebound {
-                state.locals.insert_binding(name, binding);
-            }
+            rebase_allocation_locals(&mut state, &base, &resolved_base);
             if !is_null {
                 let old_memory = ResourceFact::own_memory(
                     heap_block_range(
@@ -3756,34 +3753,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
             &base.base,
             (!is_null).then(|| resolved_base.base.clone()),
         );
-        let rebound = state
-            .locals
-            .bindings
-            .iter()
-            .filter_map(|(name, binding)| {
-                let mut binding = binding.clone();
-                let LocalBinding::Object { value, .. } = &mut binding else {
-                    return None;
-                };
-                if value.pointer()?.address() != &base {
-                    return None;
-                }
-                let native = value.native();
-                let ProgramValue::Pointer(pointer) = native.as_ref() else {
-                    unreachable!()
-                };
-                *value = ProgramValue::Pointer(rebase_resolved_allocation(
-                    pointer,
-                    &base,
-                    &resolved_base,
-                ))
-                .into();
-                Some((name.clone(), binding))
-            })
-            .collect::<Vec<_>>();
-        for (name, binding) in rebound {
-            state.locals.insert_binding(name, binding);
-        }
+        rebase_allocation_locals(&mut state, &base, &resolved_base);
         if !is_null {
             state.resources = state
                 .resources
@@ -4146,15 +4116,10 @@ fn stage_scope_automatic_lifetimes(
             {
                 return Err(error);
             }
-            let range = MemoryRange::new_with_element_width(
-                slot.clone(),
-                0.into(),
-                memory
-                    .block_size(&slot.base)
-                    .expect("live local block")
-                    .clone(),
-                1,
-            );
+            let range = memory
+                .block_allocation_size(&slot.base)
+                .expect("live local block")
+                .local_storage_range(slot.clone());
             if let Some(error) = state.automatic_storage_borrow_refusal(&slot.base) {
                 return Err(error);
             }
@@ -4652,17 +4617,11 @@ fn execute_execution_statement_leaf_paths(
             ProgramStatement::Declare {
                 name,
                 initializer: None,
-                program_type:
-                    ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::Int64
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::UInt64,
+                program_type,
                 ..
-            } if !pending.protects_local(state, name) => {
+            } if program_type.is_integer_up_to_64_bits()
+                && !pending.protects_local(state, name) =>
+            {
                 let mut bare = state.clone();
                 bare.pending_thread_create = None;
                 let mut paths = execute_statement_paths(
@@ -4678,8 +4637,8 @@ fn execute_execution_statement_leaf_paths(
                         if let Some(slot) = next.locals.slot(name)
                             && let Some(bytes) = next
                                 .memory()
-                                .block_size(&slot.base)
-                                .and_then(OldMachineTerm::as_const)
+                                .block_allocation_size(&slot.base)
+                                .and_then(AllocationSize::constant_bytes)
                         {
                             next.pending_thread_create = Some(pending.with_delta(
                                 super::super::threads::PendingThreadMemoryDelta::Declare {
@@ -5014,11 +4973,9 @@ fn execute_execution_statement_leaf_paths(
                         let pointer = declared.locals.slot(name).expect("new construction slot");
                         let bytes = layout.size_bytes();
                         if let Ok(signed_bytes) = i32::try_from(bytes) {
-                            let range = MemoryRange::new_with_element_width(
+                            let range = MemoryRange::object(
                                 pointer.clone(),
-                                0u32.into(),
-                                (signed_bytes as u32).into(),
-                                1,
+                                crate::kernel::LayoutSize::Bytes(signed_bytes as u32),
                             );
                             facts.extend(
                                 ledger
@@ -5029,11 +4986,12 @@ fn execute_execution_statement_leaf_paths(
                         // Modular effects can name the complete object as one
                         // aggregate element instead of a contiguous byte range.
                         if bytes != 0 && bytes != 1 {
-                            let range = MemoryRange::new_with_element_width(
+                            let range = MemoryRange::from_bound_operands(
                                 pointer.clone(),
                                 0u32.into(),
                                 1u32.into(),
                                 bytes,
+                                crate::kernel::RangeIndexKind::Int32,
                             );
                             facts.extend(
                                 ledger
@@ -5304,11 +5262,9 @@ fn execute_execution_statement_leaf_paths(
                         if !frozen.same_storage_roots(state.memory()) {
                             state.set_memory(frozen);
                         }
-                        let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                        let owner = ResourceFact::own_memory(MemoryRange::object(
                             pointer.clone(),
-                            0.into(),
-                            size.into(),
-                            1,
+                            crate::kernel::LayoutSize::Bytes(size),
                         ));
                         if state.resources.exact_count(&owner) == 0 {
                             state.resources = state.resources.clone().unchecked_with_fact(owner);
@@ -5361,19 +5317,23 @@ fn execute_execution_statement_leaf_paths(
             budget,
         )?,
         ProgramStatement::BuiltinConstantP { step } => {
-            let value = OldMachineTerm::var(budget.allocate_kernel_variable()?);
+            let value = crate::kernel::RetainedInt32::variable(budget.allocate_kernel_variable()?);
             let equals = |constant| {
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        value.clone(),
-                        OldMachineTerm::constant(constant),
+                    StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [
+                            value.operand_view(),
+                            MachineOperandView::Shared(&super::operators::int32_literal(constant)),
+                        ],
                     ),
                     true,
                 ))
             };
             let possible_values = Proposition::Or(equals(0), equals(1));
             let mut next = state.clone();
-            next.set_step_result(*step, crate::kernel::int32(value));
+            next.set_step_result(*step, ProgramValue::Int32(value));
             vec![StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(next)),
                 vec![ExecutionPureFact::certified(possible_values)].into(),
@@ -5914,7 +5874,7 @@ fn execute_execution_statement_leaf_paths(
         let read = step_results_read(statement);
         if !read.is_empty() {
             for path in &mut paths {
-                if let Some(state) = execution_statement_outcome_state_mut(&mut path.outcome) {
+                if let Some(state) = path.outcome.state_mut() {
                     state.end_step_results(&read);
                 }
             }
@@ -5946,22 +5906,6 @@ fn step_results_read(statement: &ProgramStatement) -> Vec<u32> {
         expression.collect_step_results_read(&mut read);
     }
     read
-}
-
-/// The state an outcome continues in, when it has one.
-fn execution_statement_outcome_state_mut(
-    outcome: &mut StatementOutcome,
-) -> Option<&mut ExecutionState> {
-    match outcome {
-        StatementOutcome::Normal(state)
-        | StatementOutcome::LoopTestFalse(state)
-        | StatementOutcome::Break(state)
-        | StatementOutcome::Continue(state)
-        | StatementOutcome::Jump { state, .. }
-        | StatementOutcome::Return { state, .. }
-        | StatementOutcome::Throw { state, .. } => Some(state),
-        _ => None,
-    }
 }
 
 struct SwitchSelector {
@@ -6016,12 +5960,9 @@ impl SwitchSelector {
             KernelTerm::boolean_cast(format, guard)
         } else {
             // A raw Bool or a pointer-derived integer can be supplied as a descriptor.
-            let native = value.native_payload().or_else(|| {
-                let PureFunctionArgument::Value(value) = value.shared()?.written_argument()? else {
-                    return None;
-                };
-                Some(value)
-            })?;
+            let native = value
+                .native_payload()
+                .or_else(|| value.shared()?.written_program_argument())?;
             promote_program_path_root(native, format)?
         };
         Some(Self { format, root })
@@ -6288,9 +6229,15 @@ pub(in crate::kernel) fn execute_program_assert_paths(
                 if retain && let Some(truth) = retained_program_nonzero_test(&value) {
                     let mut obligations = obligations;
                     let boolean =
-                        OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, truth);
-                    let equality =
-                        StoredConditionTerm::int32_equal(boolean, OldMachineTerm::constant(1));
+                        KernelTerm::boolean_cast(MachineIntegerType::Int32, truth.kernel_operand());
+                    let equality = StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [
+                            MachineOperandView::Shared(&boolean),
+                            MachineOperandView::Shared(&super::operators::int32_literal(1)),
+                        ],
+                    );
                     obligations.push(
                         assertion_proposition_obligation(
                             Proposition::condition_is(equality, true),
@@ -6574,17 +6521,24 @@ fn local_declaration_pointer(
         {
             return Err(error);
         }
-        let end = state
+        let old_range = state
             .memory()
-            .block_size(&previous.base)
-            .cloned()
-            .unwrap_or(OldMachineTerm::var(Variable(u64::MAX)));
-        let old_range = MemoryRange::new_with_element_width(
-            previous.clone(),
-            OldMachineTerm::constant(0),
-            end,
-            1,
-        );
+            .block_allocation_size(&previous.base)
+            .map_or_else(
+                || {
+                    MemoryRange::from_bound_operands(
+                        previous.clone(),
+                        0u32.into(),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(u64::MAX),
+                        ),
+                        1,
+                        crate::kernel::RangeIndexKind::Int32,
+                    )
+                },
+                |size| size.local_storage_range(previous.clone()),
+            );
         if let Some(error) = state.automatic_storage_borrow_refusal(&previous.base) {
             return Err(error);
         }
@@ -6682,14 +6636,7 @@ fn note_declared_population_storage(
 /// Ends the atomic region a path's state is in: its staged memory steps
 /// move it to the region's one new point ([`ExecutionState::complete_staged_memory`]).
 fn complete_staged_path(path: &mut StatementExecutionPath) {
-    if let StatementOutcome::Normal(state)
-    | StatementOutcome::LoopTestFalse(state)
-    | StatementOutcome::Break(state)
-    | StatementOutcome::Continue(state)
-    | StatementOutcome::Jump { state, .. }
-    | StatementOutcome::Return { state, .. }
-    | StatementOutcome::Throw { state, .. } = &mut path.outcome
-    {
+    if let Some(state) = path.outcome.state_mut() {
         state.complete_staged_memory();
     }
 }
@@ -6711,8 +6658,8 @@ fn zero_fill_declared_array(
         .ok_or(RuntimeError::TypeMismatch)?;
     if state
         .memory()
-        .block_size(&slot.base)
-        .and_then(OldMachineTerm::as_const)
+        .block_allocation_size(&slot.base)
+        .and_then(AllocationSize::constant_bytes)
         != Some(object_bytes)
     {
         return Err(RuntimeError::TypeMismatch);
@@ -6775,14 +6722,10 @@ fn own_local_array(state: &mut ExecutionState, pointer: &Address, bytes: u32) {
     state.resources = state
         .resources
         .clone()
-        .unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(bytes),
-                1,
-            ),
-        ));
+        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::object(
+            pointer.clone(),
+            crate::kernel::LayoutSize::Bytes(bytes),
+        )));
 }
 
 pub(in crate::kernel) fn declare_local(
@@ -6840,44 +6783,23 @@ pub(in crate::kernel) fn declare_local(
         program_type,
         declared_class,
     ));
-    // A local of a type of unknown size owns its whole object, the
-    // `sizeof(T)` bytes from its address, as each access of it reaches.
-    let owned = match program_type {
-        ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
-            MemoryRange::access(pointer.clone(), program_type)
-        }
-        _ => MemoryRange::new_with_element_width(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(byte_width),
-            1,
-        ),
-    };
-    state.resources = state
-        .resources
-        .clone()
-        .unchecked_with_fact(ResourceFact::own_memory(owned));
-    if volatile {
-        state.locals.set_uninitialized_with_all_qualifiers(
-            name.clone(),
-            program_type,
-            pointer,
-            true,
-            pointee_volatile,
-            constant,
-            pointee_constant,
-        );
-    } else {
-        state.locals.set_uninitialized_with_all_qualifiers(
-            name.clone(),
-            program_type,
-            pointer,
-            false,
-            pointee_volatile,
-            constant,
-            pointee_constant,
-        );
-    }
+    state.resources =
+        state
+            .resources
+            .clone()
+            .unchecked_with_fact(ResourceFact::own_automatic_scalar(
+                pointer.clone(),
+                program_type,
+            ));
+    state.locals.set_uninitialized_with_all_qualifiers(
+        name.clone(),
+        program_type,
+        pointer,
+        volatile,
+        pointee_volatile,
+        constant,
+        pointee_constant,
+    );
     Ok(state)
 }
 
@@ -7081,7 +7003,7 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
         ExecutionValue::Native(ProgramValue::UInt64(word)) if ty == ProgramType::UInt64 => {
             word.operand_root()
         }
-        ExecutionValue::Shared(root) if ty == ProgramType::Int64 => root,
+        ExecutionValue::Shared(root) => root,
         _ => panic!("retained local word"),
     };
     // UInt64 is the typed descriptor; Int64 still carries its written slot.
@@ -7097,14 +7019,15 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
         Some(8)
     );
     if ty == ProgramType::Int64 {
-        let native = read.clone().into_word();
         let name = BindingName::from(name);
-        let descriptor = read.producer(MachineIntegerType::Int64).unwrap();
-        assert!(output.locals.holds_integer(&name, (&native).into()));
+        let descriptor = read.producer(MachineIntegerType::Int64);
+        let recorded =
+            crate::kernel::recorded_integer_of(MachineOperandView::Shared(root)).unwrap();
+        assert!(output.locals.holds_integer(&name, recorded));
         assert_eq!(
             output
                 .locals
-                .names_holding_integer(&native)
+                .names_holding_operand(root)
                 .collect::<Vec<_>>(),
             [&name],
         );

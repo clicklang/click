@@ -34,57 +34,33 @@ impl LifetimePlan {
         record_for: impl Fn(&str) -> Option<&'r CppRecord>,
     ) -> Result<Self, String> {
         let mut destructors = BTreeMap::new();
-        let mut pending = vec![body];
-        while let Some(body) = pending.pop() {
-            for statement in body {
-                crate::instrumentation::record_deterministic_work(1);
-                match statement {
-                    CppStatement::Declare { local, .. } => {
-                        if let CppType::Record { declaration_id, .. } = &local.value_type {
-                            let record = record_for(declaration_id).ok_or_else(|| {
-                                format!("C++ lifetime plan found unknown record `{declaration_id}`")
-                            })?;
-                            if let Some(callee) = &record.destructor {
-                                let cleanup = CppCleanup::Destructor {
-                                    object: CppPlaceReference {
-                                        projections: Vec::new(),
-                                        declaration_id: local.declaration_id.clone(),
-                                        name: local.name.clone(),
-                                        span: local.span.clone(),
-                                    },
-                                    callee: callee.clone(),
-                                    span: local.span.clone(),
-                                };
-                                if destructors
-                                    .insert(local.declaration_id.clone(), cleanup)
-                                    .is_some()
-                                {
-                                    return Err(format!(
-                                        "duplicate C++ lifetime declaration `{}`",
-                                        local.declaration_id
-                                    ));
-                                }
-                            }
-                        }
+        for statement in super::schema::inventory_statements(vec![body]) {
+            if let CppStatement::Declare { local, .. } = statement
+                && let CppType::Record { declaration_id, .. } = &local.value_type
+            {
+                let record = record_for(declaration_id).ok_or_else(|| {
+                    format!("C++ lifetime plan found unknown record `{declaration_id}`")
+                })?;
+                if let Some(callee) = &record.destructor {
+                    let cleanup = CppCleanup::Destructor {
+                        object: CppPlaceReference {
+                            projections: Vec::new(),
+                            declaration_id: local.declaration_id.clone(),
+                            name: local.name.clone(),
+                            span: local.span.clone(),
+                        },
+                        callee: callee.clone(),
+                        span: local.span.clone(),
+                    };
+                    if destructors
+                        .insert(local.declaration_id.clone(), cleanup)
+                        .is_some()
+                    {
+                        return Err(format!(
+                            "duplicate C++ lifetime declaration `{}`",
+                            local.declaration_id
+                        ));
                     }
-                    CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
-                        pending.push(body)
-                    }
-                    CppStatement::If {
-                        then_branch,
-                        else_branch,
-                        ..
-                    } => {
-                        pending.push(then_branch);
-                        pending.push(else_branch);
-                    }
-                    CppStatement::TryCatchInt32 {
-                        try_body, handler, ..
-                    } => {
-                        pending.push(try_body);
-                        pending.push(handler);
-                    }
-                    _ => {}
                 }
             }
         }

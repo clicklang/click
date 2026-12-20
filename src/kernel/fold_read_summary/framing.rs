@@ -1,81 +1,10 @@
-//! Test-only fold framing and its definition registry.
+//! Test-only fold framing with the shared registry.
 
 use super::super::resource_tracker::{TrackedResource, step_effect};
+use super::registry::FoldReadUnavailable;
 use super::*;
 use crate::kernel::CompareRelation;
 use std::collections::BTreeMap;
-use std::sync::Arc;
-
-/// What the test registry holds for one declared name.
-#[derive(Clone, Debug)]
-enum RegisteredFoldRead {
-    Checked(Arc<CheckedFoldReadSummary>),
-    Declined(FoldReadDecline),
-    /// Two different bodies were registered under one name in this test.
-    /// Neither may govern framing, because unfolding might use the other.
-    Conflicting,
-}
-
-thread_local! {
-    /// The read summary of each registered `Integer` function, recorded once
-    /// per test case from the declared body, keyed by name and
-    /// guarded by the body's fingerprint.
-    static FOLD_READ_SUMMARIES: std::cell::RefCell<
-        BTreeMap<String, (u64, RegisteredFoldRead)>,
-    > = const { std::cell::RefCell::new(BTreeMap::new()) };
-}
-
-/// Records one declared body and its checked summary (or decline) for this
-/// test case. Registering a *different* body under a name already
-/// registered makes that name unusable for the rest of the case. Framing
-/// needs a summary of the exact body that unfolding states.
-pub(crate) fn register_fold_read_definition(definition: FoldReadDefinition) {
-    let fingerprint = definition.fingerprint();
-    let checked = match CheckedFoldReadSummary::check(&definition) {
-        Ok(summary) => RegisteredFoldRead::Checked(Arc::new(summary)),
-        Err(decline) => RegisteredFoldRead::Declined(decline),
-    };
-    FOLD_READ_SUMMARIES.with(|registry| {
-        let mut registry = registry.borrow_mut();
-        match registry.get_mut(&definition.name) {
-            Some((recorded, _)) if *recorded == fingerprint => {}
-            Some(entry) => entry.1 = RegisteredFoldRead::Conflicting,
-            None => {
-                registry.insert(definition.name.clone(), (fingerprint, checked));
-            }
-        }
-    });
-}
-
-pub(crate) fn clear_fold_read_summaries() {
-    FOLD_READ_SUMMARIES.with(|registry| registry.borrow_mut().clear());
-}
-
-/// Why no summary governs a name, for a refusal to print.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum FoldReadUnavailable {
-    NotRegistered,
-    Declined(FoldReadDecline),
-    Conflicting,
-}
-
-pub(crate) fn registered_fold_read_summary(
-    name: &str,
-) -> Result<Arc<CheckedFoldReadSummary>, FoldReadUnavailable> {
-    crate::instrumentation::record_deterministic_work(1);
-    FOLD_READ_SUMMARIES.with(|registry| match registry.borrow().get(name) {
-        None => Err(FoldReadUnavailable::NotRegistered),
-        Some((_, RegisteredFoldRead::Checked(summary))) => Ok(summary.clone()),
-        Some((_, RegisteredFoldRead::Declined(decline))) => {
-            Err(FoldReadUnavailable::Declined(decline.clone()))
-        }
-        Some((_, RegisteredFoldRead::Conflicting)) => Err(FoldReadUnavailable::Conflicting),
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Framing
-// ---------------------------------------------------------------------------
 
 /// A checked explicit transport of one proposition across the steps between
 /// the states its fold applications name.
@@ -528,10 +457,10 @@ impl LinearOffset {
                 let index = self.constant.div_euclid(width);
                 let index = i32::try_from(index).ok()?;
                 Some((
-                    SharedMachineIntegerTerm::intern(
-                        MachineIntegerType::Int32,
-                        OldMachineTerm::constant(index as u32),
-                    ),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::KernelTerm::int32_literal(index as u32),
+                    )
+                    .retain(MachineIntegerType::Int32),
                     self.constant - i128::from(index) * width,
                 ))
             }
@@ -562,20 +491,6 @@ fn scaled_index_from(
     LinearOffset::of(&pointer.offset)
         .minus(&LinearOffset::of(&base.offset))
         .as_scaled_index(element_width)
-}
-
-/// `left <= right` as signed `int32`, from syntax, constants, or one exact
-/// fact. Only indexed lookups: nothing scans the context.
-fn proven_signed_le(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    proven_signed_le_views(
-        MachineOperandView::Old(left),
-        MachineOperandView::Old(right),
-        assumptions,
-    )
 }
 
 fn proven_signed_le_views(
@@ -698,7 +613,7 @@ fn range_misses_interval(
         // `[written.start, written.end)` of the same array. The range must be
         // proven well formed first; a reversed range is never read as empty,
         // because nothing here decides what bytes such a write set covers.
-        if proven_signed_le(written.start(), written.end(), assumptions)
+        if proven_signed_le_views(written.start_operand(), written.end_operand(), assumptions)
             && (proven_signed_le_views(
                 written.end_operand(),
                 interval.start.operand_view(),
@@ -808,9 +723,9 @@ fn range_contains_range(
         && scaled_index_from(inner.base(), outer.base(), inner.element_width()).is_some_and(
             |(index, rest)| rest == 0 && index.operand_view().word32_constant() == Some(0),
         )
-        && proven_signed_le(inner.start(), inner.end(), assumptions)
-        && proven_signed_le(outer.start(), inner.start(), assumptions)
-        && proven_signed_le(inner.end(), outer.end(), assumptions)
+        && proven_signed_le_views(inner.start_operand(), inner.end_operand(), assumptions)
+        && proven_signed_le_views(outer.start_operand(), inner.start_operand(), assumptions)
+        && proven_signed_le_views(inner.end_operand(), outer.end_operand(), assumptions)
 }
 
 #[path = "tests.rs"]

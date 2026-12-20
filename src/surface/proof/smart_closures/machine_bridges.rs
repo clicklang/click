@@ -3,7 +3,7 @@ use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::StoredConditionTerm;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Decide only whether this local rule can consume the selected context.
     /// Discovery does not borrow omitted bounds or guards from ambient facts.
     pub(in crate::surface::proof) fn known_bridge_using(
@@ -83,20 +83,6 @@ fn add(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxTerm {
 fn neg(value: SyntaxTerm) -> SyntaxTerm {
     SyntaxTerm::Negate(Box::new(value))
 }
-fn application(
-    name: &str,
-    arguments: Vec<SyntaxTerm>,
-    premises: Vec<SyntaxProposition>,
-) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
-    }
-}
-
 // Follow only the value explicitly named by this expression. Retained point
 // wrappers are put on its operand, never replaced by a different point.
 fn written_operands(
@@ -156,7 +142,7 @@ fn written_operands_inner(
     }
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Compose two intrinsic operand bounds without selecting ambient facts.
     /// The generated proof checks each operand at the observation in the goal.
     pub(in crate::surface::proof) fn try_intrinsic_sum_bound(
@@ -205,8 +191,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
 
-        let Some(SyntaxProposition::Comparison { left, right, .. }) = input
-            .surface_goal()
+        let goal_spelling = input.goal_spelling();
+        let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
@@ -241,15 +228,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         for operand in &operands {
             proof = proof
                 .driver()
-                .apply_step(super::super::wide_arithmetic::have(
-                    operand.clone(),
-                    vec![ProofStep::CloseByFact],
-                ))?;
+                .apply_step(have(operand.clone(), vec![ProofStep::CloseByFact]))?;
         }
 
         let left = add(a_left.clone(), b_left.clone());
         let right = add(a_right.clone(), b_right.clone());
-        let composition = application(
+        let composition = integer_application(
             "add_le",
             vec![a_left, a_right, b_left, b_right],
             operands.to_vec(),
@@ -259,12 +243,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(closed.focused_discharged().then_some(closed));
         }
         let combined = le(left.clone(), right.clone());
-        proof = proof
-            .driver()
-            .apply_step(super::super::wide_arithmetic::have(
-                combined.clone(),
-                vec![composition, ProofStep::CloseByFact],
-            ))?;
+        proof = proof.driver().apply_step(have(
+            combined.clone(),
+            vec![composition, ProofStep::CloseByFact],
+        ))?;
 
         let target = number(target.clone());
         let (a, b, c, premises) = if upper {
@@ -277,11 +259,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let weakening = &premises[usize::from(upper)];
         proof = proof
             .driver()
-            .apply_step(super::super::wide_arithmetic::have(
-                weakening.clone(),
-                vec![ProofStep::CloseByFact],
-            ))?;
-        let proof = proof.driver().apply_step_then_close(application(
+            .apply_step(have(weakening.clone(), vec![ProofStep::CloseByFact]))?;
+        let proof = proof.driver().apply_step_then_close(integer_application(
             "le_trans",
             vec![a, b, c],
             premises.to_vec(),
@@ -298,7 +277,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_widened_unsigned_sum_using");
-        let (Some(goal), Some(surface)) = (input.goal(), input.surface_goal()) else {
+        let goal_spelling = input.goal_spelling();
+        let (Some(goal), Some(surface)) = (input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         let Proposition::ConditionIs(condition, _) = goal else {
@@ -392,19 +372,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right], true)) =
-            goal.written_machine_comparison()
+            goal.machine_comparison_operands()
         else {
             return Ok(None);
         };
-        let value = match (left.bitvector64_as_const(), right.bitvector64_as_const()) {
-            (_, Some(0)) => left,
-            (Some(0), _) => right,
-            _ => return Ok(None),
+        let value = if is_zero_word64(right) {
+            left
+        } else if is_zero_word64(left) {
+            right
+        } else {
+            return Ok(None);
         };
+        let zero =
+            crate::kernel::KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 0);
         let upper = Proposition::condition_is(
-            StoredConditionTerm::uint64_less_equal(
-                value.clone(),
-                OldMachineTerm::uint64_constant(0),
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessEqual,
+                [value, MachineOperandView::Shared(&zero)],
             ),
             true,
         );
@@ -436,7 +421,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let upper = le(value.clone(), zero.clone());
         let lower = le(zero.clone(), value.clone());
         let equation = eq(value.clone(), zero.clone());
-        let have = super::super::wide_arithmetic::have;
         attempt::candidate_outcome(
             input
                 .driver()
@@ -450,7 +434,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proof.driver().apply_step(have(
                         equation,
                         vec![
-                            application("le_antisymmetric", vec![value, zero], vec![upper, lower]),
+                            integer_application(
+                                "le_antisymmetric",
+                                vec![value, zero],
+                                vec![upper, lower],
+                            ),
                             ProofStep::CloseByFact,
                         ],
                     ))
@@ -497,7 +485,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
-        let Some(written_goal) = input.surface_goal() else {
+        let goal_spelling = input.goal_spelling();
+        let Some(written_goal) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let observed_goal = observed_native_surface_comparison(goal, written_goal);
@@ -541,7 +530,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Some((format, op, [lhs, rhs])) = machine.operand_view().binary() else {
                 continue;
             };
-            if format.format().bits() != machine.ty().format().bits() {
+            if format.bits() != machine.ty().bits() {
                 continue;
             }
             let format = machine.ty();
@@ -551,15 +540,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     crate::kernel::machine_integer::bounds::constant_shift_count(rhs)
                         .map(BigInt::from)
                 } else {
-                    rhs.literal()
-                        .and_then(|n| format.constant_from_term(&n))
+                    rhs.direct_literal()
+                        .and_then(|n| n.constant_at(format))
                         .map(|n| n.to_integer())
                 };
             if amount.is_none() && op == MachineBinaryOp::BitwiseAnd {
                 commuted = true;
                 amount = lhs
-                    .literal()
-                    .and_then(|n| format.constant_from_term(&n))
+                    .direct_literal()
+                    .and_then(|n| n.constant_at(format))
                     .map(|n| n.to_integer());
             }
             let Some(amount) = amount else {
@@ -586,10 +575,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
              -> Result<(), ClickError> {
                 *proof = proof
                     .driver()
-                    .apply_step(super::super::wide_arithmetic::have(
-                        claim.clone(),
-                        vec![ProofStep::CloseByFact],
-                    ))?;
+                    .apply_step(have(claim.clone(), vec![ProofStep::CloseByFact]))?;
                 cited.push(proof.cite_premise(claim, "selected premise")?);
                 Ok(())
             };
@@ -606,13 +592,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
                 MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight => {
-                    let Some(count) = amount.to_u32().filter(|n| *n < format.format().bits())
-                    else {
+                    let Some(count) = amount.to_u32().filter(|n| *n < format.bits()) else {
                         continue;
                     };
                     let scale = BigInt::one() << count;
                     if op == MachineBinaryOp::ShiftLeft {
-                        let (source_min, source_max) = format.format().bounds();
+                        let (source_min, source_max) = format.bounds();
                         known(
                             &mut proof,
                             &mut cited,
@@ -626,14 +611,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let factor_bound = le(number(scale.clone()), number(scale.clone()));
                         known(&mut proof, &mut cited, factor_bound)?;
                         let exact = mul(number(scale.clone()), source.clone());
-                        let (min, max) = format.format().bounds();
+                        let (min, max) = format.bounds();
                         let mut bounds = Vec::new();
-                        if format.format().is_signed() {
+                        if format.is_signed() {
                             bounds.push(le(number(0), source.clone()));
-                            bounds.push(le(
-                                source.clone(),
-                                number(format.format().bounds().1 >> count),
-                            ));
+                            bounds.push(le(source.clone(), number(format.bounds().1 >> count)));
                         }
                         bounds.extend([
                             le(number(min), exact.clone()),
@@ -656,10 +638,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let identity = eq(observed.clone(), exact.clone());
                         proof = proof
                             .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                identity.clone(),
-                                vec![ProofStep::CloseByFact],
-                            ))?;
+                            .apply_step(have(identity.clone(), vec![ProofStep::CloseByFact]))?;
                         let lower = term == &kb;
                         let endpoint = if lower {
                             ka.as_constant()
@@ -749,12 +728,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         }
                         let threshold_value = number(&bound * &scale + &slack);
                         let threshold_equality = eq(threshold.clone(), threshold_value.clone());
-                        proof = proof
-                            .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                threshold_equality.clone(),
-                                vec![ProofStep::CloseByFact],
-                            ))?;
+                        proof = proof.driver().apply_step(have(
+                            threshold_equality.clone(),
+                            vec![ProofStep::CloseByFact],
+                        ))?;
                         let raw_bound = le(raw_scaled.clone(), threshold_value);
                         let scope = proof.driver().open_have(raw_bound.clone())?;
                         let Some(closed) = scope.driver().try_integer_composition_using(&cited)?
@@ -766,36 +743,31 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             mul(q.clone(), number(scale.clone())),
                             mul(number(scale.clone()), q.clone()),
                         );
-                        proof = proof
-                            .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                commuted.clone(),
+                        proof = proof.driver().apply_step(have(
+                            commuted.clone(),
+                            vec![
+                                integer_application(
+                                    "multiply_commutative",
+                                    vec![q.clone(), number(scale.clone())],
+                                    vec![],
+                                ),
+                                ProofStep::CloseByFact,
+                            ],
+                        ))?;
+                        if lower {
+                            let negated =
+                                eq(mul(number(scale.clone()), q.clone()), raw_scaled.clone());
+                            proof = proof.driver().apply_step(have(
+                                negated,
                                 vec![
-                                    application(
-                                        "multiply_commutative",
-                                        vec![q.clone(), number(scale.clone())],
+                                    integer_application(
+                                        "multiply_negate",
+                                        vec![number(scale.clone()), observed],
                                         vec![],
                                     ),
                                     ProofStep::CloseByFact,
                                 ],
                             ))?;
-                        if lower {
-                            let negated =
-                                eq(mul(number(scale.clone()), q.clone()), raw_scaled.clone());
-                            proof =
-                                proof
-                                    .driver()
-                                    .apply_step(super::super::wide_arithmetic::have(
-                                        negated,
-                                        vec![
-                                            application(
-                                                "multiply_negate",
-                                                vec![number(scale.clone()), observed],
-                                                vec![],
-                                            ),
-                                            ProofStep::CloseByFact,
-                                        ],
-                                    ))?;
                         }
                         let scaled_bound = le(mul(q.clone(), number(scale.clone())), threshold);
                         // Congruence combines the two named equations when the
@@ -803,51 +775,44 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let equality = eq(mul(q.clone(), number(scale.clone())), raw_scaled);
                         proof = proof
                             .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                equality.clone(),
-                                vec![ProofStep::CloseByFact],
-                            ))?;
-                        proof = proof
-                            .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                scaled_bound.clone(),
-                                vec![
-                                    ProofStep::Rewrite(equality),
-                                    ProofStep::Rewrite(threshold_equality),
-                                    ProofStep::CloseByFact,
-                                ],
-                            ))?;
+                            .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))?;
+                        proof = proof.driver().apply_step(have(
+                            scaled_bound.clone(),
+                            vec![
+                                ProofStep::Rewrite(equality),
+                                ProofStep::Rewrite(threshold_equality),
+                                ProofStep::CloseByFact,
+                            ],
+                        ))?;
                         let rounded = le(q.clone(), number(bound.clone()));
-                        proof = proof
-                            .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                rounded.clone(),
-                                vec![
-                                    application(
-                                        "round_down_le",
-                                        vec![
-                                            q,
-                                            number(bound),
+                        proof = proof.driver().apply_step(have(
+                            rounded.clone(),
+                            vec![
+                                integer_application(
+                                    "round_down_le",
+                                    vec![
+                                        q,
+                                        number(bound),
+                                        number(scale.clone()),
+                                        number(slack.clone()),
+                                    ],
+                                    vec![
+                                        compare(
+                                            number(0),
+                                            ComparisonOperator::LessThan,
                                             number(scale.clone()),
-                                            number(slack.clone()),
-                                        ],
-                                        vec![
-                                            compare(
-                                                number(0),
-                                                ComparisonOperator::LessThan,
-                                                number(scale.clone()),
-                                            ),
-                                            compare(
-                                                number(slack),
-                                                ComparisonOperator::LessThan,
-                                                number(scale),
-                                            ),
-                                            scaled_bound,
-                                        ],
-                                    ),
-                                    ProofStep::CloseByFact,
-                                ],
-                            ))?;
+                                        ),
+                                        compare(
+                                            number(slack),
+                                            ComparisonOperator::LessThan,
+                                            number(scale),
+                                        ),
+                                        scaled_bound,
+                                    ],
+                                ),
+                                ProofStep::CloseByFact,
+                            ],
+                        ))?;
                         cited.push(proof.cite_premise(rounded, "selected premise")?);
                     }
                 }
@@ -945,7 +910,7 @@ pub(super) fn non_numeric_conditional_goal(goal: &Proposition) -> bool {
 
 // Branch selection emits local equations and rewrites. Arithmetic after
 // those rewrites remains in the existing ordinary proof emitters.
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn rewrite_conditional_arms_using(
         input: &Proof<'a>,
         premises: &[CitedPremise],
@@ -969,8 +934,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
-        let Some(SyntaxProposition::Comparison { left, right, .. }) = input
-            .surface_goal()
+        let goal_spelling = input.goal_spelling();
+        let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
@@ -999,8 +965,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut sources = premises.to_vec();
         let mut changed = false;
         for _ in 0..64 {
-            let Some(SyntaxProposition::Comparison { left, right, .. }) = proof
-                .surface_goal()
+            let goal_spelling = proof.goal_spelling();
+            let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+                .as_ref()
                 .and_then(integer_composition::canonical_surface)
             else {
                 break;
@@ -1056,13 +1023,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                             .any(|reading| known_bridge_leaf(reading, &known)))
                             })
                         {
-                            let guarded =
-                                proof
-                                    .driver()
-                                    .apply_step(super::super::wide_arithmetic::have(
-                                        guard,
-                                        vec![ProofStep::CloseByFact],
-                                    ))?;
+                            let guarded = proof
+                                .driver()
+                                .apply_step(have(guard, vec![ProofStep::CloseByFact]))?;
                             let closed = if guarded.focused_discharged() {
                                 guarded
                             } else {
@@ -1080,13 +1043,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         expression.clone()
                     };
                     let equality = compare(left, ComparisonOperator::Equal, arm.as_ref().clone());
-                    let Ok(equation) =
-                        proof
-                            .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                equality.clone(),
-                                vec![ProofStep::CloseByFact],
-                            ))
+                    let Ok(equation) = proof
+                        .driver()
+                        .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))
                     else {
                         continue;
                     };
@@ -1165,6 +1124,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_bound_using");
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator:
@@ -1173,8 +1133,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 | ComparisonOperator::GreaterEqual
                 | ComparisonOperator::GreaterThan,
             right,
-        }) = input
-            .surface_goal()
+        }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
@@ -1219,10 +1179,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let equality = eq(operand.clone(), arm.as_ref().clone());
             let stated = branch
                 .driver()
-                .apply_step(super::super::wide_arithmetic::have(
-                    equality.clone(),
-                    vec![ProofStep::CloseByFact],
-                ))?;
+                .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))?;
             let rewritten = stated
                 .driver()
                 .apply_step(ProofStep::Rewrite(equality.clone()))?;

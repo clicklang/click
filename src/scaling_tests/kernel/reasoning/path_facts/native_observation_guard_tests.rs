@@ -4,12 +4,7 @@ use super::*;
 
 #[test]
 fn native_observation_guard_work_is_flat_beside_unrelated_ambient_conditions() {
-    for ty in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for ty in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut samples = Vec::new();
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();

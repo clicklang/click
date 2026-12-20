@@ -1,10 +1,8 @@
 # A loop-body proof `match` with two live arms
 
-Neither constructor is excluded here, so the preservation region really splits:
-each arm runs its own iteration, refolds its own instance, and closes the
-invariants separately. The arms never rejoin — a preservation path does not
-join across the back edge — so the loop rule is certified from two paths and
-the preservation certificate is reassembled as the `match` that produced them.
+Both constructors are possible. Each arm uses `finish()` to prove its own
+back edge with its own refolded model. Without it the arms would rejoin at
+the end of the body and need an interface describing the shared instance.
 
 ```c filename=loop_body_proof_match_two_live_arms.c
 struct cell { int32 value; };
@@ -58,6 +56,7 @@ void spin(struct cell* node, int32 n) {
         maintain by {
             match c.model {
                 Sign::Neg(value) => {
+                    finish();
                     have Sign::Neg(value) == old(c.model) by {
                         deduce(c.model == Sign::Neg(value), c.model == old(c.model));
                     }
@@ -66,6 +65,7 @@ void spin(struct cell* node, int32 n) {
                     let c = fold(cell(node), { model: Sign::Neg(value) });
                 },
                 Sign::Pos(value) => {
+                    finish();
                     have Sign::Pos(value) == old(c.model) by {
                         deduce(c.model == Sign::Pos(value), c.model == old(c.model));
                     }

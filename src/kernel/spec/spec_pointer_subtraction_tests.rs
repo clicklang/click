@@ -7,7 +7,7 @@ fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance()
     let external = |variable| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
         )
     };
     let left = external(32_000);
@@ -33,14 +33,20 @@ fn specification_subtraction_widens_coordinates_and_retains_pointer_provenance()
     )
     .expect("pointer subtraction should stay within its specification budget");
     assert_eq!(paths.len(), 1);
+    let widened = |id| {
+        crate::kernel::test_terms::legacy_cast(
+            crate::kernel::MachineCastSpelling::Int64From32,
+            crate::kernel::test_terms::int32_var(Variable(id)),
+        )
+    };
+    let difference = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int64,
+        MachineBinaryOp::Subtract,
+        [widened(32_001), widened(32_000)],
+    );
     assert_eq!(
         paths[0].value.clone().into_native(),
-        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-            OldMachineTerm::int64_subtract(
-                OldMachineTerm::int64_from_32(OldMachineTerm::var(Variable(32_001))),
-                OldMachineTerm::int64_from_32(OldMachineTerm::var(Variable(32_000))),
-            )
-        ))
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_exact_root(&difference).unwrap())
     );
     assert!(paths[0].facts.contains(&ExecutionPureFact::condition(
         pointer_object_is_null_condition(&right),

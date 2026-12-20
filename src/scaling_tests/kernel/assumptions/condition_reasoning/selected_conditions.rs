@@ -1,10 +1,11 @@
+use crate::kernel::test_terms as roots;
 // Deterministic scaling tests for condition matching in memory resolution.
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn exact_memory_condition_matches_ignore_other_facts() {
-    let var = |id| OldMachineTerm::var(Variable(id));
+    let var = |id| roots::int32_var(Variable(id));
     let condition = |kind, left, right| match kind {
         0 => crate::kernel::IntegerComparisonOperator::Equal.written(
             crate::kernel::IntegerTerm::var(Variable(left)).into(),
@@ -14,9 +15,12 @@ fn exact_memory_condition_matches_ignore_other_facts() {
             &Address::symbolic(Variable(left)),
             &Address::symbolic(Variable(right)),
         ),
-        2 => StoredConditionTerm::uint64_less_than(var(left), var(right)),
-        3 => StoredConditionTerm::signed_less_than(
-            OldMachineTerm::add(var(left), 1u32.into()),
+        2 => roots::root_condition::uint64_less_than(
+            roots::uint64_var(Variable(left)),
+            roots::uint64_var(Variable(right)),
+        ),
+        3 => roots::root_condition::signed_less_than(
+            roots::folded_add(var(left), roots::int32_literal(1)),
             var(right),
         ),
         _ => unreachable!(),
@@ -67,13 +71,17 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                 let mut samples = Vec::new();
                 for size in [8u64, 16, 32] {
                     let _session = crate::kernel::VerificationSession::enter();
-                    let term =
-                        |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
+                    let term = |id| {
+                        roots::folded_add(roots::int32_var(Variable(id)), roots::int32_literal(1))
+                    };
                     let condition = |left, right, relation| {
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
                             format,
                             relation,
-                            [&term(left), &term(right)],
+                            [
+                                crate::kernel::MachineOperandView::Shared(&term(left)),
+                                crate::kernel::MachineOperandView::Shared(&term(right)),
+                            ],
                         )
                     };
                     let mut context = PureFactContext::new();
@@ -130,12 +138,16 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
         let mut samples = Vec::new();
         for size in [8u64, 16, 32] {
             let _session = crate::kernel::VerificationSession::enter();
-            let word = |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
+            let word =
+                |id| roots::folded_add(roots::int32_var(Variable(id)), roots::int32_literal(1));
             let comparison = |format, left, right| {
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     format,
                     Equal,
-                    [&word(left), &word(right)],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&word(left)),
+                        crate::kernel::MachineOperandView::Shared(&word(right)),
+                    ],
                 )
             };
             let offset = |left, right| {
@@ -198,25 +210,25 @@ fn memory_condition_matching_does_not_walk_alias_classes() {
     for unsigned in [false, true] {
         let compare = |left, right| {
             if unsigned {
-                StoredConditionTerm::unsigned_less_than(left, right)
+                roots::root_condition::unsigned_less_than(left, right)
             } else {
-                StoredConditionTerm::signed_less_than(left, right)
+                roots::root_condition::signed_less_than(left, right)
             }
         };
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let left = |id| OldMachineTerm::var(Variable(990_000 + id));
-            let right = |id| OldMachineTerm::var(Variable(991_000 + id));
+            let left = |id| roots::int32_var(Variable(990_000 + id));
+            let right = |id| roots::int32_var(Variable(991_000 + id));
             let mut facts = PureFactContext::new();
             for id in 1..size {
                 facts = facts
                     .assume_condition_field(
-                        StoredConditionTerm::int32_equal(left(0), left(id)),
+                        roots::root_condition::int32_equal(left(0), left(id)),
                         true,
                     )
                     .assume_condition_field(
-                        StoredConditionTerm::int32_equal(right(0), right(id)),
+                        roots::root_condition::int32_equal(right(0), right(id)),
                         true,
                     );
             }
@@ -249,27 +261,27 @@ fn memory_condition_matching_does_not_walk_alias_classes() {
 
 #[test]
 fn aliased_memory_condition_matches_ignore_unrelated_facts() {
-    let var = |id| OldMachineTerm::var(Variable(id));
+    let var = |id| roots::int32_var(Variable(id));
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(992_000), var(992_001)),
+                roots::root_condition::int32_equal(var(992_000), var(992_001)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(993_000), var(993_001)),
+                roots::root_condition::int32_equal(var(993_000), var(993_001)),
                 true,
             );
         for id in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_than(var(id), var(id + 10_000)),
+                roots::root_condition::signed_less_than(var(id), var(id + 10_000)),
                 true,
             );
         }
-        let goal = StoredConditionTerm::signed_greater_than(var(993_000), var(992_000));
-        let source = StoredConditionTerm::signed_less_than(var(992_001), var(993_001));
+        let goal = roots::root_condition::signed_greater_than(var(993_000), var(992_000));
+        let source = roots::root_condition::signed_less_than(var(992_001), var(993_001));
         let (found, missing) = crate::instrumentation::measure_deterministic_work(|| {
             facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
         });
@@ -293,27 +305,27 @@ fn aliased_memory_condition_matches_ignore_unrelated_facts() {
 
 #[test]
 fn unsigned_memory_condition_matches_ignore_unrelated_facts() {
-    let var = |id| OldMachineTerm::var(Variable(id));
+    let var = |id| roots::int32_var(Variable(id));
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(994_000), var(994_001)),
+                roots::root_condition::int32_equal(var(994_000), var(994_001)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(995_000), var(995_001)),
+                roots::root_condition::int32_equal(var(995_000), var(995_001)),
                 true,
             );
         for id in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::unsigned_less_than(var(id), var(id + 10_000)),
+                roots::root_condition::unsigned_less_than(var(id), var(id + 10_000)),
                 true,
             );
         }
-        let goal = StoredConditionTerm::unsigned_greater_than(var(995_000), var(994_000));
-        let source = StoredConditionTerm::unsigned_less_than(var(994_001), var(995_001));
+        let goal = roots::root_condition::unsigned_greater_than(var(995_000), var(994_000));
+        let source = roots::root_condition::unsigned_less_than(var(994_001), var(995_001));
         let (found, missing) = crate::instrumentation::measure_deterministic_work(|| {
             facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
         });
@@ -344,22 +356,20 @@ fn compound_load_condition_hits_and_misses_ignore_other_facts() {
             let mut samples = Vec::new();
             for size in [8u64, 32, 128] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let var = |id| OldMachineTerm::var(Variable(id));
-                let raw = OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-                    Box::new(Address::symbolic(Variable(997_000))),
-                    crate::kernel::LoadKind::Int32,
+                use crate::kernel::test_terms::{
+                    int32_add, int32_literal, int32_read, int32_var, int32_variable as var,
+                    name_integer_read, root_condition,
+                };
+                let raw = int32_read(
+                    ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+                    Address::symbolic(Variable(997_000)),
                 );
-                let named = OldMachineTerm::var(
-                    crate::kernel::eval::load_variable_for_term(&raw).unwrap().0,
-                );
-                let compound = |term| OldMachineTerm::add(term, 1u32.into());
-                let condition = |left, right| {
-                    if unsigned {
-                        StoredConditionTerm::unsigned_less_than(left, right)
-                    } else {
-                        StoredConditionTerm::signed_less_than(left, right)
-                    }
+                let named = int32_var(name_integer_read(&raw).0);
+                let compound = |term| int32_add(term, int32_literal(1));
+                let condition = if unsigned {
+                    root_condition::unsigned_less_than
+                } else {
+                    root_condition::signed_less_than
                 };
                 let mut facts = PureFactContext::new();
                 for id in 0..size {
@@ -405,17 +415,17 @@ fn ordinary_condition_misses_do_not_walk_aliases_or_variable_buckets() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |id| OldMachineTerm::var(Variable(930_000 + id));
+            let var = |id| roots::int32_var(Variable(930_000 + id));
             let mut context = PureFactContext::new();
             for id in 1..=size {
                 let condition = if aliases {
-                    StoredConditionTerm::int32_equal(var(0), var(id))
+                    roots::root_condition::int32_equal(var(0), var(id))
                 } else {
-                    StoredConditionTerm::signed_less_than(var(0), var(id))
+                    roots::root_condition::signed_less_than(var(0), var(id))
                 };
                 context = context.assume_condition_field(condition, true);
             }
-            let goal = StoredConditionTerm::signed_less_than(var(0), var(1000));
+            let goal = roots::root_condition::signed_less_than(var(0), var(1000));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert!(!context.has_condition_fact(goal.clone(), true));
@@ -500,9 +510,9 @@ fn retained_transport_reuses_growing_prefixes_across_context_changes() {
                     [root.clone(), b.clone()],
                 );
                 context = context.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(994000 + step)),
-                        OldMachineTerm::constant(7),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(994000 + step)),
+                        crate::kernel::test_terms::int32_literal(7),
                     ),
                     true,
                 );
@@ -537,7 +547,10 @@ fn conditional_transport_reuses_shared_arms_and_requires_selected_equality() {
         }
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
-            StoredConditionTerm::int32_equal(OldMachineTerm::var(a), OldMachineTerm::var(b)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(a),
+                crate::kernel::test_terms::int32_var(b),
+            ),
             true,
         );
         let exports = KernelTermExport::machine_export_count();

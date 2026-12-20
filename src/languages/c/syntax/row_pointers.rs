@@ -28,7 +28,7 @@ impl Parser {
         parsed_type: &ParsedType,
     ) -> Result<CStatement, CSyntaxError> {
         let element_type = parsed_type.interface_type;
-        if !is_arithmetic_type(element_type)
+        if !element_type.is_c_arithmetic()
             || parsed_type
                 .interface_type
                 .base_type()
@@ -202,7 +202,7 @@ impl Parser {
     ) -> Result<CExpression, CSyntaxError> {
         if !self
             .source_expression_type(&index)
-            .is_some_and(|ty| is_integer_type(ty) && ty.abi_size_bytes() <= 4)
+            .is_some_and(|ty| ty.is_c_integer() && ty.abi_size_bytes() <= 4)
         {
             return Err(
                 self.error_here("row pointer offsets require a modeled integer of at most 32 bits")

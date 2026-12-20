@@ -36,7 +36,7 @@ fn bounds(
     let IntegerTerm::Machine(machine) = value.as_ref() else {
         return None;
     };
-    let (lo, hi) = machine.ty().format().bounds();
+    let (lo, hi) = machine.ty().bounds();
     Some((lo.to_i128()?, hi.to_i128()?))
 }
 fn child(
@@ -90,7 +90,7 @@ fn operation(
 
     if let Some((_, source, destination, operand)) = view.cast() {
         let range = child(operand, source, selected)?;
-        let (lo, hi) = destination.format().bounds();
+        let (lo, hi) = destination.bounds();
         return (range.0 >= lo.to_i128()? && range.1 <= hi.to_i128()?).then_some(range);
     }
     if machine.ty() != MachineIntegerType::Int32 {
@@ -289,6 +289,7 @@ pub(super) fn reduces_one_operation(goal: &Proposition, premises: &[Proposition]
 mod tests {
     use super::*;
     use crate::kernel::proof::{PureFactStore, fact_reasoning::normalize_using_conditions};
+    use crate::kernel::test_terms::{binary, int32_literal, int32_var, integer_observation};
     fn literal(n: i64) -> SharedIntegerTerm {
         IntegerTerm::constant_i64(n).into()
     }
@@ -298,19 +299,19 @@ mod tests {
             true,
         )
     }
-    fn observe(value: OldMachineTerm) -> SharedIntegerTerm {
-        IntegerTerm::from_machine(MachineIntegerType::Int32, value)
+    fn observe(value: KernelTerm) -> SharedIntegerTerm {
+        integer_observation(MachineIntegerType::Int32, value)
             .unwrap()
             .into()
     }
     fn inputs(op: MachineBinaryOp, constant: i32) -> (Proposition, Vec<Proposition>) {
-        let x = OldMachineTerm::var(Variable(987_701));
+        let x = int32_var(Variable(987_701));
         let observed = observe(x.clone());
-        let operation = OldMachineTerm::logical_machine_binary(
+        let operation = binary(
             MachineIntegerType::Int32,
             op,
             x,
-            OldMachineTerm::constant(constant as u32),
+            int32_literal(constant as u32),
         );
         (
             le(observe(operation), literal(11)),
@@ -328,14 +329,14 @@ mod tests {
     }
     #[test]
     fn signed_observations_do_not_clip_with_an_unsigned_guard() {
-        let x = OldMachineTerm::var(Variable(987_777));
-        let root = OldMachineTerm::logical_machine_binary(
+        let x = int32_var(Variable(987_777));
+        let root = binary(
             MachineIntegerType::UInt32,
             MachineBinaryOp::Add,
             x.clone(),
-            OldMachineTerm::constant(1),
+            int32_literal(1),
         );
-        let unsigned: SharedIntegerTerm = IntegerTerm::from_machine(MachineIntegerType::UInt32, x)
+        let unsigned: SharedIntegerTerm = integer_observation(MachineIntegerType::UInt32, x)
             .unwrap()
             .into();
         let exact: SharedIntegerTerm = IntegerTerm::Add(unsigned.clone(), literal(1)).into();
@@ -357,7 +358,7 @@ mod tests {
     #[test]
     fn extreme_strict_endpoints_refuse_without_panicking() {
         let (goal, _) = inputs(MachineBinaryOp::Add, 1);
-        let x = observe(OldMachineTerm::var(Variable(987_701)));
+        let x = observe(int32_var(Variable(987_701)));
         for (value, lower) in [(i128::MAX, true), (i128::MIN, false)] {
             let endpoint: SharedIntegerTerm = IntegerTerm::Constant(value.into()).into();
             let (a, b) = if lower {

@@ -1,0 +1,9 @@
+[package]
+name = "search"
+edition = "2024"
+version = "0.1.0"
+
+[dependencies]
+memchr = "=2.8.2"
+
+[workspace]

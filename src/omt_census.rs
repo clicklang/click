@@ -1,7 +1,5 @@
-//! Run-time census of conversions to the old term format: each export of a
-//! kernel term to an [`OldMachineTerm`](crate::kernel::OldMachineTerm) or
-//! another native carrier. It is the milestone metric for "nothing builds an
-//! old-format value at run time" (`scripts/omt-census.sh`).
+//! Counts conversions from kernel terms to native carriers at run time.
+//! See `scripts/omt-census.sh` for the per-site report.
 //!
 //! Built only with the `omt-census` cargo feature. Without it, [`enter`] is
 //! an empty inline function returning a zero-sized guard, and the exporters
@@ -15,12 +13,6 @@
 //! exit to `omt-<pid>.tsv` there, one `count<TAB>kind<TAB>file:line` row per
 //! site. Counting never changes what an export returns.
 
-/// The kind for the shared Variable leaf's transitional
-/// `OldMachineTerm::var` export, once it lands: that export calls
-/// `enter(SHARED_VARIABLE_LEAF)` like the other exporters.
-#[allow(dead_code)]
-pub(crate) const SHARED_VARIABLE_LEAF: &str = "shared_variable_leaf";
-
 /// A conversion in progress on this thread; dropping it ends the conversion.
 pub(crate) struct Conversion {
     #[cfg(feature = "omt-census")]
@@ -32,43 +24,42 @@ pub(crate) struct Conversion {
 #[inline(always)]
 #[cfg_attr(feature = "omt-census", track_caller)]
 pub(crate) fn enter(kind: &'static str) -> Conversion {
-    #[cfg(test)]
-    TEST_CONVERSIONS.with(|count| count.set(count.get() + 1));
-    #[cfg(test)]
-    if kind == "term_rewrite_bits" {
-        TEST_BITS_CONVERSIONS.with(|count| count.set(count.get() + 1));
-    }
+    deferred(kind)()
+}
+
+/// Capture the caller before crossing a cache initializer. Count only the
+/// thread that actually builds the output, including under contention.
+#[inline(always)]
+#[cfg_attr(feature = "omt-census", track_caller)]
+pub(crate) fn deferred(kind: &'static str) -> impl FnOnce() -> Conversion {
     #[cfg(feature = "omt-census")]
-    {
-        enabled::enter(kind, std::panic::Location::caller());
-        Conversion { _private: () }
-    }
-    #[cfg(not(feature = "omt-census"))]
-    {
-        let _ = kind;
-        Conversion {}
+    let caller = std::panic::Location::caller();
+    move || {
+        #[cfg(test)]
+        TEST_CONVERSIONS.with(|count| count.set(count.get() + 1));
+        #[cfg(feature = "omt-census")]
+        {
+            enabled::enter(kind, caller);
+            Conversion { _private: () }
+        }
+        #[cfg(not(feature = "omt-census"))]
+        {
+            let _ = kind;
+            Conversion {}
+        }
     }
 }
 
 #[cfg(test)]
 thread_local! {
     static TEST_CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static TEST_BITS_CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The number of [`enter`] calls on this thread, nested ones included, so a
-/// unit test can assert that an operation converts nothing to the old format.
+/// test can detect a conversion even when the outer exporter is unchanged.
 #[cfg(test)]
 pub(crate) fn conversion_count() -> usize {
     TEST_CONVERSIONS.with(std::cell::Cell::get)
-}
-
-/// The number of `term_rewrite_bits` conversions on this thread, so a unit
-/// test can assert that a rewrite no longer walks the old tree where an
-/// unavoidable read of an old-only input still converts.
-#[cfg(test)]
-pub(crate) fn bits_conversion_count() -> usize {
-    TEST_BITS_CONVERSIONS.with(std::cell::Cell::get)
 }
 
 /// [`enter`] when `converts` holds.
@@ -76,19 +67,6 @@ pub(crate) fn bits_conversion_count() -> usize {
 #[cfg_attr(feature = "omt-census", track_caller)]
 pub(crate) fn enter_if(converts: bool, kind: &'static str) -> Option<Conversion> {
     if converts { Some(enter(kind)) } else { None }
-}
-
-/// Counts one call of a retiring route, keyed by `kind` and the location
-/// that called it. Unlike [`enter`], nesting does not suppress the count: a
-/// route that recurses through itself counts each call at its call site, so
-/// the report names every caller that still reaches it.
-#[inline(always)]
-#[cfg_attr(feature = "omt-census", track_caller)]
-pub(crate) fn count_call(kind: &'static str) {
-    #[cfg(feature = "omt-census")]
-    enabled::count(kind, std::panic::Location::caller());
-    #[cfg(not(feature = "omt-census"))]
-    let _ = kind;
 }
 
 #[cfg(feature = "omt-census")]

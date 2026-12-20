@@ -1,7 +1,7 @@
 # Appending a nonzero element leaves the zero count unchanged
 
 The endpoint store preserves each read in the `0..i` prefix. Induction
-preserves the prefix count, and unfolding at `i + 1` shows that the
+preserves the prefix count. The append law shows that the
 new element contributes zero.
 
 ```c filename=fold_read_solve_extends_endpoint_with_zero_contribution.c
@@ -96,7 +96,7 @@ void set_end(int32 *v, int32 i, int32 n) {
                 have separate(statement(0).footprint, memory(v[k])) by {
                     deduce(separate(memory(v[i]), memory(v[k])));
                 }
-                preserve(memory(v[k]), statement(0));
+                close();
             }
         }
     }
@@ -105,7 +105,9 @@ void set_end(int32 *v, int32 i, int32 n) {
     have i <= i by { close(); }
     apply(zeros_frame(v, at(statement(0).entry, v), 0, n, i, i));
     have zeros(v, 0, i + 1) == zeros(v, 0, i) by {
-        apply(integer_range_fold_append(zeros(v, 0, (i + 1 - 1))));
+        reveal(zeros(v, 0, i));
+        reveal(zeros(v, 0, i + 1));
+        apply(click::fold::int32_append(0, i, 0, |acc: Integer, k: int32| -> Integer { acc + to_integer(if v[k] == 0 { 1 } else { 0 }) }));
         close();
     }
 }

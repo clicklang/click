@@ -51,6 +51,7 @@ void insert::__rb_change_child(struct rb_node* old, struct rb_node* new,
     requires parent == 0 or new != parent;
     produces after: sized_link_at(new,root,old((old as (uint8 *) as (struct sized_node *))->size));
     ensures after.model == old(before.model);
+    ensures parent != 0 implies root->rb_node == old(root->rb_node);
     ensures (old as (uint8 *) as (struct sized_node *))->size == old((old as (uint8 *) as (struct sized_node *))->size);
     ensures old->__rb_parent_color == old(old->__rb_parent_color);
     // The parent the word designates, so a caller keeps its parent cast.
@@ -85,6 +86,7 @@ void insert::__rb_change_child(struct rb_node* old, struct rb_node* new,
             }
             let { frames: frames } = unfold(before);
             let { metadata: a_size, sibling: sibling, up: up } = unfold(frames);
+            have to_integer(value) == 1 + to_integer(old((old as (uint8 *) as (struct sized_node *))->size)) + to_integer(sized_value(sibling_model)) by close();
             have parent != 0 by { rewrite(parent, a); close(); }
             have new != a by {
                 rewrite(a, parent);
@@ -117,6 +119,7 @@ void insert::__rb_change_child(struct rb_node* old, struct rb_node* new,
             }
             let { frames: frames } = unfold(before);
             let { metadata: a_size, sibling: sibling, up: up } = unfold(frames);
+            have to_integer(value) == 1 + to_integer(sized_value(sibling_model)) + to_integer(old((old as (uint8 *) as (struct sized_node *))->size)) by close();
             have parent != 0 by { rewrite(parent, a); close(); }
             have new != a by {
                 rewrite(a, parent);

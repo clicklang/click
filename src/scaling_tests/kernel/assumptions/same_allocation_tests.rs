@@ -3,12 +3,13 @@
 // `scaling_tests` module; see "Scaling tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, scaled_int32_root};
 
 fn parameter_pointer(variable: u64) -> Pointer {
     Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            scaled_int32_root(int32_var(Variable(variable)), 4),
         ),
         ProgramType::Int32.ptr(),
     )

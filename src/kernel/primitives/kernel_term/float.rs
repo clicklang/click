@@ -9,12 +9,6 @@ mod condition;
 mod conversion;
 mod read;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum KernelFloatType {
-    Float32,
-    Float64,
-}
-
 /// A float's typed producer and exact written identity.
 #[derive(Clone, Debug)]
 pub struct RetainedFloat<const WIDE: bool> {
@@ -29,9 +23,11 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         KernelFloatType::Float32
     };
 
-    pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
-        let root = KernelTermImport::for_exact_field_inputs().float(Self::FORMAT, &word);
-        Self::from_root(root)
+    pub(in crate::kernel) fn variable(variable: Variable) -> Self {
+        Self::from_root(KernelTerm::variable(
+            KernelType::Program(Self::FORMAT.program_type()),
+            variable,
+        ))
     }
 
     fn from_root(root: KernelTerm) -> Self {
@@ -42,16 +38,12 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         }
     }
 
-    pub(crate) fn root(&self) -> &KernelTerm {
+    pub fn root(&self) -> &KernelTerm {
         &self.root
     }
 
-    pub(crate) fn float_view(&self) -> FloatOperandView<'_> {
+    pub fn float_view(&self) -> FloatOperandView<'_> {
         FloatOperandView::Shared(&self.root)
-    }
-
-    pub(crate) fn old_form(&self) -> &OldMachineTerm {
-        self.root.float_written_word().expect("written float")
     }
 
     fn written_key(&self) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
@@ -82,19 +74,6 @@ impl<const WIDE: bool> Hash for RetainedFloat<WIDE> {
 }
 
 impl KernelFloatType {
-    pub(crate) fn from_program_type(ty: ProgramType) -> Option<Self> {
-        match ty {
-            ProgramType::Float32 => Some(Self::Float32),
-            ProgramType::Float64 => Some(Self::Float64),
-            _ => None,
-        }
-    }
-    pub(crate) fn program_type(self) -> ProgramType {
-        match self {
-            Self::Float32 => ProgramType::Float32,
-            Self::Float64 => ProgramType::Float64,
-        }
-    }
     fn carrier_bits(self, carrier: MachineIntegerType, bits: u128) -> Option<u64> {
         match (self, carrier) {
             (KernelFloatType::Float32, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
@@ -104,11 +83,17 @@ impl KernelFloatType {
             _ => None,
         }
     }
-    pub(crate) fn value(self, term: OldMachineTerm) -> ProgramValue {
-        match self {
-            Self::Float32 => ProgramValue::Float32(RetainedFloat::from_written_word(term)),
-            Self::Float64 => ProgramValue::Float64(RetainedFloat::from_written_word(term)),
-        }
+    /// Retain the supplied carrier even for a malformed literal. Decoding
+    /// its bits checks the width and carrier independently.
+    pub(in crate::kernel) fn written_literal(
+        self,
+        carrier: MachineIntegerType,
+        bits: u128,
+    ) -> KernelTerm {
+        KernelTerm::intern(
+            KernelType::Program(self.program_type()),
+            KernelTermNode::FloatLiteral { carrier, bits },
+        )
     }
     pub(in crate::kernel) fn retain(self, root: KernelTerm) -> ProgramValue {
         match self {
@@ -122,36 +107,68 @@ impl KernelFloatType {
 /// evaluate an operation or consult facts. Compound native payloads remain an
 /// explicit boundary until their operation slices migrate.
 #[derive(Clone, Copy)]
-pub(crate) enum FloatOperandView<'a> {
-    Native(KernelFloatType, &'a OldMachineTerm),
+pub enum FloatOperandView<'a> {
     Shared(&'a KernelTerm),
 }
+impl<'a> MachineOperandView<'a> {
+    /// A float operation carried in an untyped word argument.
+    pub fn float_operation(self) -> Option<FloatOperandView<'a>> {
+        match self.written_producer() {
+            Self::Shared(root)
+                if matches!(
+                    root.node(),
+                    KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. }
+                ) =>
+            {
+                FloatOperandView::from_shared(root)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl<'a> FloatOperandView<'a> {
+    /// Follow a retained argument to its producer. A supplied scalar can
+    /// still carry a machine expression at a float operand position.
+    pub fn producer(mut self) -> Self {
+        while let Self::Shared(root) = self
+            && let Some(producer) = Self::argument_root(root)
+        {
+            self = Self::Shared(producer);
+        }
+        self
+    }
+
+    pub fn scalar_operand(self) -> Result<Self, MachineOperandView<'a>> {
+        match self.producer() {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::ImportedScalar(_) => Err(MachineOperandView::Shared(root)),
+                _ => Ok(Self::Shared(root)),
+            },
+        }
+    }
+
     pub(in crate::kernel) fn retained_operand(self) -> KernelTerm {
         match self {
-            Self::Native(format, term) => {
-                KernelTermImport::for_exact_field_inputs().float(format, term)
-            }
             Self::Shared(root) => root.clone(),
         }
     }
 
-    pub(crate) fn from_value(value: &'a ProgramValue) -> Option<Self> {
+    pub fn from_value(value: &'a ProgramValue) -> Option<Self> {
         match value {
             ProgramValue::Float32(term) => Some(Self::Shared(term.root())),
             ProgramValue::Float64(term) => Some(Self::Shared(term.root())),
             _ => None,
         }
     }
-    pub(crate) fn from_shared(root: &'a KernelTerm) -> Option<Self> {
+    pub fn from_shared(root: &'a KernelTerm) -> Option<Self> {
         let KernelType::Program(ty) = root.ty() else {
             return None;
         };
         KernelFloatType::from_program_type(*ty).map(|_| Self::Shared(root))
     }
-    pub(crate) fn format(self) -> KernelFloatType {
+    pub fn format(self) -> KernelFloatType {
         match self {
-            Self::Native(format, _) => format,
             Self::Shared(root) => {
                 let KernelType::Program(ty) = root.ty() else {
                     unreachable!("float view type");
@@ -160,123 +177,86 @@ impl<'a> FloatOperandView<'a> {
             }
         }
     }
-    fn selected_operand(root: &'a KernelTerm) -> Option<Self> {
-        root.written_scalar_slot()?.value().float()
+    pub(in crate::kernel) fn argument_root(root: &'a KernelTerm) -> Option<&'a KernelTerm> {
+        let selected = if let Some(slot) = root.written_scalar_slot() {
+            slot.value().float()?
+        } else {
+            Self::from_value(root.written_program_argument()?)?
+        };
+        let Self::Shared(root) = selected;
+        Some(root)
     }
 
-    pub(crate) fn literal(self) -> Option<(MachineIntegerType, u128)> {
+    pub fn literal(self) -> Option<(MachineIntegerType, u128)> {
         match self {
-            Self::Native(_, word) => word.written_literal_bits(),
             Self::Shared(root) => match root.node() {
                 KernelTermNode::FloatLiteral { carrier, bits } => Some((*carrier, *bits)),
-                KernelTermNode::ImportedScalar(input) => {
-                    Self::Native(self.format(), input.value()).literal()
+                KernelTermNode::ImportedScalar(_) => {
+                    match root.node().written_word_slot()?.written_leaf()? {
+                        WrittenMachineLeaf::Literal(carrier, bits) => Some((carrier, bits)),
+                        _ => None,
+                    }
                 }
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    if let Some(producer) = Self::selected_operand(root) {
-                        return producer.literal();
-                    }
-                    Self::from_value(match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => value,
-                        _ => return None,
-                    })?
-                    .literal()
+                    Self::Shared(Self::argument_root(root)?).literal()
                 }
                 _ => None,
             },
         }
     }
     /// Read a literal operand without evaluating a compound float expression.
-    pub(crate) fn literal_bits(self) -> Option<u64> {
+    pub fn literal_bits(self) -> Option<u64> {
         let (carrier, bits) = self.literal()?;
         self.format().carrier_bits(carrier, bits)
     }
-    pub(crate) fn variable(self) -> Option<Variable> {
-        if let Self::Shared(root) = self {
-            if let KernelTermNode::Variable(variable) = root.node() {
-                return Some(*variable);
-            }
-            if let Some(producer) = Self::selected_operand(root) {
-                return producer.variable();
-            }
-        }
-        match self.written_input()? {
-            OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
-            _ => None,
-        }
-    }
-    /// Read a supplied word. Legacy consumers of an exact call slot may explicitly
-    /// request the selected float's compatibility word.
-    pub(crate) fn written_input(self) -> Option<&'a OldMachineTerm> {
+    pub fn variable(self) -> Option<Variable> {
         match self {
-            Self::Native(_, word) => Some(word),
             Self::Shared(root) => match root.node() {
-                KernelTermNode::ImportedScalar(input) => Some(input.value()),
-                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    if let Some(producer) = Self::selected_operand(root) {
-                        return producer.written_operand();
+                KernelTermNode::Variable(variable) => Some(*variable),
+                KernelTermNode::ImportedScalar(_) => {
+                    match root.node().written_word_slot()?.written_leaf()? {
+                        WrittenMachineLeaf::Variable(variable) => Some(variable),
+                        _ => None,
                     }
-                    let PureFunctionArgument::Value(value) = root.written_argument()? else {
-                        return None;
-                    };
-                    Self::from_value(value)?.written_input()
+                }
+                KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+                    Self::Shared(Self::argument_root(root)?).variable()
                 }
                 _ => None,
             },
         }
     }
-    /// Explicit selected native reading of an atom or supplied word.
-    pub(crate) fn old_form(self) -> Option<&'a OldMachineTerm> {
-        if let Self::Shared(root) = self
-            && matches!(
-                root.node(),
-                KernelTermNode::FloatRead(_)
-                    | KernelTermNode::FloatLiteral { .. }
-                    | KernelTermNode::Variable(_)
-            )
-        {
-            return root.float_written_atom();
-        }
-        self.written_input()
-    }
 }
 
-impl KernelTermImport {
-    fn float_atom(&mut self, format: KernelFloatType, term: &OldMachineTerm) -> KernelTerm {
-        crate::instrumentation::record_deterministic_work(1);
-        if let OldMachineTerm::MemoryLoad(point, pointer, kind) = term
-            && *kind == format.load_kind()
-        {
-            return KernelTerm::float_read(
-                format,
-                point.point().clone(),
-                pointer.address().shared().clone(),
-            );
-        }
-        let view = FloatOperandView::Native(format, term);
-        let ty = KernelType::Program(format.program_type());
-        if let Some((carrier, bits)) = view.literal() {
-            KernelTerm::intern(ty, KernelTermNode::FloatLiteral { carrier, bits })
-        } else if let Some(variable) = view.variable() {
-            KernelTerm::variable(ty, variable)
-        } else {
-            KernelTerm::imported_scalar(format.program_type(), term)
-        }
-    }
-}
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static FLOAT_EXPORT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 impl KernelTermExport {
-    #[cfg(test)]
-    pub(crate) fn float_export_count() -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::kernel) fn record_float_output() {
+        FLOAT_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn float_export_count() -> usize {
         FLOAT_EXPORT_COUNT.with(std::cell::Cell::get)
     }
-    pub(crate) fn float(term: &KernelTerm) -> Result<ProgramValue, &'static str> {
+    pub fn float(term: &KernelTerm) -> Result<ProgramValue, &'static str> {
         let view = FloatOperandView::from_shared(term).ok_or("expected float term")?;
         Ok(view.format().retain(term.clone()))
     }
+}
+
+#[cfg(test)]
+fn round_trip_float(root: &KernelTerm) -> KernelTerm {
+    let before = KernelTermExport::float_export_count();
+    let value = KernelTermExport::float(root).expect("floating program value");
+    let argument = PureFunctionArgument::from(value);
+    let restored = KernelTermImport::for_exact_field_inputs().argument(&argument);
+    assert_eq!(&restored, root);
+    assert_eq!(KernelTermExport::float_export_count(), before);
+    restored
 }
 
 #[cfg(test)]
@@ -314,9 +294,8 @@ mod tests {
             let mut identities = std::collections::HashSet::new();
             for carrier in carriers {
                 for bits in patterns {
-                    let native = OldMachineTerm::literal_word(*carrier, *bits);
-                    let value = format.value(native.clone());
-                    let argument = PureFunctionArgument::Value(value.clone());
+                    let value = format.retain(format.written_literal(*carrier, *bits));
+                    let argument = PureFunctionArgument::from(value.clone());
                     let root = KernelTermImport::default().argument(&argument);
                     assert!(identities.insert(root.id()));
                     assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
@@ -330,25 +309,33 @@ mod tests {
                     assert_eq!(view.constant_bits(), Some(*bits as u64));
                     assert!(root.0.argument_leaf.get().is_none());
                     assert_eq!(view.variable(), None);
-                    assert_eq!(view.old_form(), Some(&native));
+                    assert!(!root.has_cached_machine_leaf());
                     assert_eq!(KernelTermExport::float(&root).unwrap(), value);
                     assert_eq!(
                         KernelTermExport::default().argument(&root).unwrap(),
                         argument
                     );
-                    assert_eq!(KernelTermImport::default().float(format, &native), root);
+                    let restored = round_trip_float(&root);
+                    assert_eq!(
+                        FloatOperandView::Shared(&restored).literal(),
+                        Some((*carrier, *bits))
+                    );
                 }
             }
         }
-        let native = OldMachineTerm::var(Variable(999801));
+
         let roots = [KernelFloatType::Float32, KernelFloatType::Float64].map(|format| {
-            let root = KernelTermImport::default().float(format, &native);
+            let root =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999801));
             let view = FloatOperandView::from_shared(&root).unwrap();
             assert_eq!(view.variable(), Some(Variable(999801)));
             assert_eq!(view.literal(), None);
             assert_eq!(
                 KernelTermExport::float(&root).unwrap(),
-                format.value(native.clone())
+                format.retain(KernelTerm::variable(
+                    KernelType::Program(format.program_type()),
+                    Variable(999801)
+                ))
             );
             root
         });
@@ -361,53 +348,51 @@ mod tests {
     }
 
     #[test]
-    fn unmigrated_float_selections_keep_the_exact_native_payload() {
+    fn float_selections_are_typed_conditional_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let native = OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::constant(true),
-                then_term: Box::new(OldMachineTerm::var(Variable(999937))),
-                else_term: Box::new(OldMachineTerm::var(Variable(999938))),
+            let ty = KernelType::Program(format.program_type());
+            let sign = if format == KernelFloatType::Float32 {
+                1 << 31
+            } else {
+                1 << 63
             };
-            let root = KernelTermImport::default().float(format, &native);
-            assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                format.value(native)
-            );
+            let negative_zero = format.literal_from_bits(sign);
+            let symbolic = KernelTerm::variable(ty.clone(), Variable(999938));
+            for chosen in [true, false] {
+                let root = KernelTerm::written_conditional([
+                    KernelTerm::boolean_literal(chosen),
+                    negative_zero.clone(),
+                    symbolic.clone(),
+                ])
+                .expect("type-preserving conditional");
+                let view = FloatOperandView::Shared(&root);
+                assert_eq!(view.constant_bits(), chosen.then_some(sign));
+                assert_eq!(view.closed_arithmetic_bits(), None);
+                assert!(!root.has_cached_machine_leaf());
+                round_trip_float(&root);
+            }
         }
     }
 
     #[test]
-    fn float_arithmetic_uses_shared_operands_and_explicit_export() {
+    fn float_arithmetic_uses_shared_operands_through_the_program_value() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let native = match format {
-                KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
-                    FloatBinaryOperator::Add,
-                    [
-                        &OldMachineTerm::var(Variable(999802)),
-                        &OldMachineTerm::constant(0),
-                    ],
-                ),
-                KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
-                    FloatBinaryOperator::Add,
-                    [
-                        &OldMachineTerm::var(Variable(999802)),
-                        &OldMachineTerm::uint64_constant(0),
-                    ],
-                ),
-            };
-            let root = KernelTermImport::default().float(format, &native);
+            let variable =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999802));
+            let root = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [variable, format.literal_from_bits(0)],
+            )
+            .unwrap();
             assert!(matches!(root.node(), KernelTermNode::FloatBinary { .. }));
             let view = FloatOperandView::from_shared(&root).unwrap();
             assert_eq!(view.literal(), None);
             assert_eq!(view.variable(), None);
-            assert!(view.old_form().is_none());
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                format.value(native)
-            );
+            assert!(!root.has_cached_machine_leaf());
+            round_trip_float(&root);
         }
     }
 }
@@ -415,56 +400,4 @@ mod tests {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/primitives/kernel_term/float.rs");
-}
-
-impl KernelTerm {
-    fn float_written_atom(&self) -> Option<&OldMachineTerm> {
-        let format = FloatOperandView::from_shared(self)?.format();
-        match self.node() {
-            KernelTermNode::FloatLiteral { carrier, bits } => Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| OldMachineTerm::literal_word(*carrier, *bits)),
-            ),
-            KernelTermNode::ImportedScalar(input) => Some(input.value()),
-            KernelTermNode::Variable(variable) => Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| OldMachineTerm::var(*variable)),
-            ),
-            KernelTermNode::FloatRead(read) => Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| read.written_scalar(format.load_kind())),
-            ),
-            _ => None,
-        }
-    }
-
-    /// Explicit legacy spelling for consumers still operating on machine words.
-    fn float_written_word(&self) -> Option<&OldMachineTerm> {
-        FloatOperandView::from_shared(self)?;
-        if let Some(producer) = FloatOperandView::selected_operand(self) {
-            return producer.written_operand();
-        }
-        if let Some(PureFunctionArgument::Value(value)) = self.written_argument() {
-            return FloatOperandView::from_value(value)?.written_operand();
-        }
-        self.float_written_atom().or_else(|| {
-            Some(
-                self.0.machine_leaf.get_or_init(|| {
-                    KernelTermExport::float_machine(self).expect("float word output")
-                }),
-            )
-        })
-    }
-
-    /// Borrow an already boxed value. A newly boxed result owns this root and
-    /// must be cached by its caller.
-    pub(crate) fn float_native_value(&self) -> Option<&ProgramValue> {
-        let Some(PureFunctionArgument::Value(value)) = self.written_argument() else {
-            return None;
-        };
-        FloatOperandView::from_value(value).map(|_| value)
-    }
 }

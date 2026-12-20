@@ -3,7 +3,7 @@ use super::*;
 use crate::languages::PreparedProgram;
 use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::c::target::CTarget;
-use crate::languages::c::thread_runtime::{MutexOperation, PthreadOperation};
+use crate::languages::c::thread_runtime::{MutexOperation, PthreadName, PthreadOperation};
 use crate::languages::interface::{RecordLayout, StorageDeclaration};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -77,25 +77,8 @@ pub struct SorryAdmission {
     pub source_path: String,
 }
 
-/// Runs `verify` with the dev-only `sorry` proof hole enabled.
-///
-/// Off by default. The flag scopes the calling thread and restores the
-/// previous setting when `verify` returns or unwinds. Never enable this in
-/// `click audit`, `click expand`, test harnesses, or `scripts/check.sh`.
-pub fn with_allow_sorry<T>(verify: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::kernel::sorry::set_sorry_allowed(self.0);
-        }
-    }
-    let _restore = Restore(crate::kernel::sorry::set_sorry_allowed(true));
-    verify()
-}
-
-pub(crate) fn sorry_is_allowed() -> bool {
-    crate::kernel::sorry::sorry_is_allowed()
-}
+pub(crate) use crate::kernel::sorry::sorry_is_allowed;
+pub use crate::kernel::sorry::with_allow_sorry;
 
 /// Records one `sorry` admission for later loud reporting. Callers must have
 /// already checked [`sorry_is_allowed`].
@@ -120,6 +103,7 @@ pub(in crate::surface) struct ProgramSourceContext<'a> {
     source: ProgramSource<'a>,
     input_digest: [u8; 32],
     specification_digest: Option<[u8; 32]>,
+    interface_candidates: BTreeSet<String>,
     parsed_units: RefCell<BTreeMap<String, Arc<syntax::CTranslationUnit>>>,
     /// Bundle sources extracted from a larger file, from the Click project.
     /// Their locations are reported as lines of that file.
@@ -181,6 +165,7 @@ impl<'a> ProgramSourceContext<'a> {
             source: ProgramSource::Bundle(bundle),
             input_digest,
             specification_digest: None,
+            interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             _model_accessors: None,
@@ -242,6 +227,7 @@ impl<'a> ProgramSourceContext<'a> {
             },
             input_digest: digest_framed_parts(identity_parts),
             specification_digest: None,
+            interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             _model_accessors: None,
@@ -287,6 +273,7 @@ impl<'a> ProgramSourceContext<'a> {
             },
             input_digest,
             specification_digest: None,
+            interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             _model_accessors: model_accessors,
@@ -351,6 +338,7 @@ impl<'a> ProgramSourceContext<'a> {
     }
 
     pub(in crate::surface) fn with_click_project(mut self, project: &ClickProject) -> Self {
+        self.interface_candidates = project.interface_candidates();
         self.c_source_containers = project.c_source_containers().clone();
         let mut modules = project.modules().iter().collect::<Vec<_>>();
         modules.sort_by_key(|module| module.identity());
@@ -546,17 +534,16 @@ fn theorem_has_certification_binders(theorem: &TheoremDefinition) -> bool {
 /// The entry module's theorem proofs selected by the CLI scope. Imported
 /// theorem statements and unselected local statements are interfaces; using
 /// one does not recursively select its proof body.
-fn selected_theorem_definitions(
-    file: &ClickFile,
+fn selected_theorem_definitions<'a>(
+    file: &'a ClickFile,
     selected_functions: Option<&BTreeSet<String>>,
     verification_target: Option<&VerificationTarget>,
-) -> Vec<TheoremDefinition> {
+) -> Vec<&'a TheoremDefinition> {
     if let Some(VerificationTarget::Theorem(name)) = verification_target {
         return file
             .theorem_definitions()
             .iter()
             .filter(|definition| definition.name() == name && file.theorem_is_selected(definition))
-            .map(clone_theorem_definition_iteratively)
             .collect();
     }
     if selected_functions.is_some() {
@@ -565,7 +552,6 @@ fn selected_theorem_definitions(
     file.theorem_definitions()
         .iter()
         .filter(|definition| file.theorem_is_selected(definition))
-        .map(clone_theorem_definition_iteratively)
         .collect()
 }
 
@@ -1596,7 +1582,7 @@ pub fn c_incremental_selection(
     let mut reverse = BTreeMap::<String, BTreeSet<String>>::new();
     for parsed in [&current_parsed, &baseline_parsed] {
         for (caller, (_, function)) in parsed {
-            for dependency in c_statement_calls(function).into_iter().flatten() {
+            for dependency in c_statement_calls(function) {
                 reverse
                     .entry(dependency)
                     .or_default()
@@ -1864,11 +1850,7 @@ impl ProgramVerificationSession {
     ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
         let _kernel_tables = self.ensure_kernel_state_retained()?;
         instrumentation::with_default_tactic_limits(|| {
-            let c_sources = self
-                .c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let c_sources = crate::source::source_refs(&self.c_sources);
             let sources = ProgramSourceContext::bundle(&c_sources);
             self.verify_at_with_context(click_source, &sources, line, column)
         })
@@ -1887,11 +1869,7 @@ impl ProgramVerificationSession {
         })?;
         instrumentation::with_default_tactic_limits(|| {
             let project = baseline_project.with_entry_source(click_source.to_string());
-            let c_sources = self
-                .c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let c_sources = crate::source::source_refs(&self.c_sources);
             let sources = if let Some(import) = self.prepared_program_import.as_ref() {
                 ProgramSourceContext::program(import)?.with_click_project(&project)
             } else if let Some(imports) = self.prepared_imports.as_ref() {
@@ -2322,11 +2300,9 @@ fn verify_program_in_context(
         let unselected_theorem_definitions = file
             .theorem_definitions()
             .iter()
-            .filter(|theorem| !selected_theorem_names.contains(theorem.name()))
-            .map(clone_theorem_definition_iteratively)
-            .collect::<Vec<_>>();
+            .filter(|theorem| !selected_theorem_names.contains(theorem.name()));
         let theorem_dependencies =
-            TheoremEnvironment::with_standard_library(&unselected_theorem_definitions)?
+            TheoremEnvironment::with_standard_library(unselected_theorem_definitions)?
                 .with_discovery_library(&file)?;
         let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
             .with_contracts(file.contract_definitions(), &file.program_function_names);
@@ -2386,10 +2362,13 @@ fn verify_program_in_context(
         };
         let mut function_environment = initial_function_environment
             .unwrap_or(built_function_environment)
-            .with_modeled_pthread_binding(
+            .with_thread_runtime(
                 (selected_thread_runtime
                     == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
-                    .then(crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin),
+                    .then(|| {
+                        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
+                            .kernel_binding()
+                    }),
             )
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
@@ -2458,7 +2437,7 @@ fn verify_program_in_context(
         drop(_timing);
         verify_theorem_definitions(
             theorem_dependencies,
-            &theorem_definitions,
+            theorem_definitions,
             spec_definitions,
             Some(&function_environment),
             &resource_environment,
@@ -2574,7 +2553,7 @@ fn verify_program_in_context(
                 Some(function_block.signature()),
             )? && c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains(PthreadOperation::Create.name()))
+                .any(|name| name == PthreadOperation::Create.name())
             {
                 create_callers.insert(function_block.signature().name().to_string());
             }
@@ -2632,7 +2611,7 @@ fn verify_program_in_context(
             .ok_or_else(|| ClickError::new("modeled pthread caller has no C definition"))?;
             if c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains(PthreadOperation::Create.name()))
+                .any(|name| name == PthreadOperation::Create.name())
             {
                 let partial_rules = function_environment.verified_function_rules();
                 let inline_bodies = function_environment.linked_functions();
@@ -3216,7 +3195,6 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
             .expect("queued dependency has a recorded path");
         for dependency in c_statement_calls(function)
             .into_iter()
-            .flatten()
             .filter(|dependency| required.contains(dependency))
         {
             if paths.contains_key(&dependency) {
@@ -3368,15 +3346,11 @@ fn required_functions(
             return Err(undefined_callee(&name));
         };
         let Some(report) = report.as_mut() else {
-            pending.extend(c_statement_calls(parsed).into_iter().flatten());
+            pending.extend(c_statement_calls(parsed));
             continue;
         };
-        pending.extend(
-            c_statement_calls_recording(parsed, report.operations)
-                .into_iter()
-                .flatten(),
-        );
-        if let Some(constructor) = parsed.opaque_exception_constructor {
+        pending.extend(c_statement_calls_recording(parsed, report.operations));
+        if let Some(constructor) = parsed.opaque_exception_constructor() {
             report.operations.insert((ModelFamily::CppStd, constructor));
         }
         if let Some(lowered) = parsed.prelowered_kernel_function() {
@@ -3423,6 +3397,8 @@ pub struct ProjectVerificationSummary {
     pub assumptions: BTreeMap<String, Vec<ModelAssumption>>,
     /// Theorem assumptions made available by the loaded library interfaces.
     pub interface_theorem_assumptions: BTreeSet<String>,
+    /// The project interface supplying each assumed function contract.
+    pub interface_files: BTreeMap<String, String>,
     /// Selected function proofs plus selected theorems. An external block,
     /// such as a library interface's contract, is assumed rather than proved,
     /// so it is not counted.
@@ -3449,6 +3425,15 @@ fn project_verification_summary_file(
         parse_verified_sources_context_with_entry(file, sources, ProgramEntryStorage::Skip)?;
     Ok(ProjectVerificationSummary {
         assumptions: program_assumptions_parsed(file, &parsed_sources, sources.library_models())?,
+        interface_files: file
+            .function_blocks()
+            .iter()
+            .filter(|block| block.is_external())
+            .filter_map(|block| {
+                let name = block.signature().name();
+                Some((name.to_owned(), file.interface_owner(name)?.to_owned()))
+            })
+            .collect(),
         interface_theorem_assumptions: file
             .theorem_definitions()
             .iter()
@@ -3715,9 +3700,19 @@ fn program_assumptions_parsed(
         let mut assumed = required
             .iter()
             .filter_map(|name| {
+                let name = parsed_sources
+                    .get(name)
+                    .map_or(name.as_str(), |(_, function)| {
+                        let source = function.source_name();
+                        if source != name && file.interface_owner(source).is_some() {
+                            source
+                        } else {
+                            name
+                        }
+                    });
                 external_families.get(name).map(|family| ModelAssumption {
                     family: *family,
-                    name: name.clone(),
+                    name: name.to_owned(),
                 })
             })
             .chain(virtual_methods.into_iter().map(|name| ModelAssumption {
@@ -3851,9 +3846,11 @@ fn with_modeled_pthread_workers(
     Ok(selected)
 }
 
+/// Dependencies in statement traversal order, sorted and deduplicated within
+/// each statement. The order determines which dependency path is reported.
 pub(in crate::surface) fn c_statement_calls(
     function: &crate::languages::interface::ImportedFunction,
-) -> Vec<BTreeSet<String>> {
+) -> Vec<String> {
     c_statement_calls_recording(function, &mut BTreeSet::new())
 }
 
@@ -3909,7 +3906,7 @@ impl parser::FunctionLocals {
 fn c_statement_calls_recording(
     function: &crate::languages::interface::ImportedFunction,
     operations: &mut BTreeSet<(ModelFamily, &'static str)>,
-) -> Vec<BTreeSet<String>> {
+) -> Vec<String> {
     fn collect_function_pointer_names(
         statement: &syntax::CStatement,
         names: &mut BTreeSet<String>,
@@ -4134,7 +4131,7 @@ fn c_statement_calls_recording(
 
     fn visit(
         statement: &syntax::CStatement,
-        calls: &mut Vec<BTreeSet<String>>,
+        calls: &mut Vec<String>,
         function_pointer_names: &BTreeSet<String>,
         operations: &mut BTreeSet<(ModelFamily, &'static str)>,
     ) {
@@ -4145,11 +4142,8 @@ fn c_statement_calls_recording(
             | syntax::CStatement::Continue => {}
             syntax::CStatement::BuiltinConstantP { .. } => {
                 operations.insert((ModelFamily::Primitive, "__builtin_constant_p"));
-                calls.push(BTreeSet::new());
             }
-            syntax::CStatement::Goto { .. } | syntax::CStatement::FillArrayTail { .. } => {
-                calls.push(BTreeSet::new());
-            }
+            syntax::CStatement::Goto { .. } | syntax::CStatement::FillArrayTail { .. } => {}
             syntax::CStatement::Label { statement, .. } => {
                 visit(statement, calls, function_pointer_names, operations)
             }
@@ -4165,7 +4159,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 visit(then_branch, calls, function_pointer_names, operations);
                 visit(else_branch, calls, function_pointer_names, operations);
             }
@@ -4183,7 +4177,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 let post_test = matches!(statement, syntax::CStatement::DoWhile { .. });
                 if !post_test && let Some(test) = test {
                     visit(test, calls, function_pointer_names, operations);
@@ -4203,7 +4197,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 visit(initializer, calls, function_pointer_names, operations);
                 if let Some(test) = test {
                     visit(test, calls, function_pointer_names, operations);
@@ -4216,7 +4210,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(expression, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 for case in cases {
                     visit(case.body(), calls, function_pointer_names, operations);
                 }
@@ -4251,7 +4245,7 @@ fn c_statement_calls_recording(
                 for argument in arguments {
                     collect_function_addresses(argument, &mut dependencies);
                 }
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::IndirectCall {
                 function,
@@ -4263,9 +4257,9 @@ fn c_statement_calls_recording(
                 for argument in arguments {
                     collect_function_addresses(argument, &mut dependencies);
                 }
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
-            syntax::CStatement::DeclareStructValue { .. } => calls.push(BTreeSet::new()),
+            syntax::CStatement::DeclareStructValue { .. } => {}
             syntax::CStatement::Declare {
                 initializer,
                 zero_fill,
@@ -4279,7 +4273,7 @@ fn c_statement_calls_recording(
                 ) {
                     collect_function_addresses(expression, &mut dependencies);
                 }
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Assign { expression, .. }
             | syntax::CStatement::HeapAllocate {
@@ -4308,25 +4302,25 @@ fn c_statement_calls_recording(
                 }
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(expression, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Store { pointer, value, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(pointer, &mut dependencies);
                 collect_function_addresses(value, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::SequentialStore { target, value, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(value, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::AggregateCopy { target, source, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(source, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Update {
                 target, operand, ..
@@ -4334,7 +4328,7 @@ fn c_statement_calls_recording(
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(operand, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Assert { condition, .. }
             | syntax::CStatement::LoopTest { condition, .. }
@@ -4344,7 +4338,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
         }
     }
@@ -4809,7 +4803,7 @@ fn reject_pure_bodies_reading_c_objects(
         ))
         .with_kind(ClickErrorKind::Type)
     }
-    for definition in spec_definitions.functions.definitions.values() {
+    for definition in spec_definitions.functions.global_definitions() {
         let Some(body) = definition.body() else {
             continue;
         };
@@ -4966,6 +4960,11 @@ impl parser::ProgramLayouts {
             }
             tables.register_local_bindings(function);
             tables.register_string_literals(function.string_literals());
+            if let Some(kernel) = function.prelowered_kernel_function() {
+                for literal in kernel.string_literals() {
+                    tables.register_literal(literal);
+                }
+            }
             let captures = function.closure_captures();
             if !captures.is_empty() {
                 tables.closure_captures.insert(
@@ -5023,8 +5022,7 @@ impl parser::ProgramLayouts {
                 // An enum or a `Vec` a parameter or result holds or refers to.
                 if let InterfaceType::Parameter(enum_type) =
                     interface_type.pointee().unwrap_or(interface_type)
-                    && (enum_type.is_enum()
-                        || generics::primitive_instance_of(enum_type.name()).is_some())
+                    && (enum_type.is_enum() || enum_type.primitive_instance().is_some())
                 {
                     tables
                         .rust_enum_types
@@ -5032,7 +5030,7 @@ impl parser::ProgramLayouts {
                 }
             }
             if let Some(generic) = function.generic_instance() {
-                if let Some(target) = &function.rust_destructor {
+                if let Some(target) = function.rust_destructor() {
                     tables.rust_destructor_instances.push(target.clone());
                 }
                 tables.rust_generic_instances.push((
@@ -5058,7 +5056,7 @@ impl parser::ProgramLayouts {
                     receiver_constant(function),
                 ));
             }
-            if let Some(signature) = &function.cpp_source_signature {
+            if let Some(signature) = function.cpp_source_signature() {
                 tables.cpp_signatures.insert(
                     signature,
                     function.name(),
@@ -5212,6 +5210,50 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
     entry_storage: ProgramEntryStorage,
 ) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     let mut functions = import_verified_sources(file, c_sources, entry_storage)?;
+    let mut interfaces = BTreeSet::new();
+    for block in file
+        .function_blocks()
+        .iter()
+        .filter(|block| block.is_external())
+    {
+        // A prepared C++ entry can be a header named `streams.h`. Its
+        // library models are supplied by the frontend, even when the
+        // extension alone would suggest a C translation unit.
+        let name = block.signature().name();
+        if file.interface_owner(name).is_some() {
+            interfaces.insert(name);
+        } else if matches!(
+            c_sources.source,
+            ProgramSource::Bundle(_) | ProgramSource::PreparedC { .. }
+        ) && functions.contains_key(name)
+        {
+            return Err(ClickError::new(format!(
+                "external function `{name}` is also defined by a `verifying` source"
+            )));
+        }
+    }
+    {
+        // A static C definition executes under a file-qualified key. Resolve
+        // its source spelling once and refuse ambiguous local definitions.
+        let mut bound = BTreeSet::new();
+        for (_, function) in functions.values_mut() {
+            if let Some(&name) = interfaces.get(function.source_name()) {
+                if !bound.insert(name) {
+                    return Err(ClickError::new(format!(
+                        "interface function `{name}` has multiple definitions"
+                    ))
+                    .with_kind(ClickErrorKind::Type));
+                }
+                function.assume_interface();
+            } else if function.is_interface_only() {
+                return Err(ClickError::new(format!(
+                    "skipped body of `{}` requires a matching imported interface",
+                    function.source_name()
+                ))
+                .with_kind(ClickErrorKind::Type));
+            }
+        }
+    }
     if entry_storage == ProgramEntryStorage::Build {
         attach_callee_static_storage(&mut functions);
     }
@@ -5231,14 +5273,15 @@ fn attach_callee_static_storage(
     for (name, (_, function)) in functions.iter_mut() {
         let callees = match function.prelowered_kernel_function() {
             Some(lowered) => crate::kernel::program_function_callees(lowered),
-            None => c_statement_calls(function).into_iter().flatten().collect(),
+            None => c_statement_calls(function).into_iter().collect(),
         };
         let own = &storage[name];
-        function.callee_static_storage = callees
+        let additional = callees
             .iter()
             .filter(|callee| *callee != name)
             .filter_map(|callee| storage.get(callee)?.static_storage_beyond(own))
             .collect();
+        function.set_callee_static_storage(additional);
     }
 }
 
@@ -5370,7 +5413,7 @@ fn validate_modeled_pthread_calls(
             function_name,
             arguments,
             ..
-        } => match PthreadOperation::for_name(function_name) {
+        } => match crate::languages::c::thread_runtime::pthread_operation(function_name) {
             Some(PthreadOperation::Create) => {
                 if arguments.len() != 4
                     || !is_null(&arguments[1])
@@ -5838,7 +5881,7 @@ pub(in crate::surface) fn build_function_environment(
     // building one costs an entry construction.
     let mut referenced = BTreeSet::new();
     for (_, parsed) in parsed_sources.values() {
-        referenced.extend(c_statement_calls(parsed).into_iter().flatten());
+        referenced.extend(c_statement_calls(parsed));
     }
     // A prepared frontend's bodiless library function keeps its prepared
     // interface, which can return a constructed record by value; the
@@ -6770,10 +6813,10 @@ pub(in crate::surface) fn composite_resource_definitions(
             .iter()
             .map(|resource| {
                 compile_resource_body_clause(
+                    resource_environment,
                     resource,
                     &definition_parameters,
                     body,
-                    resource_environment,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -6905,10 +6948,10 @@ pub(in crate::surface) fn composite_resource_definitions(
                     .iter()
                     .map(|resource| {
                         compile_resource_body_clause(
+                            resource_environment,
                             resource,
                             &parameters,
                             arm.composite_body().unwrap(),
-                            resource_environment,
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -6921,9 +6964,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                     &integer_binding_variables,
                 )?;
                 let binding_types = algebraic_type
-                    .variants
-                    .iter()
-                    .find(|entry| entry.name == variant)
+                    .variant(&variant)
                     .ok_or_else(|| ClickError::new("unknown resource match constructor"))?
                     .fields
                     .clone();
@@ -7138,13 +7179,15 @@ fn resource_clause_to_resource_spec_with_parameters(
 }
 
 fn compile_resource_body_clause(
+    environment: &ResourceEnvironment,
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],
     body: &CompositeResourceBody,
-    environment: &ResourceEnvironment,
 ) -> Result<ResourceSpec, ClickError> {
     let mut spec = resource_clause_to_resource_spec_for_body(resource, parameters, None)?;
     if let ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) = resource {
+        // The same layout Surface names this clause's cells with, from the
+        // same clause: an object segment carries its own struct layout.
         let mut layout = crate::surface::lowering::resource_cell_layout(
             segment,
             body.names_plain_scalar_body_at_entry(),
@@ -7366,41 +7409,9 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .map(|ty| ty.to_kernel_type())
                 .collect();
             if name == "authority" {
-                let [protected] = resource_type_arguments.as_slice() else {
-                    return Err(ClickError::new(
-                        "authority expects one checked resource type",
-                    ));
-                };
-                let ResourceClause::Declared {
-                    type_schema: Some(schema),
-                    arguments: protected_arguments,
-                    ..
-                } = protected
-                else {
-                    return Err(ClickError::new(
-                        "authority requires a checked resource type",
-                    ));
-                };
-                let mut anchor_clause = protected.clone();
-                let population_arity = if let ResourceClause::Declared {
-                    arguments,
-                    parameter_types,
-                    ..
-                } = &mut anchor_clause
-                {
-                    if arguments.len() > 1 {
-                        let arity = arguments.len();
-                        arguments.truncate(1);
-                        parameter_types.truncate(1);
-                        Some(arity)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
+                let anchor = crate::surface::AuthorityAnchor::new(resource_type_arguments)?;
                 let protected_spec = resource_clause_to_resource_spec_with_metadata(
-                    &anchor_clause,
+                    &anchor.clause,
                     parameters,
                     result_type,
                     role,
@@ -7408,18 +7419,18 @@ fn resource_clause_to_resource_spec_with_metadata(
                     lower_argument,
                 )?
                 .with_source_arguments(
-                    protected_arguments
-                        .iter()
-                        .take(1)
+                    anchor
+                        .source_argument
+                        .into_iter()
                         .map(crate::surface::diagnostics::describe_contract_expression)
                         .collect(),
                 );
                 return ResourceSpec::new(
                     crate::kernel::ResourceTerm::PopulationAuthority {
-                        population_arity,
+                        population_arity: anchor.population_arity,
                         protected: Box::new(crate::kernel::ResourceTypeSpec {
                             resource: Box::new(protected_spec),
-                            schema: schema.clone(),
+                            schema: anchor.schema.clone(),
                         }),
                         state_source: retained_state,
                     },
@@ -7430,35 +7441,27 @@ fn resource_clause_to_resource_spec_with_metadata(
                 )
                 .map_err(|error| ClickError::new(error.to_string()));
             }
-            if name == "mutex_guard" {
+            if name == "mutex_guard" || name == "mutex_live" {
                 let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
                     arguments.as_slice()
                 else {
-                    return Err(ClickError::new("mutex_guard expects one mutex pointer"));
+                    return Err(ClickError::new(format!("{name} expects one mutex pointer")));
                 };
-                return ResourceSpec::new(
+                let mutex = Box::new(mutex.clone());
+                let state_source = argument_state_sources[0];
+                let term = if name == "mutex_guard" {
                     crate::kernel::ResourceTerm::MutexGuard {
-                        mutex: Box::new(mutex.clone()),
-                        state_source: argument_state_sources[0],
-                    },
-                    access,
-                    crate::kernel::ResourceQuantity::One,
-                    role,
-                    retained_state,
-                )
-                .map_err(|error| ClickError::new(error.to_string()));
-            }
-            if name == "mutex_live" {
-                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
-                    arguments.as_slice()
-                else {
-                    return Err(ClickError::new("mutex_live expects one mutex pointer"));
+                        mutex,
+                        state_source,
+                    }
+                } else {
+                    crate::kernel::ResourceTerm::MutexLive {
+                        mutex,
+                        state_source,
+                    }
                 };
                 return ResourceSpec::new(
-                    crate::kernel::ResourceTerm::MutexLive {
-                        mutex: Box::new(mutex.clone()),
-                        state_source: argument_state_sources[0],
-                    },
+                    term,
                     access,
                     crate::kernel::ResourceQuantity::One,
                     role,
@@ -7585,6 +7588,17 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
     resource: &ResourceClause,
     substitutions: &ContractSubstitutions<'_>,
 ) -> Result<ResourceClause, String> {
+    let rename = |binding: &ResourceInstanceBinding| {
+        let mut renamed = binding.clone();
+        if let Some(name) = binding
+            .identity
+            .instance()
+            .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
+        {
+            renamed.name = name;
+        }
+        renamed
+    };
     match resource {
         ResourceClause::Conditional {
             condition,
@@ -7600,17 +7614,7 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
             )?),
         }),
         ResourceClause::Named { binding, resource } => Ok(ResourceClause::Named {
-            binding: match binding
-                .identity
-                .instance()
-                .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
-            {
-                Some(name) => ResourceInstanceBinding {
-                    name,
-                    ..binding.clone()
-                },
-                None => binding.clone(),
-            },
+            binding: rename(binding),
             resource: Box::new(substitute_resource_clause_for_summary_in(
                 resource,
                 substitutions,
@@ -7656,22 +7660,7 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
                 .iter()
                 .map(|resource| substitute_resource_clause_for_summary_in(resource, substitutions))
                 .collect::<Result<_, _>>()?,
-            resource_arguments: resource_arguments
-                .iter()
-                .map(|binding| {
-                    match binding
-                        .identity
-                        .instance()
-                        .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
-                    {
-                        Some(name) => ResourceInstanceBinding {
-                            name,
-                            ..binding.clone()
-                        },
-                        None => binding.clone(),
-                    }
-                })
-                .collect(),
+            resource_arguments: resource_arguments.iter().map(rename).collect(),
             access: *access,
             kind: *kind,
             name: name.clone(),
@@ -7994,76 +7983,9 @@ pub(in crate::surface) fn validate_region_proof_clause(
         CodeRegion::Loop(_) => {}
     }
 
-    validate_loop_phase_proof("initialize", region_proof_clause.initialize_proof())?;
-    validate_loop_phase_proof("maintain", region_proof_clause.preserve_proof())?;
-    Ok(())
-}
-
-/// The fact-producing prefix and the optional private suffix of a loop guard.
-pub(in crate::surface) fn split_loop_otherwise(
-    tactics: &[ProofTactic],
-) -> (&[ProofTactic], Option<&[ProofTactic]>) {
-    match tactics
-        .iter()
-        .position(|tactic| matches!(tactic, ProofTactic::Finish))
-    {
-        Some(index) => (&tactics[..index], Some(&tactics[index + 1..])),
-        None => (tactics, None),
-    }
-}
-
-pub(in crate::surface) fn validate_loop_phase_proof(
-    phase: &str,
-    proof: Option<&SourceProof>,
-) -> Result<(), ClickError> {
-    let Some(SourceProof::Script(tactics)) = proof else {
-        return Ok(());
-    };
-    if phase == "maintain" {
-        return Ok(());
-    }
-    validate_loop_initialization_tactics(tactics)
-}
-
-pub(in crate::surface) fn validate_loop_initialization_tactics(
-    tactics: &[ProofTactic],
-) -> Result<(), ClickError> {
-    for tactic in tactics {
-        match tactic {
-            ProofTactic::All(all) => {
-                for arm in &all.arms {
-                    validate_loop_initialization_tactics(&arm.tactics)?;
-                }
-            }
-            ProofTactic::Both(both) => {
-                validate_loop_initialization_tactics(&both.left_tactics)?;
-                validate_loop_initialization_tactics(&both.right_tactics)?;
-            }
-            ProofTactic::Reveal(_)
-            | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::PlannedStep(_)
-            | ProofTactic::Have(_)
-            | ProofTactic::CloseByFact
-            | ProofTactic::Close
-            | ProofTactic::Rewrite(_)
-            | ProofTactic::Solve => {}
-            ProofTactic::If(proof_if) => {
-                validate_loop_initialization_tactics(&proof_if.then_tactics)?;
-                validate_loop_initialization_tactics(&proof_if.else_tactics)?;
-            }
-            ProofTactic::Cases(proof_cases) => {
-                for arm in proof_cases.arms() {
-                    validate_loop_initialization_tactics(arm.tactics())?;
-                }
-            }
-            tactic => {
-                return Err(ClickError::new(format!(
-                    "`initialize` is a pure proof and cannot use `{}`",
-                    validation::tactic_name(tactic)
-                )));
-            }
-        }
-    }
+    // The proposition driver checks an initializer at its fixed state.
+    // A second list of permitted operations here would drift from ordinary
+    // proposition proofs, including their nested arms.
     Ok(())
 }
 
@@ -9267,16 +9189,11 @@ mod retained_caller_tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn retained_session_reverifies_unchanged_static_array_caller() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/static_local_arrays.md");
+        let path = crate::workspace_root().join("mdtests/static_local_arrays.md");
         let fixture =
-            crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+            crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
         let click = fixture.click_source.unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let (session, _) = ProgramVerificationSession::new(&click, &sources).unwrap();
         let position =
             expansion::position_at_offset(&click, click.find("ensures result == 16").unwrap());
@@ -9298,16 +9215,11 @@ mod retained_caller_tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn resumed_kernel_reverifies_static_array_caller_without_a_cached_environment() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/static_local_arrays.md");
+        let path = crate::workspace_root().join("mdtests/static_local_arrays.md");
         let fixture =
-            crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+            crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
         let click = fixture.click_source.unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let position =
             expansion::position_at_offset(&click, click.find("ensures result == 16").unwrap());
         verify_c_sources(&click, &sources).unwrap();
@@ -9333,13 +9245,14 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Parameter(
                 name,
             )) => name.name().to_string(),
+            crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Pointer(
+                interned!(crate::kernel::ProgramType::Str),
+            )) => "&str".into(),
             // A shared slice, one wide pointer: the chunk of
             // `Option<&[u8]>`.
             crate::kernel::AlgebraicValueType::Program(
                 slice @ crate::kernel::ProgramType::Pointer(
-                    interned!(
-                        crate::kernel::ProgramType::Slice(_) | crate::kernel::ProgramType::Str
-                    ),
+                    interned!(crate::kernel::ProgramType::Slice(_)),
                 ),
             ) => {
                 let element = match slice
@@ -9359,8 +9272,8 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
                 format!("&[{element}]")
             }
             // A crate enum payload is spelled by its name.
-            crate::kernel::AlgebraicValueType::Algebraic { name, .. } => name.clone(),
-            crate::kernel::AlgebraicValueType::Program(interface_type) => match interface_type {
+            crate::kernel::AlgebraicValueType::Application(app) => app.name().to_owned(),
+            crate::kernel::AlgebraicValueType::Program(interface_type) => match *interface_type {
                 crate::kernel::ProgramType::Int8 => "i8",
                 crate::kernel::ProgramType::Int16 => "i16",
                 crate::kernel::ProgramType::Int32 => "i32",
@@ -9402,20 +9315,20 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             _ => "?".into(),
         }
     };
-    if let Some((primitive, arguments)) = generics::primitive_instance_of(&algebraic_type.name)
-        && primitive == "Vec"
-        && let [element] = arguments.as_slice()
+    if let Some(instance) = algebraic_type.primitive_instance()
+        && instance.name() == "Vec"
+        && let [element] = instance.arguments()
     {
         return crate::languages::rust::names::vec_type_name(&spelling(element));
     }
-    match algebraic_type.arguments.as_slice() {
-        [argument] if algebraic_type.name == "Option" => {
+    match algebraic_type.arguments() {
+        [argument] if algebraic_type.name() == "Option" => {
             crate::languages::rust::names::option_type_name(&spelling(argument))
         }
-        [ok, err] if algebraic_type.name == "Result" => {
+        [ok, err] if algebraic_type.name() == "Result" => {
             crate::languages::rust::names::result_type_name(&spelling(ok), &spelling(err))
         }
-        _ => algebraic_type.name.clone(),
+        _ => algebraic_type.name().to_owned(),
     }
 }
 

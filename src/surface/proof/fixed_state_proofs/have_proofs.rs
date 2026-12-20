@@ -138,35 +138,8 @@ fn proposition_referenced_names(proposition: &SyntaxProposition) -> BTreeSet<Str
     names
 }
 
-/// Fixed-state lowering with the exact algebraic proof locals referenced by
-/// the written proposition. Algebraic `choose` bindings live outside C state,
-/// so callers pass them explicitly just as Integer proof locals are passed by
-/// the companion helper below.
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_algebraic_values(
-    proposition: &SyntaxProposition,
-    assumptions: &PureFactContext,
-    parameter_binding: ParameterBinding<'_>,
-    fixed_state: FixedStateFrame<'_>,
-    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
-    spec_definitions: SpecDefinitions<'_>,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
-) -> Result<Proposition, String> {
-    lower_fixed_state_proposition_with_proof_locals(
-        proposition,
-        assumptions,
-        parameter_binding,
-        fixed_state,
-        algebraic_values,
-        integer_values,
-        local_values,
-        spec_definitions,
-        false,
-        elaborated,
-    )
-}
-
+/// Algebraic choose bindings live outside C state. Supply them explicitly
+/// alongside the integer and program proof locals.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals(
     proposition: &SyntaxProposition,
@@ -180,11 +153,41 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     is_conjunct_label: bool,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<Proposition, String> {
+    lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+        proposition,
+        assumptions,
+        parameter_binding,
+        fixed_state,
+        algebraic_values,
+        integer_values,
+        local_values,
+        spec_definitions,
+        is_conjunct_label,
+        elaborated,
+    )
+    .map(|(proposition, _)| proposition)
+}
+
+/// [`lower_fixed_state_proposition_with_proof_locals`], also returning the
+/// head chain the kernel recorded for the lowered proposition.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+    proposition: &SyntaxProposition,
+    assumptions: &PureFactContext,
+    parameter_binding: ParameterBinding<'_>,
+    fixed_state: FixedStateFrame<'_>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
+    spec_definitions: SpecDefinitions<'_>,
+    is_conjunct_label: bool,
+    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
+) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     let names = proposition_referenced_names(proposition);
     let (values, array_refs) =
         contract_environment_for_names(parameter_binding, &names, fixed_state.state)
             .map_err(|error| error.message)?;
-    lower_fixed_state_proposition_through_kernel_with(
+    lower_fixed_state_proposition_through_kernel_with_introductions(
         proposition,
         assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
@@ -300,7 +303,7 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     pub(in crate::surface) resource_values:
         Option<&'a PersistentBinderMap<crate::kernel::Resource>>,
     /// Proof-local machine values the written proposition names, bound as
-    /// lexical values: a match arm's fields, `unfold` and `choose`
+    /// lexical values: a match arm's fields, `unfold` and `obtain`
     /// witnesses, and `step` results, each captured where it was introduced.
     pub(in crate::surface) local_values:
         Option<&'a PersistentBinderMap<crate::kernel::SpecExpression>>,
@@ -721,7 +724,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression(
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
-) -> Result<crate::kernel::IntegerTerm, String> {
+) -> Result<crate::kernel::SharedIntegerTerm, String> {
     capture_fixed_state_integer_expression_with_guards(
         expression,
         integer_values,
@@ -742,7 +745,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression_with_gua
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
-) -> Result<(crate::kernel::IntegerTerm, Vec<Proposition>), String> {
+) -> Result<(crate::kernel::SharedIntegerTerm, Vec<Proposition>), String> {
     let states = FixedStateLowering::for_expression(
         expression,
         contract_environment,
@@ -972,9 +975,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
             )
             .map(|value| {
                 (
-                    crate::kernel::StoredResourceField::Input(
-                        crate::kernel::AlgebraicValue::Integer(value),
-                    ),
+                    crate::kernel::StoredResourceField::integer_input(&value),
                     Vec::new(),
                 )
             })
@@ -1624,229 +1625,6 @@ pub(in crate::surface::proof) fn reverse_kernel_equality(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface::proof) fn finish_ordered_proof_units<'a>(
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    units: Vec<Proof<'a>>,
-    source_path: &str,
-    function_block: &FunctionBlock,
-    parsed_function: &crate::languages::interface::ImportedFunction,
-    claims: &[FunctionClaimRef<'_>],
-    require_explicit_closers: bool,
-    spec_definitions: SpecDefinitions<'_>,
-    resource_environment: &ResourceEnvironment,
-    theorem_environment: &TheoremEnvironment,
-    function_environment: &ExecutionEnvironment,
-    function: &ProgramFunction,
-    arguments: &[ProgramExpression],
-    tactics: &[ProofTactic],
-) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
-    // Every theorem the contexts issue shares these two copies. A theorem is
-    // issued per path and claim, and each used to carry its own copy of the
-    // grouped proof, so finishing cost the proof's size times the number of
-    // theorems.
-    let shared_function_block = std::sync::Arc::new(function_block.clone());
-    let shared_tactics: std::sync::Arc<[ProofTactic]> = std::sync::Arc::from(tactics);
-    let mut verified: Vec<VerifiedProgramTheorem> = Vec::new();
-    // The positions of `verified` by claim and by claim and theorem. A
-    // theorem already issued by another context equals one filed under its
-    // own claim and theorem, so a duplicate is found there instead of by
-    // comparing it with every theorem issued so far.
-    let mut verified_by_claim: BTreeMap<(bool, usize), Vec<usize>> = BTreeMap::new();
-    let mut verified_by_theorem: BTreeMap<(bool, usize, Theorem), Vec<usize>> = BTreeMap::new();
-    let mut captured_paths = Vec::new();
-    let mut context_count = 0;
-    let mut claim_surface_builders: BTreeMap<
-        (bool, usize),
-        (VerifiedClaim, Vec<std::sync::Arc<ProofCertificateBuilder>>),
-    > = BTreeMap::new();
-    for proof in units {
-        context_count += 1;
-        let view = proof.finalization_view()?;
-        let (cursor, proof_site) = (
-            &view.execution.presentation.expansion,
-            view.context.constants.proof_site.as_ref(),
-        );
-        let path_choices = cursor.deferred_expansion_path_choices.to_vec();
-        resume_deferred_tactic_expansion_capture(
-            expansion_capture.as_deref_mut(),
-            cursor,
-            proof_site,
-        )?;
-        let path_had_deferred_capture = cursor.deferred_tactic_capture.is_some();
-        let result_before = expansion_capture
-            .as_deref()
-            .is_some_and(|capture| capture.result.is_some());
-        let mut context_surface_builders = Vec::new();
-        let theorems = crate::instrumentation::measure_operation(
-            function_block.signature().name(),
-            function_block.contract_claim_label().as_str(),
-            "proof context finishing",
-            || {
-                finish_ordered_proof(
-                    expansion_capture.as_deref_mut(),
-                    proof,
-                    source_path,
-                    &shared_function_block,
-                    parsed_function,
-                    claims,
-                    require_explicit_closers,
-                    spec_definitions,
-                    resource_environment,
-                    theorem_environment,
-                    function_environment,
-                    function,
-                    arguments,
-                    &shared_tactics,
-                    &mut context_surface_builders,
-                )
-            },
-        )?;
-        for (claim, builder) in context_surface_builders {
-            claim_surface_builders
-                .entry(verified_claim_key(&claim))
-                .or_insert_with(|| (claim, Vec::new()))
-                .1
-                .push(builder);
-        }
-        for theorem in theorems {
-            let claim_key = verified_claim_key(&theorem.claim);
-            let theorem_key = (claim_key.0, claim_key.1, theorem.theorem.clone());
-            let issued = verified_by_theorem.entry(theorem_key).or_default();
-            if issued.iter().any(|position| verified[*position] == theorem) {
-                continue;
-            }
-            issued.push(verified.len());
-            verified_by_claim
-                .entry(claim_key)
-                .or_default()
-                .push(verified.len());
-            verified.push(theorem);
-        }
-        let path_finished_capture = path_had_deferred_capture
-            && !result_before
-            && expansion_capture
-                .as_deref()
-                .is_some_and(|capture| capture.result.is_some());
-        if path_finished_capture {
-            let captured = take_path_tactic_expansion_capture(expansion_capture.as_deref_mut())?;
-            captured_paths.push(ProofCertificateBuilder {
-                steps: ProofCertificate::from_proof_tactics(&captured)
-                    .map_err(|error| {
-                        ClickError::new(format!(
-                            "captured branch expansion was not a simple proof: {error}"
-                        ))
-                    })?
-                    .steps()
-                    .to_vec(),
-                path_choices,
-                ..ProofCertificateBuilder::default()
-            });
-        }
-    }
-    // A structured proof produced one check context per logical case, and
-    // each context's claim-level surface record covers only the execution
-    // paths its case owns. Expansion synthesizes their evidence at the
-    // recorded branch choices; a per-context record must not survive as the
-    // claim's expansion.
-    if context_count > 1 {
-        crate::instrumentation::measure_operation(
-            function_block.signature().name(),
-            function_block.contract_claim_label().as_str(),
-            "surface context synthesis",
-            || {
-                // Grouped claims share the same records. Merge and admit that
-                // exact sequence once, not once per claim. All input Arcs were
-                // allocated before this loop and remain owned by its map.
-                let mut merged_certificates = BTreeMap::new();
-                for (claim, builders) in claim_surface_builders.values() {
-                    let identity = builders
-                        .iter()
-                        .map(|builder| std::sync::Arc::as_ptr(builder) as usize)
-                        .collect::<Vec<_>>();
-                    let admitted = merged_certificates.entry(identity).or_insert_with(|| {
-                        // Keep recorded branch choices even when every case
-                        // produced the same steps: checking still needs the
-                        // case split to cross the branch statement.
-                        let merged = if builders.iter().all(|builder| {
-                            builder.path_choices.is_empty() && builder.steps == builders[0].steps
-                        }) {
-                            builders
-                                .first()
-                                .and_then(|builder| builder.blocker.clone())
-                                .map(Err)
-                                .unwrap_or_else(|| Ok(builders[0].steps.clone()))
-                        } else {
-                            synthesize_surface_alternatives(
-                                builders.iter().map(|builder| builder.as_ref().clone()).collect(),
-                            )
-                        };
-                        match merged {
-                            Ok(steps) => ProofCertificate::from_steps(steps)
-                                .map_err(|error| error.raw_summary().to_string()),
-                            Err(message) => Err(format!(
-                                "could not merge the claim's surface record across branch contexts: {message}"
-                            )),
-                        }
-                    });
-                    for position in verified_by_claim
-                        .get(&verified_claim_key(claim))
-                        .map(Vec::as_slice)
-                        .unwrap_or_default()
-                    {
-                        let theorem = &mut verified[*position];
-                        if theorem.claim != *claim {
-                            continue;
-                        }
-                        match admitted {
-                            Ok(certificate) => {
-                                theorem.expanded_proof = Some(certificate.clone());
-                                theorem.expansion_blocker = None;
-                            }
-                            Err(blocker) => {
-                                theorem.expanded_proof = None;
-                                theorem.expansion_blocker = Some(blocker.clone());
-                            }
-                        }
-                    }
-                }
-            },
-        );
-    }
-    if !captured_paths.is_empty() {
-        let tactics = if captured_paths
-            .iter()
-            .all(|path| path.steps == captured_paths[0].steps)
-        {
-            captured_paths[0].steps.clone()
-        } else {
-            synthesize_surface_alternatives(captured_paths).map_err(|message| {
-                ClickError::new(format!(
-                    "could not merge selected deferred tactic across branch contexts: {message}"
-                ))
-            })?
-        };
-        let allow_empty = tactics.is_empty();
-        finish_tactic_expansion_capture(
-            expansion_capture,
-            &ProofCertificateBuilder {
-                steps: tactics,
-                ..ProofCertificateBuilder::default()
-            },
-            allow_empty,
-        );
-    }
-    Ok(verified)
-}
-
-/// A verified claim's kind and clause position: equal claims have equal keys.
-fn verified_claim_key(claim: &VerifiedClaim) -> (bool, usize) {
-    match claim {
-        VerifiedClaim::Ensure { index, .. } => (false, *index),
-        VerifiedClaim::ExceptionalEnsure { index, .. } => (true, *index),
-    }
-}
-
 #[cfg(test)]
 mod integer_capture_scaling_tests {
     use super::*;
@@ -1865,7 +1643,7 @@ mod aggregate_binding_tests;
 #[cfg(test)]
 mod retained_capture_tests {
     use super::*;
-    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, OldMachineTerm, Variable};
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, Variable};
 
     fn capture(expression: &SyntaxTerm) -> Result<(KernelTerm, Vec<Proposition>), String> {
         let state = ExecutionState::new();
@@ -1889,11 +1667,14 @@ mod retained_capture_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
             crate::kernel::int32(7),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(997001)),
+            crate::kernel::test_terms::uint64_value(crate::kernel::test_terms::uint64_var(
+                Variable(997001),
             )),
-            ProgramValue::from_written_bool(OldMachineTerm::constant(1)),
-            crate::kernel::float64(OldMachineTerm::var(Variable(997002))),
+            crate::kernel::test_terms::bool_literal_value(
+                crate::kernel::MachineIntegerType::Int32,
+                1,
+            ),
+            crate::kernel::float64(Variable(997002)),
             ProgramValue::Pointer(crate::kernel::Pointer::new(
                 crate::kernel::Address::symbolic(Variable(997003)),
                 ProgramType::Int32.ptr(),
@@ -1913,8 +1694,7 @@ mod retained_capture_tests {
     fn a_narrow_scalar_refused_as_an_array_keeps_its_written_spelling() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = crate::kernel::MachineIntegerType::UInt16;
-        let root = crate::kernel::KernelTermImport::for_exact_field_inputs()
-            .machine(format, &OldMachineTerm::literal_word(format, 7));
+        let root = crate::kernel::test_terms::machine_literal(format, 7);
         let mut values = ProgramValueBindings::new();
         values.insert_retained("count".into(), ExecutionValue::Shared(root.clone()));
         let state = ExecutionState::new();

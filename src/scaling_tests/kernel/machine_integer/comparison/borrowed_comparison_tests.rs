@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn comparing_conversions_of_a_read_reuses_the_native_operand() {
+fn comparing_conversions_of_a_read_reuses_the_shared_operand() {
     use crate::instrumentation::measure_deterministic_work;
     use crate::kernel::{
         Address, KernelIntegerOperator, KernelTerm, KernelTermImport, LoadKind, ProgramPoint,
@@ -11,12 +11,15 @@ fn comparing_conversions_of_a_read_reuses_the_native_operand() {
     let format = MachineIntegerType::UInt32;
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let read = OldMachineTerm::read_named(
+        let read = crate::kernel::test_terms::machine_read(
+            format,
             ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
-            Box::new(Address::symbolic(Variable(999742))),
+            Address::symbolic(Variable(999742)),
             LoadKind::UInt32,
         );
-        let observed = IntegerTerm::from_machine(format, read).unwrap();
+        let observed =
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Shared(&read))
+                .unwrap();
         let mut input = KernelTermImport::default().integer(&observed.into());
         let one = KernelTerm::integer_literal(1.into());
         for _ in 0..size {
@@ -25,7 +28,8 @@ fn comparing_conversions_of_a_read_reuses_the_native_operand() {
                     .unwrap();
         }
         let converted = KernelTerm::integer_to_machine(format, input).unwrap();
-        assert!(!converted.is_shared_machine_operand());
+        assert!(converted.is_shared_machine_operand());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let compare = || {
             logical_condition_for_operand_views(
                 format,
@@ -36,6 +40,10 @@ fn comparing_conversions_of_a_read_reuses_the_native_operand() {
         let (cold_condition, cold_work) = measure_deterministic_work(compare);
         let (warm_condition, warm_work) = measure_deterministic_work(compare);
         assert_eq!(cold_condition, warm_condition);
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert!(cold_work <= 16 * size + 32, "size={size}, work={cold_work}");
         assert!(warm_work <= 8, "size={size}, work={warm_work}");
     }
@@ -48,16 +56,7 @@ fn conditional_atom_reads_fixed_roots_without_exporting_arithmetic() {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
-            let literal = |n| {
-                KernelTerm::retained_native_machine_operand(
-                    format,
-                    &if format == MachineIntegerType::UInt32 {
-                        OldMachineTerm::uint32_constant(n as u32)
-                    } else {
-                        OldMachineTerm::uint64_constant(n)
-                    },
-                )
-            };
+            let literal = |bits| KernelTerm::machine_word(format, bits);
             let variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999740));
             let mut arithmetic = variable.clone();
@@ -183,21 +182,13 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView as V,
     };
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
             let variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999950));
-            let one = KernelTerm::retained_native_machine_operand(
-                format,
-                &crate::kernel::machine_integer::range::constant_word(format, &1.into()).unwrap(),
-            );
+            let one = crate::kernel::test_terms::machine_literal(format, 1);
             let mut arithmetic = variable.clone();
             for _ in 0..size {
                 arithmetic = KernelTerm::machine_binary_shared(
@@ -242,24 +233,14 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
 #[test]
 fn bitwise_conditional_arms_read_only_fixed_roots() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp as O};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
             let variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999970));
-            let literal = |n: u64| {
-                KernelTerm::retained_native_machine_operand(
-                    format,
-                    &crate::kernel::machine_integer::range::constant_word(format, &n.into())
-                        .unwrap(),
-                )
-            };
+            let literal =
+                |n: u64| crate::kernel::test_terms::machine_literal(format, u128::from(n));
             let guard = KernelTerm::variable(KernelType::Bool, Variable(999971));
             let mut arithmetic = variable.clone();
             for _ in 0..size {
@@ -282,12 +263,12 @@ fn bitwise_conditional_arms_read_only_fixed_roots() {
                 for (left, right, left_miss, right_miss) in &cases {
                     assert!(
                         matches!(conditional_atom(left).as_ref().map(KernelTerm::node),
-                            Some(KernelTermNode::MachineIf { arguments })
+                            Some(KernelTermNode::If { arguments })
                             if matches!(arguments[1].node(), KernelTermNode::MachineBinary { .. }))
                     );
                     assert!(
                         matches!(conditional_atom(right).as_ref().map(KernelTerm::node),
-                            Some(KernelTermNode::MachineIf { arguments })
+                            Some(KernelTermNode::If { arguments })
                             if matches!(arguments[2].node(), KernelTermNode::MachineBinary { .. }))
                     );
                     assert!(conditional_atom(left_miss).is_none());
@@ -309,12 +290,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelType, MachineBinaryOp as O, MachineOperandView as V,
     };
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
@@ -322,13 +298,8 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999980));
             let other =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999981));
-            let literal = |n: u64| {
-                KernelTerm::retained_native_machine_operand(
-                    format,
-                    &crate::kernel::machine_integer::range::constant_word(format, &n.into())
-                        .unwrap(),
-                )
-            };
+            let literal =
+                |n: u64| crate::kernel::test_terms::machine_literal(format, u128::from(n));
             let mut arithmetic = variable.clone();
             for _ in 0..size {
                 arithmetic =
@@ -356,11 +327,11 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
             let shifts = [O::ShiftRight, O::ShiftLeft];
             let shift_cases = shifts
                 .into_iter()
-                .filter(|op| *op == O::ShiftRight || !format.format().is_signed())
+                .filter(|op| *op == O::ShiftRight || !format.is_signed())
                 .flat_map(|op| {
                     let shift =
                         |left, count| KernelTerm::machine_binary_shared(format, op, [left, count]);
-                    let width = u64::from(format.format().bits());
+                    let width = u64::from(format.bits());
                     let variable_shift = shift(variable.clone(), other.clone());
                     assert!(
                         bounded_comparison_operand(
@@ -390,7 +361,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     ]
                 })
                 .collect::<Vec<_>>();
-            if format.format().is_signed() {
+            if format.is_signed() {
                 for count in [literal(1), other.clone()] {
                     let signed_left_shift = KernelTerm::machine_binary_shared(
                         format,
@@ -435,7 +406,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     ),
                 ]
             });
-            let signed = format.format().is_signed();
+            let signed = format.is_signed();
             if signed {
                 for [literal, _] in &wrapping_cases {
                     assert!(
@@ -451,11 +422,9 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 assert!(
                     bounded_comparison_operand(format, format, V::Shared(&zero), true).is_none()
                 );
-                if format.format().is_signed() {
+                if format.is_signed() {
                     let minus_one =
-                        crate::kernel::machine_integer::range::constant_word(format, &(-1).into())
-                            .unwrap();
-                    let minus_one = KernelTerm::retained_native_machine_operand(format, &minus_one);
+                        crate::kernel::test_terms::machine_literal(format, format.mask());
                     let exceptional = operation(variable.clone(), minus_one);
                     assert!(
                         bounded_comparison_operand(format, format, V::Shared(&exceptional), true)
@@ -485,7 +454,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     operation(variable.clone(), arithmetic.clone()),
                 )
             });
-            let variable_divisor_hits = if format.format().is_signed() {
+            let variable_divisor_hits = if format.is_signed() {
                 for (signed, ..) in &variable_divisors {
                     assert!(
                         bounded_comparison_operand(format, format, V::Shared(signed), true)
@@ -623,13 +592,12 @@ fn builtin_machine_order_rejects_a_shared_sum_at_its_root() {
 
 #[test]
 fn shared_wide_equality_reads_constant_arithmetic_at_the_root() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, StoredConditionTerm};
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, StoredConditionTerm};
     let format = MachineIntegerType::Int64;
     let mut samples = Vec::new();
     for depth in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut import = KernelTermImport::default();
-        let mut word = import.machine(format, &OldMachineTerm::int64_constant(-1));
+        let mut word = crate::kernel::test_terms::int64_literal(-1);
         for _ in 0..depth {
             word = KernelTerm::machine_binary_shared(
                 format,
@@ -639,10 +607,7 @@ fn shared_wide_equality_reads_constant_arithmetic_at_the_root() {
         }
         let mut work = 0;
         for (n, expected) in [(u64::MAX, true), (0, false)] {
-            let other = import.machine(
-                MachineIntegerType::UInt64,
-                &OldMachineTerm::uint64_constant(n),
-            );
+            let other = crate::kernel::test_terms::uint64_literal(n);
             let root = KernelTerm::boolean_comparison_raw(format, R::Equal, [word.clone(), other]);
             let claim = Proposition::condition_is(
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
@@ -667,14 +632,13 @@ fn shared_wide_equality_reads_constant_arithmetic_at_the_root() {
 
 #[test]
 fn unresolved_wide_equalities_leave_shared_arithmetic_unexported() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, StoredConditionTerm};
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, StoredConditionTerm};
     let format = MachineIntegerType::Int64;
     let mut samples = Vec::new();
     for depth in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut import = KernelTermImport::default();
-        let zero = import.machine(format, &OldMachineTerm::int64_constant(0));
-        let variable = import.machine(format, &OldMachineTerm::var(Variable(982816)));
+        let zero = crate::kernel::test_terms::int64_literal(0);
+        let variable = crate::kernel::test_terms::machine_variable(format, Variable(982816));
         let undefined = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Divide,

@@ -52,7 +52,7 @@ void roundtrip(struct node* p, struct node* q) {
                 close();
             }
             have p->left == at(before, p->left) by {
-                preserve(memory(p->left), statement(0));
+                close();
             }
             let t = fold(tree(id), { model: Tree::Node(id, lm, rm), left: l, right: r });
         },

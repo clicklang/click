@@ -3,7 +3,28 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, KernelTerm, MachineIntegerType, test_terms as t};
+
+fn wide_equality(left: &KernelTerm, right: &KernelTerm) -> Proposition {
+    let format = MachineIntegerType::Int64;
+    Proposition::condition_is(
+        t::root_condition::written_comparison(
+            format,
+            CompareRelation::Equal,
+            [
+                &left.with_machine_observation_type(format),
+                &right.with_machine_observation_type(format),
+            ],
+        ),
+        true,
+    )
+}
+
+fn packed_word_equation(address: Variable, word: &KernelTerm) -> Proposition {
+    let base = t::integer_address_root(&Address::symbolic(address));
+    let bit = t::binary_root!(UInt64, BitwiseAnd, word.clone(), t::uint64_literal(1));
+    wide_equality(word, &t::binary_root!(UInt64, Add, base, bit))
+}
 
 // A fold's packed-word equation can use a new name for a checked copy.
 // Rewriting that name must remain scoped, full-width, and independent
@@ -11,53 +32,19 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[test]
 fn fold_copied_wide_word_preserves_scope_width_and_scales() {
     let _session = crate::kernel::VerificationSession::enter();
-    let word = OldMachineTerm::var(Variable(710_000));
-    let copied = OldMachineTerm::var(Variable(710_001));
-    let changed = OldMachineTerm::var(Variable(710_002));
-    let address = OldMachineTerm::IntegerAddress(
-        Box::new(Address::symbolic(Variable(710_003))),
-        crate::kernel::AddressObjectClass::NONE,
-    );
-    let packed = |word: &OldMachineTerm| {
-        Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                [
-                    word,
-                    &OldMachineTerm::written_binary(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add,
-                        address.clone(),
-                        OldMachineTerm::written_binary(
-                            MachineIntegerType::UInt64,
-                            MachineBinaryOp::BitwiseAnd,
-                            word.clone(),
-                            OldMachineTerm::uint64_constant(1),
-                        ),
-                    ),
-                ],
-            ),
-            true,
-        )
-    };
-    let alias = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int64,
-            CompareRelation::Equal,
-            [&copied, &word],
-        ),
-        true,
-    );
-    // Force the selected-alias route rather than general condition reasoning.
+    let [word, copied, changed] = [710_000, 710_001, 710_002].map(|id| t::int64_var(Variable(id)));
+    let packed = |word: &KernelTerm| packed_word_equation(Variable(710_003), word);
+    let alias = wide_equality(&copied, &word);
     let parent = PureFactContext::new()
         .defer_non_exact_condition_reasoning()
         .assume_proposition(packed(&word));
     let context = parent.clone().assume_proposition(alias.clone());
-    assert!(resource_body_fact_is_established(
-        &context,
-        &packed(&copied)
-    ));
+    let target = packed(&copied);
+    assert!(resource_body_fact_is_established(&context, &target));
+    let Proposition::ConditionIs(field, true) = &target else {
+        unreachable!()
+    };
+    assert!(!field.root().unwrap().has_cached_machine_leaf());
     assert!(!resource_body_fact_is_established(
         &parent,
         &packed(&copied)
@@ -74,16 +61,9 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
     for count in [4_u64, 16, 64, 256] {
         let mut padded = context.clone();
         for index in 0..count {
-            padded = padded.assume_proposition(Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int64,
-                    CompareRelation::Equal,
-                    [
-                        &OldMachineTerm::var(Variable(720_000 + index)),
-                        &OldMachineTerm::uint64_constant(index),
-                    ],
-                ),
-                true,
+            padded = padded.assume_proposition(wide_equality(
+                &t::int64_var(Variable(720_000 + index)),
+                &t::uint64_literal(index),
             ));
         }
         padded.build_stated_proposition_index();
@@ -108,50 +88,16 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
 )]
 fn a_narrow_equality_between_wide_words_is_not_an_alias() {
     let _session = crate::kernel::VerificationSession::enter();
-    let word = OldMachineTerm::var(Variable(730_000));
-    let copied = OldMachineTerm::var(Variable(730_001));
-    let address = OldMachineTerm::IntegerAddress(
-        Box::new(Address::symbolic(Variable(730_003))),
-        crate::kernel::AddressObjectClass::NONE,
-    );
-    let packed = |word: &OldMachineTerm| {
-        Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                [
-                    word,
-                    &OldMachineTerm::written_binary(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add,
-                        address.clone(),
-                        OldMachineTerm::written_binary(
-                            MachineIntegerType::UInt64,
-                            MachineBinaryOp::BitwiseAnd,
-                            word.clone(),
-                            OldMachineTerm::uint64_constant(1),
-                        ),
-                    ),
-                ],
-            ),
-            true,
-        )
-    };
+    let [word, copied] = [730_000, 730_001].map(Variable);
+    let packed = |variable| packed_word_equation(Variable(730_003), &t::int64_var(variable));
     let narrow = PureFactContext::new()
         .defer_non_exact_condition_reasoning()
-        .assume_proposition(packed(&word))
+        .assume_proposition(packed(word))
         .assume_proposition(Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&copied, &word],
-            ),
+            t::root_condition::int32_equal(t::int32_var(copied), t::int32_var(word)),
             true,
         ));
-    assert!(!resource_body_fact_is_established(
-        &narrow,
-        &packed(&copied)
-    ));
+    assert!(!resource_body_fact_is_established(&narrow, &packed(copied)));
 }
 
 #[test]
@@ -159,7 +105,7 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
     let model = Address::symbolic(Variable(700));
     let program = Address::new(
         AddressBase::Symbolic(Variable(701)),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(702)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(702), 4),
     );
     let null = Address::null();
     let alias = pointer_fact(&model, &program, true);
@@ -182,21 +128,19 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
         &needed,
     ));
     let parent_fact = |pointer: &Address, value: u32| {
+        let application = t::click_call(
+            "parent_is",
+            vec![PureFunctionArgument::from(ProgramValue::typed_pointer(
+                pointer.clone(),
+                ProgramType::Int32.ptr(),
+            ))],
+            crate::kernel::DeclaredResultType::int32(),
+        );
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            t::root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    &OldMachineTerm::ClickFunctionApplication {
-                        name: "parent_is".into(),
-                        arguments: vec![PureFunctionArgument::Value(ProgramValue::typed_pointer(
-                            pointer.clone(),
-                            ProgramType::Int32.ptr(),
-                        ))],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                    &OldMachineTerm::constant(value),
-                ],
+                [&application, &t::int32_literal(value)],
             ),
             true,
         )
@@ -379,7 +323,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         let input = |name| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(name), 4),
             )
         };
         let word = input(719_100);
@@ -424,10 +368,10 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         );
         let memory = SymbolicMemory::new().with_call_memory_havoc(
             Variable(719_101),
-            &[MemoryRange::new_with_element_width(
+            &[crate::kernel::test_terms::int32_width_range(
                 input(719_102),
-                0u32.into(),
-                1u32.into(),
+                0,
+                1,
                 8,
             )],
             &context,
@@ -436,9 +380,9 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         // Each query uses another unconstrained address in the same block,
         // so the canonical walk cannot be warmed by the preceding measurement.
         let (_, canonical_work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::memory_history::canonicalize_atomic_loads(&OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-                Box::new(input(719_104)),
+            crate::kernel::memory_history::structural_root(&crate::kernel::test_terms::read_word(
+                ProgramPoint::at(&intern_memory_ref(&memory)),
+                input(719_104),
                 LoadKind::Bits64,
             ))
         });

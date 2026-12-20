@@ -16,7 +16,7 @@ fn generic_slice(ty: &a::Ty, kind: a::RefKind) -> bool {
 impl Adapter<'_> {
     /// Whether `ty` is the builtin pair whose components both satisfy
     /// `component`.
-    fn builtin_pair(&self, ty: &a::Ty, component: impl Fn(&a::Ty) -> bool) -> bool {
+    pub(super) fn builtin_pair(&self, ty: &a::Ty, component: impl Fn(&a::Ty) -> bool) -> bool {
         let a::TyKind::Adt(r) = ty.kind() else {
             return false;
         };
@@ -123,27 +123,12 @@ impl Adapter<'_> {
         let type_name = element.scalar_name().expect("an integer");
         let mut function = super::super::names::qualified_name(["slice", method_name]);
         super::super::names::push_type_argument(&mut function, type_name);
-        let parameter = |name: &str, value_type: Type| out::Place {
-            name: name.into(),
-            value_type,
-            span: span(callee.item_meta.span),
-        };
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: pair,
-                parameters: vec![parameter("s", slice), parameter("mid", Type::Usize)],
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(core_method.into()),
-                span: span(callee.item_meta.span),
-            },
+        let function = self.register_core_method(
+            callee,
+            function,
+            pair,
+            [("s", slice), ("mid", Type::Usize)],
+            core_method.into(),
         );
         Ok(Some(function))
     }

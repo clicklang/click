@@ -63,7 +63,8 @@ prevents a repeated node in the finite decomposition.
 
 | Entry | Connection to the input tree |
 | --- | --- |
-| [Insertion repair](../integrations/linux-rbtree/rbtree_insert.click) | `rb_insert_color` starts **after linking**. It preserves the in-order sequence of the plugged context and red subtree, returning a balanced root with consistent parents. For an empty slot with a valid context and matching parent, `linked_leaf_ready_for_insert` proves all six model preconditions for the red leaf. |
+| [Linking](../integrations/linux-rbtree/rbtree_link.click) | From a valid empty position and matching parent, `open_insert_slot` exposes the root or the selected child pointer. `rb_link_node` initializes the supplied node and writes that pointer. `close_insert_slot` recovers the original context around the owned red leaf and establishes all six model preconditions of repair. |
+| [Insertion repair](../integrations/linux-rbtree/rbtree_insert.click) | `rb_insert_color` returns a balanced, parent-consistent root. Its in-order sequence is exactly that of the original context with the supplied red leaf plugged into the hole. |
 | [Erasure](../integrations/linux-rbtree/rbtree_erase.click) | `rb_erase` returns the removed node's three fields separately. The new root is balanced and parent-consistent. Its sequence is the old context around the concatenated left and right sequences of the removed node. |
 | [Traversal](../integrations/linux-rbtree/rbtree_traversal.click) | First and last return the model endpoints. Next and previous prove adjacency for a nonnull result and establish that the input was the corresponding endpoint for a null result. The latter case returns the tree through `rb_remainder_at`. |
 | [Replacement](../integrations/linux-rbtree/rbtree_replace.click) | `rb_replace_node` preserves the context and returns `rb_substitute` at the hole. This changes the identity, reparents both children and retains the color and subtree shape. |
@@ -88,27 +89,35 @@ intended obligation.
 
 ## Open work
 
-### Linking and repair
-
-The [link proof](../integrations/linux-rbtree/rbtree_link.click) checks
-the original chained assignment, packed parent and store to the caller's
-empty slot. It returns the owned red leaf. Connect the caller's concrete
-slot to the surrounding tree by recovering `ctx_at(node, root)` for the
-root, left and right cases. The caller must supply the correct parent.
-The model theorem establishes the repair conditions once the slot and
-context agree.
+The [pointer cleanup cases](../design/pointer-cleanup.md#linux-rbtree) record
+proof obligations for null rewrites and packed parents during repair.
 
 ### Augmented
 
-Connect the concrete subtree-size proofs to the general entry points.
-Cover arbitrary transferred subtrees in double rotations, flip chains
-ending in rotations, and non-leaf erasure with writable propagate, copy
-and rotate callbacks. Check both the callback footprint and the resulting
-metadata. The pinned
-[rotation](../integrations/linux-rbtree/rbtree_insert.click) and
+The [writable callback checks](../integrations/linux-rbtree/README.md#writable-subtree-size-callbacks)
+cover ten rotation cases, insertion stops and erasure of a black root with
+zero, one or two red leaves on the pinned bodies. Below the root they cover
+removing a red leaf or a black node with one red leaf at arbitrary depth.
+The internal splice also handles a black leaf and names the parent where
+repair starts. The public wrapper checks both orientations of erasing
+a black leaf from a three-node all-black tree, including propagation and
+the sibling color flip at the root. It also covers arbitrarily many
+case 2 flips through black parents to the root. The deficit can change
+sides at each level. Each sibling must be black with empty or black-rooted
+children. The repair functions also cover an immediate stop at a red
+parent with a black leaf sibling on either side.
+Arbitrary insertion color-flip chains can end at the root, at a black
+parent, or in a single or double rotation in either direction when the
+uncle and all transferred subtrees have nonempty black roots.
+Each callback has a modular contract for its size writes.
+The general [rotation](../integrations/linux-rbtree/rbtree_insert.click) and
 [erase callback](../integrations/linux-rbtree/rbtree_erase_callbacks.click)
-contracts used by both public header wrappers grant no metadata writes. A proof using those contracts can
-establish the structural result only.
+contracts still establish structural results with non-writing callbacks.
+
+Cover the remaining empty and mixed subtree cases for rotations, including
+after flips. Extend the public erasure proof to general successor splices,
+chains ending at a red parent and rotations during color repair. Return the
+structural and metadata guarantees together from each general public contract.
 
 The pinned bodies impose the following obligations on a subtree-size instance.
 

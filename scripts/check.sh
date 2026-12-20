@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The budgeted gate: one cfg(test) verifier build, with production/CLI
+# The budgeted gate: all library test targets, with production/CLI
 # coverage and slow audits in --nightly. Local checks and CI use this script.
 #
 # Judge pass/fail from this script's exit status, never from piped `cargo test`
@@ -18,7 +18,7 @@ if [[ "${1:-}" == "--docs-only" ]]; then
 fi
 
 run_quality_checks() {
-    cargo fmt --check
+    cargo fmt --all --check
     # `cargo fmt` follows `mod` declarations but not `include!`, and each
     # module's scaling tests are included from `src/scaling_tests/`
     # (`docs/internals/testing.md`, "Scaling tests").
@@ -52,7 +52,7 @@ fi
 fixture_targets=(--test mdtests --test examples)
 fixture_filter='binary(mdtests) | (binary(examples) & test(=example_projects))'
 unit_targets=(
-    --lib --bin click --test documentation --test search_boundary --test condition_transport_api --test version_manager
+    --workspace --lib --bin click --test documentation --test search_boundary --test condition_transport_api --test version_manager
     --test compiler_import --test cpp_import --test rust_import
     --test bitcoin_core_money_range --test libcxx_span --test libcxx_functional
     --test examples
@@ -166,17 +166,37 @@ fi
 
 gate_started=$SECONDS
 nightly=""
+nightly_partition=()
+tests_phase=tests
+run_shared_checks=1
 if [[ "${1:-}" == "--nightly" ]]; then
     shift
     nightly=1
     export CLICK_NIGHTLY=1
+    if [[ "${1:-}" == "--shard" ]]; then
+        shard="${2:?expected a nightly shard such as 1/3}"
+        shift 2
+        if [[ ! "$shard" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || (( ${shard%/*} > ${shard#*/} )); then
+            echo "invalid nightly shard: $shard" >&2
+            exit 2
+        fi
+        nightly_partition=(--partition "hash:$shard")
+        tests_phase="tests-$shard"
+        # The fixture binaries parallelize internally and run exactly once.
+        [[ "$shard" == 1/* ]] || run_shared_checks=""
+    fi
 fi
 
 ci_build=""
 ci_artifacts=""
 nextest_args=("$@")
 if [[ -n "$nightly" ]]; then
-    nextest_args+=(--run-ignored all --profile nightly)
+    # The general Adler expansion audit runs several independent verifier
+    # sessions within one CLI deadline. Optimize the two proof crates for
+    # both nightly phases, keeping test assertions and overflow checks.
+    nextest_args+=(--run-ignored all --profile nightly
+        --config profile.test.package.click-kernel.opt-level=1
+        --config profile.test.package.click-verifier.opt-level=1)
 fi
 if [[ "${1:-}" == "--ci-prepare" ]]; then
     ci_build=1
@@ -206,7 +226,7 @@ keep_junit() {
 }
 
 clippy_status=0
-if [[ -z "$ci_build" ]]; then
+if [[ -z "$ci_build" && -n "$run_shared_checks" ]]; then
     run_quality_checks
     if [[ -n "$nightly" ]]; then
         phase_started=$SECONDS
@@ -332,11 +352,12 @@ if [[ -n "$nightly" ]]; then
     # Report both nightly selections even when the first one fails.
     phase_started=$SECONDS
     phase_status=0
-    cargo nextest run "${unit_targets[@]}" --filterset "$unit_filter" "${nextest_args[@]}" \
-        || phase_status=$?
-    record_phase tests $((SECONDS - phase_started)) "$phase_status"
+    cargo nextest run "${unit_targets[@]}" --filterset "$unit_filter" \
+        "${nightly_partition[@]}" "${nextest_args[@]}" || phase_status=$?
+    record_phase "$tests_phase" $((SECONDS - phase_started)) "$phase_status"
     keep_junit tests
     [[ "$phase_status" -eq 0 ]] || suite_status=$phase_status
+    [[ -n "$run_shared_checks" ]] || exit "$suite_status"
     phase_started=$SECONDS
     phase_status=0
     cargo nextest run "${fixture_targets[@]}" --filterset "$fixture_filter" \
@@ -345,8 +366,8 @@ if [[ -n "$nightly" ]]; then
     keep_junit fixtures
     [[ "$phase_status" -eq 0 ]] || suite_status=$phase_status
 else
-    # Keep this file for both runs. nextest uses the executable directly;
-    # it does not ask Cargo to compile it again for each selected suite.
+    # Keep this file for both runs. nextest uses the executables directly;
+    # it does not ask Cargo to compile them again for each selected suite.
     metadata="$(mktemp)"
     trap 'rm -f "$metadata"' EXIT
     scripts/fast-gate-build.sh > "$metadata"

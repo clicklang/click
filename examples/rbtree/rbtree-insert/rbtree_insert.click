@@ -568,6 +568,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 close();
             }
             have parent == node_parent;
+            have rb_parent_is(t.model, parent) == 1 by {
+                rewrite(t.model, RbTree::Node(identity, node_parent, color, left_model, right_model));
+                rewrite(parent, node_parent);
+                apply(rb_parent_is_node_of(identity, node_parent, color, left_model, right_model));
+            }
             loop {
                 owns c: ctx_at(node, root);
                 owns t: rb_at(node);
@@ -591,6 +596,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                         RbTree::Empty => { close(); },
                         RbTree::Node(nid, nparent, ncolor, nleft, nright) => {
                             if parent == 0 {
+                                finish();
                                 match c.model {
                                     Context::Left(cid, cgp, ccolor, csib, cup) => {
                                         have ctx_node_is(Context::Left(cid, cgp, ccolor, csib, cup), parent) == 1 by {
@@ -728,6 +734,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                     },
                                 }
                             } else {
+                                finish();
                                 match c.model {
                                     Context::Top => {
                                         have ctx_node_is(Context::Top, parent) == 1 by {
@@ -900,13 +907,13 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have gparent->rb_right == at(before_grandparent_links, gparent->rb_right) by {
-                                                            preserve(memory(gparent->rb_right), statement(1).statement(3));
+                                                            close();
                                                         }
                                                         have separate(statement(1).statement(3).footprint, memory(parent->rb_left)) by {
                                                             close();
                                                         }
                                                         have parent->rb_left == at(before_grandparent_links, parent->rb_left) by {
-                                                            preserve(memory(parent->rb_left), statement(1).statement(3));
+                                                            close();
                                                         }
                                                         unfold(read_focus_link);
                                                     let before_uncle_pointer_changes = statement(1).statement(3).exit;
@@ -917,6 +924,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have separate(memory(parent->rb_left), memory(gparent->__rb_parent_color)) by { close(); }
                                                     have separate(memory(parent->rb_left), memory(parent->__rb_parent_color)) by { close(); }
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                             fact un.model == usib;
@@ -1151,9 +1159,9 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have separate(memory(sx->rb_right), memory(tmp->__rb_parent_color)) by { rewrite(tmp, sx); close(); }
                                                                 step();
                                                                     have separate(statement(1).statement(4).statement(5).statement(0).footprint, memory(sx->rb_left)) by { close(); }
-                                                                    have sx->rb_left == at(before_sibling_recolor, sx->rb_left) by { preserve(memory(sx->rb_left), statement(1).statement(4).statement(5).statement(0)); }
+                                                                    have sx->rb_left == at(before_sibling_recolor, sx->rb_left) by { close(); }
                                                                     have separate(statement(1).statement(4).statement(5).statement(0).footprint, memory(sx->rb_right)) by { close(); }
-                                                                    have sx->rb_right == at(before_sibling_recolor, sx->rb_right) by { preserve(memory(sx->rb_right), statement(1).statement(4).statement(5).statement(0)); }
+                                                                    have sx->rb_right == at(before_sibling_recolor, sx->rb_right) by { close(); }
                                                                     unfold(written_sibling_link);
                                                                     unfold(written_grandparent_link);
                                                                     unfold(saved_child_left);
@@ -1240,6 +1248,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         step();
                                                         step();
                                                     } else {
+                                                        finish();
                                                         unfold(rotation_tag);
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
@@ -1444,6 +1453,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         unfold(triangle_parent_link);
                                                         have tmp == parent by close();
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                             fact un.model == usib;
@@ -1517,11 +1527,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     unfold(triangle_saved_rb_right);
                                                                     have tmp->rb_right == unid->rb_right by { rewrite(tmp, unid); close(); }
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_right) == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have node->rb_right == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_left) == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                     have node->rb_left == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                     let un = fold(rb_at(uid->rb_left), { model: RbTree::Node(unid, gparent, Color::Black, unl, unr), left: ul, right: ur });
@@ -1542,11 +1552,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     unfold(triangle_uncle_link);
                                                                 have gparent->rb_left == tmp by { close(); }
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_right) == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have node->rb_right == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_left) == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                     have node->rb_left == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                 let un = fold(rb_at(tmp), { model: RbTree::Empty });
@@ -1624,12 +1634,12 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have contains(at(before_gparent_call, load_tag), statement(1).statement(2).call(0).footprint) by close();
                                                                     apply(separation::contains_refl(memory(node->rb_right)));
                                                                     apply(separation::separate_restrict(at(before_gparent_call, load_tag), memory(node->rb_right), statement(1).statement(2).call(0).footprint, memory(node->rb_right)));
-                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_right) == at(before_gparent_call, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(2).call(0)); }
+                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_right) == at(before_gparent_call, node->rb_right) by { close(); }
                                                                     have separate(statement(1).statement(2).assignment(gparent, 0).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_right) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(2).assignment(gparent, 0)); }
+                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_right) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_right) == at(statement(1).statement(2).call(0).exit, node->rb_right) by close();
                                                                     have separate(statement(1).statement(3).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(3).exit, node->rb_right) == at(statement(1).statement(3).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(3)); }
+                                                                    have at(statement(1).statement(3).exit, node->rb_right) == at(statement(1).statement(3).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(3).entry, node->rb_right) == at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_right) by close();
 
                                                                     have separate(memory(((&gparent) as (uint8 *))[0..8]), memory(node->rb_left)) by close();
@@ -1637,12 +1647,12 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have contains(at(before_gparent_call, load_tag), statement(1).statement(2).call(0).footprint) by close();
                                                                     apply(separation::contains_refl(memory(node->rb_left)));
                                                                     apply(separation::separate_restrict(at(before_gparent_call, load_tag), memory(node->rb_left), statement(1).statement(2).call(0).footprint, memory(node->rb_left)));
-                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_left) == at(before_gparent_call, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(2).call(0)); }
+                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_left) == at(before_gparent_call, node->rb_left) by { close(); }
                                                                     have separate(statement(1).statement(2).assignment(gparent, 0).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_left) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(2).assignment(gparent, 0)); }
+                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_left) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_left) == at(statement(1).statement(2).call(0).exit, node->rb_left) by close();
                                                                     have separate(statement(1).statement(3).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(3).exit, node->rb_left) == at(statement(1).statement(3).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(3)); }
+                                                                    have at(statement(1).statement(3).exit, node->rb_left) == at(statement(1).statement(3).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(3).entry, node->rb_left) == at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_left) by close();
 
                                                                     have (node->__rb_parent_color & 1) == color_bit(Color::Red) by {
@@ -1657,7 +1667,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     step();
                                                                     step();
                                                                     have separate(statement(1).statement(4).statement(11).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(11).exit, node->rb_left) == at(statement(1).statement(4).statement(11).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(4).statement(11)); }
+                                                                    have at(statement(1).statement(4).statement(11).exit, node->rb_left) == at(statement(1).statement(4).statement(11).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(4).statement(11).entry, node->rb_left) == at(triangle_uncle_pointer, node->rb_left) by close();
                                                                     have separate(memory(parent->rb_left), memory(node->rb_right)) by { close(); }
                                                                     let before_inner_parent_right = region(57).exit;
@@ -1785,7 +1795,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(parent->rb_left)));
                                                                     apply(separation::separate_restrict(memory(parent->rb_left), memory(parent->__rb_parent_color), memory(parent->rb_left), statement(1).statement(4).statement(12).statement(4).footprint));
                                                                     have parent->rb_left == at(before_inner_parent_color, parent->rb_left) by {
-                                                                        preserve(memory(parent->rb_left), statement(1).statement(4).statement(12).statement(4));
+                                                                        close();
                                                                     }
                                                                     have parent->rb_left == tmp by {
                                                                         rewrite(parent->rb_left, at(before_inner_parent_color, parent->rb_left));
@@ -1794,7 +1804,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(parent->rb_right)));
                                                                     apply(separation::separate_restrict(memory(parent->rb_right), memory(parent->__rb_parent_color), memory(parent->rb_right), statement(1).statement(4).statement(12).statement(4).footprint));
                                                                     have parent->rb_right == at(before_inner_parent_color, parent->rb_right) by {
-                                                                        preserve(memory(parent->rb_right), statement(1).statement(4).statement(12).statement(4));
+                                                                        close();
                                                                     }
                                                                     have parent->rb_right == at(before_inner_parent_right, parent->rb_right) by {
                                                                         rewrite(parent->rb_right, at(before_inner_parent_color, parent->rb_right));
@@ -1803,7 +1813,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(gparent->rb_left)));
                                                                     apply(separation::separate_restrict(memory(gparent->rb_left), memory(parent->__rb_parent_color), memory(gparent->rb_left), statement(1).statement(4).statement(12).statement(4).footprint));
                                                                     have gparent->rb_left == at(before_inner_parent_color, gparent->rb_left) by {
-                                                                        preserve(memory(gparent->rb_left), statement(1).statement(4).statement(12).statement(4));
+                                                                        close();
                                                                     }
                                                                     have gparent->rb_left == at(triangle_uncle_pointer, tmp) by {
                                                                         rewrite(gparent->rb_left, at(before_inner_parent_color, gparent->rb_left));
@@ -1812,7 +1822,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(node->rb_right)));
                                                                     apply(separation::separate_restrict(memory(node->rb_right), memory(parent->__rb_parent_color), memory(node->rb_right), statement(1).statement(4).statement(12).statement(4).footprint));
                                                                     have node->rb_right == at(before_inner_parent_color, node->rb_right) by {
-                                                                        preserve(memory(node->rb_right), statement(1).statement(4).statement(12).statement(4));
+                                                                        close();
                                                                     }
                                                                     have node->rb_right == parent by {
                                                                         rewrite(node->rb_right, at(before_inner_parent_color, node->rb_right));
@@ -1891,10 +1901,10 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             let { left: rl_at, right: rr_at } = unfold(nl_at);
                                                                             have separate(memory(((&parent) as (uint8 *))[0..8]), memory(original_left->rb_left)) by close();
                                                                             have separate(statement(1).statement(4).statement(12).statement(6).footprint, memory(original_left->rb_left)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(12).statement(6).exit, original_left->rb_left) == at(statement(1).statement(4).statement(12).statement(6).entry, original_left->rb_left) by { preserve(memory(original_left->rb_left), statement(1).statement(4).statement(12).statement(6)); }
+                                                                            have at(statement(1).statement(4).statement(12).statement(6).exit, original_left->rb_left) == at(statement(1).statement(4).statement(12).statement(6).entry, original_left->rb_left) by { close(); }
                                                                             have separate(memory(((&parent) as (uint8 *))[0..8]), memory(original_left->rb_right)) by close();
                                                                             have separate(statement(1).statement(4).statement(12).statement(6).footprint, memory(original_left->rb_right)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(12).statement(6).exit, original_left->rb_right) == at(statement(1).statement(4).statement(12).statement(6).entry, original_left->rb_right) by { preserve(memory(original_left->rb_right), statement(1).statement(4).statement(12).statement(6)); }
+                                                                            have at(statement(1).statement(4).statement(12).statement(6).exit, original_left->rb_right) == at(statement(1).statement(4).statement(12).statement(6).entry, original_left->rb_right) by { close(); }
                                                                             have rx == original_left by close();
 
                                                                             let outer_child_left = fold(insert_left_link(original_left), { link: InsertLink::To(original_left->rb_left) });
@@ -1924,9 +1934,9 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have separate(memory(original_left->rb_right), memory(tmp->__rb_parent_color)) by { rewrite(tmp, original_left); close(); }
                                                                             step();
                                                                             have separate(statement(1).statement(4).statement(15).statement(0).footprint, memory(original_left->rb_left)) by { close(); }
-                                                                            have original_left->rb_left == at(before_outer_child_color, original_left->rb_left) by { preserve(memory(original_left->rb_left), statement(1).statement(4).statement(15).statement(0)); }
+                                                                            have original_left->rb_left == at(before_outer_child_color, original_left->rb_left) by { close(); }
                                                                             have separate(statement(1).statement(4).statement(15).statement(0).footprint, memory(original_left->rb_right)) by { close(); }
-                                                                            have original_left->rb_right == at(before_outer_child_color, original_left->rb_right) by { preserve(memory(original_left->rb_right), statement(1).statement(4).statement(15).statement(0)); }
+                                                                            have original_left->rb_right == at(before_outer_child_color, original_left->rb_right) by { close(); }
                                                                             unfold(outer_child_left);
                                                                             unfold(outer_child_right);
                                                                             have tmp->rb_left == original_left->rb_left by { rewrite(tmp, original_left); close(); }
@@ -2024,6 +2034,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 },
                                                             }
                                                     } else {
+                                                        finish();
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
                                                                 let { left: ul, right: ur } = unfold(us);
@@ -2371,13 +2382,13 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have gparent->rb_right == at(before_grandparent_links, gparent->rb_right) by {
-                                                            preserve(memory(gparent->rb_right), statement(1).statement(3));
+                                                            close();
                                                         }
                                                         have separate(statement(1).statement(3).footprint, memory(parent->rb_right)) by {
                                                             close();
                                                         }
                                                         have parent->rb_right == at(before_grandparent_links, parent->rb_right) by {
-                                                            preserve(memory(parent->rb_right), statement(1).statement(3));
+                                                            close();
                                                         }
                                                         unfold(read_focus_link);
                                                         let before_uncle_pointer_changes = statement(1).statement(3).exit;
@@ -2388,6 +2399,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         have separate(memory(parent->rb_right), memory(gparent->__rb_parent_color)) by { close(); }
                                                         have separate(memory(parent->rb_right), memory(parent->__rb_parent_color)) by { close(); }
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                                 owns read_tag: insert_parent_tag(gparent, ugp);
@@ -2535,12 +2547,12 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have contains(at(before_gparent_call, load_tag), statement(1).statement(2).call(0).footprint) by close();
                                                                     apply(separation::contains_refl(memory(node->rb_left)));
                                                                     apply(separation::separate_restrict(at(before_gparent_call, load_tag), memory(node->rb_left), statement(1).statement(2).call(0).footprint, memory(node->rb_left)));
-                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_left) == at(before_gparent_call, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(2).call(0)); }
+                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_left) == at(before_gparent_call, node->rb_left) by { close(); }
                                                                     have separate(statement(1).statement(2).assignment(gparent, 0).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_left) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(2).assignment(gparent, 0)); }
+                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_left) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_left) == at(statement(1).statement(2).call(0).exit, node->rb_left) by close();
                                                                     have separate(statement(1).statement(3).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(3).exit, node->rb_left) == at(statement(1).statement(3).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(3)); }
+                                                                    have at(statement(1).statement(3).exit, node->rb_left) == at(statement(1).statement(3).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(3).entry, node->rb_left) == at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_left) by close();
 
                                                                     have separate(memory(((&gparent) as (uint8 *))[0..8]), memory(node->rb_right)) by close();
@@ -2548,12 +2560,12 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have contains(at(before_gparent_call, load_tag), statement(1).statement(2).call(0).footprint) by close();
                                                                     apply(separation::contains_refl(memory(node->rb_right)));
                                                                     apply(separation::separate_restrict(at(before_gparent_call, load_tag), memory(node->rb_right), statement(1).statement(2).call(0).footprint, memory(node->rb_right)));
-                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_right) == at(before_gparent_call, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(2).call(0)); }
+                                                                    have at(statement(1).statement(2).call(0).exit, node->rb_right) == at(before_gparent_call, node->rb_right) by { close(); }
                                                                     have separate(statement(1).statement(2).assignment(gparent, 0).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_right) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(2).assignment(gparent, 0)); }
+                                                                    have at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_right) == at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(2).assignment(gparent, 0).entry, node->rb_right) == at(statement(1).statement(2).call(0).exit, node->rb_right) by close();
                                                                     have separate(statement(1).statement(3).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(3).exit, node->rb_right) == at(statement(1).statement(3).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(3)); }
+                                                                    have at(statement(1).statement(3).exit, node->rb_right) == at(statement(1).statement(3).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(3).entry, node->rb_right) == at(statement(1).statement(2).assignment(gparent, 0).exit, node->rb_right) by close();
 
                                                                     have (node->__rb_parent_color & 1) == color_bit(Color::Red) by {
@@ -2568,10 +2580,10 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     step();
                                                                     step();
                                                                     have separate(statement(1).statement(4).statement(1).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(1).exit, node->rb_right) == at(statement(1).statement(4).statement(1).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(4).statement(1)); }
+                                                                    have at(statement(1).statement(4).statement(1).exit, node->rb_right) == at(statement(1).statement(4).statement(1).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(4).statement(1).entry, node->rb_right) == at(triangle_uncle_pointer, node->rb_right) by close();
                                                                     have separate(statement(1).statement(4).statement(1).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(1).exit, node->rb_left) == at(statement(1).statement(4).statement(1).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(4).statement(1)); }
+                                                                    have at(statement(1).statement(4).statement(1).exit, node->rb_left) == at(statement(1).statement(4).statement(1).entry, node->rb_left) by { close(); }
                                                                     have separate(memory(parent->rb_right), memory(node->rb_left)) by { close(); }
                                                                     let before_inner_parent_right = region(26).exit;
                                                                     have at(before_inner_parent_right, parent->rb_left == parent->rb_left) by { close(); }
@@ -2629,15 +2641,15 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             let { right: bl_at, left: br_at } = unfold(nl_at);
                                                                             have separate(memory(((&tmp) as (uint8 *))[0..8]), memory(bx->rb_left)) by close();
                                                                             have separate(statement(1).statement(4).statement(1).footprint, memory(bx->rb_left)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(1).exit, bx->rb_left) == at(statement(1).statement(4).statement(1).entry, bx->rb_left) by { preserve(memory(bx->rb_left), statement(1).statement(4).statement(1)); }
+                                                                            have at(statement(1).statement(4).statement(1).exit, bx->rb_left) == at(statement(1).statement(4).statement(1).entry, bx->rb_left) by { close(); }
                                                                             have separate(memory(((&tmp) as (uint8 *))[0..8]), memory(bx->rb_right)) by close();
                                                                             have separate(statement(1).statement(4).statement(1).footprint, memory(bx->rb_right)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(1).exit, bx->rb_right) == at(statement(1).statement(4).statement(1).entry, bx->rb_right) by { preserve(memory(bx->rb_right), statement(1).statement(4).statement(1)); }
+                                                                            have at(statement(1).statement(4).statement(1).exit, bx->rb_right) == at(statement(1).statement(4).statement(1).entry, bx->rb_right) by { close(); }
                                                                             step();
                                                                             have separate(statement(1).statement(4).statement(2).statement(0).footprint, memory(bx->rb_left)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(2).statement(0).exit, bx->rb_left) == at(statement(1).statement(4).statement(2).statement(0).entry, bx->rb_left) by { preserve(memory(bx->rb_left), statement(1).statement(4).statement(2).statement(0)); }
+                                                                            have at(statement(1).statement(4).statement(2).statement(0).exit, bx->rb_left) == at(statement(1).statement(4).statement(2).statement(0).entry, bx->rb_left) by { close(); }
                                                                             have separate(statement(1).statement(4).statement(2).statement(0).footprint, memory(bx->rb_right)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(2).statement(0).exit, bx->rb_right) == at(statement(1).statement(4).statement(2).statement(0).entry, bx->rb_right) by { preserve(memory(bx->rb_right), statement(1).statement(4).statement(2).statement(0)); }
+                                                                            have at(statement(1).statement(4).statement(2).statement(0).exit, bx->rb_right) == at(statement(1).statement(4).statement(2).statement(0).entry, bx->rb_right) by { close(); }
                                                                             let before_inner_child_links = region(29).entry;
                                                                             have separate(memory(node->rb_left), memory(tmp->__rb_parent_color)) by { close(); }
 
@@ -2716,7 +2728,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(parent->rb_right)));
                                                                     apply(separation::separate_restrict(memory(parent->rb_right), memory(parent->__rb_parent_color), memory(parent->rb_right), statement(1).statement(4).statement(2).statement(4).footprint));
                                                                     have parent->rb_right == at(before_inner_parent_color, parent->rb_right) by {
-                                                                        preserve(memory(parent->rb_right), statement(1).statement(4).statement(2).statement(4));
+                                                                        close();
                                                                     }
                                                                     have parent->rb_right == tmp by {
                                                                         rewrite(parent->rb_right, at(before_inner_parent_color, parent->rb_right));
@@ -2725,7 +2737,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(parent->rb_left)));
                                                                     apply(separation::separate_restrict(memory(parent->rb_left), memory(parent->__rb_parent_color), memory(parent->rb_left), statement(1).statement(4).statement(2).statement(4).footprint));
                                                                     have parent->rb_left == at(before_inner_parent_color, parent->rb_left) by {
-                                                                        preserve(memory(parent->rb_left), statement(1).statement(4).statement(2).statement(4));
+                                                                        close();
                                                                     }
                                                                     have parent->rb_left == at(before_inner_parent_right, parent->rb_left) by {
                                                                         rewrite(parent->rb_left, at(before_inner_parent_color, parent->rb_left));
@@ -2734,7 +2746,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(gparent->rb_right)));
                                                                     apply(separation::separate_restrict(memory(gparent->rb_right), memory(parent->__rb_parent_color), memory(gparent->rb_right), statement(1).statement(4).statement(2).statement(4).footprint));
                                                                     have gparent->rb_right == at(before_inner_parent_color, gparent->rb_right) by {
-                                                                        preserve(memory(gparent->rb_right), statement(1).statement(4).statement(2).statement(4));
+                                                                        close();
                                                                     }
                                                                     have gparent->rb_right == at(triangle_uncle_pointer, tmp) by {
                                                                         rewrite(gparent->rb_right, at(before_inner_parent_color, gparent->rb_right));
@@ -2743,7 +2755,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(separation::contains_refl(memory(node->rb_left)));
                                                                     apply(separation::separate_restrict(memory(node->rb_left), memory(parent->__rb_parent_color), memory(node->rb_left), statement(1).statement(4).statement(2).statement(4).footprint));
                                                                     have node->rb_left == at(before_inner_parent_color, node->rb_left) by {
-                                                                        preserve(memory(node->rb_left), statement(1).statement(4).statement(2).statement(4));
+                                                                        close();
                                                                     }
                                                                     have node->rb_left == parent by {
                                                                         rewrite(node->rb_left, at(before_inner_parent_color, node->rb_left));
@@ -2822,10 +2834,10 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             let { right: rl_at, left: rr_at } = unfold(nr_at);
                                                                             have separate(memory(((&parent) as (uint8 *))[0..8]), memory(original_outer_child->rb_right)) by close();
                                                                             have separate(statement(1).statement(4).statement(2).statement(6).footprint, memory(original_outer_child->rb_right)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(2).statement(6).exit, original_outer_child->rb_right) == at(statement(1).statement(4).statement(2).statement(6).entry, original_outer_child->rb_right) by { preserve(memory(original_outer_child->rb_right), statement(1).statement(4).statement(2).statement(6)); }
+                                                                            have at(statement(1).statement(4).statement(2).statement(6).exit, original_outer_child->rb_right) == at(statement(1).statement(4).statement(2).statement(6).entry, original_outer_child->rb_right) by { close(); }
                                                                             have separate(memory(((&parent) as (uint8 *))[0..8]), memory(original_outer_child->rb_left)) by close();
                                                                             have separate(statement(1).statement(4).statement(2).statement(6).footprint, memory(original_outer_child->rb_left)) by { close(); }
-                                                                            have at(statement(1).statement(4).statement(2).statement(6).exit, original_outer_child->rb_left) == at(statement(1).statement(4).statement(2).statement(6).entry, original_outer_child->rb_left) by { preserve(memory(original_outer_child->rb_left), statement(1).statement(4).statement(2).statement(6)); }
+                                                                            have at(statement(1).statement(4).statement(2).statement(6).exit, original_outer_child->rb_left) == at(statement(1).statement(4).statement(2).statement(6).entry, original_outer_child->rb_left) by { close(); }
                                                                             have rx == original_outer_child by close();
 
                                                                             let outer_child_left = fold(insert_right_link(original_outer_child), { link: InsertLink::To(original_outer_child->rb_right) });
@@ -2855,9 +2867,9 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have separate(memory(original_outer_child->rb_left), memory(tmp->__rb_parent_color)) by { rewrite(tmp, original_outer_child); close(); }
                                                                             step();
                                                                             have separate(statement(1).statement(4).statement(5).statement(0).footprint, memory(original_outer_child->rb_right)) by { close(); }
-                                                                            have original_outer_child->rb_right == at(before_outer_child_color, original_outer_child->rb_right) by { preserve(memory(original_outer_child->rb_right), statement(1).statement(4).statement(5).statement(0)); }
+                                                                            have original_outer_child->rb_right == at(before_outer_child_color, original_outer_child->rb_right) by { close(); }
                                                                             have separate(statement(1).statement(4).statement(5).statement(0).footprint, memory(original_outer_child->rb_left)) by { close(); }
-                                                                            have original_outer_child->rb_left == at(before_outer_child_color, original_outer_child->rb_left) by { preserve(memory(original_outer_child->rb_left), statement(1).statement(4).statement(5).statement(0)); }
+                                                                            have original_outer_child->rb_left == at(before_outer_child_color, original_outer_child->rb_left) by { close(); }
                                                                             unfold(outer_child_left);
                                                                             unfold(outer_child_right);
                                                                             have tmp->rb_right == original_outer_child->rb_right by { rewrite(tmp, original_outer_child); close(); }
@@ -2955,6 +2967,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 },
                                                             }
                                                     } else {
+                                                        finish();
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
                                                                 let { left: ul, right: ur } = unfold(us);
@@ -3163,6 +3176,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         unfold(triangle_parent_link);
                                                         have tmp == parent by close();
                                                     if rb_root_black(usib) == 1 {
+                                                        finish();
                                                         match us.model ensuring {
                                                             owns un: rb_at(tmp);
                                                             fact un.model == usib;
@@ -3236,11 +3250,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     unfold(triangle_saved_rb_right);
                                                                     have tmp->rb_right == unid->rb_right by { rewrite(tmp, unid); close(); }
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_right) == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have node->rb_right == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_left) == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                     have node->rb_left == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                     let un = fold(rb_at(uid->rb_left), { model: RbTree::Node(unid, gparent, Color::Black, unl, unr), left: ul, right: ur });
@@ -3261,11 +3275,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     unfold(triangle_uncle_link);
                                                                     have gparent->rb_left == tmp by { close(); }
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_right)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { preserve(memory(node->rb_right), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_right) == at(statement(1).statement(4).statement(9).entry, node->rb_right) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_right) == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have node->rb_right == at(triangle_before_uncle_load, node->rb_right) by close();
                                                                     have separate(statement(1).statement(4).statement(9).footprint, memory(node->rb_left)) by { close(); }
-                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { preserve(memory(node->rb_left), statement(1).statement(4).statement(9)); }
+                                                                    have at(statement(1).statement(4).statement(9).exit, node->rb_left) == at(statement(1).statement(4).statement(9).entry, node->rb_left) by { close(); }
                                                                     have at(statement(1).statement(4).statement(9).entry, node->rb_left) == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                     have node->rb_left == at(triangle_before_uncle_load, node->rb_left) by close();
                                                                 let un = fold(rb_at(tmp), { model: RbTree::Empty });
@@ -3438,9 +3452,9 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have separate(memory(sx->rb_right), memory(tmp->__rb_parent_color)) by { rewrite(tmp, sx); close(); }
                                                                 step();
                                                                     have separate(statement(1).statement(4).statement(15).statement(0).footprint, memory(sx->rb_left)) by { close(); }
-                                                                    have sx->rb_left == at(before_sibling_recolor, sx->rb_left) by { preserve(memory(sx->rb_left), statement(1).statement(4).statement(15).statement(0)); }
+                                                                    have sx->rb_left == at(before_sibling_recolor, sx->rb_left) by { close(); }
                                                                     have separate(statement(1).statement(4).statement(15).statement(0).footprint, memory(sx->rb_right)) by { close(); }
-                                                                    have sx->rb_right == at(before_sibling_recolor, sx->rb_right) by { preserve(memory(sx->rb_right), statement(1).statement(4).statement(15).statement(0)); }
+                                                                    have sx->rb_right == at(before_sibling_recolor, sx->rb_right) by { close(); }
                                                                     unfold(written_sibling_link);
                                                                     unfold(written_grandparent_link);
                                                                     unfold(saved_child_left);
@@ -3527,6 +3541,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         step();
                                                         step();
                                                     } else {
+                                                        finish();
                                                         match us.model {
                                                             RbTree::Node(unid, unp, uncolor, unl, unr) => {
                                                                 let { left: ul, right: ur } = unfold(us);

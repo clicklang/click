@@ -163,7 +163,7 @@ fn indirect_call_refuses_a_machine_match_without_native_output() {
     let _session = crate::kernel::VerificationSession::enter();
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
     let ty = KernelType::Program(ProgramType::Int32);
-    let target = KernelMatch::new(
+    let target = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

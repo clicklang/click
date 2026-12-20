@@ -1,6 +1,15 @@
 import click::integer;
 verifying "cJSON.c";
 
+theorem whitespace_last_byte(k: uint64, start: uint64) {
+    requires to_integer(start) <= to_integer(k);
+    requires to_integer(k) < to_integer(start) + 1;
+    ensures k == start by {
+        have to_integer(k) <= to_integer(start) by deduce(to_integer(k) < to_integer(start) + 1);
+        close();
+    }
+}
+
 parse_buffer *buffer_skip_whitespace(parse_buffer * const buffer) {
     owns buffer->offset;
     views buffer->content;
@@ -57,11 +66,24 @@ parse_buffer *buffer_skip_whitespace(parse_buffer * const buffer) {
                         have separate(memory((&buffer->offset)[0..1]), memory((buffer->content + k)[0..1])) by { close(); }
                         have separate(statement(2).statement(0).footprint, memory((buffer->content + k)[0..1])) by { close(); }
                         have buffer->content[k] == at(statement(2).statement(0).entry, buffer->content[k]) by {
-                            preserve(memory((buffer->content + k)[0..1]), statement(2).statement(0));
+                            close();
                         }
                         close();
                     } else {
-                        have k == at(statement(2).statement(0).entry, buffer->offset) by { close(); }
+                        have to_integer(at(statement(2).statement(0).entry, buffer->offset)) <= to_integer(k) by close();
+                        have to_integer(k) < to_integer(buffer->offset) by close();
+                        have to_integer(at(statement(2).statement(0).entry, buffer->offset)) + 1 == to_integer(buffer->offset) by close();
+                        have to_integer(k) < to_integer(at(statement(2).statement(0).entry, buffer->offset)) + 1 by {
+                            rewrite(to_integer(at(statement(2).statement(0).entry, buffer->offset)) + 1, to_integer(buffer->offset));
+                            close();
+                        }
+                        apply(whitespace_last_byte(k, at(statement(2).statement(0).entry, buffer->offset)));
+                        have k < old(buffer->length) by close();
+                        have separate(memory((&buffer->offset)[0..1]), memory((buffer->content + k)[0..1])) by close();
+                        have separate(statement(2).statement(0).footprint, memory((buffer->content + k)[0..1])) by close();
+                        have buffer->content[k] == at(statement(2).statement(0).entry, buffer->content[k]) by close();
+                        rewrite(buffer->content[k], at(statement(2).statement(0).entry, buffer->content[k]));
+                        rewrite(k, at(statement(2).statement(0).entry, buffer->offset));
                         close();
                     }
                     } }
@@ -98,7 +120,7 @@ parse_buffer *buffer_skip_whitespace(parse_buffer * const buffer) {
                     have separate(memory((&buffer->offset)[0..1]), memory((buffer->content + k)[0..1])) by { close(); }
                     have separate(statement(3).statement(0).footprint, memory((buffer->content + k)[0..1])) by { close(); }
                     have at(statement(3).statement(0).exit, buffer->content[k]) == at(statement(3).statement(0).entry, buffer->content[k]) by {
-                        preserve(memory((buffer->content + k)[0..1]), statement(3).statement(0));
+                        close();
                     }
                     have buffer->content[k] == at(statement(3).statement(0).exit, buffer->content[k]) by { close(); }
                     close();

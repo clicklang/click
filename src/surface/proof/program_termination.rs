@@ -32,7 +32,7 @@ impl TerminationSourceNames {
                 .unwrap_or_else(|| key.to_owned());
             crate::instrumentation::record_deterministic_work(1);
             let source = if is_declaration_key(key) {
-                let Some(signature) = &function.cpp_source_signature else {
+                let Some(signature) = function.cpp_source_signature() else {
                     continue;
                 };
                 signature.to_string()
@@ -285,7 +285,7 @@ fn solve_omitted<'a>(root: &Proof<'a>, written_block: bool) -> Result<Proof<'a>,
     }
     let _timing = TacticTiming::new("program.termination", 0, 0, &ProofTactic::Solve, 0);
     let _origin = crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit tail");
-    crate::kernel::search::ProofSearch::try_solve_closure(root)?.ok_or_else(|| root.solve_failure())
+    crate::surface::proof::ProofSearch::try_solve_closure(root)?.ok_or_else(|| root.solve_failure())
 }
 
 pub(super) fn try_closure<'a>(root: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {

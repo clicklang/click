@@ -1,4 +1,8 @@
 use super::*;
+use crate::kernel::test_terms::{
+    click_call, int32_fold_node, int32_literal, int32_read, int32_variable, machine_binary,
+    machine_read, scale_int32, uint64_literal, uint64_var,
+};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Address {
@@ -8,7 +12,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Address {
     )
 }
 fn argument(pointer: Address) -> PureFunctionArgument {
-    PureFunctionArgument::Value(ProgramValue::typed_pointer(
+    PureFunctionArgument::from(ProgramValue::typed_pointer(
         pointer,
         ProgramType::Int32.ptr(),
     ))
@@ -50,7 +54,12 @@ fn rewriting_an_exact_scalar_read_keeps_its_named_point() {
     let source = Address::symbolic(Variable(1008322));
     let target = Address::symbolic(Variable(1008323));
     let read = |point: &ProgramPoint, address: &Address| {
-        OldMachineTerm::read_named(point.clone(), Box::new(address.clone()), LoadKind::Bits64)
+        machine_read(
+            MachineIntegerType::UInt64,
+            point.clone(),
+            address.clone(),
+            LoadKind::Bits64,
+        )
     };
     let original = read(&point, &source);
     let expected = read(&point, &target);
@@ -60,7 +69,10 @@ fn rewriting_an_exact_scalar_read_keeps_its_named_point() {
         TermRewrite::for_pointer_exact(&source, &target),
         TermRewrite::for_pointer_value_exact(&source_pointer, &target_pointer),
     ] {
-        let rewritten = rewrite.bits(&original);
+        let exports = KernelTermExport::machine_export_count();
+        let rewritten = rewrite.shared_machine_operand(&original).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(rewritten, expected);
         assert_ne!(rewritten, read(&other, &target));
     }
@@ -72,29 +84,40 @@ fn rewriting_an_exact_scalar_index_keeps_its_named_point() {
     let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
     let pointer = Address::symbolic(Variable(1008324));
     let read = |address: Address| {
-        OldMachineTerm::read_named(point.clone(), Box::new(address), LoadKind::UInt32)
+        machine_read(
+            MachineIntegerType::UInt32,
+            point.clone(),
+            address,
+            LoadKind::UInt32,
+        )
     };
     let from = AddressOffset::constant(0);
     let to = AddressOffset::constant(4);
     let expected = read(pointer.offset_by_bytes(4));
+    let exports = KernelTermExport::machine_export_count();
+    let mut offset = TermRewrite::for_pointer_offset_exact(&from, &to);
     assert_eq!(
-        TermRewrite::for_pointer_offset_exact(&from.clone(), &to.clone())
-            .bits(&read(pointer.clone())),
+        offset
+            .shared_machine_operand(&read(pointer.clone()))
+            .unwrap(),
         expected
     );
+    assert_eq!(offset.refusal(), None);
 
-    let variable = OldMachineTerm::var(Variable(1008325));
-    let replacement = OldMachineTerm::constant(4);
-    let indexed = pointer.with_offset(AddressOffset::int32_scaled(
-        SharedMachineIntegerTerm::index(MachineIntegerType::Int32, variable.clone()),
-        1,
-    ));
-    let new_address = TermRewrite::for_bits_checked(&variable, &replacement).pointer(&indexed);
+    let variable = int32_variable(1008325);
+    let replacement = int32_literal(4);
+    let indexed = pointer.with_offset(scale_int32(variable.clone(), 1));
+    let mut addresses = TermRewrite::for_bits_checked(&variable, &replacement);
+    let new_address = addresses.pointer(&indexed);
+    assert_eq!(addresses.refusal(), None);
     assert_ne!(new_address, indexed);
+    let mut words = TermRewrite::for_bits_checked(&variable, &replacement);
     assert_eq!(
-        TermRewrite::for_bits_checked(&variable, &replacement).bits(&read(indexed)),
+        words.shared_machine_operand(&read(indexed)).unwrap(),
         read(new_address)
     );
+    assert_eq!(words.refusal(), None);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -113,7 +136,7 @@ fn rewriting_a_scalar_store_read_keeps_its_program_point() {
         .indexed_integer_version(&source, kind)
         .unwrap();
     assert!(version.indexed_stored_value().is_some());
-    let original = OldMachineTerm::read_named(version.clone(), Box::new(source.clone()), kind);
+    let original = int32_read(version.clone(), source.clone());
 
     let source_pointer = Pointer::new(source.clone(), ProgramType::Int32.ptr());
     let target_pointer = Pointer::new(target.clone(), ProgramType::Int32.ptr());
@@ -121,10 +144,13 @@ fn rewriting_a_scalar_store_read_keeps_its_program_point() {
         TermRewrite::for_pointer_exact(&source, &target),
         TermRewrite::for_pointer_value_exact(&source_pointer, &target_pointer),
     ] {
-        let rewritten = rewrite.bits(&original);
-        let OldMachineTerm::MemoryLoad(point, address, load_kind) = rewritten else {
-            panic!("the rewritten term is a read");
-        };
+        let exports = KernelTermExport::machine_export_count();
+        let rewritten = rewrite.shared_machine_operand(&original).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let (point, address, load_kind) = rewritten
+            .borrowed_read_descriptor()
+            .expect("the rewritten term is a read");
         assert_eq!(point.read_version_id(), version.read_version_id());
         assert!(point.is_exact_read());
         assert!(point.indexed_stored_value().is_none());
@@ -148,11 +174,15 @@ fn rewriting_a_scalar_caller_store_read_keeps_its_program_point() {
         .indexed_integer_version(&source, kind)
         .expect("indexed caller store");
     assert!(version.indexed_stored_value().is_some());
-    let original = OldMachineTerm::read_named(version.clone(), Box::new(source.clone()), kind);
-    let rewritten = TermRewrite::for_pointer_exact(&source, &target).bits(&original);
-    let OldMachineTerm::MemoryLoad(point, address, load_kind) = rewritten else {
-        panic!("the rewritten term is a read");
-    };
+    let original = int32_read(version.clone(), source.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let mut rewrite = TermRewrite::for_pointer_exact(&source, &target);
+    let rewritten = rewrite.shared_machine_operand(&original).unwrap();
+    assert_eq!(rewrite.refusal(), None);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    let (point, address, load_kind) = rewritten
+        .borrowed_read_descriptor()
+        .expect("the rewritten term is a read");
     assert_eq!(point.read_version_id(), version.read_version_id());
     assert!(point.is_exact_read());
     assert!(point.indexed_stored_value().is_none());
@@ -198,75 +228,74 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
         fields: vec![AlgebraicValueType::Program(ProgramType::Int32.ptr())],
     }]
     .into();
-    let algebraic_type = AlgebraicType {
-        rigid: false,
-        name: "PointerScope".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "PointerScope".into(),
-                arguments: vec![],
-            },
-            variants,
-        )]))),
+    let algebraic_type = AlgebraicType::test_definition(
+        AlgebraicValueType::application("PointerScope".into(), vec![]),
+        variants,
+    );
+    let scrutinee = KernelTermImport::default().algebraic(&AlgebraicTerm {
+        algebraic_type,
+        node: AlgebraicTermNode::Variable(Variable(502)),
+    });
+    let selection = |first: Address, second: Address| {
+        argument(call("select", vec![argument(first), argument(second)]))
     };
-    let input = OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(AlgebraicTerm {
-            algebraic_type,
-            node: AlgebraicTermNode::Variable(Variable(502)),
-        }),
-        arms: vec![AlgebraicBitvectorMatchArm {
-            binding_names: Default::default(),
-            variant: "Node".into(),
-            bindings: vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
+    let input = KernelMatch::fixture(
+        KernelType::Program(ProgramType::Int32),
+        scrutinee,
+        vec![KernelMatchArm::import(
+            &mut KernelTermImport::default(),
+            "Node",
+            &[AlgebraicValue::Program(ProgramValue::typed_pointer(
                 Address::symbolic(bound),
                 ProgramType::Int32.ptr(),
             ))],
-            body: OldMachineTerm::ClickFunctionApplication {
-                name: "observe".into(),
-                arguments: vec![argument(call(
-                    "select",
-                    vec![
-                        argument(Address::symbolic(bound)),
-                        argument(Address::symbolic(free)),
-                    ],
-                ))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        }],
-    };
+            click_call(
+                "observe",
+                vec![selection(Address::symbolic(bound), Address::symbolic(free))],
+                DeclaredResultType::int32(),
+            ),
+            &Default::default(),
+        )],
+    )
+    .unwrap()
+    .into_term();
     let replacement = call("replacement", vec![argument(Address::symbolic(bound))]);
+    let exports = KernelTermExport::machine_export_count();
     let mut rewrite = TermRewrite::for_pointer_variable(free, &replacement);
-    let OldMachineTerm::AlgebraicMatch { arms, .. } = rewrite.bits(&input) else {
+    let result = rewrite.shared_machine_operand(&input).unwrap();
+    assert_eq!(rewrite.refusal(), None);
+    let KernelTermNode::Match(matched) = result.node() else {
         panic!("lost match")
     };
-    assert_eq!(rewrite.refusal(), None);
-    let AlgebraicValue::Program(ProgramValue::Pointer(renamed)) = &arms[0].bindings[0] else {
+    let AlgebraicValue::Program(ProgramValue::Pointer(renamed)) = KernelMatchArm::export_binding(
+        &matched.arms[0].bindings[0],
+        &mut KernelTermExport::default(),
+    )
+    .unwrap() else {
         panic!("lost binder")
     };
     assert_ne!(renamed.address(), &Address::symbolic(bound));
-    let expected = OldMachineTerm::ClickFunctionApplication {
-        name: "observe".into(),
-        arguments: vec![argument(call(
-            "select",
-            vec![
-                argument(renamed.address().clone()),
-                argument(replacement.clone()),
-            ],
-        ))],
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
-    assert_eq!(arms[0].body, expected);
+    // A call argument is keyed by the exact producer allocation. Check the
+    // rewritten call's own descriptor, including both nested pointer arguments.
+    let body = &matched.arguments[1];
+    assert_eq!(body.ty(), &KernelType::Program(ProgramType::Int32));
+    let application = body.captured_machine_application().expect("retained call");
+    assert_eq!(application.name(), "observe");
+    assert_eq!(application.declared().get(), Some(body.ty()));
+    assert_eq!(
+        application.arguments(),
+        &[selection(renamed.address().clone(), replacement.clone())]
+    );
     let unrelated = Address::symbolic(Variable(503));
     let mut shadowed = TermRewrite::for_pointer_variable(bound, &unrelated);
-    assert_eq!(shadowed.bits(&input), input);
+    assert_eq!(shadowed.shared_machine_operand(&input).unwrap(), input);
     assert_eq!(shadowed.refusal(), None);
 
     let source = Address::symbolic(free);
     let mut exact = TermRewrite::for_pointer_exact(&source, &replacement);
-    let _ = exact.bits(&input);
+    let _ = exact.shared_machine_operand(&input);
     assert_eq!(exact.refusal(), Some(RewriteRefusal::UnsupportedScope));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -274,28 +303,34 @@ fn pure_pointer_capture_cache_does_not_hide_a_free_occurrence_after_a_fold() {
     let item = Variable(610);
     let application = call(
         "select",
-        vec![PureFunctionArgument::Value(crate::kernel::int32(
-            OldMachineTerm::var(item),
+        vec![PureFunctionArgument::from(crate::kernel::int32(
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                item,
+            ),
         ))],
     );
-    let observed = OldMachineTerm::ClickFunctionApplication {
-        name: "observe".into(),
-        arguments: vec![argument(application)],
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
-    let fold = OldMachineTerm::RangeFold {
-        start: Box::new(OldMachineTerm::constant(0)),
-        end: Box::new(OldMachineTerm::constant(4)),
-        initial: Box::new(OldMachineTerm::constant(0)),
-        accumulator: Variable(611),
+    let observed = click_call(
+        "observe",
+        vec![argument(application)],
+        DeclaredResultType::int32(),
+    );
+    let fold = int32_fold_node(
+        int32_literal(0),
+        int32_literal(4),
+        int32_literal(0),
+        Variable(611),
         item,
-        body: Box::new(observed.clone()),
-    };
+        observed.clone(),
+    );
     let proposition = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&fold, &observed],
+            [
+                MachineOperandView::Shared(&fold),
+                MachineOperandView::Shared(&observed),
+            ],
         ),
         true,
     );
@@ -316,8 +351,9 @@ mod scaling_tests {
 fn numeric_pointer_rewrites_preserve_origin_and_selected_bounds() {
     let source = Address::symbolic(Variable(420));
     let target = Address::new("target".into(), AddressOffset::constant(0));
-    let original = Pointer::new(source.clone(), ProgramType::Int32.ptr())
-        .with_bounds(Some(SubobjectBounds::new(source.clone(), 4u32.into())));
+    let original = Pointer::new(source.clone(), ProgramType::Int32.ptr()).with_bounds(Some(
+        SubobjectBounds::new(source.clone(), &int32_literal(4)),
+    ));
     for mut rewrite in [
         TermRewrite::for_pointer_address_variable(Variable(420), &target),
         TermRewrite::for_pointer_exact(&source, &target),
@@ -329,7 +365,10 @@ fn numeric_pointer_rewrites_preserve_origin_and_selected_bounds() {
         assert_eq!(result.address(), &target);
         assert_eq!(result.provenance(), original.provenance());
         assert_eq!(result.bounds_owner(), original.bounds_owner());
-        assert_eq!(*result.bounds().unwrap().width(), 4u32.into());
+        assert_eq!(
+            *result.bounds().unwrap().width(),
+            crate::kernel::test_terms::machine_literal(crate::kernel::MachineIntegerType::Int32, 4)
+        );
         assert_eq!(result.bounds().unwrap().start(), &target);
         assert_ne!(
             result,
@@ -392,7 +431,7 @@ fn memory_relationship_rewrite_transports_only_a_complete_pointer_carrier() {
     );
     let target_base = Address::new(AddressBase::Heap(424_102), AddressOffset::constant(0));
     let target = Pointer::new(target_base.clone(), ProgramType::Int32.ptr())
-        .with_bounds(Some(SubobjectBounds::new(target_base, 4u32.into())));
+        .with_bounds(Some(SubobjectBounds::new(target_base, &int32_literal(4))));
     let relationship = |value: &Pointer| Proposition::ResourceContains {
         parent: Box::new(Resource::Composite {
             name: "holder".into(),
@@ -403,8 +442,8 @@ fn memory_relationship_rewrite_transports_only_a_complete_pointer_carrier() {
         }),
         child: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
             value,
-            0u32.into(),
-            1u32.into(),
+            &int32_literal(0),
+            &int32_literal(1),
             4,
         ))),
     };
@@ -450,8 +489,8 @@ fn a_full_pointer_rewrite_does_not_adopt_another_read_carrier_at_the_same_addres
     let input = Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
             &unrelated,
-            0u32.into(),
-            1u32.into(),
+            &int32_literal(0),
+            &int32_literal(1),
             4,
         ))),
         right: Box::new(Resource::Memory(
@@ -481,7 +520,7 @@ fn full_program_argument_pointer_rewrite_reaches_a_displaced_copy() {
         Pointer::new(
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
+                scale_int32(int32_variable(id), 1),
             ),
             ProgramType::UInt8.ptr(),
         )
@@ -522,7 +561,7 @@ fn displaced_symbolic_pointer_rewrite_keeps_selected_bounds() {
     );
     let target_address = Address::symbolic(Variable(916_212));
     let target = Pointer::new(target_address.clone(), ProgramType::UInt8.ptr()).with_bounds(Some(
-        SubobjectBounds::new(target_address.clone(), 4u32.into()),
+        SubobjectBounds::new(target_address.clone(), &int32_literal(4)),
     ));
     let shifted = source
         .clone()
@@ -541,7 +580,7 @@ fn displaced_symbolic_pointer_rewrite_keeps_selected_bounds() {
         .clone()
         .with_bounds(Some(SubobjectBounds::new(
             source.address().offset_by_bytes(1),
-            1u32.into(),
+            &int32_literal(1),
         )))
         .with_address(source.address().offset_by_bytes(1));
     let ProgramValue::Pointer(narrowed) = TermRewrite::for_pointer_value_exact(&source, &target)
@@ -553,7 +592,7 @@ fn displaced_symbolic_pointer_rewrite_keeps_selected_bounds() {
         narrowed.bounds(),
         Some(&SubobjectBounds::new(
             target_address.offset_by_bytes(1),
-            1u32.into()
+            &int32_literal(1)
         ))
     );
 
@@ -574,7 +613,7 @@ fn displaced_program_argument_rewrite_inherits_known_replacement_bounds() {
         Pointer::new(
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
+                scale_int32(int32_variable(id), 1),
             ),
             ProgramType::UInt8.ptr(),
         )
@@ -583,7 +622,7 @@ fn displaced_program_argument_rewrite_inherits_known_replacement_bounds() {
     let base = parameter(916_242);
     let target = base.clone().with_bounds(Some(SubobjectBounds::new(
         base.address().clone(),
-        4u32.into(),
+        &int32_literal(4),
     )));
     let input = source
         .clone()
@@ -634,8 +673,9 @@ fn displaced_original_pointer_keeps_its_bounds_beside_a_view_equality() {
 #[test]
 fn displaced_copy_keeps_a_domain_not_named_by_the_full_equality() {
     let numeric = Address::symbolic(Variable(916_261));
-    let original = Pointer::new(numeric.clone(), ProgramType::UInt8.ptr())
-        .with_bounds(Some(SubobjectBounds::new(numeric.clone(), 4u32.into())));
+    let original = Pointer::new(numeric.clone(), ProgramType::UInt8.ptr()).with_bounds(Some(
+        SubobjectBounds::new(numeric.clone(), &int32_literal(4)),
+    ));
     let memory = intern_memory(SymbolicMemory::new());
     let source = Pointer::from_read(
         numeric.clone(),
@@ -658,21 +698,29 @@ fn displaced_copy_keeps_a_domain_not_named_by_the_full_equality() {
     assert_eq!(actual.bounds_owner(), original.bounds_owner());
     assert_eq!(
         actual.bounds(),
-        Some(&SubobjectBounds::new(target.address().clone(), 4u32.into()))
+        Some(&SubobjectBounds::new(
+            target.address().clone(),
+            &int32_literal(4)
+        ))
     );
 }
 
 #[test]
 fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
-    let word = OldMachineTerm::var(Variable(911));
-    let bits =
-        OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3));
+    let _session = VerificationSession::enter();
+    let word = uint64_var(Variable(911));
+    let bits = machine_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::BitwiseAnd,
+        word.clone(),
+        uint64_literal(!3),
+    );
     for value in [0, 1, 2, 3, 4, 5, u64::MAX] {
         for displacement in [0, 8] {
-            let mut input =
-                Address::from_integer_address(bits.clone()).expect("numeric test address");
+            let mut input = Address::from_integer_address(MachineOperandView::Shared(&bits))
+                .expect("numeric test address");
             input.set_offset(AddressOffset::constant(displacement));
-            let replacement = OldMachineTerm::uint64_constant(value);
+            let replacement = uint64_literal(value);
             let mut rewrite = TermRewrite::for_bits(&word, &replacement);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
@@ -684,15 +732,15 @@ fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
                 let AddressBase::PureFunctionApplication(application) = output.base.clone() else {
                     panic!("a nonzero integer must retain its opaque address")
                 };
-                let word = application.integer_address_operand().unwrap();
+                let word = application.integer_address_root().unwrap();
                 assert_eq!(
-                    word.written_machine_leaf(),
+                    MachineOperandView::Shared(word).written_leaf(),
                     Some(WrittenMachineLeaf::Literal(
                         MachineIntegerType::UInt64,
                         u128::from(value & !3),
                     )),
                 );
-                assert!(!word.has_written_machine_output());
+                assert!(!word.has_machine_leaf_output());
             }
         }
     }
@@ -722,14 +770,17 @@ fn reconstructed_pointer_substitution_keeps_its_selected_read_cold() {
     let AddressBase::PureFunctionApplication(application) = &output.base else {
         panic!("expected reconstructed address");
     };
-    let word = application.integer_address_operand().unwrap();
-    let (format, selected) = word.written_machine_read().expect("rewritten read");
+    let word = application.integer_address_root().unwrap();
+    let selected = word.owned_integer_read().expect("rewritten read");
     let (selected_point, selected_cell, kind) = selected.written_read_parts();
-    assert_eq!(format, MachineIntegerType::UInt64);
+    assert_eq!(
+        word.ty(),
+        &crate::kernel::KernelType::Program(crate::kernel::ProgramType::UInt64)
+    );
     assert_eq!(kind, LoadKind::Bits64);
     assert_eq!(selected_cell, &target);
     assert!(selected_point.written_read_key() == point.written_read_key());
-    assert!(!word.has_written_machine_output());
+    assert!(!word.has_machine_leaf_output());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 
     restore_load_variable_registry(&unregistered);
@@ -737,16 +788,17 @@ fn reconstructed_pointer_substitution_keeps_its_selected_read_cold() {
     let mut rewrite = TermRewrite::for_pointer_exact(&source, &target);
     assert_eq!(rewrite.pointer(&output), output);
     assert!(rewrite.refusal().is_some());
-    assert!(!word.has_written_machine_output());
+    assert!(!word.has_machine_leaf_output());
 }
 
 #[test]
 fn exact_displacement_replacement_keeps_the_retained_offset() {
     let _session = VerificationSession::enter();
-    let index = SharedMachineIntegerTerm::index(
+    let index = SharedMachineIntegerTerm::from_shared(
         MachineIntegerType::UInt64,
-        OldMachineTerm::var(Variable(1008337)),
-    );
+        uint64_var(Variable(1008337)),
+    )
+    .unwrap();
     let from = AddressOffset::int64_scaled(index, 8, true);
     let to = AddressOffset::raw_add(from.clone(), AddressOffset::constant(16));
     let displacement = |left| AddressOffset::raw_add(left, AddressOffset::constant(40));

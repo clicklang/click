@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::{int32_literal, stored};
 #[test]
 fn ambient_loadability_enumeration_charges_every_visited_fact() {
     for size in [8u64, 32, 128] {
@@ -8,7 +9,7 @@ fn ambient_loadability_enumeration_charges_every_visited_fact() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::symbolic(Variable(670_000 + index)),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: stored(int32_literal(4)),
                 wide: false,
             });
         }
@@ -37,7 +38,7 @@ fn witness_collection_stops_when_its_work_budget_is_exhausted() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::symbolic(Variable(680_000 + index)),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: stored(int32_literal(4)),
                 wide: false,
             });
         }
@@ -50,7 +51,7 @@ fn witness_collection_stops_when_its_work_budget_is_exhausted() {
                 crate::kernel::search::ProofSearch::derive_exists_from_witness(
                     &(context),
                     Variable(690_000),
-                    &Sort::ProgramInt32,
+                    &Sort::INT32,
                     &body,
                 )
             })
@@ -59,10 +60,7 @@ fn witness_collection_stops_when_its_work_budget_is_exhausted() {
         assert!(work <= 20, "the exhausted planner kept walking: {work}");
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

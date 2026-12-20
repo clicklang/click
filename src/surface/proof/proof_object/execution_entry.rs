@@ -157,19 +157,20 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    /// Tests the indexed contradiction before dispatching a written closer.
+    /// Discharge a contradicted frontier on the same kernel evidence
+    /// for a written closer and an eliminated continuation.
     pub(in crate::surface::proof) fn try_close_refuted_frontier(
         &self,
-        source_index: usize,
+        source_index: Option<usize>,
     ) -> Result<Option<Self>, ClickError> {
         if self.is_at_function_exit() || !self.facts().holds_false() {
             return Ok(None);
         }
-        let proof = self.clone().at_source_tactic(source_index);
+        let proof = source_index.map_or_else(|| self.clone(), |index| self.at_source_tactic(index));
         let view = proof.execution_view()?;
         let state = proof
             .state
-            .finish_refuted_frontier(None, view.context.function, view.context.arguments)
+            .finish_refuted_frontier(view.context.function, view.context.arguments)
             .map_err(|message| proof.step_error(message))?;
         let node = ProofNode::step_child(
             &proof.node,
@@ -181,16 +182,6 @@ impl<'a> Proof<'a> {
             node,
             ..proof
         }))
-    }
-
-    pub(in crate::surface::proof) fn ends_with_frontier_close(&self) -> bool {
-        self.node.focused_branch == self.focused_branch_id()
-            && self
-                .node
-                .step
-                .as_deref()
-                .is_some_and(ProofStep::ends_refuted_path)
-            && self.is_at_function_exit()
     }
 
     /// Borrows a checked execution frontier without exporting mutable proof
@@ -264,25 +255,6 @@ impl<'a> Proof<'a> {
                 self.step_error("post-execution tactics can be scheduled only at function exit")
             );
         }
-        if execution.presentation.finished_by_loop_guard
-            && !matches!(tactic, PostExecutionTactic::ImplicitSolve)
-        {
-            return Err(self
-                .clone()
-                .at_source_tactic(source_index)
-                .step_error("the loop's finishing guard leaves no continuation for this tactic"));
-        }
-        if let Some(tactic_name) = execution.presentation.finished_execution_split
-            && !matches!(
-                tactic,
-                PostExecutionTactic::ImplicitSolve | PostExecutionTactic::CloseOpen { .. }
-            )
-        {
-            return Err(self
-                .clone()
-                .at_source_tactic(source_index)
-                .no_split_continuation(tactic_name));
-        }
         // A terminal join restores the parent's locals. Each arm's deferred
         // tactics still refer to the aliases its checked calls introduced.
         // Capture the persistent map here, before that lexical scope is left.
@@ -355,7 +327,6 @@ impl<'a> Proof<'a> {
                                             | PostExecutionTactic::ImplicitSolve
                                             | PostExecutionTactic::Deduce(_)
                                             | PostExecutionTactic::Have(_)
-                                            | PostExecutionTactic::ReturnJoin { .. }
                                     ),
                                 },
                             );
@@ -387,7 +358,6 @@ impl<'a> Proof<'a> {
                 if begin_tactic_expansion_capture(
                     expansion_capture,
                     nested_source_index,
-                    &execution.presentation.expansion,
                     context.constants.proof_site.as_ref(),
                 ) {
                     Some(DeferredTacticCapture {
@@ -403,7 +373,6 @@ impl<'a> Proof<'a> {
             } else if begin_tactic_expansion_capture(
                 expansion_capture,
                 source_index,
-                &execution.presentation.expansion,
                 context.constants.proof_site.as_ref(),
             ) {
                 Some(DeferredTacticCapture {
@@ -417,7 +386,6 @@ impl<'a> Proof<'a> {
                             | PostExecutionTactic::ImplicitSolve
                             | PostExecutionTactic::Deduce(_)
                             | PostExecutionTactic::Have(_)
-                            | PostExecutionTactic::ReturnJoin { .. }
                     ),
                 })
             } else {

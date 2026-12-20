@@ -5,25 +5,28 @@
 
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::{int32_literal, root_condition as conditions};
 
 pub(super) fn binder(id: u64) -> StoredConditionTerm {
     crate::kernel::StoredConditionTerm::variable(Variable(id))
 }
 
-pub(super) fn word(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+pub(super) fn word(id: u64) -> crate::kernel::KernelTerm {
+    crate::kernel::test_terms::int32_var(Variable(id))
 }
 
 /// `x > 0` over the `int32` word `x`.
 pub(super) fn positive(id: u64) -> StoredConditionTerm {
-    StoredConditionTerm::signed_greater_than(word(id), OldMachineTerm::constant(0))
+    conditions::signed_greater_than(word(id), int32_literal(0))
 }
 
 /// The application `name(x)` of a `-> Bool` function to the `int32` word `x`.
 pub(super) fn applied(name: &str, id: u64) -> StoredConditionTerm {
     let call = crate::kernel::SharedPureApplication::intern(
         name.into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(word(id)))],
+        vec![PureFunctionArgument::from(
+            crate::kernel::test_terms::int32_value(word(id)),
+        )],
     );
     StoredConditionTerm::from_written_call(&call)
 }
@@ -31,7 +34,7 @@ pub(super) fn applied(name: &str, id: u64) -> StoredConditionTerm {
 fn unfolding_equation(name: &str, id: u64, body: impl Into<StoredConditionTerm>) -> Proposition {
     use crate::kernel::{KernelTerm, KernelType};
     let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
-    let call = KernelTerm::checked_call(KernelType::Bool, name.into(), vec![argument]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![argument]);
     let equality = KernelTerm::boolean_equal_raw([call, body.into().kernel_operand()]);
     Proposition::condition_is(StoredConditionTerm::from_root(equality).unwrap(), true)
 }
@@ -238,7 +241,7 @@ fn cold_equation_partner_lookup_keeps_call_roots() {
     use crate::kernel::{BooleanOperandView, KernelTerm, KernelType};
     let _session = VerificationSession::enter();
     let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(39));
-    let call = KernelTerm::checked_call(KernelType::Bool, "indexed".into(), vec![argument]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "indexed".into(), vec![argument]);
     let literal = KernelTerm::boolean_literal(true);
     let written_call = applied("indexed", 39);
     for polarity in [true, false] {
@@ -293,21 +296,17 @@ fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let visible = Address::symbolic(Variable(591));
     let hidden = Address::symbolic(Variable(592));
+    let format = crate::kernel::KernelFloatType::Float32;
     let read = |address: &Address| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            address.clone(),
-            LoadKind::Float32,
-        )
+        KernelTerm::float_read(format, ProgramPoint::at(&memory), address.shared().clone())
     };
     let mut import = KernelTermImport::default();
-    let argument = import.boolean_call_operand(PureFunctionArgument::Value(
-        crate::kernel::float32(read(&hidden)),
-    ));
-    let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
-    let comparison = crate::kernel::KernelFloatType::Float32
-        .classification(read(&visible), FloatClassification::Finite)
-        .kernel_operand();
+    let argument = import.boolean_call_operand(PureFunctionArgument::from(crate::kernel::float32(
+        read(&hidden),
+    )));
+    let call = KernelTerm::fixture_call(KernelType::Bool, "contains_read".into(), vec![argument]);
+    let comparison =
+        KernelTerm::float_classify(format, FloatClassification::Finite, read(&visible)).unwrap();
     let equality = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
     let stored = StoredConditionTerm::from_root(equality.clone()).unwrap();
     let mut context = PureFactContext::new();
@@ -331,7 +330,7 @@ fn admission_indexes_keep_boolean_calls_exact_inside_compound_comparison_keys() 
     use super::observation_comparisons::PropositionKey;
     use crate::kernel::{KernelTerm, KernelType};
     let _session = VerificationSession::enter();
-    let call = KernelTerm::checked_call(KernelType::Bool, "exact_call".into(), vec![]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "exact_call".into(), vec![]);
     let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
     let fact = Proposition::condition_is(stored, true);
     let mut context = PureFactContext::new();
@@ -355,7 +354,7 @@ fn first_call_admission_keeps_its_root_and_matches_native_graph_truth() {
     for truth in [false, true] {
         let name = if truth { "admit_yes" } else { "admit_no" };
         let arg = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(597));
-        let call = KernelTerm::checked_call(KernelType::Bool, name.into(), vec![arg]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![arg]);
         let condition = StoredConditionTerm::from_root(call.clone()).unwrap();
         let source = Proposition::condition_is(condition.clone(), truth);
         let mut context = PureFactContext::new().assume_proposition(source.clone());
@@ -429,7 +428,7 @@ fn applications_to_equal_arguments_are_congruent() {
         None
     );
     let equal_arguments =
-        context.assume_condition_field(StoredConditionTerm::int32_equal(word(50), word(51)), true);
+        context.assume_condition_field(conditions::int32_equal(word(50), word(51)), true);
     assert_eq!(
         equal_arguments.decide_boolean_operand(
             StoredConditionTerm::boolean_equal_raw(left.clone(), right.clone()).operand_view()
@@ -525,12 +524,19 @@ fn substitution_reaches_every_part_of_a_bool_value() {
 }
 
 /// `b as int32` (rule C1, Stage 5).
-pub(super) fn cast(condition: impl Into<StoredConditionTerm>) -> OldMachineTerm {
-    OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, condition.into())
+pub(super) fn cast(condition: impl Into<StoredConditionTerm>) -> crate::kernel::KernelTerm {
+    crate::kernel::KernelTerm::bool_cast(
+        MachineIntegerType::Int32,
+        condition.into().kernel_operand(),
+    )
+    .expect("Boolean condition")
 }
 
-fn word_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
-    StoredConditionTerm::int32_equal(left, right)
+fn word_equal(
+    left: crate::kernel::KernelTerm,
+    right: crate::kernel::KernelTerm,
+) -> StoredConditionTerm {
+    conditions::int32_equal(left, right)
 }
 
 /// Rule C1 links a cast with its `Bool` both ways: the constant the cast's
@@ -544,10 +550,7 @@ fn rule_c1_links_a_cast_with_its_bool_in_both_directions() {
     let with = |value: u32, truth: bool| {
         PureFactContext::new()
             .assume_condition_field(word_equal(x.clone(), cast(b.clone())), true)
-            .assume_condition_field(
-                word_equal(x.clone(), OldMachineTerm::constant(value)),
-                truth,
-            )
+            .assume_condition_field(word_equal(x.clone(), int32_literal(value)), truth)
     };
     assert_eq!(
         with(0, true).decide_boolean_operand(b.operand_view()),
@@ -567,13 +570,12 @@ fn rule_c1_links_a_cast_with_its_bool_in_both_directions() {
     );
     let decided = PureFactContext::new().assume_stored_condition(b.clone(), true, None);
     assert_eq!(
-        decided.decide_boolean_operand(
-            word_equal(cast(b.clone()), OldMachineTerm::constant(1)).producer_view()
-        ),
+        decided
+            .decide_boolean_operand(word_equal(cast(b.clone()), int32_literal(1)).producer_view()),
         Some(true)
     );
-    let two = PureFactContext::new()
-        .assume_condition_field(word_equal(cast(b), OldMachineTerm::constant(2)), true);
+    let two =
+        PureFactContext::new().assume_condition_field(word_equal(cast(b), int32_literal(2)), true);
     assert!(two.is_inconsistent());
 }
 
@@ -619,17 +621,20 @@ fn a_bool_equality_fact_decides_one_operand_from_the_other() {
 fn a_bool_binder_takes_the_truth_of_its_instance() {
     let _session = VerificationSession::enter();
     let flag = Variable(90);
-    let value = OldMachineTerm::bool_cast_stored(
-        MachineIntegerType::UInt8,
-        crate::kernel::StoredConditionTerm::variable(flag),
-    );
+    let cast = |condition: &StoredConditionTerm| {
+        crate::kernel::proof::term_rewrite::bool_cast_root(condition)
+    };
+    let value =
+        crate::kernel::StoredMachineTerm::from_root(cast(&StoredConditionTerm::variable(flag)))
+            .expect("Bool cast word");
     let instance = applied("q", 91);
-    let substituted = crate::kernel::reasoning::substitute_bitvector_variable(
+    let substituted = crate::kernel::reasoning::substitute_bitvector_variable_in_word(
         &value,
         flag,
-        &OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, instance.clone()),
+        &cast(&instance),
     );
-    assert_eq!(substituted.bool_cast_operand(), Some(&instance));
+    let MachineOperandView::Shared(root) = substituted.operand_view();
+    assert_eq!(root, &cast(&instance));
 }
 #[cfg(test)]
 mod scaling_tests {

@@ -57,8 +57,9 @@ remains supported.
 - `loop { ... }`: prove a C loop from its invariants, which the back edge
   closes member by member with `close()`. See [Execution](#execution) and
   [Resources and transport](#resources-and-transport).
-- `close()`: close the first open goal. Use `deduce(...)` to
-  close it from the listed premises. See [Automation and search](#automation-and-search)
+- `close()`: close the first open goal. Use [`deduce(...)`](#simplification-with-selected-premises)
+  when you know which facts should imply the goal in one step, even if you
+  don't remember the theorem's name. See [Automation and search](#automation-and-search)
   for the different proof-clause forms and their defaults.
 - `have P by ...`: prove an intermediate fact and add it to the context. See
   [Proposition reasoning](#proposition-reasoning).
@@ -106,16 +107,25 @@ when the default misses or when a proof must not search.
 - **Equalities and states.** `rewrite(from, to)` rewrites the goal with an
   equality at the current state.
   To establish a fact after a state change, write `have Q;`. Its closer
-  searches for a frame proof. For explicit evidence, use `preserve` for a
-  read across a separated footprint and apply that equality with `rewrite`.
+  searches for a frame proof. For explicit evidence, prove a read equality
+  across a separated footprint and apply that equality with `rewrite`.
   A full pointer-value equality also rewrites displaced copies such as `p + i`,
   retaining their selected bounds. An equality of `address(p)` and `address(q)`
   supplies numeric addresses without transferring object identity or bounds.
 - **Case splits: `if`, `cases`, `match`, `branch`.** `if P` splits on any
   proposition. `cases` checks that its written alternatives cover the path.
-  `match` splits on constructors and `branch` follows a C `if`. Arms that
+  `match` splits on constructors and `branch` follows a C `if`. Expansion
+  keeps the C split as `branch`. A proof `if` splits only the proof, even
+  if its condition matches the C test and both arms begin with `step()`.
+  Arms that
   reach a common program point can rejoin and carry their common facts.
   An `ensuring` interface adds obligations at the join.
+  After return, an arm of `if`, `cases` or `match` can open a resource to
+  prove `false`. If every case of a nested split proves `false`, the whole
+  arm is impossible. Only the surviving arms contribute facts and resource
+  state to the join. Proving an ordinary `ensuring` fact still leaves the
+  arm responsible for restoring its resources.
+  See [nested resource refutations](https://github.com/clicklang/click/blob/master/mdtests/partial_join_return_resource_refutation.md).
 
 ## Automation and search
 
@@ -345,8 +355,8 @@ the one execution transition that fails.
 | `step()` | simple | Core | Execute one checked statement transition. | [Reference](#single-statements) |
 | `let { result: name } = step()` | simple | Specialized | Bind a checked assignment, call, or scalar step result. | [Reference](#binding-a-statement-result) |
 | `step_until(statement(i).entry)` | smart | Specialized | Execute up to a selected source point, or to `function.exit`, without splitting. | [Reference](#execution-to-a-point) |
-| `branch [ensuring { ... }] { true => { ... } false => { ... } }` | control | Core | Prove and join the arms of source control flow. | [Reference](#source-branches) |
-| `finish()` | control | Core | Prove the nearest enclosing goal in one arm and leave the join. | [Reference](#source-branches) |
+| `branch [ensuring { ... }] { true => { ... } false => { ... } }` | control | Core | Prove and join the arms of source control flow. | [Reference](#source-branches), [Switch](#source-switch-branches) |
+| `finish()` | control | Core | Prove the nearest enclosing goal in one arm and leave the join. | [Reference](#finishing-an-arm) |
 | `loop [name] { ... }` | control | Core | Prove a loop from its invariants and ranking obligations. | [Reference](#loop-transitions) |
 | `step(Contract)` | simple | Specialized | Select a named contract for a call. | [Reference](#calls-through-named-contracts) |
 | `step(callee, { binder: instance })` | simple | Specialized | Map a call's instance binders and value parameters, and name what it produces. | [Reference](#calls-with-binder-maps) |
@@ -757,10 +767,13 @@ carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
 
-Write `finish();` directly in a C branch arm.
-Its remaining tactics can step through the rest of the C arm and the shared
-code privately. They prove the function's postconditions or, in `maintain`,
-finish the enclosing iteration. A C return also leaves the join. Prove its
+Write `finish();` in a C branch arm. In a function proof or a loop's
+`maintain` block, you can also write it inside a nested proof `if`, `cases`,
+or `match` (see `mdtests/finish_nested_c_branch.md`,
+`mdtests/finish_nested_c_dispatch.md` and `mdtests/finish_nested_maintenance.md`).
+The remaining tactics in that arm can step privately through the rest of
+the C arm and the shared code. They prove the function's postconditions or,
+in `maintain`, finish the enclosing iteration. A C return also leaves the join. Prove its
 postconditions inside that arm. Only an arm that reaches the continuation
 owes the branch's `ensuring` assertions. If every arm returns, the branch
 ends the proof and no tactics can follow it. See `mdtests/branch_arm_finish.md`,
@@ -797,6 +810,36 @@ through local pointers keep their declared element types.
 
 **Checked examples:** [`frontier_branch.md`](https://github.com/clicklang/click/blob/master/mdtests/frontier_branch.md), [`branch_interface_mixes_current_and_past_reads.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_mixes_current_and_past_reads.md), [`branch_interface_keeps_model_pointer_names.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_keeps_model_pointer_names.md), [`branch_interface_loaded_wide_pointer.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_loaded_wide_pointer.md)
 
+### Finishing an arm
+
+**Form:** `finish()`
+
+Use `finish();` inside a split when this path can prove the enclosing
+goal on its own. The tactics after `finish()` in the arm prove that goal.
+The path leaves the join, so it owes no `ensuring` assertions for the
+split it leaves. Facts established only on that path stay local.
+
+The nearest active goal wins. In a theorem or `have` this can be the
+enclosing proposition. After return or throw, a nested `finish()` inside
+an arm already proving an outer `ensuring` must establish that outer
+interface. It still owes every fact and resource at that outer join.
+A `with` scope restores its resource on exit and introduces no goal.
+
+While execution can still change the program state, `ensuring` describes
+the future join. The remaining steps can run to return and prove the
+postconditions, or finish an iteration in `maintain`. See the
+[nested example](https://github.com/clicklang/click/blob/master/mdtests/finish_establishes_the_enclosing_interface.md).
+
+The continuation runs only on the surviving arms. If a checked fact
+rules out the last arm that could continue, the checker skips the
+continuation. If all arms explicitly finish and none is ruled out,
+remove the unreachable continuation or let an arm rejoin.
+
+Write `finish();` once in the arm. To continue at the join, omit it and
+establish the join assertions instead. For examples see
+[a private C path](https://github.com/clicklang/click/blob/master/mdtests/branch_arm_finish.md)
+and [a finishing path in maintenance](https://github.com/clicklang/click/blob/master/mdtests/finish_nested_maintenance.md).
+
 ### Source switch branches
 
 **Form** `branch [ensuring { ... }] { 0 => { ... } 1 => { ... } default => { ... } }`
@@ -815,6 +858,10 @@ program point. The join keeps their common facts and checks any written
 `ensuring` interface. A case that returns proves the function's claims
 in its arm. The continuing cases rejoin even when a returning case is
 written between them. See [the mixed switch example](https://github.com/clicklang/click/blob/master/mdtests/switch_joins_continuing_cases.md).
+Inside `maintain`, a switch arm can call `finish()` to prove the rest of
+the iteration privately. At the back edge it owes the loop invariant and
+decrease. Only arms that rejoin owe the switch interface
+(see `mdtests/switch_finish_maintenance.md`).
 Expansion keeps the labeled `branch` and expands the proof in each arm.
 An arm that the checked selector rules out needs no proof.
 
@@ -831,6 +878,12 @@ iteration is a path that reaches the body's end, a `continue`, a `break`, or a
 function `return`: a `continue` is the back edge; a `break` closes no invariant
 and joins the loop's ordinary exits; and a `return` is terminal for the function
 and owes neither the invariant nor ranking bundle.
+
+An `initialize by { ... }` script proves [one conjunction at loop entry](../../concepts/loops-and-invariants.md#what-initialize-proves).
+It includes every invariant and the conditions required to read it. The
+script runs once. A `have` establishes the fact it states, in any order,
+and the explicit or implicit `close()` handles the remaining obligations.
+The program cannot advance during initialization.
 
 A `maintain by { ... }` script works like a function proof. When it ends, or
 when its tactics stop inside the body and the rest of the body runs implicitly
@@ -850,6 +903,15 @@ closure as one `have <member> by { ... }` per member at the end of the
 `maintain` script, omitting members already available as facts. The retired
 `close_invariants` tactic is rejected by the parser
 ([`close_invariants_is_retired.md`](https://github.com/clicklang/click/blob/master/mdtests/close_invariants_is_retired.md)).
+
+Inside `maintain`, a split checks each live arm once. A `finish()` in an
+arm gives that arm the rest of the iteration to prove. If every path
+through a nested split finishes, the enclosing arm has no continuation
+and owes no join assertions. Other arms still rejoin at their shared
+program point, including the end of the loop body. The tactics after the
+split run once, with the facts common to those arms. Adding `ensuring {}`
+leaves that behavior unchanged. See `mdtests/maintenance_nested_finish.md`
+and `mdtests/maintenance_join_at_body_end.md`.
 
 An optional `otherwise { ... }` block runs a fixed-state proof at the loop's
 false-guard exit, with the loop invariants available there. Use tactics such
@@ -1053,7 +1115,7 @@ bindings and omits empty maps.
 
 A call publishes the callee's postconditions. It does not search memory history
 to turn symbolic reads in those postconditions into extra constant equalities.
-Establish the needed read equality in the proof; use `preserve(...)`
+Establish the needed read equality in the proof; prove footprint separation
 when it crosses a memory effect. Already-available equalities remain usable by
 `close()` and explicit arithmetic or rewrite steps.
 
@@ -1226,12 +1288,12 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | --- | --- | --- | --- | --- |
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
-| `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises) |
+| `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises), [Arithmetic](#arithmetic-with-selected-premises) |
+| `deduce()` | smart | Specialized | Close a goal without citing facts. | [Reference](#arithmetic-search) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
 | `check_termination_component("f", mode)` | simple | Expansion output | Classify a generated recursive component using established premises. | [Reference](#termination-checks) |
 | `check_termination_callbacks()` | simple | Expansion output | Classify callback safety using established strict return premises. | [Reference](#termination-checks) |
 | `close()` | smart | Core | Try the direct goal check, then search if it fails. | [Reference](#closing-a-goal) |
-| `preserve(resource, region)` | simple | Specialized | Preserve a selected read across a separated effect. | [Reference](#preservation) |
 | `rewrite(from, to)` | simple | Core | Rewrite the goal using an equality. | [Reference](#rewriting) |
 | `intro() { ... }` | control | Core | Introduce a universal binder or implication premise. | [Reference](#introducing-a-binder-or-premise) |
 | `intro(name) { ... }` | control | Specialized | Choose the name introduced into the block. | [Reference](#naming-an-introduced-binder) |
@@ -1241,7 +1303,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | `apply(theorem(args))` | simple | Core | Apply a theorem and prove any open prerequisites. | [Reference](#theorem-application) |
 | `reveal(f(args))` | simple | Core | Add one defining equality. | [Reference](#revealing-definitions) |
 | `match value [ensuring { ... }] { Type::Variant(fields) => { ... } ... }` | control | Core | Prove each constructor case of an algebraic value. | [Reference](#constructor-matches) |
-| `let ih = induct(value)` | simple | Core | Introduce scalar or structural induction. | [Reference](#proposition-reasoning) |
+| `let ih = induct(value)` | simple | Core | Introduce scalar or structural induction. | [Scalar](#scalar-induction), [Algebraic](#algebraic-induction) |
 | `apply(ih(m))` | simple | Core | Apply an induction hypothesis, looking up its premises. | [Reference](#induction-hypothesis-application) |
 | `have P by { ... }` | control | Core | Prove and retain a named or unnamed fact. | [Reference](#intermediate-facts) |
 | `if P [ensuring { ... } then] { ... } else { ... }` | control | Core | Split a proof on a chosen proposition. | [Reference](#proposition-branches) |
@@ -1263,7 +1325,12 @@ intrinsic bounds at introduction; these type facts need no extra `intro()`.
 A written range quantifier still has its explicit range-membership guard.
 
 `all { A => { ... } B => { ... } }` gives each conjunct a separate
-proof. Each arm inherits the parent assumptions, and facts proved in an arm
+proof. Labels can appear in either order. A label can name a grouped
+conjunction with a fact name, just as it can name a single conjunct.
+Comparisons also match with operands exchanged and the relation mirrored,
+such as `x == y` and `y == x`, or `x > 0` and `0 < x`.
+[Checked example](https://github.com/clicklang/click/blob/master/mdtests/all_conjunct_labels.md).
+Each arm inherits the parent assumptions, and facts proved in an arm
 stay in that arm. The `all` location owns expansion and profiling of its
 nested proofs.
 
@@ -1273,16 +1340,17 @@ the same proof state, followed like every script by the implicit tail. A
 with the frontier it stands at; the end of a body is one `step()` of its own
 (`mdtests/solve_before_exit_in_arm_names_the_frontier.md`).
 
-Inside a `have` body, a tactic that has closed the goal may be followed by
-`close()`, which asserts the completed judgment without emitting a step.
-Any other tactic after closure names the tactic that discharged the goal
+Every explicit `close()` needs an open goal. Consecutive closers can
+discharge successive contract goals. Once a proposition is proved, a
+further tactic in its block names the tactic that discharged the goal
 (`mdtests/tactic_after_closed_goal_is_named.md`).
 
 Scalar `induct` is available only in a pure theorem and may follow earlier
-proof steps while the original theorem goal remains focused. Its hypothesis
-is introduced at that step. The algebraic form is the enclosing control
-tactic and therefore the only top-level tactic; its constructor arms contain
-the proof steps. It is never inserted by `close()` or the implicit closer.
+proof steps while the original theorem goal remains focused. Both scalar
+and structural induction introduce a hypothesis at the declaration.
+A later `match` on the inducted datatype value makes the hypothesis
+available for immediate recursive fields. Neither form is inserted by
+`close()` or the implicit closer.
 
 The algebraic hypothesis takes the theorem's complete parameter list in
 declaration order. Only the inducted position is restricted: it must name a
@@ -1316,15 +1384,12 @@ expanded proof spells one `have` per non-vacuous instance (typically using
 `intro`, `instantiate(...)`, and `close()` with any needed frame proofs),
 and `enumerate()` checks exactly those instances against the goal's own
 guard-derived ranges. For a predicate goal, the closer opens a separate proof
-of the body that binds the instances. Proof search proves nearest pairs
-first so a wider span can cite its neighbours. Instances are lowered lazily: a missing instance stops `enumerate` before
-visiting the rest of the numeric range, and search also stops generating
-instances at its first failed proof. The finite-universal planner and its
-retained certificate checker use the same lazy range order and still require
-every in-range instance for success. This keeps refusal of a false frame over
-a large constant range from materializing every element. Click never
-instantiates by search: an in-range instance that is neither vacuous nor
-written fails.
+of the body that binds the instances. For a table of at most 256 tuples,
+`close()` can try enumeration automatically. Search visits nearest pairs
+first so wider spans can cite their neighbours. For larger tables it can
+still try a symbolic proof. Write `enumerate()` to request the full check.
+The checker visits tuples in range order and stops at the first missing
+instance. It never searches for a proof of an instance.
 
 Proof-level `if` and `cases` answer different questions. `if P` is an
 excluded-middle split: the else case assumes `not P`, so it cannot eliminate a
@@ -1624,21 +1689,47 @@ search plus leaves.
 
 **Form:** `deduce(P, ...)`
 
-Each argument cites an available proposition. `deduce()` uses zero ambient premises.
+Use `deduce` when you have a particular logical step in mind. In a large
+library you may remember that two facts together imply the goal without
+remembering the theorem's name, argument order, or exact statement. Write
+`deduce(A, B)` to give Click the premises. The current goal supplies the
+conclusion. For example, in the [checked example](https://github.com/clicklang/click/blob/master/mdtests/deduce_discovers_one_theorem.md),
+`deduce(bounded_by(a, b), 0 <= a)` proves `in_range(a)` even though
+`range_from_bound` groups the premises into one conjunction in the other order.
+
+Use `apply` when you know the theorem and `close()` when you want Click to
+choose the relevant facts. Each argument to `deduce` cites an available
+proposition. `deduce()` uses zero ambient premises.
+
 The design goal is to find a single visible theorem application when its conclusion
 and premises directly match the goal and the cited facts. The supported matching
 fragment and search budget are described below.
+
+For a [preservation](#preservation) step, list the footprint separation
+in either order. Include any needed entry definedness, entry viewability
+or symbolic containment fact. For example, after a store to a separate
+cell, prove `defined(*p)` with
+`deduce(separate(statement(0).footprint, memory(*p)), at(statement(0).entry, defined(*p)));`.
+See the [checked example](https://github.com/clicklang/click/blob/master/mdtests/deduce_preserves_a_separated_observation.md)
+and [missing entry fact](https://github.com/clicklang/click/blob/master/mdtests/deduce_preservation_requires_listed_definedness.md).
 
 The listed premises must supply the branch condition. The rejection fixture
 `mdtests/deduce_rejects_ambient_condition.md` shows a condition held in
 the surrounding proof and omitted from the list.
 
-**Specialized.** Write it when `close()` picks the wrong premises or searches too
-long, to restrict it to the named facts. On a proposition goal, including a
+**Specialized.** Selecting premises can also help when `close()` picks the
+wrong facts or searches too long. On a proposition goal, including a
 contract claim after function exit, search using exactly the listed proposition
 facts. A preceding `have` is available on each outcome where it was proved;
 grouped proposition and ownership claims retain their checked resource
 transition.
+
+For an exact member goal such as `count(item(pool, p)) == 0`,
+`deduce(count(item(pool, _)) == 0)` can apply the empty-population law.
+`close()` can find that same premise in scope. Expansion records
+`apply(population_member_count_zero(count(item(pool, p))))`.
+See the [checked example](https://github.com/clicklang/click/blob/master/mdtests/discover_empty_population.md)
+and [omitted premise](https://github.com/clicklang/click/blob/master/mdtests/deduce_requires_listed_population.md).
 
 A listed guarded equality whose definedness guard is not listed has the guard
 proved first, from the other listed facts when they suffice, and is then used as
@@ -1650,11 +1741,22 @@ identity, such as `to_integer(x + 1) == to_integer(x) + 1`. Expansion writes
 the range proofs and a `close()` identity step. An
 unsigned operation is used this way only when those bounds prove it does not wrap.
 
-Available verified theorems are reasoning rules, not extra hypotheses. If the
-existing strategies miss, `deduce` searches for one theorem application
-whose conclusion structurally matches the goal. The goal supplies arguments
+After checking for an exact citation of the goal, `deduce` tries to find
+one visible theorem whose conclusion structurally matches the goal. It
+checks the theorem's requirements against the cited facts. If discovery
+misses, specialized strategies such as arithmetic can still prove the step.
+
+A single `ensures P and Q;`
+can supply either conjunct, just like separate `ensures P;` and `ensures Q;`
+clauses. This works through nested conjunctions. Expansion applies the
+whole theorem and closes the selected goal. See the
+[checked example](https://github.com/clicklang/click/blob/master/mdtests/deduce_conjuncts.md).
+
+The goal supplies arguments
 that appear in the conclusion. For a remaining
 argument, the matcher can match a theorem requirement against a listed premise.
+A fact name matches as the proposition it names. The matcher can also use
+individual conjuncts of a requirement or listed premise to infer arguments.
 For example, given a theorem from `P(x, k)` to `Q(x)`, the goal `Q(a)` and
 `deduce(P(a, b))` supply `x = a` and `k = b`. Ordinary application checking
 infers generic type arguments. The solver checks the instantiated requirements
@@ -1665,10 +1767,26 @@ Conclusion matching treats reversed `==` and `!=` operands and mirrored
 orders (`a > b` / `b < a`, `a >= b` / `b <= a`) as the same comparison.
 Both symmetric orientations remain available when theorem prerequisites
 must disambiguate the inferred arguments. Repeated parameters retain one
-consistent assignment across the whole conclusion. This adds no conversion
-between strict and non-strict orders or between negated and complementary
-float comparisons, where NaNs matter. Expansion still cites the original
-theorem with its inferred arguments.
+consistent assignment across the whole conclusion. Float matching keeps
+strict and non-strict orders distinct and respects NaNs.
+
+If direct applications miss, `deduce` can use one additional `int32` order
+law. For example, a theorem requiring `x <= 10` can use `deduce(x < 10)`,
+`deduce(x <= 7)`, or `deduce(x <= y, y <= 10)`. The two links can appear
+in either order and both must be cited. Lower bounds work the same way.
+For example, `deduce(x >= 12)` can supply a requirement of `x >= 10`.
+A theorem ensuring `x >= 12` can likewise establish the weaker goal `x >= 10`.
+
+The theorem can group requirements with `and`, and you can cite facts
+together or separately. For `requires 0 <= x and x <= 10;`, either
+`deduce(0 <= x, x <= 7)` or `deduce(0 <= x and x <= 7)` supplies both
+bounds. Only one bound can be adapted. See the [grouped examples](https://github.com/clicklang/click/blob/master/mdtests/deduce_grouped_int32_bounds.md)
+and [missing conjunct](https://github.com/clicklang/click/blob/master/mdtests/deduce_grouped_bound_requires_other_conjunct.md).
+
+Expansion shows
+the library application and the explicit `int32_le_of_lt` or `int32_le_trans`
+step before or after it. See the [checked examples](https://github.com/clicklang/click/blob/master/mdtests/deduce_adapts_one_int32_bound.md)
+and [omitted link](https://github.com/clicklang/click/blob/master/mdtests/deduce_adaptation_requires_both_links.md).
 
 <!-- verified-example: mdtests/deduce_equivalent_comparisons.md -->
 ```click
@@ -1691,11 +1809,11 @@ theorem test(value: Integer) {
 }
 ```
 
-This first slice supports binder-free structural matching of comparisons,
+Discovery supports binder-free structural matching of comparisons,
 predicate calls, definedness, and proposition expressions, including ordinary
 arithmetic and function-call operands. It does not invent arguments absent
 from both the conclusion and matched premises, match modulo arbitrary equality,
-or chain applications.
+or recursively discover further theorems.
 Discovery uses an index of conclusion shapes and function/predicate symbols,
 runs under the normal solve work budget, and expands to
 `apply(theorem(args))` when its obligations can be checked from the facts in
@@ -1953,7 +2071,7 @@ already held as a fact retains its existing exact-lookup behavior.
   as `y > x implies 0 < y` from `x < y implies y > 0`: `intro()`, then close
   the body.
 - A fact from another point whose reads that check does not show
-  unchanged: use `preserve` and `rewrite` to establish the fact first.
+  unchanged: use `close()` and `rewrite` to establish the fact first.
 
 **Failure, checking, and tools:**
 
@@ -2169,35 +2287,42 @@ planning again.
 
 ### Preservation
 
-**Form:** `preserve(resource, region);`
+Once the footprint separation is established, try `close()` or the
+implicit closer. For example, after a store to `a[i]`, with the following
+separation proved, the second `have` can use it directly.
 
-A simple tactic for read equality, read definedness, or range viewability.
-Select the resource and the recorded region across which to preserve it. Use
-`have` to establish the exact fact `separate(region.footprint, resource)` in
-either order. For evidence at a saved snapshot, write
-`preserve(at(point, resource), region)`. Here `at(point, resource)` is an ordinary
-resource descriptor evaluated at the saved snapshot, just as in `separate` or
-`contains`. Parentheses only group: `(at(point, resource))` has the same meaning.
-The tactic applies one primitive using the recorded region endpoints and exact
-facts. For equality goals, it proves that the selected read or named resource
-field has the same value at entry and exit. Either endpoint may appear on
-the left of `==`. The goal's reads select the typed cell. For an interior
-cell, the matching read address must be unambiguous at both endpoints, and
-the whole cell must lie within the separated range. Click checks constant byte
-bounds directly or looks up the exact `contains(resource, memory(cell))` fact.
-A scalar field's `memory(p->field)` can include trailing padding.
+<!-- verified-example: mdtests/close_preserves_a_separated_observation.md -->
+```click
+have separate(memory(a[m]), statement(0).footprint);
+have at(statement(0).exit, a[m]) == at(statement(0).entry, a[m]);
+```
 
-For `defined(read)`, the goal supplies the address and the same containment
-rule applies.
-The tactic looks up the exact `defined(read)` fact at the footprint's entry
-and constructs it at the exit. At a checked function return, it can carry
-the fact through recorded cleanup when each retired automatic object is
-provably distinct from the selected cell.
-Missing old definedness is a local refusal,
-not a request to search memory history. This rule preserves definedness; it
-does not establish initialization from ownership or value equality alone.
+Use `have` to establish `separate(region.footprint, resource)` in either
+order. For a resource at a saved point use `at(point, resource)` inside
+the separation. The read equality names the endpoints, in either order.
+For an earlier transition, name both endpoints explicitly.
 
-For a `viewable(range)` goal, `preserve` accepts a complete footprint from a
+The direct check in `close()` uses the goal's typed read and the recorded
+footprint. It checks the regions named by the goal, the latest statement
+and the writer of the current memory. It can also use a separated slot
+beginning at the read address that includes trailing padding. Checked replay
+does not search for covering ranges.
+
+For an interior read, establish separation for the cell itself. Search can
+use an available range separation and a proof of containment to do this.
+Search recognizes both `p[i]` and `*(p + i)` in read equalities and
+`defined(...)` goals.
+Expansion records the restriction with `separation::separate_restrict` and
+finishes the observation with `close()`. See
+[the checked endpoint example](https://github.com/clicklang/click/blob/master/mdtests/close_preserves_a_separated_observation.md).
+
+For `defined(read)`, the goal supplies the address. The checker requires
+the exact definedness fact at the footprint's entry and constructs it at
+the exit. At a checked function return it can carry the fact through
+cleanup when each retired automatic object is provably distinct from the
+selected cell. Ownership or value equality alone cannot prove initialization.
+
+For a `viewable(range)` goal, `close()` accepts a complete footprint from a
 fresh uninitialized local declaration, an assignment whose effects touch
 only automatic storage, or a return with only automatic-storage effects,
 including scope cleanup. The latter footprints require unchanged heap
@@ -2208,10 +2333,7 @@ published outcome can also include recorded retirements after the return's
 exit snapshot when each retired automatic object is provably distinct.
 
 For equality goals, use an ordinary `have` to establish the equality, then
-`rewrite` and `close()` to carry a proposition across the change. The tactic remains
-`preserve(...)` in expansion. Unavailable separation, an unsupported observation,
-or mismatched endpoints is a local refusal. This tactic is distinct from a
-loop's `maintain by { ... }` proof block.
+`rewrite` and `close()` to carry a proposition across the change.
 
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
 - Interior reads. [Constant bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_an_interior_cell.md), [symbolic bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_cell_with_symbolic_range_bounds.md), and [a read outside the range](https://github.com/clicklang/click/blob/master/mdtests/preserve_refuses_a_cell_outside_the_range.md).
@@ -2246,7 +2368,7 @@ Use `close()` to select the published containment, then apply
 `separation::contains_refl` and `separation::separate_restrict` with the explicitly
 available resource separation. For several inputs, first use
 `separation::separate_star`. The resulting footprint separation is an ordinary
-premise of `preserve`; this route needs no footprint normalization.
+premise of the frame rule; this route needs no footprint normalization.
 See `mdtests/recursive_call_footprint_containment.md` and
 `mdtests/recursive_call_pair_footprint_containment.md`.
 
@@ -2260,13 +2382,13 @@ Restrict parent separations or rewrite aliases in preceding proof steps.
 Spatial ranges use byte coordinates and retain their range-validity
 conditions. Empty memory ranges, distinct storage blocks, and token/memory
 pairs are disjoint directly. For several transitions, write an individual
-`preserve(...)` proof for each transition and compose their equalities with
+`close()` proof for each transition and compose their equalities with
 `rewrite` and `close()`.
 
-`preserve` supports complete pointer, 8/16/32/64/128-bit integer, and abstract
+`close()` supports complete pointer, 8/16/32/64/128-bit integer, and abstract
 typed memory observations. It also preserves a selected field of a named owned
 resource: cite `separate(region.footprint, r)` and write
-`preserve(r, region);` under a goal such as
+`close();` under a goal such as
 `r.field == at(region.entry, r.field)`.
 Field lowering supplies the instance identity and field selector. The primitive
 reads that field from the footprint's persistent entry and exit resource contexts
@@ -2279,11 +2401,11 @@ comparison to `int32`. For a promoted comparison, both operands must
 widen from the same byte or 16-bit type. A 128-bit equality retains both
 operands' signed or unsigned Integer observations. Logical read producers
 retain their complete typed values under the exact version point, address, and read
-type. `preserve` looks up the selected observations and constructs their equality;
+type. `close()` looks up the selected observations and constructs their equality;
 it does not reconstruct values from cached cells or memory derivations. This
 includes pointers whose address and provenance have different internal names.
-Read observations are retained only while lowering and applying an explicit
-`preserve(...)` step, then released. Nested applications have isolated tables. Ordinary
+The direct check retains read observations while lowering the goal for
+the frame rule and releases them afterward. Nested applications have isolated tables. Ordinary
 checking does not retain these observations. Missing observations fail locally;
 no alias or history fallback runs.
 Pointer preservation also accepts address equality when the pointer domains
@@ -2458,6 +2580,10 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   written form, so substituting `x | 1` under `& ~1` leaves `x & ~1`, the
   term a stated `x & ~1` lowers to
   ([`rewriting_a_read_under_a_mask_folds_like_its_written_form.md`](https://github.com/clicklang/click/blob/master/mdtests/rewriting_a_read_under_a_mask_folds_like_its_written_form.md)).
+- A pointer equality keeps a conditional on either side intact. Given
+  `p == (if c { q } else { r })`, use `rewrite(p, if c { q } else { r })`
+  in a pointer comparison even before you know `c`. When the guard becomes
+  known, Click can check the comparison using the selected arm.
 - When the equality's left side contains a read, the occurrence in the
   goal must read the same version. If two versions are known to agree,
   state that equality first and use it to rewrite the occurrence.
@@ -2593,8 +2719,10 @@ with constant `lo` and `hi` is one), when:
   forms (`k >= 0`, `3 > k`, `not (k >= 3)`). A guard such as `k == 2` or
   `2 == k` supplies both bounds, so Click checks just the instance at 2. A
   `uint64` binder with no lower bound starts at zero. Explicit endpoints must
-  fit in a signed 64-bit integer. The range of each binder is the hull over
-  the implications that mention it.
+  fit in a signed 64-bit integer. For each binder Click merges the
+  intervals of the implications that mention it, skipping gaps and counting
+  overlapping values once. With several binders it checks the product of
+  these unions.
 - Click checks each instance in range order. It accepts an available fact as
   written and checks conjunctions conjunct by conjunct. If an implication's
   guard folds to false, the instance is vacuous. If it folds to true, Click
@@ -2624,10 +2752,11 @@ with constant `lo` and `hi` is one), when:
 
 "requires a universal goal with constant bounds" means no constant table was
 found. If an instance fails, the error names the first proposition still
-needed for that instance, such as `f(1) == 1`. Click checks the finite table
-with work proportional to it, one unit per instance, so a table beyond the
-simple-tactic work budget (about 750,000 instances) exhausts it; expansion is
-unchanged, and profiling reports that work.
+needed for that instance, such as `f(1) == 1`. The simple-tactic budget is 750,000
+work units. Each tuple costs one unit plus the work of substituting its
+values and checking the resulting proposition. The number of tuples that
+fit depends on the formula. Expansion retains `enumerate()` and profiling
+reports the work of the check.
 
 **Checked examples:** [`logical_tactics.rs`](https://github.com/clicklang/click/blob/master/src/surface/tests/tactic_tests/logical_tactics.rs), [`loop_entry_guard_intro.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_entry_guard_intro.md), [`enumerate_closes_instances_by_evaluation_or_exact_facts.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_closes_instances_by_evaluation_or_exact_facts.md), [`enumerate_refuses_an_instance_requiring_transitivity.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_refuses_an_instance_requiring_transitivity.md)
 
@@ -2639,8 +2768,9 @@ unchanged, and profiling reports that work.
 universal fact, in binder order. For example, `instantiate(F, x, n)`
 specializes `forall (i: int32) { forall (j: uint64) { B } }` at `x` and
 `n`. Each substitution adds its resulting fact, including any implication
-guards. Supplying fewer values leaves a universal available. Each
-argument must have a remaining outer universal binder.
+guards. Supply one value per consecutive universal binder, including
+nested ranges. A partial instantiation leaves the remaining universal
+under any range conditions introduced so far.
 
 **Accepts:**
 
@@ -2653,7 +2783,13 @@ argument must have a remaining outer universal binder.
   preserve their width and signedness.
   [Checked mixed-binder example](https://github.com/clicklang/click/blob/master/mdtests/instantiate_uses_the_quantified_binder_type.md).
 
-A range quantifier retains the range condition. The selected values are
+For `F` stating `(0..n).all(|i| { (i..n).all(|j| { P(i, j) }) })`,
+`instantiate(F, a, b)` adds
+`(0 <= a and a < n) implies ((a <= b and b < n) implies P(a, b))`.
+Neither bound needs to be established in advance.
+[Checked nested ranges](https://github.com/clicklang/click/blob/master/mdtests/nested_range_binders.md).
+
+The selected values are
 captured at the operation's program point. Any `old` or `at` in the body
 reads its own state while using those captured values.
 
@@ -2697,8 +2833,9 @@ of unrelated facts.
 
 Apply an available implication, written in full or cited by a `have` fact
 name. For `A implies B implies C`, the result is `C` after proving `A` and
-`B`. The source must already be available; application does not unfold it or
-search for an implication with that conclusion.
+`B`. Click checks that the source implication is available before trying to
+prove its antecedents. Application does not unfold the source or search
+for an implication with that conclusion.
 
 Established antecedents discharge directly. The implicit solver handles open
 antecedents in ordinary `have` scopes. Expansion retains those proofs before
@@ -2749,6 +2886,10 @@ availability and evaluation rules.
 **Forms:** `reveal(f(args))`, `reveal(P(args))`, and
 `reveal(at(point, f(args)))` or `reveal(at(point, P(args)))`.
 
+For either kind of call, `reveal(old(f(args)))` is shorthand for
+`reveal(at(function.entry, f(args)))`. The arguments and the definition
+both use the entry state. See [the checked example](https://github.com/clicklang/click/blob/master/mdtests/reveal_old.md).
+
 A function reveal publishes the defining equality for the selected call. A
 predicate reveal publishes the defining equivalence and also exposes the
 body if the selected application is already known. The goal, program point,
@@ -2759,15 +2900,14 @@ scope before revealing an application. To use a universal premise at a
 particular value, start with `instantiate`. Use `rewrite` for an explicit
 equality substitution in the goal.
 
-For a named Integer range fold, use
-`apply(integer_range_fold_empty(f(args)))` for the initial-value law or
-`apply(integer_range_fold_append(f(args)))` for the one-element extension
-of that prefix. Both also accept raw range-fold expressions. The append
-form over a named function requires the endpoint to be a parameter used only
-as the fold end. Expansion reveals the named calls, applies the same law
-to the raw fold expression, and records the equation over the named calls
-with `have`. Argument evaluation and range guards are ordinary proof
-obligations.
+For a named range fold with an Integer accumulator, state the equation you
+need with `have`. The closer can reveal the definition and apply a
+[range fold theorem](../library/index.md#clickfold). To do this explicitly,
+reveal the calls on each side of the equation, then apply the theorem
+to the bounds, initial value and step function. See the
+[checked uint64 example](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_uint64_uses_ordinary_obligations.md).
+The primitive laws `integer_range_fold_empty` and `integer_range_fold_append`
+take raw fold expressions and justify the library proofs.
 
 **Checked examples:** [Predicate reveal](https://github.com/clicklang/click/blob/master/mdtests/proving_a_predicate_from_its_body.md),
 [reveal at function entry](https://github.com/clicklang/click/blob/master/mdtests/unfold_at_a_point_opens_a_pure_function_there.md),
@@ -2778,10 +2918,9 @@ obligations.
 
 **Form:** `match value [ensuring { ... }] { Type::Variant(fields) => { ... } ... }`
 
-**Core.** In a pure proposition proof (including structural-induction arms), or
-at any execution frontier the proof has reached — unchanged function entry,
-after executed statements, or a loop's `maintain` body — split an ADT of any
-width into exhaustive execution proofs, one arm per constructor.
+**Core.** Split a datatype into one arm per constructor. This works in
+theorems, in a `have` proof before or after return, and at an execution
+frontier, including a loop's `maintain` body.
 
 The live arms are joined by a balanced tree of frontier splits, so three or more
 constructors need no extra wrapper functions. Fields are fresh typed, arm-local
@@ -2803,7 +2942,7 @@ function-proof arm can use `finish()` to take its own path to function exit.
 Any continuing constructors meet before the shared continuation, even if
 [the middle constructor returns](https://github.com/clicklang/click/blob/master/mdtests/match_middle_constructor_returns.md).
 In a loop's `maintain` proof, a bare `match` can also rejoin arms that take
-ordinary steps to the same program point. A direct finishing arm owes the invariants or exit
+ordinary steps to the same program point. A finishing arm owes the invariants or exit
 conditions for its path. The continuing constructors join before the shared
 proof. See `mdtests/a_maintenance_match_joins_multiple_continuing_constructors.md`.
 
@@ -2816,8 +2955,13 @@ A constructor can use `finish()` after return. If several constructors
 continue with `have`, `apply`, or `instantiate` over the shared returned
 state, their common facts and the written interface reach one continuation.
 See `mdtests/finishing_constructors_share_a_return_state_continuation.md`.
-With `ensuring`, the arm bodies can also use `close()` to prove the interface. Each case
-proves the interface facts. The continuation keeps the interface facts and
+An impossible constructor can unfold a resource locally, prove `false` and
+end with `close()`. Its resource changes stay in that arm. The other arms
+can still split, use `finish()` or rejoin with or without `ensuring`
+(`mdtests/partial_join_refuted_match_siblings.md`).
+
+With `ensuring`, the arm bodies can also use `close()` to prove the interface. Each
+joining case proves the interface facts. The continuation keeps the interface facts and
 any facts established by all live arms in the shared returned state. That
 state must hold any resources listed in the interface.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/match_ensuring_after_return.md).
@@ -2839,8 +2983,8 @@ enclosing proposition and leaves the join. When the match ends the block,
 the ordinary implicit closer handles any remaining goal after the join.
 
 Payload names are local to the written arm, including when tactics follow the
-match. The kernel reduces the goal to universally quantified constructor
-implications and checks their complete conjunction. An impossible arm may
+match. The kernel creates one branch per constructor with a universally
+quantified constructor implication as its goal. An impossible arm may
 end with `close()` once that case holds `false`. The arm can establish
 `false` with a checked proof prefix, such as `unfold(r)` to expose a fact
 from an owned resource. This works at function exit in a `match ... ensuring`
@@ -2869,18 +3013,16 @@ no continuation or `ensuring` obligation on that path.
 **Form:** `let ih = induct(n)`
 
 **Core.** At a pure theorem's original goal, introduce a strong induction
-hypothesis named `ih` over an `int32` or `uint64` parameter `n`. The signed measure
-requires a nonnegative domain; the unsigned measure has that domain intrinsically.
+hypothesis named `ih` over an `int32` or `uint64` parameter `n`. A theorem
+proof may contain one top-level `let ih = induct(n);`. Other parameters of
+any type, including `Integer`, may sit beside `n`.
 
-**Accepts** a pure theorem `ensures ... by { ... }` script containing one
-top-level `let ih = induct(n)`, when:
-
-- `n` names a theorem parameter of type `int32` or `uint64`. Other parameters
-  of any type, including `Integer`, may sit beside it.
-- For `int32`, a fact on hand bounds `n` itself below by a constant: `n >= c`
-  or `c <= n` with `c >= 0`, or `n > -1`. A requirement stated as a
-  conjunction, such as `requires n >= 0 and n <= 10;`, supplies it. A `uint64`
-  measure needs no domain fact.
+For `int32`, `induct(n)` generates the obligation `n >= 0` before introducing
+`ih`. A known bound can discharge it directly. Otherwise the implicit closer
+tries to prove it from the preceding facts. For example, `0 <= m` and
+`m <= n` suffice. To supply a proof yourself, write
+`have n >= 0 by { ... }` before `induct(n)`. Expansion records any needed
+proof before the induction step. A `uint64` measure is already nonnegative.
 
 It adds one fact, `ih`: for every `m` of the measure's type, `m >= 0` (signed
 only), `m < n`, and every theorem requirement at `m`, together with the span
@@ -2899,8 +3041,6 @@ before its declaration. Use `apply(ih(m))` at the top level and inside nested
 - A parameter of another C width (`uint32`, `int64`, ...), an `Integer`, or an
   algebraic value: induct on an `int32` or `uint64` parameter, or use
   `let ih = induct(xs);` followed by `match xs { ... }` for an algebraic one.
-- A signed domain that only follows from other facts, such as `0 <= m` and
-  `m <= n`: prove `have n >= 0;` before `induct`.
 - `induct` in a C function proof: state the property as a pure theorem and
   apply it.
 
@@ -2918,7 +3058,7 @@ rule during checking and profiling charges the structural setup.
 [`uint64_measure_induction_counts_a_range_fold.md`](https://github.com/clicklang/click/blob/master/mdtests/uint64_measure_induction_counts_a_range_fold.md),
 [`pure_induction_keeps_other_parameters_fixed.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_induction_keeps_other_parameters_fixed.md),
 [`pure_induction_requires_nonnegative_domain.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_induction_requires_nonnegative_domain.md),
-and [`scalar_induction_domain_needs_a_bound_on_the_measure.md`](https://github.com/clicklang/click/blob/master/mdtests/scalar_induction_domain_needs_a_bound_on_the_measure.md).
+and [`scalar_induction_domain_follows_from_order_facts.md`](https://github.com/clicklang/click/blob/master/mdtests/scalar_induction_domain_follows_from_order_facts.md).
 
 ### Algebraic induction
 
@@ -2943,8 +3083,9 @@ hypothesis; a path cannot introduce that hypothesis twice. The declaration
 may be in a proof block when that block is proving the original theorem goal.
 Expansion can therefore copy a shared declaration into earlier branches.
 Each match arm is checked by the ordinary proposition-proof match driver.
-Structural induction matches prove the theorem in each arm and do not take
-an `ensuring` interface. Expansion preserves the declaration and checked
+As with any proposition `match`, an `ensuring` clause states the facts
+each continuing arm must prove. An arm can use `finish()` to prove the
+enclosing goal instead. Expansion preserves the declaration and checked
 match structure and expands its helper proofs and continuations. The retired
 `induct(xs) as ih { ... }` spelling is refused.
 
@@ -2956,7 +3097,7 @@ a parameter list of the wrong length, and an instantiation whose substituted
 requirements are unavailable. Click checks every arm; expansion recurses through
 the arm certificates.
 
-**Checked examples:** [`structural_induction_surrounding_helpers.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_surrounding_helpers.md), [`structural_induction_continuation.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_continuation.md), [`algebraic_structural_induction.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction.md), [`algebraic_structural_induction_generalizes_parameters.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction_generalizes_parameters.md)
+**Checked examples:** [`structural_induction_match_ensuring.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_match_ensuring.md), [`structural_induction_surrounding_helpers.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_surrounding_helpers.md), [`structural_induction_continuation.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_continuation.md), [`algebraic_structural_induction.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction.md), [`algebraic_structural_induction_generalizes_parameters.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction_generalizes_parameters.md)
 
 ### Induction hypothesis application
 
@@ -3047,14 +3188,30 @@ connected component fails promptly
 The search cites only equalities that raise at that point; a fact
 from an earlier `have` or a proof `if` condition inside a pure theorem has none
 and is not offered. In a pure theorem, an omitted proof of `ensures P` uses the same
-closure and search as `close()`. `have name: P` also names the fact: until the end of
-the enclosing block, `name` stands for `P` wherever a proposition is cited
-whole, as in `deduce(name)` or `have name by close();`, and is
-read as `P` there, so citing it proves exactly what restating `P` proves.
+closure and search as `close()`.
 
-The name is not visible inside the fact's own proof, and expansion writes `P` in
-full
-([`have_names_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/have_names_a_fact.md)).
+`have name: P` binds `name` to the proposition proved at that step. The
+binding starts after its proof and lasts until the enclosing block ends.
+Use it wherever a whole proposition is cited, as in `deduce(name)` or
+`have name by close();`.
+
+For example, suppose `x` is initially 5 and the next C statement assigns 6
+to it.
+
+<!-- verified-example: mdtests/have_name_captures_the_checked_fact.md -->
+```click
+have five: x == 5;
+step();
+have five by close();
+have old(x) == 5 by deduce(five);
+have five and x == 6;
+```
+
+Here `five` still refers to the equality about the original value.
+Writing `x == 5` again would make a claim about the new value. Expansion
+can retain the named binding and its citations so replay keeps the same
+meaning. See [the assignment example](https://github.com/clicklang/click/blob/master/mdtests/have_name_captures_the_checked_fact.md)
+and [named facts in theorems](https://github.com/clicklang/click/blob/master/mdtests/have_names_a_fact.md).
 
 **Failure, checking, and tools:**
 
@@ -3078,8 +3235,8 @@ simple work or expandable automation from its body.
 **Form:** `if P [ensuring { ... } then] { ... } else { ... }`
 
 **Core.** Split reasoning into contexts containing `P` and `not P`.
-In a proposition proof, `ensuring { ... } then` gives both arms the listed
-facts to prove. The continuation can use those facts and any other facts
+In a proposition proof, `ensuring { ... } then` gives each continuing arm
+the listed facts to prove. The continuation can use those facts and any other facts
 proved by both arms. A bare split rejoins the arms that still owe the
 enclosing proposition. An arm that finishes the proposition leaves the
 join. In a function proof, arms that reach the same live
@@ -3093,7 +3250,7 @@ A returning arm can prove the function's postconditions while a sibling
 continues. Only the continuing arm owes the interface. See
 `mdtests/a_returning_proof_arm_leaves_its_interface.md`. In
 `maintain`, arms can rejoin after taking ordinary steps to the same program
-point. A direct `finish()` arm can prove the enclosing iteration separately.
+point. A `finish()` arm can prove the enclosing iteration separately.
 
 An interface can name facts, owned resources and views. `owns name:
 resource(...);` names an instance the join supplies with a fresh model.
@@ -3102,18 +3259,34 @@ An arm that proves `false` can close as unreachable. A sole surviving arm
 still owes any written interface.
 
 At a returned or thrown outcome, `if ... ensuring` can join arms written with
-`have`, `apply`, and `close()` over the same resource state. Each arm proves the
+`have`, `apply`, and `close()` over the same resource state. Each joining arm proves the
 interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome, retaining facts shared by the arms.
 The arms can use nested logical splits and point aliases. See
 `mdtests/return_join_with_nested_splits_and_alias.md` and
 [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
+When `if`, `cases` or `match` splits a proof after return, the continuation
+keeps all outstanding postconditions. A joining arm can add facts and
+prove its `ensuring` obligations. Without an interface, `close()` in
+that arm requires a checked contradiction. For example, after
+`have false by close();` or `apply` of a theorem establishing `false`,
+`close();` retires the impossible arm. The surviving arms can still rejoin and continue
+([`partial_join_return_bare_close.md`](https://github.com/clicklang/click/blob/master/mdtests/partial_join_return_bare_close.md)).
+
+An arm can also unfold a resource to prove `false` and end with
+`close()`. The resource stays folded on the surviving paths.
+They can rejoin with or without `ensuring`
+(`mdtests/partial_join_return_resource_refutation.md`).
+
 After execution, arms that establish facts over the same outcome state can
-rejoin. An arm can use local bindings from `obtain` to prove those facts.
+rejoin. A user-defined tactic can run on a returned or thrown arm. It
+must establish its call requirements, and the arm must restore its
+resources before rejoining. An arm can use local bindings from `obtain`
+to prove its facts.
 The bindings themselves end at the arm. This also applies to `cases` and
 `match` (`mdtests/return_joins_keep_arm_witnesses_local.md`). Arms can
-also close their claims separately
+also use `finish()` to prove all outstanding claims separately
 (`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
 A `threw` arm can split on the payload binding or on `exception`.
 See [the checked thrown-outcome example](https://github.com/clicklang/click/blob/master/mdtests/if_and_cases_in_a_threw_arm.md).
@@ -3144,7 +3317,7 @@ obligation solver tries to prove it. For example, `x == 0 or x == y` and
 a proposition you choose, since `P or not P` always holds.
 
 Each arm assumes its own disjunct. In a proposition proof, an
-`ensuring` interface lists the facts every arm establishes. The continuation
+`ensuring` interface lists the facts every continuing arm establishes. The continuation
 keeps those and the facts the arms already share. Bare proposition cases
 rejoin the arms that still owe the enclosing proposition. In an execution
 proof the interface can also name owned resources and views. The arms can execute
@@ -3189,7 +3362,7 @@ fold. This works before and after function exit.
 
 **Specialized.** A `with` block gives temporary access to one layer of a
 composite resource's body and checks that the resource is restored on every
-path out, including a function return. For an ordinary named instance,
+path out, including a return or throw. For an ordinary named instance,
 `with(c) { ... }` selects the same instance as `unfold(c)`. The scope must
 restore its original identity and field values. If the proof already restored
 that exact instance with `fold(c)`, the scope closes without another fold.
@@ -3203,23 +3376,25 @@ membership and count. Operations inside the block can change the population
 under the usual authority rules. A viewed resource gives read-only access.
 A scope can start at the execution frontier or at function exit. At function
 exit it opens and restores the resource on each existing return path.
-After function exit, a model `match` inside the scope can use a constructor
-that is already determined by the current facts. The surviving arm can
-change resources, and Click checks its `ensuring` interface if it has one.
-A match with several live arms can prove facts through an `ensuring`
-interface when its arms leave resources unchanged. A bare match can also
-unfold and refold resources in its arms. Every live arm must restore the
-starting resource state before the continuation, which keeps facts the arms
-all establish. A match that partitions existing return paths goes outside
-the post-return scope. Before function
-exit, bare proof `if`, `cases`, and `match` can rejoin inside the scope
-when their arms reach a shared program point. This applies to a final proof
-`if` in the scope as well. Use `finish()` for an arm that leaves the join.
-The continuation runs before the resource is restored. After function return,
-arms that prove facts over the shared returned state can rejoin inside the
-scope as well. See
-`mdtests/bare_logical_arms_rejoin_inside_with.md` and
-`mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`.
+Inside the scope, proof `if`, `cases`, and `match` can rejoin before or
+after function exit. Before exit, continuing arms must reach a shared
+program point. After return, each live arm of a split can observe resources
+or temporarily unfold them. Each must restore the starting resource state
+before rejoining. For example, one arm can `unfold(r.child);` and then
+`fold(r.child);` while another leaves the child alone.
+
+Each continuing arm must prove any written `ensuring` assertions. The
+continuation keeps facts established in every live arm and runs while the
+scope is still open. If the facts already determine a model constructor,
+the selected `match` arm can change resources without a multi-arm join.
+Put a match that partitions existing return paths outside the post-return
+scope. See `mdtests/bare_logical_arms_rejoin_inside_with.md`,
+`mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`, and
+`mdtests/with_return_resource_joins.md`.
+
+A [multi-arm `cases` inside `with`](https://github.com/clicklang/click/blob/master/mdtests/with_wide_cases.md)
+can rejoin before or after return. Each continuing arm must restore the
+resources needed at the join.
 
 A direct `finish()` arm of `if`, `cases`, or
 `match` can prove the enclosing function's goals when the remaining execution
@@ -3267,9 +3442,12 @@ just a nonempty prefix, leaving the remaining existential goal open.
   for `uint64`), a pointer, an `Integer` expression such as `0` or
   `to_integer(n)` for `Integer`, or an algebraic value of that datatype.
 
-The goal becomes `B` with the value substituted; for `.any` it becomes
-`lo <= value and value < hi` and `B`. No fact is added and the body is not
-checked; prove it next.
+The goal becomes `B` with the value substituted. For each `.any`, the
+implicit closer must prove `lo <= value and value < hi` before continuing
+with the body. Establish difficult bounds with `have` before `witness`.
+On nested ranges, `witness(a, b);` and `witness(a); witness(b);` both
+check the second interval with `a` substituted into its endpoints.
+[Checked nested ranges](https://github.com/clicklang/click/blob/master/mdtests/nested_range_binders.md).
 
 **Outside it**, with what to write instead:
 
@@ -3309,7 +3487,9 @@ remain in scope for later claims in the block.
   `exists (y: int32) { a < y }` available.
 - For a range existential, write `let k = obtain((lo..hi).any(|i| { B }));`.
   The range determines the witness type. The proof gains `lo <= k`, `k < hi`,
-  and the predicate body at `k`.
+  and the predicate body at `k`. For consecutive ranges,
+  `let (a, b) = obtain((0..n).any(|i| { (i..n).any(|j| { P(i, j) }) }));`
+  exposes both sets of bounds and `P(a, b)`.
 - To open a historical existential, write
   `let a = obtain(at(point, exists (x: int32) { P }));`.
 - Output names must be distinct and fresh in the proof block. The quantifier
@@ -3377,7 +3557,7 @@ mathematical product.
 | `reveal(P(args))` | simple | Core | Add one defining equivalence. | [Reference](#revealing-definitions) |
 | `unfold(resource(args))` | simple | Core | Open an owned resource instance. | [Reference](#unfolding-resources) |
 | `fold(resource)` | simple | Core | Assemble a composite or restore an opened member. | [Reference](#folding-resources) |
-| `create(resource)` | simple | Core | Establish authority, create a member, or construct an abstract token. | [Reference](#creating-and-destroying-resources) |
+| `create(resource)` | simple | Core | Establish authority, create a member, or construct an abstract token. | [Reference](#creating-and-destroying-resources), [Tokens](#creating-abstract-tokens) |
 | `destroy(resource)` | simple | Core | Consume a member or retire empty authority. | [Reference](#creating-and-destroying-resources) |
 | `release_view(range)` | simple | Specialized | Give up one directly held produced view. | [Reference](#releasing-a-view) |
 | `fold(...) by { ... }` | control | Expansion output | Supply a proof for one fold obligation. | [Reference](#folding-with-one-obligation) |
@@ -3386,7 +3566,7 @@ mathematical product.
 | `fold(resource(args)[i])` | simple | Specialized | Restore one guarded ownership slot. | [Reference](#indexed-resource-unfolding-and-folding) |
 | `fold(resource(args)[..])` | simple | Specialized | Form the whole iterated clause from its covering range. | [Reference](#whole-clause-resource-unfolding-and-folding) |
 | `unfold(resource(args)[..])` | simple | Specialized | Recover the covering range from the whole iterated clause. | [Reference](#whole-clause-resource-unfolding-and-folding) |
-| `name(args, { binder: instance })` | simple | Specialized | Apply a verified tactic with resource bindings. | [Reference](#user-defined-tactic-calls) |
+| `name(args)`, `name(args, { binder: instance })` | simple | Specialized | Apply a verified tactic with resource bindings. | [Reference](#user-defined-tactic-calls) |
 | `observe(resource)` | simple | Specialized | Read a resource's persistent observations. | [Reference](#observing-resources) |
 
 Predicate calls are opaque to framing until their definitions are unfolded.
@@ -3399,7 +3579,7 @@ To establish a fact `Q` in the current state, write `have Q;`.
 `close()` can use a fact from an earlier point when its reads have been
 preserved. State supporting facts at their named points with `have`.
 For a direct frame proof, establish separation from the region's footprint,
-use `preserve` to obtain a read equality, and use `rewrite` to relate
+use `close()` to obtain a read equality, and use `rewrite` to relate
 the reads.
 
 **Checked example:** [`known_value_transport_expansion.md`](https://github.com/clicklang/click/blob/master/mdtests/known_value_transport_expansion.md).
@@ -3416,8 +3596,8 @@ resource definition determines what each label names. A child slot binds
 the opened child instance, a C-typed field binds its folded value, and a
 `let ... where` witness binds the value used to open the body. One pattern
 can mix these labels whether the resource is selected by name or by a family
-call. On a returned path, the same pattern can bind a named instance's
-fields and witnesses. Each binding stays local to its written block.
+call. On a returned or thrown path, the same pattern can bind a named
+instance's fields and witnesses. Each binding stays local to its written block.
 See [`unfold_binds_witness_and_child.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_binds_witness_and_child.md).
 
 After `unfold(r)`, a child from slot `child` is held under `r.child`. An alias
@@ -3432,9 +3612,8 @@ After a bare `unfold(resource(args))` of an unnamed composite,
 same proof block. The selected body must expose the witness.
 
 **Accepts** a declared resource with a body that the current state holds
-directly, owned or viewed, in a C function proof (at the execution frontier
-before exit, or at a function outcome after the C has returned) or in a `tactic`'s
-`by` block:
+directly, owned or viewed. Use it at the execution frontier, on a returned
+or thrown outcome, or in a `tactic`'s `by` block.
 
 - The arguments select a held resource up to equality by current facts:
   under `requires p == q;`, `unfold(cell(q))` opens a held `cell(p)`.
@@ -3474,7 +3653,8 @@ profiling charges the produced body.
 
 `release_view(*p);` gives up a directly held memory view produced by a
 call. Write the whole range held by the view. If this ends the borrow,
-write access the caller lent becomes available again. The tactic runs at
+write access the caller lent becomes available again. A contract input view
+cannot be released this way. Keep it for the caller. The tactic runs at
 the current C frontier or on a returned or thrown path that still holds the
 view. After return, `result` can name the pointer. See
 [Releasing a view after return](https://github.com/clicklang/click/blob/master/mdtests/release_view_after_return.md),
@@ -3513,9 +3693,9 @@ to the end of its block. The resource itself stays in the proof state after the 
 name it after the block, bind it before the block or name it in the contract:
 arms that `let d = fold(...)` a contract's `produces d` fill that instance.
 
-**Accepts** a declared resource with a body, in a C function proof (at the
-execution frontier, or at a function outcome after the C has returned) or in a
-`tactic`'s `by` block, when:
+**Accepts** a declared resource with a body at the execution frontier, on a
+returned or thrown outcome, or in a `tactic`'s `by` block. The same conditions
+apply in each context.
 
 - The body's `if` guard, or its `match` arm, is decided by current facts; a
   decided false guard folds an empty body.
@@ -3555,6 +3735,12 @@ refer to an owned, folded resource of the slot's family.
 
 Expansion prints a single input map and retains any
 proofs of body facts. Profiling charges the resource body.
+
+A throwing contract can lend memory with `owns` or `views`. The proof can
+package that memory temporarily on either outcome. Resource arguments
+and field initializers can use `result` after a return or `exception` after
+a throw. Each arm must restore the permissions the contract requires. See
+[folding on both outcomes](https://github.com/clicklang/click/blob/master/mdtests/fold_at_either_outcome.md).
 
 **Checked examples:** [`composite_resource_composes_token.md`](https://github.com/clicklang/click/blob/master/mdtests/composite_resource_composes_token.md), [`a_fold_binds_same_named_children_explicitly.md`](https://github.com/clicklang/click/blob/master/mdtests/a_fold_binds_same_named_children_explicitly.md), [`a_fold_rejects_an_unfolded_child.md`](https://github.com/clicklang/click/blob/master/mdtests/a_fold_rejects_an_unfolded_child.md), [`a_fold_requires_an_explicit_same_named_child.md`](https://github.com/clicklang/click/blob/master/mdtests/a_fold_requires_an_explicit_same_named_child.md), [`fold_proves_an_unstated_body_fact_by_implicit_solve.md`](https://github.com/clicklang/click/blob/master/mdtests/fold_proves_an_unstated_body_fact_by_implicit_solve.md), [`a_block_bound_instance_name_ends_with_its_block.md`](https://github.com/clicklang/click/blob/master/mdtests/a_block_bound_instance_name_ends_with_its_block.md), [`an_instance_bound_before_a_block_is_named_inside_it.md`](https://github.com/clicklang/click/blob/master/mdtests/an_instance_bound_before_a_block_is_named_inside_it.md)
 
@@ -3607,8 +3793,10 @@ freeing memory. Expansion records each operation explicitly.
 You can create or destroy a member before or after a normal return. The
 same checks apply to named members and field-free members. After return,
 use the resources still held on that path. You can refer to `result`,
-for example in `create(slot(pool, result));`. Establish or retire the
-authority itself before function exit.
+for example in `create(slot(pool, result));`. Establish authority before
+function exit. You can retire it before or after a normal return if the
+path still owns the authority, the count is zero and no member custody
+remains outstanding.
 
 - `create(authority(slot(pool, _)))` establishes an empty population at an
   eligible storage anchor. `destroy(authority(slot(pool, _)))` retires it at
@@ -3627,7 +3815,7 @@ authority itself before function exit.
 - For a field-free family with an empty body, `create(3 of token(p));` and
   `destroy(3 of token(p));` change the population by three.
 
-**Checked examples:** [Member exchanges after return](https://github.com/clicklang/click/blob/master/mdtests/authority_member_exchange_after_return.md), [batch creation](https://github.com/clicklang/click/blob/master/mdtests/authority_local_numeric_batch.md) and [named members](https://github.com/clicklang/click/blob/master/mdtests/authority_named_field_private_helper.md).
+**Checked examples:** [Retiring an authority after return](https://github.com/clicklang/click/blob/master/mdtests/authority_retirement_after_return.md), [Member exchanges after return](https://github.com/clicklang/click/blob/master/mdtests/authority_member_exchange_after_return.md), [batch creation](https://github.com/clicklang/click/blob/master/mdtests/authority_local_numeric_batch.md) and [named members](https://github.com/clicklang/click/blob/master/mdtests/authority_named_field_private_helper.md).
 
 ### Creating abstract tokens
 
@@ -3725,7 +3913,7 @@ indexed `fold`.
 
 ### User-defined tactic calls
 
-**Form:** `name(args, { binder: instance })`
+**Form:** `name(args)` or `name(args, { binder: instance })`
 
 **Specialized.** Write it to apply a `tactic` the project declares, such as a
 resource reshaping lemma. Apply the user-defined tactic `name` at a running
@@ -3750,18 +3938,20 @@ the tactic itself, for recursion), when:
 - There is one argument per parameter. Use a C-valued expression over the
   current state, including `result` on a return or `exception` on a throw,
   or the literal `0` at a pointer parameter.
-- The map names every instance binder the tactic's `consumes`, `owns`, or
-  `views` clauses declare, each mapped to an instance of the binder's
-  resource that the proof holds. The map is left out only when the tactic
-  declares no such binder; an instance of the binder's own name is not
-  picked up without it.
+- With an omitted or empty input map, Click uses the same inference as
+  `step()`. For each input, there must be exactly one input binder and
+  exactly one owned instance of that resource family and arity. Neither
+  binder names nor argument values break ties. Click still checks the
+  selected instance against the contract.
+- A nonempty map must name every instance binder declared by `consumes`,
+  `owns`, or `views`, each mapped to an instance the proof holds.
 - Every `produces` binder is named by the `let { binder: name }` pattern,
   including when the tactic produces just one resource.
 - Each instantiated `requires` is proved at the call site. A recursive
   application also requires the facts establishing its `decreases` measure's
   descent.
 
-It consumes the mapped consumed instances, adds the produced ones under the
+It consumes the instances named by `consumes`, adds the produced ones under the
 `let` names, and adds the `ensures` facts.
 
 **Outside it**, with what to write instead:

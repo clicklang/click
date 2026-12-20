@@ -1333,7 +1333,9 @@ fn qualified_object_access(side: &SyntaxTerm) -> Option<&SyntaxTerm> {
 #[cfg(test)]
 mod store_source_tests {
     use super::*;
-    use crate::kernel::{MachineOperandView, OldMachineTerm, StoredConditionTerm};
+    use crate::kernel::{
+        KernelTerm, MachineIntegerType, MachineOperandView, StoredConditionTerm, test_terms as t,
+    };
 
     #[test]
     fn store_source_lookup_requires_the_exact_equation() {
@@ -1345,14 +1347,15 @@ mod store_source_tests {
             AddressBase::ExternalArgument,
             AddressOffset::variable(Variable(1)),
         );
-        let read = OldMachineTerm::read_named(
+        let read = t::machine_read(
+            MachineIntegerType::UInt32,
             ProgramPoint::at(&memory),
-            Box::new(address.clone()),
+            address.clone(),
             LoadKind::UInt32,
         );
         let equation = |word| {
             Arc::new(Proposition::condition_is(
-                StoredConditionTerm::uint32_equal(read.clone(), OldMachineTerm::constant(word)),
+                t::root_condition::uint32_equal(read.clone(), t::int32_literal(word)),
                 true,
             ))
         };
@@ -1384,35 +1387,39 @@ mod store_source_tests {
         let point = ProgramPoint::at(&memory);
         let offset = AddressOffset::variable(Variable(91));
         let address = Address::new(AddressBase::ExternalArgument, offset.clone());
-        let value = OldMachineTerm::uint32_constant(73);
+        let value = t::uint32_literal(73);
         let read = |address: &Address, kind| {
-            OldMachineTerm::read_named(point.clone(), address.clone(), kind)
+            t::machine_read(
+                MachineIntegerType::UInt32,
+                point.clone(),
+                address.clone(),
+                kind,
+            )
         };
-        let check =
-            |relation, truth, left: &OldMachineTerm, right: &OldMachineTerm, accepted: bool| {
-                let condition = StoredConditionTerm::written_machine_comparison(
-                    MachineIntegerType::UInt32,
-                    relation,
-                    [
-                        MachineOperandView::Old(left),
-                        MachineOperandView::Old(right),
-                    ],
-                );
-                let _root = condition.root().unwrap().clone();
+        let check = |relation, truth, left: &KernelTerm, right: &KernelTerm, accepted: bool| {
+            let condition = StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::UInt32,
+                relation,
+                [
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                ],
+            );
+            let _root = condition.root().unwrap().clone();
 
-                let equation = Proposition::condition_is(condition, truth);
-                let actual = StoreReadKey::of(&equation);
-                assert_eq!(
-                    actual,
-                    accepted.then(|| (
-                        StoreReadKey {
-                            point: point.clone(),
-                            offset: offset.clone()
-                        },
-                        address.clone()
-                    ))
-                );
-            };
+            let equation = Proposition::condition_is(condition, truth);
+            let actual = StoreReadKey::of(&equation);
+            assert_eq!(
+                actual,
+                accepted.then(|| (
+                    StoreReadKey {
+                        point: point.clone(),
+                        offset: offset.clone()
+                    },
+                    address.clone()
+                ))
+            );
+        };
         let word = read(&address, LoadKind::UInt32);
         let equal = CompareRelation::Equal;
         check(equal, true, &word, &value, true);
@@ -1433,8 +1440,7 @@ mod store_source_tests {
     #[test]
     fn store_sources_keep_distinct_points_with_equal_memory() {
         use crate::kernel::{
-            AddressBase, AddressOffset, ExecutionState, LoadKind, ProgramType, ProgramValue,
-            VerificationSession,
+            AddressBase, AddressOffset, ExecutionState, LoadKind, ProgramType, VerificationSession,
         };
 
         let _session = VerificationSession::enter();
@@ -1443,8 +1449,8 @@ mod store_source_tests {
             let state = ExecutionState::new().begin_function_entry_memory();
             let memory = state.memory().clone().store(
                 address.clone(),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(7),
+                crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(
+                    7,
                 )),
             );
             state
@@ -1463,9 +1469,14 @@ mod store_source_tests {
 
         let equation = |point| {
             Arc::new(Proposition::condition_is(
-                StoredConditionTerm::uint32_equal(
-                    OldMachineTerm::read_named(point, Box::new(address.clone()), LoadKind::UInt32),
-                    OldMachineTerm::uint32_constant(7),
+                t::root_condition::uint32_equal(
+                    t::machine_read(
+                        MachineIntegerType::UInt32,
+                        point,
+                        address.clone(),
+                        LoadKind::UInt32,
+                    ),
+                    t::uint32_literal(7),
                 ),
                 true,
             ))

@@ -4,7 +4,7 @@ use super::*;
 fn narrowing_casts_retain_growing_arithmetic_prefixes_without_exports() {
     for source in FORMATS {
         for destination in FORMATS {
-            if source.format().bits() <= destination.format().bits() {
+            if source.bits() <= destination.bits() {
                 continue;
             }
             let mut previous = None;
@@ -12,9 +12,7 @@ fn narrowing_casts_retain_growing_arithmetic_prefixes_without_exports() {
                 let _session = VerificationSession::enter();
                 let mut root =
                     crate::kernel::test_terms::machine_variable(source, Variable(995442));
-                let one = crate::kernel::machine_integer::range::constant_word(source, &1.into())
-                    .unwrap();
-                let one = KernelTermImport::default().machine(source, &one);
+                let one = crate::kernel::test_terms::machine_literal(source, 1);
                 let exports = KernelTermExport::machine_export_count();
                 let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                     for _ in 0..size {

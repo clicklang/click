@@ -156,3 +156,12 @@ uint64 strlen(const uint8* bytes) {
     views cstr_at(bytes, n);
     ensures result == n;
 }
+
+int32 strcmp(const uint8* left, const uint8* right) {
+    let n: uint64;
+    let m: uint64;
+    views cstr_at(left, n);
+    views cstr_at(right, m);
+    ensures result == 0 implies bytes::same_content(left, n, right, m);
+    ensures result != 0 implies not bytes::same_content(left, n, right, m);
+}

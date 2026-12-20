@@ -1,5 +1,7 @@
 use super::*;
 use crate::kernel::borrows::BorrowRefusal;
+use crate::kernel::test_terms as roots;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn pointer() -> Address {
@@ -1127,12 +1129,20 @@ fn candidate_local_array_view_uses_a_checked_borrow_and_recovers() {
         1,
         "the local view must have a checked entry and discharge"
     );
+    // Replay joins the branch's first call onto a separately created empty history.
+    let root = empty_checked_borrow_evidence_sequence();
+    let calls = &paths[0].borrow_evidence;
+    let joined = crate::kernel::concat_checked_borrow_evidence(&root, calls);
+    assert_eq!(joined.suffix_since(&root).as_ref(), Some(calls));
+    let rebuilt = append_checked_borrow_evidence(&root, Some(calls.to_vec()[0].clone()));
+    assert!(joined.suffix_since(&rebuilt).is_none());
     assert!(matches!(
         paths.as_slice(),
         [FunctionPath {
             outcome: FunctionOutcome::Return { state, .. },
             ..
-        }] if state.borrow_ledger().is_none_or(|ledger| !ledger.has_active_memory_borrows())
+        }] if state.borrow_ledger() == caller.borrow_ledger()
+            && state.borrow_participant() == caller.borrow_participant()
     ));
 }
 
@@ -1213,7 +1223,7 @@ fn candidate_conditional_composite_with_an_undecided_guard_still_needs_its_entry
     let (function, environment) = conditional_owner("candidate_guarded_symbolic_free");
     let symbolic = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_101)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(910_101), 4),
     );
     let paths = execute_program_function_call_paths(
         &ExecutionState::new(),
@@ -1292,7 +1302,7 @@ fn candidate_repeated_token_requirement_reports_the_demanded_quantity() {
                     resource
                 }),
                 ..
-            }] if resource.owned_quantity_term() == Some(&OldMachineTerm::constant(2))
+            }] if resource.owned_quantity_stored().and_then(|quantity| quantity.as_const()) == Some(2)
         ),
         "the refusal names the whole demand: {paths:?}"
     );
@@ -1359,6 +1369,7 @@ fn candidate_unresolved_return_obligation_refuses_recovery() {
         &transfer,
         &arguments,
         true,
+        None,
         &mut ExecutionBudget::new(),
     )
     .expect("candidate return transition should complete");
@@ -1884,11 +1895,11 @@ fn candidate_rejects_a_carried_view_of_mutable_storage() {
 }
 
 fn symbolic_bounded_range(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
+    start: crate::kernel::KernelTerm,
+    end: crate::kernel::KernelTerm,
     element_width: u32,
 ) -> MemoryRange {
-    MemoryRange::new_with_element_width(
+    t::int32_width_range(
         Address::new(
             AddressBase::Concrete("candidate:separation".to_string()),
             AddressOffset::constant(0),
@@ -1901,8 +1912,8 @@ fn symbolic_bounded_range(
 
 fn constant_bounded_range(start: i32, end: i32, element_width: u32) -> MemoryRange {
     symbolic_bounded_range(
-        OldMachineTerm::constant(start as u32),
-        OldMachineTerm::constant(end as u32),
+        t::int32_literal(start as u32),
+        t::int32_literal(end as u32),
         element_width,
     )
 }
@@ -1971,9 +1982,9 @@ fn candidate_keeps_separate_ranges_below_a_base_separate() {
 /// concrete, so the bounds comparison alone reports unproved separation.
 #[test]
 fn candidate_proves_adjacent_symbolic_ranges_separate() {
-    let count = OldMachineTerm::var(Variable(910));
-    let boundary = OldMachineTerm::add(count.clone(), OldMachineTerm::constant(u32::MAX));
-    let viewed = symbolic_bounded_range(OldMachineTerm::constant(0), boundary.clone(), 4);
+    let count = t::int32_variable(910);
+    let boundary = t::int32_sum(count.clone(), t::int32_literal(u32::MAX));
+    let viewed = symbolic_bounded_range(t::int32_literal(0), boundary.clone(), 4);
     let mutable = symbolic_bounded_range(boundary, count, 4);
     assert_eq!(
         candidate_memory_ranges_relation_by_bounds(&mutable, &viewed, &PureFactContext::new()),
@@ -1990,23 +2001,14 @@ fn candidate_proves_adjacent_symbolic_ranges_separate() {
 /// overlap is never reinterpreted.
 #[test]
 fn candidate_leaves_unrelated_symbolic_ranges_unproved() {
-    let left = symbolic_bounded_range(
-        OldMachineTerm::var(Variable(911)),
-        OldMachineTerm::var(Variable(912)),
-        4,
-    );
-    let right = symbolic_bounded_range(
-        OldMachineTerm::var(Variable(913)),
-        OldMachineTerm::var(Variable(914)),
-        4,
-    );
+    let left = symbolic_bounded_range(t::int32_variable(911), t::int32_variable(912), 4);
+    let right = symbolic_bounded_range(t::int32_variable(913), t::int32_variable(914), 4);
     assert_eq!(
         candidate_memory_ranges_relation(&left, &right, &PureFactContext::new()),
         CandidateMemoryRangeRelation::SeparationUnproved
     );
-    let overlapping =
-        symbolic_bounded_range(OldMachineTerm::constant(0), OldMachineTerm::constant(4), 4);
-    let inner = symbolic_bounded_range(OldMachineTerm::constant(1), OldMachineTerm::constant(2), 4);
+    let overlapping = symbolic_bounded_range(t::int32_literal(0), t::int32_literal(4), 4);
+    let inner = symbolic_bounded_range(t::int32_literal(1), t::int32_literal(2), 4);
     assert_eq!(
         candidate_memory_ranges_relation(&overlapping, &inner, &PureFactContext::new()),
         CandidateMemoryRangeRelation::Overlap
@@ -2740,10 +2742,13 @@ fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
 /// route looks at it; that check is unrelated to the planner gap.
 fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
     PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            [&OldMachineTerm::var(quantity), &OldMachineTerm::constant(0)],
+            [
+                roots::view(&roots::int32_var(quantity)),
+                roots::view(&roots::int32_literal(0)),
+            ],
         ),
         true,
     )
@@ -2974,10 +2979,13 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
     assert_eq!(
         *fact,
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
-                [&OldMachineTerm::constant(7), &OldMachineTerm::constant(0)]
+                [
+                    roots::view(&roots::int32_literal(7)),
+                    roots::view(&roots::int32_literal(0))
+                ]
             ),
             true
         )
@@ -3036,15 +3044,12 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
         }
         let mut resources = ResourceContext::new_with_equalities(&facts);
         if case != "implicit" {
-            let range = MemoryRange::new(
-                other,
-                0u32.into(),
-                if matches!(case, "aliased_whole" | "owner_with_alias_fact") {
-                    4u32.into()
-                } else {
-                    1u32.into()
-                },
-            );
+            let end = if matches!(case, "aliased_whole" | "owner_with_alias_fact") {
+                4
+            } else {
+                1
+            };
+            let range = t::int32_literal_range(other, 0, end);
             resources = resources.unchecked_with_fact(if case == "view" {
                 ResourceFact::view_memory(range)
             } else {

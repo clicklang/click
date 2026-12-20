@@ -7,8 +7,11 @@ flow path into Click's shared execution, memory, and certificate rules.
 Verification uses the same sidecars, tactics, and bounded engine as C and C++.
 [Language coverage](coverage.md) compares the Rust subset with C and C++.
 
-On Linux x86-64 GNU, `click add rust` installs the pinned frontend and
-compiler runtime. With current captures, `click verify --locked` needs
+On Linux x86-64 GNU and macOS arm64, `click add rust` installs the pinned
+frontend and compiler runtime. Both hosts capture for
+`x86_64-unknown-linux-gnu`. On macOS this selects the Linux branches of
+target-dependent `cfg` declarations. The bundle includes that target's
+standard library. With current captures, `click verify --locked` needs
 neither Charon nor rustc.
 
 The working example is
@@ -129,8 +132,8 @@ configuration:
 }
 ```
 
-This invokes rustc directly; it does not execute Cargo manifests or build
-scripts, resolve third-party dependencies, or enable features implicitly.
+Click invokes rustc directly. For a local library, see
+[direct Cargo path dependencies](#cargo-path-dependencies).
 Editions 2021 and 2024 are supported. Roots are explicit qualified paths.
 All compiler-read inputs, including unused modules and included data, must
 appear exactly once in `files`. rustc dep-info checks that closure. A mismatch lists missing entries in
@@ -201,6 +204,164 @@ proves bounds, termination, and both final checksum fields against the common
 specification for canonical seeds and every slice length, including full
 batches and both remainders. General trait dispatch and arbitrary Rust
 crates remain outside the supported subset.
+
+### Cargo path dependencies
+
+A project can verify its own library against a local dependency's
+[interface](../concepts/library-interfaces.md). The
+[two-crate example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-path-dependency)
+has sibling directories `app` and `math`. In `app/Cargo.toml`, the caller declares
+
+```toml
+[dependencies]
+math = { path = "../math" }
+```
+
+Set the Rust unit root to the common directory. Select `app/src/lib.rs` as
+the source and `app::answer` as the proof root. Include the caller's
+`Cargo.toml` in `crate.files` to enable path resolution. List both manifests
+and all compiler inputs relative to the unit root. For this example the list
+is `["app/Cargo.toml", "app/src/lib.rs", "math/Cargo.toml", "math/src/lib.rs"]`.
+
+The sidecar imports `"math.interface.click"` explicitly. Its contract names
+`math::shrink` using the dependency's library name. Click checks the
+signature against the compiler declaration, proves the precondition at
+the call and trusts the postcondition. A missing contract names the
+function. To verify the implementation, treat the dependency as its own
+verification project.
+
+Run `click capture app.click` and then `click verify --locked app.click`.
+Capture builds the dependency with the pinned rustc and extracts only
+its declarations. Both manifests and the sources of both crates must
+remain available and unchanged for locked verification. Replay needs
+neither Cargo nor rustc.
+
+This supports direct path entries and safe, non-generic free functions
+with supported signatures. Each dependency key must match its library
+name after converting hyphens to underscores. Use ordinary 2021 or 2024
+libraries without features or build scripts. Registry and transitive
+dependencies, workspace inheritance, procedural macros and target-specific
+dependencies are outside this subset. Click reads the listed manifests
+directly and does not use Cargo's resolver or `Cargo.lock`.
+
+### Cargo registry dependencies
+
+For a standalone library or workspace member with a `Cargo.lock`, let Cargo resolve the graph.
+The [registry example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-registry)
+depends on `memchr` and verifies a search on an empty slice. Its
+`click.project.json` contains the library manifest and the functions to check.
+
+```json
+{
+  "units": {
+    "app": {
+      "language": "rust",
+      "manifest": "Cargo.toml",
+      "roots": ["search::find"]
+    }
+  }
+}
+```
+
+The manifest path is relative to the unit root. Cargo supplies the library
+name, edition, activated features and resolved dependencies. Click
+uses rustc's dependency information to discover local modules and included
+files. Keep the usual `verifying "src/lib.rs";` in the sidecar and import
+`"memchr.interface.click"` explicitly. The contract names
+`memchr::memchr`. Click recognizes simple unconditional
+`pub use crate::module::item` exports at the crate root. Otherwise use the
+compiler's qualified declaration path. A missing contract names the item.
+
+By default Cargo enables the package's default features. To select a
+different build, add `"features": ["fast", "logging"]` and optionally
+`"default_features": false` beside `manifest` in the unit. Each array entry
+names one feature of the selected package. Cargo expands feature dependencies.
+An empty list with defaults disabled requests no features. Both resolution
+and compilation use the same selection. Changing either setting requires a
+new capture, even when the source files are unchanged.
+
+1. Generate and commit `Cargo.lock`. In a trusted checkout run
+   `cargo click capture search.click` with
+   Cargo on `PATH` and the Click Rust frontend installed. The separate `cargo-click` tool ships
+   with `click add rust`. Treat it as a build command. It runs
+   `cargo metadata --locked` for the verification target. Cargo may fetch
+   registry packages. Set `CARGO_NET_OFFLINE=true` to require cached packages.
+2. Commit the sidecar, interfaces and `.click/captures` alongside the
+   project's sources and manifests. Cargo builds the locked library with
+   the frontend's pinned compiler in a fresh target directory. This can
+   execute arbitrary host code, including build scripts and procedural macros.
+   The capture records package identities, features, checksums and the
+   build scripts and macro crates reported by Cargo. It excludes dependency
+   binaries and source trees.
+3. Run `click verify --locked search.click` on a fresh checkout with Click
+   alone. Changing the manifest, lockfile or a captured local input requires
+   a new capture. Review trusted contracts after dependency updates. A
+   matching signature alone cannot establish that the behavior is unchanged.
+
+Click checks the dependency calls reached from the selected roots. If a
+contract is missing, the error names the function to import from an
+`.interface.click` file. Dependency types and methods are unsupported.
+For example, a parameter of type `&math::Token` produces a diagnostic
+naming `math::Token`. An unselected function using that type does not
+prevent verification of an independent root. Dependencies used only
+inside a trusted library require no additional contracts. The same signature
+limits as for local path dependencies apply.
+This mode supports crates.io libraries, including transitive dependencies
+and procedural macros. Custom registries are unsupported. For local
+libraries outside a workspace use the explicit path configuration above.
+
+Use the name visible to Rust in the caller when writing a dependency
+contract. The [alias example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-aliases)
+depends on two versions of the same package.
+
+```toml
+[dependencies]
+legacy = { package = "memchr", version = "=1.0.2", default-features = false }
+modern = { package = "memchr", version = "=2.8.2" }
+```
+
+Import separate contracts for `legacy::memchr` and `modern::memchr`.
+Each alias is tied to its own locked package and compiler declaration.
+Multiple versions used only inside dependencies need no extra configuration.
+If a call reaches a function from an ambiguous transitive dependency, add
+that version as a direct dependency with a distinct name.
+
+The [Serde fixture](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-serde)
+uses `Serialize` and `Deserialize` derives. Its proof covers the selected
+field accessor. It makes no claim about serialization. A selected root that
+reaches generated code still has to meet Click's Rust restrictions.
+When the compiler identifies a derived implementation, Click can name the
+method that generated an unsupported item. For example, a refusal in
+`Deserialize::deserialize` can identify a generated enum, even if the
+source contains no explicit enum.
+
+For a root build script, capture tracks the script source, passes its
+`rustc-cfg` settings to extraction and snapshots UTF-8 files included from
+`OUT_DIR`. Other environment-dependent source is unsupported. Build scripts
+and macros can read additional files, environment variables or network data
+that Click cannot track. Recapture when these change. Review the
+`build_trust` package list in the capture manifest and the
+[build provenance](../concepts/security.md) before relying on the proof.
+
+### Cargo workspaces
+
+Set the Click unit root to the workspace directory. Select a library by
+pointing `manifest` at its member manifest, as in the
+[workspace example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-workspace).
+For example, `"manifest": "app/Cargo.toml"` selects the package in `app`.
+A virtual workspace manifest alone does not select a library. Use one Click
+unit per library you want to verify.
+
+Cargo builds the selected library and its dependencies. A sibling member
+used by that library still needs an imported interface for each function
+the proof reaches. The capture tracks the workspace manifest and shared
+`Cargo.lock`, the selected member's inputs, and manifests, build scripts
+and rustc-reported sources of local library dependencies. Keep these files
+inside the unit root. A sibling library that includes generated source from
+Cargo’s temporary output directory is unsupported. Editing a tracked file
+requires recapture. Unrelated
+members' source files are unnecessary for replay. The usual source count,
+size and environment restrictions apply to the combined local inputs.
 
 ## Signatures in Rust syntax
 
@@ -444,9 +605,9 @@ the same types.
 A pure function, predicate, theorem or contract may use Click's tuples,
 `(u32, u32)`, `(a, b)` and `t.0`
 ([grammar](language/grammar.md#tuples)). A `fn` signature takes and
-returns a tuple of integers, `bool`s and shared slices, `fn swap(p: (u32,
+returns a tuple of integers, `bool`s, slices and `&str`, `fn swap(p: (u32,
 u32)) -> (u32, u32)` or `-> (&[u8], &[u8])`, which is the program's tuple
-value ([tuples](#tuples)); a tuple holding a mutable slice, `&str`, a
+value ([tuples](#tuples)); a tuple holding a sized
 reference, struct, enum or tuple is refused there.
 
 A pure function may take a slice of scalars, `bytes: &[u8]`. The body reads
@@ -996,9 +1157,22 @@ a sidecar writes the same function after importing its module: after
 `import click::rust::u32;`, `fn smaller(a: u32, b: u32) -> u32` calling
 `a.min(b)` verifies `ensures result == u32::min(a, b);`.
 
+For a byte `b`, `b.is_ascii_digit()` tests [`bytes::ascii_digit`](library/index.md#bytesascii_digit),
+the inclusive range 48 through 57.
+
+The [decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click)
+combines this test with `checked_mul`, `checked_add` and `?`. It verifies
+both outcomes against [`bytes::valid_decimal_u32`](library/index.md#bytesvalid_decimal_u32)
+and the exact value against [`bytes::decimal_value`](library/index.md#bytesdecimal_value).
+
+For a byte `b`, `b.is_ascii_whitespace()` reads a shared reference and tests
+[`bytes::ascii_whitespace`](library/index.md#bytesascii_whitespace).
+This includes tab, line feed, form feed, carriage return and space.
+Vertical tab (11) is excluded.
+
 The importer recognizes `min` and `max` of `Ord` and the inherent
 `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`,
-`saturating_sub`, `checked_add`, `checked_sub` and `abs_diff` of every
+`saturating_sub`, `checked_add`, `checked_mul`, `checked_sub` and `abs_diff` of every
 integer type, and `unsigned_abs` of a signed one, by the callee's identity and
 signature. A `checked_*` result is the library's `Option`. `o.unwrap_or(d)` of
 an `Option` of a scalar calls `Option::unwrap_or` the same way, whose contract
@@ -1020,13 +1194,13 @@ verifies calls at several widths.
 result. The contract is the generic `extern fn` block in
 `library/rust/core.interface.click`, written out at each called element type as a
 sidecar's generic function is, with the instance's own parameter names by
-position. The other non-integer core methods are stated there the same way:
+position. Other generic core methods are stated there the same way:
 the `Vec` methods ([Vec values](#vec-values)), `Option` and `Result`
 `unwrap`, `expect` and `unwrap_or` ([Panics](#panics),
 [Result values](#result-values)), and the slice-iterator operations
 ([Rust core interfaces](library/index.md#rust-core-interfaces)). The importer
-writes no contract text; it keeps only a name table from each core method to
-its library file. The instance at `u32` is:
+maps generic methods to library paths. For concrete integer and `str`
+methods it reads the signatures directly from the bundled interface files. The instance at `u32` is:
 
 ```text
 extern fn slice::swap<u32>(s: &mut [u32], a: usize, b: usize) {
@@ -1280,8 +1454,131 @@ byte read through the result is the string's byte, so
 `ensures result == click::rust::str::as_bytes(s)[0];` is proved. A
 contract spells the byte view of a `fn`'s `&str` parameter that way: the
 parameter's methods there are `s.len()` and `s.as_ptr()`. `&mut str`,
-`String`, string literals, `==` and the other `str` methods are refused with
-their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
+`String` and the other `str` methods are refused with
+their names.
+
+### UTF-8 validity and character boundaries
+
+A supported Rust core `str` call gives the caller
+`click::utf8::valid(s.as_ptr(), s.len())` for each input string `s`.
+This is a reported Rust core assumption. The pure specification cast
+`click::rust::str::from_utf8_unchecked` alone gives no validity fact.
+
+Rust's `s.is_ascii()` tests [`utf8::ascii`](library/index.md#utf8ascii)
+over the same bytes. An empty string passes this test.
+
+Rust's `s.parse::<u32>()` returns `Result<u32, ParseIntError>`. It accepts
+an optional ASCII `+` followed by one or more ASCII decimal digits, including
+leading zeros. Empty input, a lone sign, whitespace, minus signs, non-digits
+and overflow give `Err`. The contract leaves the error kind unspecified.
+[`str::valid_u32(s)`](library/index.md#strvalid_u32) describes success and
+[`str::u32_value(s)`](library/index.md#stru32_value) gives the mathematical
+value on success. The importer checks the core `FromStr` implementation
+for `u32`. Other parse targets are unsupported.
+
+Rust's `s.trim_ascii()` returns a borrowed substring with all leading and
+trailing [ASCII whitespace](library/index.md#bytesascii_whitespace) removed.
+For example, `"  café au lait\t"` becomes `"café au lait"`. Vertical tabs
+and nonbreaking spaces remain. The result satisfies
+[`str::trimmed_ascii(s, result)`](library/index.md#strtrimmed_ascii)
+and is valid UTF-8. All-whitespace input yields an empty slice, with
+no particular offset promised. See `mdtests/ascii_trim.md` for the proof
+of UTF-8 validity over the retained input range. A wrapper can forward
+`str::trimmed_ascii(s, result)` directly. The implicit proof may miss
+`utf8::valid(result.as_ptr(), result.len())` after the return storage write.
+
+Rust's `s.is_char_boundary(index)` returns the shared
+[`utf8::boundary`](library/index.md#utf8boundary) predicate at that byte
+offset. For `"é"`, byte 1 is inside the character, byte 2 is the end
+and byte 3 is out of range. Only byte 2 of those three returns true.
+See `tests/fixtures/rust-verification/str-boundary/checks.click` for
+the symbolic contract and all three literal examples.
+
+For `p: &str`, Rust's `s.starts_with(p)` and `s.ends_with(p)` compare the
+exact UTF-8 bytes at the start and end of `s`, respectively. See
+[`str::starts_with`](library/index.md#strstarts_with) and
+[`str::ends_with`](library/index.md#strends_with). The empty pattern matches
+every input. Character and closure patterns are unsupported.
+
+For the same `p: &str`, `s.strip_prefix(p)` returns an [`Option<&str>`](#option-values).
+A mismatch gives `Option<&str>::None`. A match gives `Some` of the original
+slice from byte `p.len()` to its end. An empty prefix therefore leaves the
+slice unchanged. The [interface](library/index.md#rust-string-slice-methods)
+uses `str::starts_with` to distinguish these cases.
+
+### String splitting and indexing
+
+In Rust source, `s.split_at(mid)` returns a pair of borrowed strings.
+Click checks `utf8::boundary(s.as_ptr(), s.len(), mid)`, which includes
+the upper bound. A successful `s.is_char_boundary(mid)` check supplies
+this fact. A length check alone permits a cut inside a character.
+
+String indices are byte offsets. The Rust importer supports `&s[i..j]`,
+`&s[i..]`, `&s[..j]`, `&s[..]`, `&s[i..=j]` and `&s[..=j]` through
+the [Rust core contracts](library/index.md#rust-string-slice-methods).
+An inclusive end must be less than the length. The boundary check then
+uses the following byte offset. Two explicit ends must be ordered after
+this conversion. For example, `&"é"[..=1]` covers both bytes and
+`&"é"[..=0]` would panic. Click refuses a `RangeInclusive` that may
+have been advanced as an iterator because its bounds after exhaustion
+are unspecified.
+
+A byte scan can safely split on an ASCII delimiter even in multilingual
+text. Given valid UTF-8, an in-bounds index and a byte below 128 at that
+index, [`utf8::ascii_boundaries`](library/index.md#utf8ascii_boundaries)
+proves both the index and its successor are character boundaries.
+The [borrowed header example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-header)
+uses this fact to prove that `"café:茶:🍵"` splits at the first colon and
+that the same rule holds for any input.
+
+The sidecar can specify a returned string by its data pointer and length
+or by retyping the corresponding byte subslice. See
+`tests/fixtures/rust-verification/str-ranges/ranges.click`.
+
+### String equality
+
+Rust source `a == b` and `a != b` on two shared `&str` values call the
+standard `PartialEq` implementation. Click imports the corresponding
+`str::eq` or `str::ne` contract. The specification predicate
+`click::rust::str::equal(a, b)` compares the lengths and every byte,
+including embedded zeros. It performs no Unicode normalization.
+A proof of inequality can instantiate byte equality at a differing index,
+as `eq::nul` does in the fixture below.
+
+In a Click proof, `a == b` still means the same data pointer and byte
+length. Two separate buffers can contain equal text. See
+`tests/fixtures/rust-verification/str-equality/eq.click`.
+
+### String literals
+
+A Rust string literal gives a shared `&str` backed by exactly its UTF-8
+bytes in read-only storage. The compiler decodes escapes and raw strings.
+An embedded NUL is an ordinary byte. There is no extra terminator, and
+the empty string has length zero and no readable byte. Occurrences can
+share storage. Counts are bytes, so `"hé\0!"` has length five.
+
+<!-- verified-example: tests/fixtures/rust-verification/str-literals/literals.click -->
+```click
+verifying "literals.rs";
+
+fn literals::text() -> &str {
+    ensures result.len() == 5u64;
+    ensures click::rust::str::as_bytes(result)[3] == 0u8;
+    ensures click::rust::str::as_bytes(result)[4] == 33u8;
+}
+
+fn literals::empty() -> &str {
+    ensures result.len() == 0u64;
+}
+
+fn literals::size() -> usize {
+    ensures result == 5u64;
+}
+
+fn literals::byte() -> u8 {
+    ensures result == 169u8;
+}
+```
 
 ## Shared slice splitting
 
@@ -1322,7 +1619,8 @@ result. Splitting at zero or at the length is valid, including an empty
 input; reading an empty result still fails its index check.
 Every integer element width a slice parameter takes splits the same way
 ([`widths.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/widths.click)).
-`str::split_at` and a split of a slice of other than integers are refused;
+For `str::split_at`, see [string splitting](#string-splitting-and-indexing).
+Splitting a slice of non-integers is refused.
 `split_at_mut` is [below](#mutable-slice-splitting). A tuple
 parameter holding slices is accepted at the boundary, but a body cannot yet
 read a slice component of a tuple whose value it does not know, as `p.0` of
@@ -1452,7 +1750,7 @@ methods.
 
 Single-file units exclude modules and imports; crate units support
 the locked module closure described above. Macros, semantic attributes,
-dependencies, unsafe code, heap allocation beyond
+dependencies beyond the path and registry subsets, unsafe code, heap allocation beyond
 [boxes](#boxes), nested aggregate parameters,
 reference returns other than slices, and other integer widths are outside this slice. Trait
 dispatch and type parameters are limited to the forms described under
@@ -2212,7 +2510,7 @@ implementation and a box field ("destructor of a struct holding a box").
 
 ## Option values
 
-A Rust `Option<T>` of `i32`, `u8`, `u16`, `u32`, `usize` or `bool`, or in
+A Rust `Option<T>` of `&str`, `i32`, `u8`, `u16`, `u32`, `usize` or `bool`, or in
 generic code of the function's own type parameter, is a value of the library's [`spec enum Option<T>`](library/index.md#clickoption) at `T`,
 imported like a crate enum (see [Enums and `match`](#enums-and-match)): `Some(x)`
 and `None` construct it, and `match`, `if let` and `matches!` on it step and
@@ -2401,7 +2699,7 @@ A body builds a tuple, copies it whole, destructures it with `let (a, b) =
 t` and reads its fields; a component is an integer, a `bool`, a shared
 or mutable slice or a shared reference to an integer, `(k, &xs[k])`, whose
 `*t.1` reads the element. A function takes and returns a tuple of
-integers, `bool`s and slices, and its contract spells it in Rust
+integers, `bool`s and slices including `&str`, and its contract spells it in Rust
 syntax: `fn swap(p: (u32, u32)) -> (u32, u32)` with `ensures result ==
 (p.1, p.0)`, or `-> (&[u8], &[u8])` with `ensures result == (bytes[..mid],
 bytes[mid..])` ([shared slice splitting](#shared-slice-splitting)), and
@@ -2416,7 +2714,7 @@ The pair an enumerated slice iterator yields is the tuple `(usize, &T)`:
 `for entry in xs.iter().enumerate()` binds it, and `entry.0` and `*entry.1`
 read the index and the element. A tuple component that is an enum, a tuple
 or a mutable reference, a borrow of a scalar parameter in a tuple, and a
-tuple of references or `&str` at a function boundary, are refused. The pair
+tuple of sized references at a function boundary, are refused. The pair
 of borrows `assert_eq!` builds is still read by its panic form, not as a
 tuple value.
 

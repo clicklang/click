@@ -27,8 +27,8 @@ theorem same_zeros(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
     ensures zeros(p, lo, hi) == zeros(q, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            apply(integer_range_fold_empty(zeros(p, lo, hi)));
-            apply(integer_range_fold_empty(zeros(q, lo, hi)));
+            have zeros(p, lo, hi) == 0;
+            have zeros(q, lo, hi) == 0;
             close();
         } else {
             have lo < hi;
@@ -41,8 +41,8 @@ theorem same_zeros(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
             have lo <= (hi - 1) and (hi - 1) < n;
             instantiate(forall (k: int32) { lo <= k and k < n implies p[k] == q[k] }, hi - 1);
             have to_integer(hi - 1) < 2147483647 by { close(); }
-            apply(integer_range_fold_append(zeros(p, lo, hi - 1)));
-            apply(integer_range_fold_append(zeros(q, lo, hi - 1)));
+            have zeros(q, lo, hi) == zeros(q, lo, hi - 1) + to_integer(if q[hi - 1] == 0 { 1 } else { 0 });
+            have zeros(p, lo, hi) == zeros(p, lo, hi - 1) + to_integer(if p[hi - 1] == 0 { 1 } else { 0 });
             rewrite(zeros(p, lo, hi), zeros(p, lo, hi - 1) + to_integer(if p[hi - 1] == 0 { 1 } else { 0 }));
             rewrite(zeros(q, lo, hi), zeros(q, lo, hi - 1) + to_integer(if q[hi - 1] == 0 { 1 } else { 0 }));
             rewrite(p[hi - 1], q[hi - 1]);
@@ -68,7 +68,7 @@ int32 set_then_read(int32 *v, int32 i) {
                 have separate(statement(0).footprint, memory(v[k])) by {
                     deduce(separate(memory(v[i]), memory(v[k])));
                 }
-                preserve(memory(v[k]), statement(0));
+                close();
             }
         }
     }

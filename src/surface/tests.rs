@@ -2,17 +2,59 @@ use super::diagnostics::describe_contract_expression;
 use super::*;
 use crate::kernel::{AlgebraicValueType, int32};
 
+const IDENTITY_C: &str = r#"
+            int32 identity(int32 x) {
+                return x;
+            }
+        "#;
+
+const IDENTITY_C_COMPACT: &str = r#"
+        int32 identity(int32 x) {
+            return x;
+        }
+    "#;
+
+const COUNT_TO_THREE_C: &str = r#"
+            int32 count_to_three() {
+                int32 i;
+                i = 0;
+                while (i < 3) {
+                    i = i + 1;
+                }
+                return i;
+            }
+        "#;
+
+#[track_caller]
+pub(super) fn click_fixture_source(fixture: &str) -> &str {
+    fixture
+        .split("```click\n")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap()
+}
+
+// Expansion fixtures use one-based byte columns.
+fn source_coordinates(source: &str, offset: usize) -> (usize, usize) {
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
+    (line, offset - start + 1)
+}
+
 /// Preserve the comparison a fixture supplied, even for literal or identical operands.
-pub(super) fn raw_machine_comparison(
+pub(super) fn raw_root_comparison(
     format: crate::kernel::MachineIntegerType,
     relation: crate::kernel::CompareRelation,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &crate::kernel::KernelTerm,
+    right: &crate::kernel::KernelTerm,
 ) -> crate::kernel::StoredConditionTerm {
     crate::kernel::StoredConditionTerm::written_machine_comparison(
         format,
         relation,
-        [left, right].map(crate::kernel::MachineOperandView::Old),
+        [left, right].map(crate::kernel::MachineOperandView::Shared),
     )
 }
 
@@ -419,13 +461,7 @@ int32 read(int32* p, int32 expected) {
 
 fn tree_node_init_fixture() -> (&'static str, Vec<(&'static str, &'static str)>) {
     let fixture = include_str!("../../mdtests/resource_tree_node_init.md");
-    let source = fixture
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::surface::tests::click_fixture_source(fixture);
     let c = fixture
         .split("```c filename=resource_tree_node_init.c\n")
         .nth(1)
@@ -441,13 +477,7 @@ fn tree_node_init_fixture() -> (&'static str, Vec<(&'static str, &'static str)>)
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn integer_resource_match_binding_verifies_and_expands() {
     let fixture = include_str!("../../mdtests/integer_resource_match_binding.md");
-    let source = fixture
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::surface::tests::click_fixture_source(fixture);
     let c = fixture
         .split("```c filename=integer_resource_match_binding.c\n")
         .nth(1)
@@ -530,13 +560,9 @@ fn tree_node_init_rejects_invalid_models_and_ownership() {
 }
 
 fn independent_children_source() -> &'static str {
-    include_str!("../../mdtests/resource_independent_children.md")
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap()
+    crate::surface::tests::click_fixture_source(include_str!(
+        "../../mdtests/resource_independent_children.md"
+    ))
 }
 
 const INDEPENDENT_CHILDREN_C: &[(&str, &str)] = &[(
@@ -2188,13 +2214,13 @@ fn resource_fields_preserve_checked_types_in_their_lowered_schema() {
     let crate::kernel::ResourceFieldType::Algebraic(ty) = &schema.fields()[0].1 else {
         panic!("expected List schema")
     };
-    assert_eq!(ty.name, "List");
+    assert_eq!(ty.name(), "List");
     assert_eq!(
-        ty.arguments,
-        vec![AlgebraicValueType::Algebraic {
-            name: "List".into(),
-            arguments: vec![AlgebraicValueType::Program(ProgramType::Int32)],
-        }]
+        ty.arguments(),
+        vec![AlgebraicValueType::application(
+            "List".into(),
+            vec![AlgebraicValueType::Program(ProgramType::Int32)]
+        )]
     );
     assert_eq!(
         schema.fields()[2].1,
@@ -2704,6 +2730,7 @@ mod rust_literals;
 mod rust_slice_functions;
 #[path = "../scaling_tests/surface/tests/scaling_tests.rs"]
 mod scaling_tests;
+mod spelling_invariance_tests;
 #[path = "../scaling_tests/surface/tests/step_shape_scaling_tests.rs"]
 mod step_shape_scaling_tests;
 mod surface_syntax;
@@ -2917,18 +2944,13 @@ fn automatic_scope_exit_preserves_expanded_execution() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn bounded_population_increment_expands_and_checks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/population_symbolic_increment_bounded.md");
+    let path = crate::workspace_root().join("mdtests/population_symbolic_increment_bounded.md");
     // The Markdown loader carries its explicit resource semantics through
     // verification, expansion, and certificate verification.
-    let loaded = crate::cli::load_target_inputs(&path, None).unwrap();
+    let loaded = crate::inputs::load_target_inputs(&path, None).unwrap();
     let fixture = loaded.mdtest.as_ref().unwrap();
     let project = &loaded.project;
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     verify_c_project(project, &inputs).unwrap();
     let expanded = expand_project_claim_source_by_label(
         project,
@@ -2947,15 +2969,10 @@ fn bounded_population_increment_expands_and_checks() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn aggregate_parameter_values_expand_and_check() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/aggregate_parameter_value_fields.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/aggregate_parameter_value_fields.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
     for (_, expanded) in
         expand_checked_grouped_claims(source, &verified_for_expansion, ["nested", "copy"])
@@ -2968,15 +2985,10 @@ fn aggregate_parameter_values_expand_and_check() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn aggregate_parameter_symbolic_index_expands_and_checks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/aggregate_parameter_symbolic_index.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/aggregate_parameter_symbolic_index.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
     let expanded =
         expand_checked_grouped_claim(source, &verified_for_expansion, "indexed").unwrap();
@@ -3000,15 +3012,10 @@ fn resource_contract_regressions_expand_and_check() {
         ("separation_span_composite_split_bounds", "split_length"),
         ("owned_symbolic_separation_certificate", "attach"),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("mdtests/{fixture_name}.md"));
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let path = crate::workspace_root().join(format!("mdtests/{fixture_name}.md"));
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
         let source = fixture.click_source.as_deref().unwrap();
-        let inputs = fixture
-            .c_sources
-            .iter()
-            .map(|(name, body)| (name.as_str(), body.as_str()))
-            .collect::<Vec<_>>();
+        let inputs = crate::source::source_refs(&fixture.c_sources);
         let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
         let expanded =
             expand_checked_grouped_claim(source, &verified_for_expansion, function_name).unwrap();

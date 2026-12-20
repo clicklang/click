@@ -5,7 +5,7 @@
 //! kernel's, through the elaborated spec form.
 
 use super::*;
-use crate::kernel::constant_u32;
+use crate::kernel::{KernelTerm, KernelType, MachineIntegerType, MachineOperandView};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::surface::diagnostics::describe_program_point_ref;
 
@@ -282,27 +282,26 @@ pub(in crate::surface) fn resource_value_matches_allocation_size(
     )
 }
 
-#[cfg(test)]
-pub(in crate::surface) fn offset_pointer_by_int32_elements(
+pub(in crate::surface) fn offset_pointer_by_constant_elements(
     pointer: Address,
-    elements: OldMachineTerm,
+    elements: u32,
+    element_width: u32,
 ) -> Address {
-    offset_pointer_by_elements(pointer, elements, 4)
+    offset_pointer_by_elements(
+        pointer,
+        MachineOperandView::Shared(&KernelTerm::int32_literal(elements)),
+        element_width,
+    )
 }
 
 pub(in crate::surface) fn offset_pointer_by_elements(
     pointer: Address,
-    elements: OldMachineTerm,
+    elements: MachineOperandView<'_>,
     element_width: u32,
 ) -> Address {
-    // Contract and execution indices retain the same shared structure,
-    // including a loaded index's state and read kind. The common producer
-    // unwraps transitional registered names before constructing that index.
-    let mut discarded_facts = crate::kernel::ExecutionFacts::new();
-    let elements = crate::kernel::canonicalized_offset_index_term(elements, &mut discarded_facts);
     pointer.with_offset(add_pointer_offset(
         pointer.offset.clone(),
-        scale_int32_offset(elements, i64::from(element_width)),
+        crate::kernel::canonical_int32_offset(elements, i64::from(element_width)),
     ))
 }
 
@@ -322,16 +321,15 @@ pub(in crate::surface) fn add_pointer_offset(
     }
 }
 
-pub(in crate::surface) fn scale_int32_offset(
-    value: OldMachineTerm,
+pub(in crate::surface) fn scale_int32_variable(
+    variable: Variable,
     byte_width: i64,
 ) -> AddressOffset {
-    match value {
-        literal_word if let Some(value) = literal_word.written_word32_bits() => {
-            AddressOffset::constant((constant_u32(value) as i32 as i64) * byte_width)
-        }
-        value => AddressOffset::scaled_int32_node(value, byte_width),
-    }
+    let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
+    AddressOffset::int32_scaled(
+        MachineOperandView::Shared(&root).retain(MachineIntegerType::Int32),
+        byte_width,
+    )
 }
 
 #[cfg(test)]
@@ -423,8 +421,8 @@ mod tests {
 
     #[test]
     fn float_argument_types_preserve_their_width() {
-        let single = crate::kernel::float32(OldMachineTerm::var(Variable(41501)));
-        let double = crate::kernel::float64(OldMachineTerm::var(Variable(41502)));
+        let single = crate::kernel::float32(Variable(41501));
+        let double = crate::kernel::float64(Variable(41502));
         assert!(program_value_matches_click_type(
             &single,
             InterfaceType::Float32

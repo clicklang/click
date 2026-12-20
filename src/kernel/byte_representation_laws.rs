@@ -4,7 +4,7 @@ use super::prelude::*;
 
 /// The law at `point`, the state the declaration quantifies over, so its
 /// reads are the declaration's own.
-pub(crate) fn prove_uint32_from_le_bytes(
+pub fn prove_uint32_from_le_bytes(
     pointer: Pointer,
     point: &ProgramPoint,
 ) -> Result<Theorem, String> {

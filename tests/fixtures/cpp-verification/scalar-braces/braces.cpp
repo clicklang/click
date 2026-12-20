@@ -9,6 +9,7 @@ __int128 signed128(__int128 n) noexcept { return __int128{n}; }
 U128 unsigned128(U128 n) noexcept { return U128{n}; }
 long widen(int n) noexcept { long value{n}; return value; }
 bool truth() noexcept { return bool{1}; }
+int character() noexcept { return char{1}; }
 long constant() noexcept { return long{2147483648L}; }
 
 // Matches the selected upstream Mul body; the wrapper tests modular composition.

@@ -12,9 +12,9 @@ pub(in crate::kernel) use shifts::ShiftOperands;
 mod wide;
 use casts::cast;
 pub(super) use casts::cast_in_evaluation;
-pub(in crate::kernel) use casts::execution_machine_cast;
 #[cfg(test)]
 pub(super) use casts::{cast_narrowing, cast_signedness, cast_widening};
+pub(in crate::kernel) use casts::{cast_root as cast_machine_root, execution_machine_cast};
 
 /// Native wide conversion rejects call roots even for a same-format cast.
 /// Retained identity shortcuts must preserve that refusal without exporting
@@ -23,7 +23,7 @@ pub(super) fn call_cast_refused(value: &SpecValue, target: ProgramType) -> bool 
     MachineIntegerType::from_program_type(target).is_some()
         && matches!(
             value.machine(),
-            Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, MachineOperandView::Shared(root)))
+            Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, root))
                 if matches!(root.node(), KernelTermNode::Call { .. })
                     || matches!(root.node().written_word_slot(), Some(crate::kernel::WrittenWordSlot::MixedCall(_)))
         )
@@ -135,8 +135,8 @@ pub(super) fn apply_values(
     ) {
         return shifts::apply(operator, (a, left), (b, right));
     }
-    if a.format().bits() == 128 || b.format().bits() == 128 {
-        return wide::apply(operator, a, left, b, right, budget);
+    if a.bits() == 128 || b.bits() == 128 {
+        return wide::apply(operator, a, left.into(), b, right.into(), budget);
     }
     let (format, [left, right]) = promoted_machine_operands((a, left), (b, right))?;
     Some(apply(
@@ -151,19 +151,27 @@ pub(super) fn apply_values(
 /// C's usual arithmetic conversions over written machine operands. Each source
 /// is read in its own format before both operands acquire the result type.
 pub(in crate::kernel) fn promoted_machine_operands(
-    (a, left): (MachineIntegerType, MachineOperandView<'_>),
-    (b, right): (MachineIntegerType, MachineOperandView<'_>),
+    (a, left): (MachineIntegerType, &KernelTerm),
+    (b, right): (MachineIntegerType, &KernelTerm),
 ) -> Option<(MachineIntegerType, [KernelTerm; 2])> {
     let format = crate::kernel::machine_integer::conversion::usual_arithmetic_format(a, b)?;
-    let promote = |source, word| {
-        let root = retained_operand(source, word);
-        if source == format {
-            Some(root)
-        } else {
-            cast(&SpecValue::Shared(root), format.program_type())
-        }
-    };
-    Some((format, [promote(a, left)?, promote(b, right)?]))
+    Some((
+        format,
+        [promote(a, left, format)?, promote(b, right, format)?],
+    ))
+}
+
+fn promote(
+    source: MachineIntegerType,
+    word: &KernelTerm,
+    target: MachineIntegerType,
+) -> Option<KernelTerm> {
+    let root = word.with_machine_observation_type(source);
+    if source == target {
+        Some(root)
+    } else {
+        cast(&SpecValue::Shared(root), target.program_type())
+    }
 }
 
 /// The execution producer uses the same retained tag-equation reader.
@@ -204,21 +212,12 @@ pub(in crate::kernel) fn bitwise_not(
         .or_else(|| bitwise::not(value))
 }
 
-fn retained_operand(format: MachineIntegerType, value: MachineOperandView<'_>) -> KernelTerm {
-    match value {
-        MachineOperandView::Shared(value) => value.with_machine_observation_type(format),
-        MachineOperandView::Old(value) => {
-            // Native 32-bit operators read the low word and use the result
-            // format's literal spelling. Normalize at this input boundary,
-            // never by exporting a previously produced shared prefix.
-            let value = if format.format().bits() == 32 {
-                OldMachineTerm::operand32(format, value.clone())
-            } else {
-                value.clone()
-            };
-            KernelTerm::retained_native_machine_operand(format, &value)
-        }
-    }
+pub(super) fn retained_operand(
+    format: MachineIntegerType,
+    value: MachineOperandView<'_>,
+) -> KernelTerm {
+    let MachineOperandView::Shared(root) = value;
+    root.with_machine_observation_type(format)
 }
 
 pub(super) fn prepare(
@@ -230,7 +229,7 @@ pub(super) fn prepare(
         Binary(MachineBinaryOp),
     }
     enum Prepared<'a> {
-        Value(MachineIntegerType, MachineOperandView<'a>),
+        Value(MachineIntegerType, &'a KernelTerm),
         Binary(MachineIntegerType, MachineBinaryOp),
     }
     // Select the fragment once before importing any legacy payload. A rejected
@@ -302,7 +301,7 @@ pub(super) fn prepare(
         budget.consume_expression_step()?;
         match step {
             Prepared::Value(format, value) => {
-                values.push(retained_operand(format, value));
+                values.push(value.with_machine_observation_type(format));
             }
             Prepared::Binary(format, op) => {
                 let right = values.pop().unwrap();
@@ -325,10 +324,8 @@ pub(in crate::kernel) fn logical_int64_binary(
     left: &ProgramValue,
     right: &ProgramValue,
 ) -> Option<(RetainedInt64, Vec<ProofObligation>)> {
-    let (format, [left, right]) = promoted_machine_operands(
-        left.written_integer_operand()?,
-        right.written_integer_operand()?,
-    )?;
+    let (format, [left, right]) =
+        promoted_machine_operands(left.written_integer_root()?, right.written_integer_root()?)?;
     debug_assert_eq!(format, MachineIntegerType::Int64);
     let result = apply(format, op, left, right, division);
     Some((
@@ -365,15 +362,15 @@ pub(super) fn apply(
                 domain.push(Proposition::condition_is(condition, false));
             }
         };
-        if format.format().is_signed() {
+        if format.is_signed() {
             require_false(compare(right_view, CompareRelation::LessThan, 0));
         }
         require_false(compare(
             right_view,
             CompareRelation::GreaterEqual,
-            u64::from(format.format().bits()),
+            u64::from(format.bits()),
         ));
-        if op == MachineBinaryOp::ShiftLeft && format.format().is_signed() {
+        if op == MachineBinaryOp::ShiftLeft && format.is_signed() {
             require_false(compare(left_view, CompareRelation::LessThan, 0));
             domain.push(Proposition::condition_is(
                 StoredConditionTerm::signed_shift_result_fits_views(
@@ -384,23 +381,22 @@ pub(super) fn apply(
         }
     } else if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder) {
         if division == SpecDivision::CDefined {
-            let zero =
-                crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap();
+            let zero = KernelTerm::machine_word(format, 0);
             domain.push(Proposition::condition_is(
                 crate::kernel::machine_integer::comparison::condition_for_operand_views(
                     format,
                     CompareRelation::Equal,
-                    [right_view, MachineOperandView::Old(&zero)],
+                    [right_view, MachineOperandView::Shared(&zero)],
                 ),
                 false,
             ));
         }
-        if format.format().is_signed() {
+        if format.is_signed() {
             domain.push(Proposition::signed_division_exclusion_views(
                 format, left_view, right_view,
             ));
         }
-    } else if format.format().is_signed() {
+    } else if format.is_signed() {
         domain.push(Proposition::signed_arithmetic_domain_views(
             format, op, left_view, right_view,
         ));
@@ -427,7 +423,7 @@ fn logical_binary(
     right: KernelTerm,
 ) -> KernelTerm {
     let count_format = MachineOperandView::Shared(&right).binary_right_format(op, format);
-    let right_format = if op.is_shift() && count_format.format().bits() == format.format().bits() {
+    let right_format = if op.is_shift() && count_format.bits() == format.bits() {
         // The checked word operator normalizes 32-bit literals and supplies
         // the carrier for untyped words. A cast or compound count keeps the
         // format of its own written operation.
@@ -440,7 +436,7 @@ fn logical_binary(
             KernelTermNode::MemoryLoad { kind, .. } => {
                 kind.written_integer_format().unwrap_or(count_format)
             }
-            KernelTermNode::MachineLiteral(literal) if format.format().bits() != 32 => {
+            KernelTermNode::MachineLiteral(literal) if format.bits() != 32 => {
                 literal.written_bits().0
             }
             _ => format,
@@ -462,7 +458,7 @@ fn logical_binary_with_right_format(
         return folded;
     }
     let operand = |carrier: MachineIntegerType, root: KernelTerm| {
-        if carrier.format().bits() == 32
+        if carrier.bits() == 32
             && let KernelTermNode::MachineLiteral(literal) = root.node()
             && let Some(bits) = literal.word32()
         {
@@ -477,26 +473,47 @@ fn logical_binary_with_right_format(
     )
 }
 
+/// The program value of `root` read at the prepared arithmetic `format`.
 #[cfg(test)]
-fn wrap(format: MachineIntegerType, value: OldMachineTerm) -> ProgramValue {
-    match format {
-        MachineIntegerType::Int32 => crate::kernel::int32(value),
-        MachineIntegerType::Int64 => {
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
-        }
-        MachineIntegerType::UInt32 => {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value))
-        }
-        MachineIntegerType::UInt64 => {
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
-        }
-        _ => unreachable!("prepared arithmetic format"),
-    }
+fn wrap(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
+    assert!(matches!(
+        format,
+        MachineIntegerType::Int32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::UInt64
+    ));
+    crate::kernel::execution_value::ExecutionValue::Shared(
+        root.with_machine_observation_type(format),
+    )
+    .into_native()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
+
+    /// The literal `value` of `format`, when the format holds it.
+    fn constant_word(format: MachineIntegerType, value: &num_bigint::BigInt) -> Option<KernelTerm> {
+        let constant = crate::kernel::MachineIntegerConstant::from_integer(format, value)?;
+        Some(KernelTerm::machine_word(format, constant.bits()))
+    }
+
+    /// The opaque call `name(variable)` observed at the requested format.
+    fn opaque(format: MachineIntegerType, name: &str, variable: Variable) -> KernelTerm {
+        let slot = crate::kernel::WrittenWordSlot::rewritten_argument(roots::int32_var(variable))
+            .expect("unsized variable argument");
+        KernelTerm::written_word_call(format, name.into(), [slot])
+    }
+
+    /// A program value of `format` holding `root`.
+    fn value_of(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
+        crate::kernel::execution_value::ExecutionValue::Shared(
+            root.with_machine_observation_type(format),
+        )
+        .into_native()
+    }
     mod call_tests {
         include!("shared_machine/call_tests.rs");
     }
@@ -564,29 +581,23 @@ mod tests {
 
     #[test]
     fn nested_division_retains_total_and_program_defined_domains() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let constant = |n: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &n.into())
-                    .unwrap_or_else(|| {
-                        if format.format().bits() == 32 {
-                            OldMachineTerm::constant(n as u32)
-                        } else {
-                            OldMachineTerm::uint64_constant(n as u64)
-                        }
-                    })
+                constant_word(format, &n.into()).unwrap_or_else(|| {
+                    if format.bits() == 32 {
+                        roots::int32_literal(n as u32)
+                    } else {
+                        roots::uint64_literal(n as u64)
+                    }
+                })
             };
-            let min = if format.format().bits() == 32 {
+            let min = if format.bits() == 32 {
                 i32::MIN as i64
             } else {
                 i64::MIN
             };
             for (a, b) in [
-                (OldMachineTerm::var(Variable(991901)), constant(2)),
+                (roots::int32_var(Variable(991901)), constant(2)),
                 (constant(min), constant(-1)),
                 (constant(3), constant(0)),
             ] {
@@ -644,25 +655,18 @@ mod tests {
             paths
         };
 
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
-            let constant = |n: u64| {
-                crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
-            };
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
+            let constant = |n: u64| constant_word(format, &n.into()).unwrap();
             for shift_right in [false, true] {
                 for (left, count) in [
                     (constant(1), constant(0)),
                     (constant(1), constant(1)),
-                    (constant(1), constant(u64::from(format.format().bits()))),
-                    (OldMachineTerm::var(Variable(991902)), constant(1)),
-                    (constant(1), OldMachineTerm::var(Variable(991903))),
+                    (constant(1), constant(u64::from(format.bits()))),
+                    (roots::int32_var(Variable(991902)), constant(1)),
+                    (constant(1), roots::int32_var(Variable(991903))),
                     (
-                        OldMachineTerm::var(Variable(991902)),
-                        OldMachineTerm::var(Variable(991903)),
+                        roots::int32_var(Variable(991902)),
+                        roots::int32_var(Variable(991903)),
                     ),
                 ] {
                     let left = Box::new(SpecExpression::value(wrap(format, left)));
@@ -685,18 +689,12 @@ mod tests {
     #[test]
     fn signed_available_operands_preserve_values_and_separate_domains() {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let wrap = |bits| {
-                if format == MachineIntegerType::Int32 {
-                    crate::kernel::int32(bits)
-                } else {
-                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits))
-                }
-            };
+            let wrap = |bits| value_of(format, bits);
             let constant = |n: i64| {
                 if format == MachineIntegerType::Int32 {
-                    OldMachineTerm::constant(n as u32)
+                    roots::int32_literal(n as u32)
                 } else {
-                    OldMachineTerm::int64_constant(n)
+                    roots::int64_literal(n)
                 }
             };
             let maximum = if format == MachineIntegerType::Int32 {
@@ -705,7 +703,7 @@ mod tests {
                 i64::MAX
             };
             let minimum = -maximum - 1;
-            let variable = OldMachineTerm::var(Variable(990004));
+            let variable = roots::int32_var(Variable(990004));
             for (left, right) in [
                 (variable.clone(), variable.clone()),
                 (variable.clone(), constant(0)),
@@ -757,7 +755,7 @@ mod tests {
             let leaf = |n| {
                 Box::new(SpecExpression::value(wrap(
                     format,
-                    OldMachineTerm::var(Variable(n)),
+                    roots::int32_var(Variable(n)),
                 )))
             };
             for expression in [
@@ -773,19 +771,19 @@ mod tests {
                 assert_eq!(evaluate(&expression, false), evaluate(&expression, true));
             }
             let maximum = if format == MachineIntegerType::Int32 {
-                OldMachineTerm::constant(i32::MAX as u32)
+                roots::int32_literal(i32::MAX as u32)
             } else {
-                OldMachineTerm::int64_constant(i64::MAX)
+                roots::int64_literal(i64::MAX)
             };
             let one = if format == MachineIntegerType::Int32 {
-                OldMachineTerm::constant(1)
+                roots::int32_literal(1)
             } else {
-                OldMachineTerm::int64_constant(1)
+                roots::int64_literal(1)
             };
             let zero = if format == MachineIntegerType::Int32 {
-                OldMachineTerm::constant(0)
+                roots::int32_literal(0)
             } else {
-                OldMachineTerm::int64_constant(0)
+                roots::int64_literal(0)
             };
             let expression = SpecExpression::Multiply(
                 Box::new(SpecExpression::Add(
@@ -812,7 +810,7 @@ mod tests {
             match (left, right) {
                 (IntegerTerm::Machine(a), IntegerTerm::Machine(b)) => {
                     assert_eq!(a.ty(), b.ty());
-                    assert_eq!(a.structural_value(), b.structural_value());
+                    assert_eq!(a.written_producer(), b.written_producer());
                 }
                 (IntegerTerm::Add(a, b), IntegerTerm::Add(c, d))
                 | (IntegerTerm::Multiply(a, b), IntegerTerm::Multiply(c, d)) => {
@@ -849,13 +847,15 @@ mod tests {
             }
         }
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let opaque = OldMachineTerm::bool_cast_stored(
-                format,
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(990020)),
-                    OldMachineTerm::constant(0),
-                ),
+            let negative = StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    MachineOperandView::Shared(&roots::int32_var(Variable(990020))),
+                    MachineOperandView::Shared(&roots::int32_literal(0)),
+                ],
             );
+            let opaque = KernelTerm::boolean_cast(format, negative.kernel_operand());
             let leaf = || Box::new(SpecExpression::value(wrap(format, opaque.clone())));
             let expression =
                 SpecExpression::Multiply(Box::new(SpecExpression::Add(leaf(), leaf())), leaf());
@@ -883,9 +883,9 @@ mod tests {
     #[test]
     fn shared_signed_domains_retain_held_resource_metadata() {
         let operand = || {
-            Box::new(SpecExpression::value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(990005)),
-            )))
+            Box::new(SpecExpression::value(roots::int32_value(roots::int32_var(
+                Variable(990005),
+            ))))
         };
         let expression = SpecExpression::Add(operand(), operand());
         for held in [false, true] {
@@ -909,24 +909,18 @@ mod tests {
     #[test]
     fn unsigned_producers_preserve_exact_words_and_wrapping_results() {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
-            let wrap = |bits| {
-                if format == MachineIntegerType::UInt32 {
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(bits))
-                } else {
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
-                }
-            };
+            let wrap = |bits| value_of(format, bits);
             let one = if format == MachineIntegerType::UInt32 {
-                OldMachineTerm::constant(1)
+                roots::int32_literal(1)
             } else {
-                OldMachineTerm::uint64_constant(1)
+                roots::uint64_literal(1)
             };
             let maximum = if format == MachineIntegerType::UInt32 {
-                OldMachineTerm::constant(u32::MAX)
+                roots::int32_literal(u32::MAX)
             } else {
-                OldMachineTerm::uint64_constant(u64::MAX)
+                roots::uint64_literal(u64::MAX)
             };
-            for left in [OldMachineTerm::var(Variable(990001)), maximum] {
+            for left in [roots::int32_var(Variable(990001)), maximum] {
                 for operator in [
                     MachineBinaryOp::Add,
                     MachineBinaryOp::Subtract,
@@ -949,16 +943,12 @@ mod tests {
     #[test]
     fn result_observations_preserve_opaque_native_identity() {
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let leaf = OldMachineTerm::opaque_conversion(
-                "result_identity",
-                OldMachineTerm::var(Variable(992220)),
-            );
+            let leaf = opaque(format, "result_identity", Variable(992220));
             let expression = SpecExpression::Subtract(
                 Box::new(SpecExpression::value(wrap(format, leaf))),
                 Box::new(SpecExpression::value(wrap(
                     format,
-                    crate::kernel::machine_integer::range::constant_word(format, &1.into())
-                        .unwrap(),
+                    constant_word(format, &1.into()).unwrap(),
                 ))),
             );
             let mut execution = ExecutionBudget::new();
@@ -977,20 +967,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let make = |id| {
             let format = MachineIntegerType::UInt64;
-            let leaf = OldMachineTerm::opaque_conversion(
-                "observation_owner",
-                OldMachineTerm::var(Variable(id)),
-            );
+            let leaf = opaque(format, "observation_owner", Variable(id));
             SpecValue::Shared(KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::Subtract,
-                [
-                    KernelTerm::retained_native_machine_operand(format, &leaf),
-                    KernelTerm::retained_native_machine_operand(
-                        format,
-                        &OldMachineTerm::uint64_constant(1),
-                    ),
-                ],
+                [leaf, roots::uint64_literal(1)],
             ))
         };
         let exports = KernelTermExport::machine_export_count();
@@ -1002,29 +983,20 @@ mod tests {
 
     #[test]
     fn deferred_requirements_preserve_results_domains_and_order() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let operand = |id| {
                 Box::new(SpecExpression::Requires {
                     requirement: Box::new(SpecProposition::Comparison {
-                        left: SpecExpression::value(wrap(
-                            format,
-                            OldMachineTerm::var(Variable(id)),
-                        )),
+                        left: SpecExpression::value(wrap(format, roots::int32_var(Variable(id)))),
                         operator: ComparisonOperator::NotEqual,
                         right: SpecExpression::value(wrap(
                             format,
-                            crate::kernel::machine_integer::range::constant_word(format, &0.into())
-                                .unwrap(),
+                            constant_word(format, &0.into()).unwrap(),
                         )),
                     }),
                     value: Box::new(SpecExpression::value(wrap(
                         format,
-                        OldMachineTerm::var(Variable(id)),
+                        roots::int32_var(Variable(id)),
                     ))),
                 })
             };
@@ -1089,15 +1061,16 @@ mod tests {
     #[test]
     fn partial_and_deferred_arithmetic_keeps_its_obligations() {
         let signed = || {
-            Box::new(SpecExpression::value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(990002)),
-            )))
+            Box::new(SpecExpression::value(roots::int32_value(roots::int32_var(
+                Variable(990002),
+            ))))
         };
         let unsigned = || {
             Box::new(SpecExpression::value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                crate::kernel::RetainedUInt64::from_exact_root(&roots::uint64_var(Variable(
                     990003,
-                ))),
+                )))
+                .unwrap(),
             )))
         };
         for expression in [

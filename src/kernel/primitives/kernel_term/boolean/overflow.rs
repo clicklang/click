@@ -59,7 +59,7 @@ impl KernelMachineLiteral {
     }
 }
 impl KernelTerm {
-    pub(crate) fn boolean_overflow_raw(
+    pub fn boolean_overflow_raw(
         format: MachineIntegerType,
         operation: OverflowOperation,
         arguments: [Self; 2],
@@ -86,7 +86,7 @@ impl KernelTerm {
             let operands = [left, right].map(|literal| literal.guard_operand(format));
             return Self::boolean_overflow_raw(format, operation, operands);
         }
-        if format.format().bits() == 32 {
+        if format.bits() == 32 {
             for (argument, literal) in arguments.iter_mut().zip(literals) {
                 if let Some(value) = literal {
                     *argument = value.guard_operand(format);
@@ -123,7 +123,7 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use crate::kernel::test_terms as terms;
     #[test]
     fn boolean_arguments_keep_written_overflow_roots() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -136,7 +136,7 @@ mod tests {
                 [left, KernelTerm::int32_literal(1)],
             );
             let argument = KernelTermExport::default().argument(&root).unwrap();
-            let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument else {
+            let crate::kernel::program_argument!(ProgramValue::Bool(word)) = argument else {
                 panic!("expected the written overflow predicate as a Boolean word");
             };
             assert_eq!(
@@ -150,157 +150,164 @@ mod tests {
         use OverflowOperation::*;
         [Add, Subtract, Multiply, Divide, ShiftLeft]
     }
-    fn values(format: MachineIntegerType) -> Vec<OldMachineTerm> {
-        let mut values = vec![OldMachineTerm::var(Variable(999201))];
-        for value in [0, 1, 31, 32, 63, 64] {
-            values.push(OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(format.format(), value).unwrap(),
-            ));
-        }
-        let (minimum, maximum) = format.format().bounds();
-        for limit in [minimum, maximum] {
-            values.push(OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_integer(format.format(), &limit).unwrap(),
-            ));
-        }
-        if let Some(value) = MachineIntegerConstant::from_signed(format.format(), -1) {
-            values.push(OldMachineTerm::machine_constant(value));
-        }
-        if matches!(
-            format,
-            MachineIntegerType::Int32 | MachineIntegerType::Int64
-        ) {
-            values.extend([
-                OldMachineTerm::uint32_constant(63),
-                OldMachineTerm::uint64_constant(1 << 32),
-            ]);
-        }
-        if format == MachineIntegerType::Int64 {
-            values.push(OldMachineTerm::legacy_cast(
-                MachineCastSpelling::Int64From32,
-                Box::new(OldMachineTerm::var(Variable(999202))),
-            ));
-        }
-        values
-    }
     #[test]
-    fn overflow_conditions_agree_for_stored_and_imported_operands() {
+    fn overflow_keeps_written_inputs_and_folds_format_endpoints() {
+        use OverflowOperation::*;
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
+            let signed = format.is_signed();
+            let mask = format.mask();
+            let max = if signed { mask >> 1 } else { mask };
+            let min = if signed { max + 1 } else { 0 };
+            let literal = |bits| KernelTerm::machine_word(format, bits);
+            let variable = terms::machine_variable(format, Variable(999201));
             for operation in operations() {
-                let values = values(format);
-                for a in &values {
-                    for b in &values {
-                        let written = StoredConditionTerm::written_overflow(
-                            format,
-                            operation,
-                            [a, b].map(MachineOperandView::Old),
-                        );
-                        let (actual_format, actual_operation, operands) =
-                            written.producer_view().overflow().unwrap();
-                        assert_eq!((actual_format, actual_operation), (format, operation));
-                        let [left, right] =
-                            operands.map(MachineOperandView::written_predicate_operand);
-                        assert_eq!(format!("{left:?} {right:?}"), format!("{a:?} {b:?}"));
-
-                        let args = [
-                            KernelTermImport::default().machine(format, a),
-                            KernelTermImport::default().machine(format, b),
-                        ];
-                        let actual = KernelTerm::boolean_overflow(format, operation, args);
-                        let expected = StoredConditionTerm::machine_overflows(
-                            format,
-                            operation,
-                            a.clone(),
-                            b.clone(),
-                        );
-                        assert_eq!(
-                            format!("{:?}", KernelTermExport::stored_condition(&actual).unwrap()),
-                            format!("{expected:?}"),
-                            "{format:?} {operation:?} {a:?} {b:?}"
-                        );
-                    }
+                for value in [0, 1, 31, 32, 63, 64, min, max, mask] {
+                    let right = literal(value);
+                    let condition = StoredConditionTerm::written_overflow(
+                        format,
+                        operation,
+                        [&variable, &right].map(MachineOperandView::Shared),
+                    );
+                    let (ty, op, [a, b]) = condition.producer_view().overflow().unwrap();
+                    assert_eq!((ty, op), (format, operation));
+                    assert_eq!(a.variable(), Some(&Variable(999201)));
+                    assert_eq!(b.written_literal_bits().unwrap().1, value);
                 }
+            }
+            for (op, a, b, truth) in [
+                (Add, max, 1, true),
+                (Subtract, min, 1, true),
+                (Multiply, max, 2, true),
+                (Add, min, 1, false),
+                (Subtract, max, 1, false),
+                (Multiply, max, 1, false),
+                (Multiply, min, mask, signed),
+            ] {
+                assert_eq!(
+                    KernelTerm::boolean_overflow(format, op, [literal(a), literal(b)]),
+                    KernelTerm::boolean_literal(truth),
+                    "{format:?} {op:?}"
+                );
             }
         }
     }
+
     #[test]
     fn signed_division_guards_preserve_each_widths_zero_divisor_rule() {
         let _session = crate::kernel::VerificationSession::enter();
         for (format, left, right, expected) in [
             (
                 MachineIntegerType::Int32,
-                OldMachineTerm::constant(1),
-                OldMachineTerm::constant(0),
+                terms::int32_literal(1),
+                terms::int32_literal(0),
                 false,
             ),
             (
                 MachineIntegerType::Int64,
-                OldMachineTerm::int64_constant(1),
-                OldMachineTerm::int64_constant(0),
+                terms::int64_literal(1),
+                terms::int64_literal(0),
                 true,
             ),
             (
                 MachineIntegerType::Int32,
-                OldMachineTerm::constant(i32::MIN as u32),
-                OldMachineTerm::constant(u32::MAX),
+                terms::int32_literal(i32::MIN as u32),
+                terms::int32_literal(u32::MAX),
                 true,
             ),
             (
                 MachineIntegerType::Int64,
-                OldMachineTerm::int64_constant(i64::MIN),
-                OldMachineTerm::int64_constant(-1),
+                terms::int64_literal(i64::MIN),
+                terms::int64_literal(-1),
                 true,
             ),
         ] {
             let guard = StoredConditionTerm::machine_overflows(
                 format,
                 OverflowOperation::Divide,
-                left,
-                right,
+                [
+                    crate::kernel::MachineOperandView::Shared(&left),
+                    crate::kernel::MachineOperandView::Shared(&right),
+                ],
             );
             assert_eq!(guard.producer_view().constant(), Some(expected));
         }
     }
 
     #[test]
-    fn retained_literal_guards_match_imported_guards() {
-        use MachineIntegerType as Ty;
+    fn literal_guards_keep_mismatched_widths_and_shift_boundaries() {
+        use MachineIntegerType as T;
+        use OverflowOperation::*;
         let _session = crate::kernel::VerificationSession::enter();
-        for (format, a, b) in [
+        for (format, left, right, expected) in [
             (
-                Ty::Int64,
-                OldMachineTerm::uint64_constant(i64::MAX as u64),
-                OldMachineTerm::int64_constant(1),
+                T::Int64,
+                terms::uint64_literal(i64::MAX as u64),
+                terms::int64_literal(1),
+                [
+                    Some(true),
+                    Some(false),
+                    Some(false),
+                    Some(false),
+                    Some(true),
+                ],
             ),
             (
-                Ty::Int32,
-                OldMachineTerm::uint64_constant(2),
-                OldMachineTerm::uint32_constant(0),
+                T::Int32,
+                terms::uint64_literal(2),
+                terms::uint32_literal(0),
+                [None, Some(false), None, None, None],
             ),
             (
-                Ty::UInt128,
-                OldMachineTerm::int64_constant(-1),
-                OldMachineTerm::uint64_constant(u64::MAX),
+                T::UInt128,
+                terms::int64_literal(-1),
+                terms::uint64_literal(u64::MAX),
+                [None; 5],
             ),
         ] {
-            let retained = KernelTerm::written_machine_operand(format, &a);
-            let args = [retained, KernelTermImport::default().machine(format, &b)];
-            for op in operations() {
-                let expected =
-                    StoredConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
-                assert_eq!(
-                    KernelTerm::boolean_overflow(format, op, args.clone()),
-                    expected.kernel_operand(),
-                    "{format:?} {op:?}"
-                );
+            for (op, truth) in operations().into_iter().zip(expected) {
+                let result =
+                    KernelTerm::boolean_overflow(format, op, [left.clone(), right.clone()]);
+                let view = BooleanOperandView::Shared(&result);
+                assert_eq!(view.constant(), truth, "{format:?} {op:?}");
+                if truth.is_none() {
+                    let (ty, actual, _) = view.overflow().unwrap();
+                    assert_eq!((ty, actual), (format, op));
+                }
             }
-            let expected =
-                StoredConditionTerm::machine_compare(format, CompareRelation::Equal, a, b);
+            let eq = KernelTerm::boolean_comparison(format, CompareRelation::Equal, [left, right]);
             assert_eq!(
-                KernelTerm::boolean_comparison(format, CompareRelation::Equal, args),
-                expected.kernel_operand(),
-                "{format:?}"
+                BooleanOperandView::Shared(&eq).constant(),
+                (format == T::Int64).then_some(false)
+            );
+        }
+        for (format, count, expected) in [
+            (T::Int32, 30, Some(false)),
+            (T::Int32, 31, Some(true)),
+            (T::Int32, 32, None),
+            (T::Int64, 63, Some(true)),
+            (T::Int64, 64, Some(true)),
+        ] {
+            let result = KernelTerm::boolean_overflow(
+                format,
+                ShiftLeft,
+                [
+                    KernelTerm::machine_word(format, 1),
+                    terms::uint32_literal(count),
+                ],
+            );
+            assert_eq!(BooleanOperandView::Shared(&result).constant(), expected);
+        }
+        let widened = terms::machine_cast_spelled(
+            MachineCastSpelling::Int64From32,
+            T::Int32,
+            T::Int64,
+            terms::int32_variable(999202),
+        );
+        for op in [Add, Subtract] {
+            assert_eq!(
+                KernelTerm::boolean_overflow(T::Int64, op, [widened.clone(), widened.clone()]),
+                KernelTerm::boolean_literal(false)
             );
         }
     }
@@ -311,14 +318,12 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             for operation in operations() {
                 let variable = Variable(999201);
-                let word = OldMachineTerm::var(variable);
-                let zero = OldMachineTerm::machine_constant(
-                    MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
-                );
+                let word = terms::machine_variable(format, variable);
+                let zero = KernelTerm::machine_word(format, 0);
                 let source = StoredConditionTerm::written_overflow(
                     format,
                     operation,
-                    [&word, &zero].map(MachineOperandView::Old),
+                    [&word, &zero].map(MachineOperandView::Shared),
                 );
                 for nested in [false, true] {
                     let wrap = |atom: KernelTerm| {
@@ -332,15 +337,30 @@ mod tests {
                         }
                     };
                     let root = wrap(source.kernel_operand());
-                    let one = OldMachineTerm::machine_constant(
-                        MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
-                    );
-                    let expected = StoredConditionTerm::machine_overflows(
-                        format,
-                        operation,
-                        one.clone(),
-                        zero.clone(),
-                    );
+                    let one = crate::kernel::test_terms::machine_literal(format, 1);
+                    let expected = match (operation, format) {
+                        (OverflowOperation::Divide, MachineIntegerType::Int64) => {
+                            KernelTerm::boolean_literal(true)
+                        }
+                        (OverflowOperation::Divide | OverflowOperation::ShiftLeft, ty)
+                            if !matches!(
+                                ty,
+                                MachineIntegerType::Int32 | MachineIntegerType::Int64
+                            ) =>
+                        {
+                            KernelTerm::boolean_overflow_raw(
+                                format,
+                                operation,
+                                if ty == MachineIntegerType::UInt32 {
+                                    [terms::int32_literal(1), terms::int32_literal(0)]
+                                        .map(|root| root.with_machine_observation_type(ty))
+                                } else {
+                                    [one.clone(), zero.clone()]
+                                },
+                            )
+                        }
+                        _ => KernelTerm::boolean_literal(false),
+                    };
                     let actual =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                             &root, variable, &one,
@@ -348,7 +368,7 @@ mod tests {
                         .unwrap();
                     assert_eq!(
                         super::super::written_substitution_result(&actual),
-                        super::super::written_substitution_result(&wrap(expected.kernel_operand())),
+                        super::super::written_substitution_result(&wrap(expected)),
                     );
                     let actual =
                         crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
@@ -379,11 +399,10 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             for op in operations() {
                 let reads = memories.each_ref().map(|memory| {
-                    OldMachineTerm::read_named(
+                    terms::machine_read(
+                        format,
                         ProgramPoint::at(memory),
-                        Box::new(crate::kernel::SymbolicMemory::global_pointer(
-                            "overflow-read",
-                        )),
+                        crate::kernel::SymbolicMemory::global_pointer("overflow-read"),
                         if format == MachineIntegerType::Int32 {
                             LoadKind::Int32
                         } else {
@@ -391,19 +410,14 @@ mod tests {
                         },
                     )
                 });
-                let word = OldMachineTerm::var(Variable(999203));
+                let word = terms::machine_variable(format, Variable(999203));
                 let roots = reads.each_ref().map(|read| {
-                    let mut import = KernelTermImport::default();
-                    KernelTerm::boolean_overflow_raw(
-                        format,
-                        op,
-                        [read, &word].map(|operand| import.machine(format, operand)),
-                    )
+                    KernelTerm::boolean_overflow_raw(format, op, [read.clone(), word.clone()])
                 });
                 let written = StoredConditionTerm::written_overflow(
                     format,
                     op,
-                    [&reads[1], &word].map(MachineOperandView::Old),
+                    [&reads[1], &word].map(MachineOperandView::Shared),
                 );
                 for allowed in [false, true] {
                     let loads =
@@ -435,15 +449,12 @@ mod tests {
         let format = MachineIntegerType::Int64;
         let operation = OverflowOperation::Add;
         let variable = Variable(999210);
-        let pointer = OldMachineTerm::IntegerAddress(
-            Box::new(Address::symbolic(variable)),
-            AddressObjectClass::NONE,
-        );
-        let zero = OldMachineTerm::uint64_constant(0);
+        let pointer = terms::integer_address(&Address::symbolic(variable));
+        let zero = terms::uint64_literal(0);
         let source = StoredConditionTerm::written_overflow(
             format,
             operation,
-            [&pointer, &zero].map(MachineOperandView::Old),
+            [&pointer, &zero].map(MachineOperandView::Shared),
         );
         for nested in [false, true] {
             let wrap = |atom: KernelTerm| {
@@ -458,7 +469,7 @@ mod tests {
                 StoredConditionTerm::written_overflow(
                     format,
                     operation,
-                    [&zero, &zero].map(MachineOperandView::Old),
+                    [&zero, &zero].map(MachineOperandView::Shared),
                 )
                 .kernel_operand()
             } else {

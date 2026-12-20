@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn truncating_integer_read_collection_is_linear_in_shared_nodes() {
@@ -30,7 +31,7 @@ fn loop_kept_pointer_frame_ignores_unrelated_owners_and_ambiguous_buckets() {
         let field = Address::symbolic(Variable(980115));
         let ambiguous = Address::symbolic(Variable(980116));
         let range = |base: Address, count: u32| {
-            MemoryRange::new_with_element_width(base, 0u32.into(), count.into(), 1)
+            crate::kernel::test_terms::int32_width_range(base, 0, count, 1)
         };
         let mut owners = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(range(field.clone(), 8)));
@@ -76,21 +77,14 @@ fn loop_kept_pointer_frame_ignores_unrelated_owners_and_ambiguous_buckets() {
 #[test]
 fn shared_pointer_resource_read_collection_visits_each_node_once() {
     use crate::kernel::{
-        KernelTerm, KernelTermExport, MachineBinaryOp, MachineOperandView as V,
-        SharedMachineIntegerTerm as S,
+        KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm as S,
     };
     let mut costs = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(crate::kernel::Variable(1081601));
         let memory = intern_memory(SymbolicMemory::new().store(address.clone(), one()));
-        let read = OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(address),
-            crate::kernel::LoadKind::Int32,
-        );
-        let mut root =
-            KernelTerm::retained_machine_operand(MachineIntegerType::Int32, V::Old(&read));
+        let mut root = roots::int32_read(ProgramPoint::at(&memory), address);
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
@@ -129,13 +123,13 @@ fn shared_conditional_guard_reads_keep_state_identity_in_linear_work() {
         ));
         let pointer = at(block("global:g"), 0);
         // A typed four-byte guard read, as its producer builds it.
-        let guard = StoredConditionTerm::int32_equal(
-            crate::kernel::canonical_form_of_load_at(
+        let guard = crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::canonical_load_at(
                 &ProgramPoint::at(&memory),
-                pointer.clone(),
+                &pointer,
                 LoadKind::Int32,
             ),
-            OldMachineTerm::constant(0),
+            crate::kernel::test_terms::int32_literal(0),
         );
         let guard = guard.kernel_operand();
         let mut root =

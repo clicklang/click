@@ -116,7 +116,7 @@ claimed and the text says only what it can see.
 
 The same registry is what lets a refusal print `v1000002` as `c.rank`, and the
 entry model as `old(c.rank)`, in the one place terms are printed
-(`describe_bitvector_with_context` and `proof_diagnostics::render`). The
+(`describe_machine_operand` and `proof_diagnostics::render`). The
 instance's own name comes from the surface, which registers it where it resolves
 a field access and where a verified function declares its binders; a name only
 half known prints nothing, because a half-printed field would look like source
@@ -218,9 +218,9 @@ must not answer the next one's question.
 
 Bounded cell-source checking does not consult those version memos. Each hop
 records one actual transition; a warm history result cannot stand in for a
-sequence of transitions or change whether a simple step succeeds. Longer
-preservation arguments must be supplied explicitly, for example through
-`preserve(...)`. The cache-independence regression queries the same
+sequence of transitions or change whether a simple step succeeds. For longer
+proofs, establish each footprint separation and use `close()` to prove
+the equality across that transition. The cache-independence regression queries the same
 read before and after warming the naming cache and requires identical results.
 
 ## One rule, and its answers
@@ -382,7 +382,7 @@ the case that actually applies:
 | one array, a store wider than its element | ``the store to `a[j]` writes 8 bytes where `a` has 4-byte elements, so it covers the 2 elements from `a[j]` up and `i != j` rules out only the first of them. State `i < j`, which puts `a[i]` below every byte the store writes.`` The disequality above is not the repair here, and the *order* is: `one_element_gap_separates_bytes` gets a one-element gap from an address ladder, a bare disequality leaves the direction open so both accesses must fit in it, and a strict order fixes the direction so only the lower access must. Where neither access fits in an element there is no such order and none is offered. |
 | two objects nothing separates | ``the store to `g[0]` may have written it, because `a` may point into `g`. If they are separate, require `separate(memory(a[0..1]), memory(g[0..1]))`; where the contract already transfers `g[0..1]` with `owns` or `consumes`, declaring `views a[0..1]` says the same.`` |
 | a call or a loop with a write set | ``the call in between may write `g[0..1]` …`` then the same two clauses |
-| two objects a stated fact already separates | ``… `separate(memory(out[0..1]), memory(holder->mu))` is already stated, and this check does not read stated facts; prove the read unchanged across the step with `preserve(memory(out[0..1]), ...)`.`` Requiring the stated separation again would not repair it. |
+| two objects a stated fact already separates | ``… `separate(memory(out[0..1]), memory(holder->mu))` is already stated, and this check does not read stated facts; prove the read unchanged across the step with `close()` after proving footprint separation.`` Requiring the stated separation again would not repair it. |
 | the resource was written | ``the store to `a[i]` wrote it.`` |
 | the read's address does not raise | ``the memory-history check could not establish that the store to `g[0]` is separate from this read.`` |
 | a fact about a block | ``a fact about `a` as a whole does not carry across the store to `b[j]`.`` plus the note below |
@@ -529,7 +529,7 @@ cell holding the other read (`ShownValue`, which checked consumers do not
 accept). A store into the cell between the two points gives the newer read
 its own version, so the pair has no evidence. Nothing crosses a recorded
 step: a cell that a fact keeps across a store or a call is carried with an
-explicit `preserve`. Stated and assumed equalities never reach this check:
+explicit `close()`. Stated and assumed equalities never reach this check:
 the fact graph is consulted before the load arms are.
 
 The consumers are `loads_lack_recorded_equality` for a pair of points and
@@ -609,10 +609,12 @@ read's kind's question, below.
 
 A load term is a value, and what a read returns depends on more than its
 address: a byte of `0xFF` is `-1` read as `int8` and `255` read as `uint8`, and
-an `int32` read at the same address returns all four bytes. A
-`OldMachineTerm::MemoryLoad` therefore carries a `LoadKind`
-(`src/kernel/primitives.rs`) beside its state and address: `UInt8`,
-`Int16`, `UInt16`, `Int32`, `UInt32`, `Bits64`, `Float32` or `Float64`.
+an `int32` read at the same address returns all four bytes.
+`KernelTermNode::MemoryLoad` carries a `LoadKind` beside its point and
+address. The integer kinds are `Int8`, `UInt8`, `Int16`, `UInt16`, `Int32`,
+`UInt32`, `Bits64`, `Int128` and `UInt128`. A `KernelTermNode::FloatRead`
+records the selected point and address in a `KernelMemoryRead`. Its result
+type determines the `Float32` or `Float64` decoding.
 Four- and eight-byte integer reads keep their bit pattern in the term;
 two-byte reads hold the extended value, which signedness changes. A 32-bit
 read keeps its signedness in its kind and is its own load, and both 32-bit
@@ -627,27 +629,21 @@ signed or unsigned. A value of an algebraic type held in memory
 (`AlgebraicTermNode::MemoryLoad`) is no integer read: walkers and load-atom
 comparisons reach it through a stand-in decoded at its own type,
 `LoadKind::Algebraic(T)` (`AlgebraicTermNode::memory_load_carrier`), which
-equals no C scalar read of its cell. A pointer read is an `Int32` read, because Click names a
-pointer value by the four-byte word at its address, as a materialized
-pointer field's cells hold it.
+equals no C scalar read of its cell. `KernelTermNode::PointerRead` retains
+the pointer type and its selected load. The `SliceCount` kind decodes the
+metadata of a slice from the whole slice cell.
 
-**One byte, one name.** A byte has a single load term: its unsigned (`UInt8`)
-read. A signed (`Int8`) read of the byte is not a load term of its own; it is
-the two's-complement conversion of that one term,
-the generic `Cast { UInt8 -> Int8 }`, built only by
-`OldMachineTerm::memory_read` (and `canonical_form_of_load`, which delegates
-to it for the `Int8` kind). So a signed and an unsigned read of the same byte
-are related by construction: `s[i] == -1` names the same unknown as
-`u[i] == 255`. A `MemoryLoad` of kind `Int8` is never formed; the load
-registry refuses to name one (`load_variable_for_term`), so a producer that
-bypassed `memory_read` gets no name and no fact rather than a second, unrelated
-value of the byte. A cell stored with the other signedness is read the same
-way (`ProgramType::read_cell`, `LoadKind::read_cell`): C11 6.5p7 lets any character
-type read an object's bytes, and the reinterpretation is the same modular
-conversion.
+**Signed and unsigned byte reads.** The `Int8` and `UInt8` reads of a
+single byte share an interned load. Their kinds distinguish the two terms.
+The equality graph relates the signed read to the sign cast of the unsigned
+one (`enqueue_signed_read` in `src/kernel/equality_graph/terms.rs`). For
+example, the same bits represent signed −1 and unsigned 255.
+`ProgramType::read_cell` and `LoadKind::read_cell` apply the corresponding
+modular conversion when a character load reads a stored cell of the other
+signedness (C11 6.5p7).
 
 **A load term's identity is its load and its kind** (`design/loads.md`, step
-3a). `OldMachineTerm::MemoryLoad(point, cell, kind)` holds a `ReadPoint`, the
+3a). `WrittenMachineRead` holds a `ReadPoint`, the
 point its producer selected, and a `LoadCell`, the address as the producer
 spelled it together with its interned `Load` (`src/kernel/primitives/load.rs`),
 keyed by the point's read key and the cell. Equality and hashing compare the
@@ -665,8 +661,8 @@ Two reads of one cell at one read key are one term whichever selection (exact,
 indexed write, indexed cell) built each, and each keeps its own selection:
 consumers branch on the term's `ReadPoint`, never on `Load::point`, which is the
 first selection of that key. Reads of one cell at two kinds share the load and
-are two terms. `OldMachineTerm::read_named` is the only builder, through
-`read_operands`; a substitution or rewrite that changes the address builds a
+are two terms. `WrittenMachineRead::named` builds a named read through
+`read_operands`. A substitution or rewrite that changes the address builds a
 new read and so interns the load of the new cell
 (`build_support/read_construction.rs`). Because the fields compare as a whole
 term, compare `point.point()` or `cell.address()` when code means the
@@ -995,7 +991,7 @@ context's store owners (`PureFactContext::with_store_owner` and
 read those alone in a context that has them
 (`PureFactContext::store_compositions`). A composition stated at an earlier
 point stays true and stays a path fact, but a store reading every one would
-cost work in the length of the path at every store (`roadmap/scaling.md`).
+cost work in the length of the path at every store.
 `store_separation_work_is_independent_of_earlier_compositions`
 (`src/scaling_tests/kernel/tests/memory_reasoning_tests.rs`) is the
 regression and `store_separation_reads_the_store_owners_and_not_earlier_compositions`
@@ -1347,7 +1343,7 @@ about the reads a guard admits.
 
 An ordinary quantified proof states which reads survive a write. Introduce
 the binder and its guard, use the guard to establish separation from the
-recorded footprint, and prove the unchanged read with `preserve`. Use that
+recorded footprint, and prove the unchanged read with `close()`. Use that
 equality to rewrite the guarded proposition. Expansion of quantified
 preservation retains those same proof steps.
 

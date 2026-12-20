@@ -64,28 +64,29 @@ things stay separate:
 
 ## The representation-copy effect
 
-After the external `memcpy` contract havocs the destination range, the kernel
-plants each source cell whose complete representation lies in the copied
-range at the mapped destination offset. The effect is attached to the exact
-standard-library declaration, never to the name: a user function named
-`memcpy` with a different declaration keeps only its plain external contract
-(`is_recognized_representation_copy_block` in `src/surface/verification.rs`).
-The transfer is `transfer_representation_copy_cells` in
-`src/kernel/functions.rs`. It is part of the kernel's call transition, so
-verification, expansion and its reverification, profile, and audit all run
-the same rule; there is no representation-only verifier.
+The external `memcpy` call uses the ordinary contract in
+`library/c/string.interface.click`. Its byte ranges establish permissions and
+its postconditions specify the returned address and byte equality.
+`is_recognized_representation_copy_block` in `src/surface/verification.rs`
+also checks that this is the canonical standard-library declaration before
+attaching `RepresentationCopyEffect`. A different declaration with the same
+name receives only its own contract.
 
-Integer cells keep their values, including symbolic ones. Pointer cells keep
-their allocation identity: the restored pointer names the same block and
-offset as the original.
+After the call invalidates the destination range,
+`transfer_representation_copy_cells` in `src/kernel/functions.rs` copies
+the known, complete source cells to their corresponding destination offsets.
+Verification, expansion, replay, profiling and audit use this call transition.
+Integer cells keep symbolic or concrete values. Pointer cells keep their
+pointee type, bounds and allocation identity. An addressed pointer parameter
+has its own slot, so reading that slot and reading the pointed-to object
+use distinct permissions (`mdtests/memcpy_record_pointer_parameter.md`).
 
-This is the C11 rule for the destination object. Heap storage from `malloc`
-has no declared type, and a `memcpy` into it gives the copied bytes the
-effective type of the source object (C11 6.5p6), which is what the planted
-cells record. The later typed loads of `dst->tag` and `dst->target` read
-exactly those cells. A load of any other type at a planted cell meets a cell
-of another kind and is refused (see
-[Reinterpretation stays refused](#reinterpretation-stays-refused)).
+C11 6.5p6 also specifies the effective type of storage with no declared
+type after a representation copy. Click records the copied values, including
+their types, but the copy does not populate the heap's separate effective-type
+index. A known cell can still rule out an incompatible typed load. See
+[Reinterpretation stays refused](#reinterpretation-stays-refused) and
+`design/effective-types.md` for the limits of that check.
 
 The transfer only adds observations the `bytes::equal` guarantee already
 justifies, and it refuses to plant a cell in four cases. The destination then
@@ -95,6 +96,8 @@ keeps its post-havoc state, which has no cell there:
    `mdtests/byte_representation_partial_copy_frontier.md` splits a scalar;
    `mdtests/byte_representation_incomplete_copy_rejected.md` omits a
    trailing field, whose read is then refused as uninitialized.
+   `mdtests/memcpy_partial_record_pointer_parameter.md` copies three bytes of
+   a pointer into an unwritten slot and the later dereference is refused.
 2. **Symbolic range.** A source offset, destination offset, or length that
    is not a constant, because the offset mapping would not be exact.
 3. **Unaligned destination.** A mapped offset that is not a multiple of the
@@ -225,14 +228,13 @@ values, and no byte write can leave an old scalar value provable.
 
 ## Character reads of one-byte cells
 
-C11 6.5p7 lets any character type read an object's bytes. A byte has one
-name, its unsigned read (`OldMachineTerm::memory_read`): an `unsigned char`
-load of a `signed char` cell holding `t` reads `t mod 256`, a `signed char`
-load of an `unsigned char` cell holding `u` reads the two's-complement value
-of `u`'s eight bits, and a symbolic `signed char` read is the conversion of
-the byte's unsigned read rather than an unknown of its own. This is
-`ProgramType::read_cell` and `LoadKind::read_cell`, used by every execution and
-specification route that answers a load from a cell. It is what lets a
+C11 6.5p7 lets any character type read an object's bytes. A signed and
+an unsigned read of one byte share a load and have distinct kinds.
+The equality graph relates them by a sign cast. An `unsigned char` load
+of a `signed char` cell holding `t` reads `t mod 256`. A `signed char` load
+of an `unsigned char` cell holding `u` reads the two's-complement value
+of its eight bits. `ProgramType::read_cell` and `LoadKind::read_cell`
+apply this rule to stored values. It lets a
 user-space C string, whose plain `char` is signed, be read as `uint8` bytes by
 `strlen` and the C-string predicates
 (`mdtests/c_builtin_string_header_declares_strlen.md`,
@@ -250,7 +252,7 @@ places use that one rule: the constant classes (`constant_classes.rs`) settle
 the byte when its signed read's class is settled, a byte-read equality with a
 constant is decided from that class, and a checked `rewrite` by
 `int8(u) == k` substitutes `u` by `k mod 256`, which also rewrites every
-signed read of the byte because each contains `u`. Smart closure and its
+related signed read through the sign cast. Smart closure and its
 expansion therefore cite the same written premise
 (`mdtests/userspace_signed_char_fact_decides_the_unsigned_byte.md`,
 `mdtests/userspace_unsigned_byte_fact_crosses_a_signed_char_call.md`). A `k`

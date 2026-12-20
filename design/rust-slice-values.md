@@ -617,22 +617,20 @@ construct.
      the pointer-result branch, `spec::pure_slice_application_value`) is a
      wide pointer whose thin part is based on
      `AddressBase::PureFunctionApplication(app)` at the element's thin
-     pointer type and whose count is `OldMachineTerm::PureApplicationCount(app)`,
-     `f(x).len()`: a `UInt64` term keyed by the application's identity,
-     never an integer application of the same name. It follows every other
-     `OldMachineTerm` variant, so their derived order is unchanged. In the
-     e-graph the count is the `ArgumentTag::PointerCallCount` projection of
+     pointer type. Its count, `f(x).len()`, is a `UInt64` root built by
+     `KernelTerm::application_count` and keyed by the slice application's
+     identity. An integer call with the same name has a separate identity.
+     In the e-graph the count is the `ArgumentTag::PointerCallCount` projection of
      the application's `PointerFunctionIdentity` node, beside the provenance
      and bounds projections `retain_pointer_call_component` makes, so the
      counts of applications to equal arguments are equal; one key lookup
      per count, the identity's definition queued once. The count is an
      exact scalar leaf of the `KernelTermNode::PointerCall` value's
      metadata. Frame transport keeps it, as it keeps the application block
-     of the thin part. Every rewrite rewrites its application's arguments
-     and names the count of the rewritten application: `TermRewrite::bits`
-     argument by argument (never reading the application as an integer
-     call, so no replacement of `f(x)` applies to it) and
-     `substitute_bitvector_variable` through the application's call term;
+     of the thin part. `TermRewrite::rewrite_application` and
+     `BitvectorSubstitution::counted_application` rewrite the arguments.
+     The count then names the rewritten slice call. A replacement for an
+     integer call of the same name leaves this count alone. In both paths,
      the variable, capture, binder and scope collectors read the
      application's arguments. A definitional unfolding, `f(x) == body` at
      slice type, lowers to the complete pointer equality, so
@@ -646,7 +644,7 @@ construct.
      `raising_a_slice_application_count_refuses`; scaling tests
      `slice_application_counts_ignore_unrelated_applications` and
      `interning_application_counts_grows_linearly`. The equality-rewrite
-     atom index (`bitvector_equality_atom_key`) files a count by its
+     atom index (`selected_atoms::syntax_atoms`) files a count by its
      application's identity.
    - **2b-iii-c. Spec operations, Surface slice type and raising**, in
      two parts: the kernel's spec operations on slices, which `s.len()`,

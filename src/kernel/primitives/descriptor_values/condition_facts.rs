@@ -33,7 +33,7 @@ impl StoredConditionTerm {
         let root = &self.0;
         if matches!(
             root.node(),
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+            KernelTermNode::If { .. } | KernelTermNode::BoolEqual { .. }
         ) {
             return read(WrittenFactKey::Connective(BooleanOperandView::Shared(root)));
         }
@@ -113,54 +113,58 @@ impl ConditionFacts {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        self.atomic_fact(ConditionIdentity::retained_machine_predicate(
+        self.atomic_fact(ConditionIdentity::machine_predicate(
             BitvectorComparisonOp::Compare(format, relation),
             operands,
         ))
     }
 
-    /// Probe the fact a signed word comparison constructor would spell, including its closed result.
-    pub(in crate::kernel) fn signed_word_comparison_fact(
+    /// Probe the overflow fact `StoredConditionTerm::written_overflow` would
+    /// spell for these operands, without building its condition root.
+    pub(in crate::kernel) fn retained_overflow_value(
+        &self,
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        self.atomic_fact(ConditionIdentity::machine_predicate(
+            BitvectorComparisonOp::Overflows(format, op),
+            operands,
+        ))
+        .map(|(_, value)| value)
+    }
+
+    /// Order evidence cites the admitted spelling. A UInt32 literal in an
+    /// Int32 premise has the same bits read as signed. The written pair
+    /// constructor folds two literals, while retained order steps can still
+    /// cite a structural comparison.
+    pub(in crate::kernel) fn signed_order_fact(
         &self,
         relation: CompareRelation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        let normalized_literal = |term: &OldMachineTerm| {
-            matches!(
-                term.written_literal_bits(),
-                Some((crate::kernel::MachineIntegerType::UInt32, _))
-            )
-            .then(|| term.clone().into_word32())
+        let signed = |operand: MachineOperandView<'_>| {
+            let (MachineIntegerType::UInt32, bits) = operand.written_literal_bits()? else {
+                return None;
+            };
+            Some(crate::kernel::KernelTerm::int32_literal(bits as u32))
         };
-        let (a, b) = (normalized_literal(left), normalized_literal(right));
-        let (left, right) = (a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right));
-        if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
-            return self.atomic_fact(ConditionIdentity::Constant(
-                relation.holds(a as i32, b as i32),
-            ));
-        }
+        let (a, b) = (signed(left), signed(right));
         self.retained_comparison_fact(
             MachineIntegerType::Int32,
             relation,
-            [left, right].map(MachineOperandView::Old),
+            [
+                a.as_ref().map_or(left, MachineOperandView::Shared),
+                b.as_ref().map_or(right, MachineOperandView::Shared),
+            ],
         )
     }
 
-    /// `signed_word_comparison_fact` over operand views. A 32-bit literal
-    /// view is its word, so two closed operands probe the closed result.
     pub(in crate::kernel) fn signed_word_comparison_view_fact(
         &self,
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<(&StoredConditionTerm, bool)> {
-        if let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-        {
-            return self.signed_word_comparison_fact(relation, left, right);
-        }
         let constant = |operand: MachineOperandView<'_>| {
             operand
                 .written_word32()
@@ -221,7 +225,7 @@ impl ConditionFacts {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl FromIterator<(StoredConditionTerm, bool)> for ConditionFacts {
     fn from_iter<I: IntoIterator<Item = (StoredConditionTerm, bool)>>(facts: I) -> Self {
         facts

@@ -1,7 +1,6 @@
 //! Admission of calls whose contracts touch populations, mutexes and authority resources: which assumed contracts may update an authority population, and the member, quantity and control effects a verified or preserving contract may have.
 
 use super::*;
-use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// Whether any resource the contract moves can touch a population: a
@@ -1130,11 +1129,10 @@ pub(in crate::kernel) fn check_wildcard_consumption_at_return(
                 };
                 (
                     description.clone(),
-                    Box::new(OldMachineTerm::constant(1).into()),
+                    Box::new(crate::kernel::StoredMachineTerm::from(1)),
                 )
             }
         };
-        let quantity = quantity.old_form();
         // A declared consumption under an authority this proof holds is a
         // death the caller applies, so the body must have recorded it with a
         // checked spend. Otherwise a returned control could state its counter
@@ -1158,14 +1156,14 @@ pub(in crate::kernel) fn check_wildcard_consumption_at_return(
         {
             continue;
         }
-        let zero = |term: &OldMachineTerm| {
-            term.as_const() == Some(0)
-                || crate::kernel::quantity_comparison_holds(
+        let zero = |term: crate::kernel::MachineOperandView<'_>| {
+            let zero = crate::kernel::KernelTerm::int32_literal(0);
+            term.word32_constant() == Some(0)
+                || crate::kernel::quantity_comparison_holds_views(
                     assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    term,
-                    &OldMachineTerm::constant(0),
+                    [term, crate::kernel::MachineOperandView::Shared(&zero)],
                 )
         };
         let delta = exit
@@ -1173,16 +1171,23 @@ pub(in crate::kernel) fn check_wildcard_consumption_at_return(
             .creation
             .as_ref()
             .and_then(|events| events.imported_member_delta_since_entry(&description));
-        let consumed = (zero(quantity) && delta.as_ref().is_none_or(|(_, actual)| zero(actual)))
+        let quantity = quantity.operand_view();
+        let consumed = (zero(quantity)
+            && delta
+                .as_ref()
+                .is_none_or(|(_, actual)| zero(actual.operand_view())))
             || delta.is_some_and(|(produce, actual_quantity)| {
                 !produce
-                    && (actual_quantity == *quantity
-                        || crate::kernel::quantity_comparison_holds(
+                    && (crate::kernel::machine_operand_syntax_cmp(
+                        actual_quantity.operand_view(),
+                        quantity,
+                    )
+                    .is_eq()
+                        || crate::kernel::quantity_comparison_holds_views(
                             assumptions,
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            &actual_quantity,
-                            quantity,
+                            [actual_quantity.operand_view(), quantity],
                         ))
             });
         if !consumed {
@@ -1247,7 +1252,7 @@ pub(super) fn check_quantity_exchange_at_return(
         members[0] = ResourceFact::own_quantity(
             input.resource().clone(),
             members[0]
-                .owned_quantity_term()
+                .owned_quantity_stored()
                 .expect("owned input")
                 .clone(),
         );
@@ -1268,10 +1273,10 @@ pub(super) fn check_quantity_exchange_at_return(
         ) if name == output_name
             && arguments.len() == output_arguments.len()
             && arguments
-                .iter()
-                .zip(output_arguments.iter())
+                .roots()
+                .zip(output_arguments.roots())
                 .all(|(left, right)| {
-                    crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
+                    crate::kernel::resource_field_roots_proven_equal(left, right, assumptions)
                 }) =>
         {
             let description = ResourceDescription::new(
@@ -1284,22 +1289,31 @@ pub(super) fn check_quantity_exchange_at_return(
                 .as_ref()
                 .and_then(|events| events.imported_member_delta_since_entry(&description))
                 .is_some_and(|(produce, actual)| {
+                    use crate::kernel::{KernelTerm, MachineBinaryOp};
+                    let int32 = MachineIntegerType::Int32;
+                    let root = |view| KernelTerm::written_machine_operand_view(int32, view);
                     let actual = if produce {
-                        actual
+                        root(actual.operand_view())
                     } else {
-                        binary_node!(Int32, Subtract, OldMachineTerm::constant(0), actual,)
+                        KernelTerm::machine_binary_shared(
+                            int32,
+                            MachineBinaryOp::Subtract,
+                            [KernelTerm::int32_literal(0), root(actual.operand_view())],
+                        )
                     };
-                    crate::kernel::quantity_comparison_holds(
+                    let expected = KernelTerm::machine_binary_shared(
+                        int32,
+                        MachineBinaryOp::Subtract,
+                        [root(produced.operand_view()), root(consumed.operand_view())],
+                    );
+                    crate::kernel::quantity_comparison_holds_views(
                         assumptions,
-                        MachineIntegerType::Int32,
+                        int32,
                         CompareRelation::Equal,
-                        &actual,
-                        &binary_node!(
-                            Int32,
-                            Subtract,
-                            produced.old_form().clone(),
-                            consumed.old_form().clone(),
-                        ),
+                        [
+                            crate::kernel::MachineOperandView::Shared(&actual),
+                            crate::kernel::MachineOperandView::Shared(&expected),
+                        ],
                     )
                 })
         }

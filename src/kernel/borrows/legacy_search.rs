@@ -7,7 +7,7 @@ impl crate::kernel::search::ProofSearch<BorrowLedger> {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> Vec<MemoryRange> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("borrow_aliases");
         // Rebase through the indexed, directly stated equalities before scaling
         // element offsets. An equality such as w == p + 1 relates different pointer
@@ -18,14 +18,11 @@ impl crate::kernel::search::ProofSearch<BorrowLedger> {
         for _ in bases.iter().skip(1) {
             crate::instrumentation::record_deterministic_work(1);
         }
+        // Move both bounds unread to the selected spelling of the base.
+        let (start, end) = range.retained_bounds();
         bases
             .into_iter()
-            .map(|base| {
-                // The bounds move unread to another spelling of the base, so
-                // either kind of range is rebased the same way.
-                let (start, end) = range.bound_terms();
-                range.with_bounds(base, start.clone(), end.clone())
-            })
+            .map(|base| range.with_stored_bounds(base, start.clone(), end.clone()))
             .collect()
     }
 }
@@ -37,7 +34,7 @@ impl crate::kernel::search::ProofSearch<BorrowLedger> {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> Result<(), BorrowRefusal> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("borrow_access");
         // This barrier only restricts otherwise owner-authorized writes.
         // With no active memory borrows there is nothing to compare, regardless

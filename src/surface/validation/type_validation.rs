@@ -1,30 +1,42 @@
 use super::*;
 
-fn deep_literal_add_type(expression: &SyntaxTerm) -> Option<InterfaceType> {
-    let mut operands = Vec::new();
-    let mut current = expression;
-    while let SyntaxTerm::Add(left, right) = current {
-        operands.push(right.as_ref());
-        current = left;
-    }
-    if operands.len() <= 128 || !matches!(current, SyntaxTerm::IntegerLiteral(_)) {
+/// Visit right operands from the outside in, then the leftmost operand.
+/// Check the depth before parsing literals on the ordinary shallow path.
+pub(in crate::surface) fn deep_add_operands(
+    expression: &SyntaxTerm,
+) -> Option<impl Iterator<Item = &SyntaxTerm>> {
+    let spine = std::iter::successors(Some(expression), |term| match term {
+        SyntaxTerm::Add(left, _) => Some(left.as_ref()),
+        _ => None,
+    });
+    // The fast path starts at the 129th addition.
+    if !matches!(spine.clone().nth(128)?, SyntaxTerm::Add(..)) {
         return None;
     }
-    operands.push(current);
+    Some(spine.map(|term| match term {
+        SyntaxTerm::Add(_, right) => right.as_ref(),
+        leaf => leaf,
+    }))
+}
+
+fn literal_interface_type(value: u64) -> InterfaceType {
+    if value <= i32::MAX as u64 {
+        InterfaceType::Int32
+    } else if value <= i64::MAX as u64 {
+        InterfaceType::Int64(LongRank::Long)
+    } else {
+        InterfaceType::UInt64(LongRank::Long)
+    }
+}
+
+fn deep_literal_add_type(expression: &SyntaxTerm) -> Option<InterfaceType> {
     let mut result = None;
-    for operand in operands {
+    for operand in deep_add_operands(expression)? {
         let SyntaxTerm::IntegerLiteral(value) = operand else {
             return None;
         };
-        let value = value.parse::<u64>().ok()?;
-        let value_type = if value <= i32::MAX as u64 {
-            InterfaceType::Int32
-        } else if value <= i64::MAX as u64 {
-            InterfaceType::Int64(LongRank::Long)
-        } else {
-            InterfaceType::UInt64(LongRank::Long)
-        };
-        result = arithmetic_result_type(result, Some(value_type)).or(Some(value_type));
+        let ty = literal_interface_type(value.parse().ok()?);
+        result = arithmetic_result_type(result, Some(ty)).or(Some(ty));
     }
     result
 }
@@ -66,24 +78,68 @@ pub(super) fn validate_proposition_expression_types(
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            proposition => validate_proposition_expression_types_one(
-                proposition,
-                variables,
-                click_functions,
-                context,
-            )?,
-        }
+    for proposition in super::proposition_leaves(proposition) {
+        validate_proposition_expression_types_one(
+            proposition,
+            variables,
+            click_functions,
+            context,
+        )?;
     }
     Ok(())
+}
+
+/// Returns whether the predicate was handled. Other calls have different
+/// validation rules in definitions and ordinary propositions.
+pub(super) fn validate_builtin_predicate(
+    name: &str,
+    arguments: &[SyntaxTerm],
+    variables: &BinderMap<InterfaceType>,
+    click_functions: &BinderMap<ClickFunctionType>,
+    context: &str,
+) -> Result<bool, ClickError> {
+    if name == "held" {
+        let [mutex] = arguments else {
+            return Err(ClickError::new(format!(
+                "held expects one mutex pointer in {context}, got {}",
+                arguments.len()
+            )));
+        };
+        let actual = infer_contract_expression_type(mutex, variables, click_functions, context)?;
+        if !actual.is_some_and(InterfaceType::is_object_pointer) {
+            return Err(ClickError::new(format!(
+                "held expects a mutex pointer in {context}"
+            )));
+        }
+        return Ok(true);
+    }
+    if name == "little_endian" {
+        return if arguments.is_empty() {
+            Ok(true)
+        } else {
+            Err(ClickError::new("little_endian expects no arguments"))
+        };
+    }
+    if name == "same_allocation" {
+        let [left, right] = arguments else {
+            return Err(ClickError::new(format!(
+                "same_allocation expects two pointer arguments in {context}, got {}",
+                arguments.len()
+            )));
+        };
+        for argument in [left, right] {
+            let actual =
+                infer_contract_expression_type(argument, variables, click_functions, context)?;
+            if !actual.is_some_and(InterfaceType::is_object_pointer) {
+                return Err(ClickError::new(format!(
+                    "same_allocation expects pointer arguments in {context}, got {}",
+                    actual.map_or_else(|| "an unknown type".to_string(), describe_interface_type)
+                )));
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn validate_proposition_expression_types_one(
@@ -249,28 +305,8 @@ fn validate_proposition_expression_types_one(
             validate_proposition_expression_types(body, &body_variables, click_functions, context)
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
-            if name == "held" {
-                let [mutex] = arguments.as_slice() else {
-                    return Err(ClickError::new(format!(
-                        "held expects one mutex pointer in {context}, got {}",
-                        arguments.len()
-                    )));
-                };
-                let actual =
-                    infer_contract_expression_type(mutex, variables, click_functions, context)?;
-                if !actual.is_some_and(InterfaceType::is_object_pointer) {
-                    return Err(ClickError::new(format!(
-                        "held expects a mutex pointer in {context}"
-                    )));
-                }
+            if validate_builtin_predicate(name, arguments, variables, click_functions, context)? {
                 return Ok(());
-            }
-            if name == "little_endian" {
-                return if arguments.is_empty() {
-                    Ok(())
-                } else {
-                    Err(ClickError::new("little_endian expects no arguments"))
-                };
             }
             if name == "ieee_eq" {
                 return validate_ieee_float_equality(
@@ -279,32 +315,6 @@ fn validate_proposition_expression_types_one(
                     click_functions,
                     context,
                 );
-            }
-            if name == "same_allocation" {
-                let [left, right] = arguments.as_slice() else {
-                    return Err(ClickError::new(format!(
-                        "same_allocation expects two pointer arguments in {context}, got {}",
-                        arguments.len()
-                    )));
-                };
-                for argument in [left, right] {
-                    let actual = infer_contract_expression_type(
-                        argument,
-                        variables,
-                        click_functions,
-                        context,
-                    )?;
-                    if !actual.is_some_and(InterfaceType::is_object_pointer) {
-                        return Err(ClickError::new(format!(
-                            "same_allocation expects pointer arguments in {context}, got {}",
-                            actual.map_or_else(
-                                || "an unknown type".to_string(),
-                                describe_interface_type
-                            )
-                        )));
-                    }
-                }
-                return Ok(());
             }
             for argument in arguments {
                 let _ = infer_spec_value_type(argument, variables, click_functions, context)?;
@@ -454,23 +464,26 @@ fn validate_scoped_integer_proposition_one(
             // carrier check: algebraic validation has already resolved each
             // constructor binding, while this pass intentionally has no
             // datatype schema to distinguish same-named C and Integer fields.
-            let has_range_fold =
-                contains_scoped_expression_shape(left, ScopedExpressionShape::RangeFold)
-                    || contains_scoped_expression_shape(right, ScopedExpressionShape::RangeFold);
-            let has_algebraic_match =
-                contains_scoped_expression_shape(left, ScopedExpressionShape::AlgebraicMatch)
-                    || contains_scoped_expression_shape(
-                        right,
-                        ScopedExpressionShape::AlgebraicMatch,
-                    );
-            let has_lambda = contains_scoped_expression_shape(left, ScopedExpressionShape::Lambda)
-                || contains_scoped_expression_shape(right, ScopedExpressionShape::Lambda);
-            // The kind scan gives a conditional with a C-valued branch no
-            // kind, so it cannot tell an Integer branch beside a C one;
-            // the scoped pass types each branch and refuses that mix.
-            let has_untyped_conditional = (left_kind.is_none() || right_kind.is_none())
-                && (contains_scoped_expression_shape(left, ScopedExpressionShape::Conditional)
-                    || contains_scoped_expression_shape(right, ScopedExpressionShape::Conditional));
+            let mut has_range_fold = false;
+            let mut has_algebraic_match = false;
+            let mut has_conditional = false;
+            // A lambda alone requires scoped inference. Otherwise gather
+            // the remaining shape information in the same pass.
+            let has_lambda = [left, right].into_iter().any(|operand| {
+                any_scoped_shape(operand, &mut |shape| {
+                    match shape {
+                        ScopedExpressionShape::Lambda => return true,
+                        ScopedExpressionShape::RangeFold => has_range_fold = true,
+                        ScopedExpressionShape::AlgebraicMatch => has_algebraic_match = true,
+                        ScopedExpressionShape::Conditional => has_conditional = true,
+                    }
+                    false
+                })
+            });
+            // A conditional with an untyped branch needs the scoped check
+            // to reject mixed Integer and C branches.
+            let has_untyped_conditional =
+                has_conditional && (left_kind.is_none() || right_kind.is_none());
             if !has_lambda
                 && (!has_untyped_conditional || has_algebraic_match)
                 && (!has_range_fold || has_algebraic_match)
@@ -932,117 +945,28 @@ enum ScopedExpressionShape {
 }
 
 fn contains_scoped_expression_shape(expression: &SyntaxTerm, shape: ScopedExpressionShape) -> bool {
+    any_scoped_shape(expression, &mut |found| found == shape)
+}
+
+fn any_scoped_shape(
+    expression: &SyntaxTerm,
+    visit: &mut impl FnMut(ScopedExpressionShape) -> bool,
+) -> bool {
     if deep_literal_add_type(expression).is_some() {
         return false;
     }
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_scoped_expression_shape(value, shape),
-
-        SyntaxTerm::Proposition(_) => false,
-        SyntaxTerm::Resource(_) => false,
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => {
-            shape == ScopedExpressionShape::Lambda || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            shape == ScopedExpressionShape::Lambda
-                || contains_scoped_expression_shape(function, shape)
-                || arguments
-                    .iter()
-                    .any(|argument| contains_scoped_expression_shape(argument, shape))
-        }
-
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            shape == ScopedExpressionShape::AlgebraicMatch
-                || contains_scoped_expression_shape(scrutinee, shape)
-                || arms
-                    .iter()
-                    .any(|arm| contains_scoped_expression_shape(&arm.body, shape))
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            shape == ScopedExpressionShape::RangeFold
-                || contains_scoped_expression_shape(start, shape)
-                || contains_scoped_expression_shape(end, shape)
-                || contains_scoped_expression_shape(initial, shape)
-                || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::AlgebraicConstructor { arguments, .. }
-        | SyntaxTerm::SequenceLiteral(arguments)
-        | SyntaxTerm::Call { arguments, .. } => arguments
-            .iter()
-            .any(|argument| contains_scoped_expression_shape(argument, shape)),
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            contains_scoped_expression_shape(receiver, shape)
-                || arguments
-                    .iter()
-                    .any(|argument| contains_scoped_expression_shape(argument, shape))
-        }
-        SyntaxTerm::SequenceConcat(left, right)
-        | SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-        | SyntaxTerm::Divide(left, right)
-        | SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right)
-        | SyntaxTerm::Index(left, right) => {
-            contains_scoped_expression_shape(left, shape)
-                || contains_scoped_expression_shape(right, shape)
-        }
-        SyntaxTerm::Field { base, .. }
-        | SyntaxTerm::CUnary { operand: base, .. }
-        | SyntaxTerm::MemoryLoad { pointer: base, .. }
-        | SyntaxTerm::Negate(base)
-        | SyntaxTerm::Old(base)
-        | SyntaxTerm::Exact(base)
-        | SyntaxTerm::At {
-            expression: base, ..
-        }
-        | SyntaxTerm::BitwiseNot(base) => contains_scoped_expression_shape(base, shape),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_scoped_expression_shape(base, shape),
-        SyntaxTerm::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            shape == ScopedExpressionShape::Conditional
-                || contains_scoped_expression_shape(then_branch, shape)
-                || contains_scoped_expression_shape(else_branch, shape)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_scoped_expression_shape(value, shape)
-                || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::IntegerLiteral(_)
-        | SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_)
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceCount(_)
-        | SyntaxTerm::ResourceWildcard => false,
-    }
+    let shape = match expression {
+        SyntaxTerm::ResourceCount(_) => return false,
+        SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => Some(ScopedExpressionShape::Lambda),
+        SyntaxTerm::AlgebraicMatch { .. } => Some(ScopedExpressionShape::AlgebraicMatch),
+        SyntaxTerm::RangeFold { .. } => Some(ScopedExpressionShape::RangeFold),
+        SyntaxTerm::If { .. } => Some(ScopedExpressionShape::Conditional),
+        _ => None,
+    };
+    shape.is_some_and(&mut *visit)
+        || AnalysisInput::Term(expression).any_child(
+            |child| matches!(child, AnalysisInput::Term(term) if any_scoped_shape(term, visit)),
+        )
 }
 
 fn contains_integer_expression_signal(
@@ -1330,7 +1254,7 @@ pub(super) fn with_function_parameter_types<T>(
                 *ty == ClickType::Integer
                     || ty
                         .interface_type()
-                        .is_some_and(|ty| type_is_arithmetic(ty) && ty != InterfaceType::Void)
+                        .is_some_and(InterfaceType::is_c_arithmetic)
             };
             if parameters.iter().any(|ty| !supported(ty))
                 || (!supported(result) && **result != ClickType::Proposition)
@@ -1367,13 +1291,20 @@ pub(super) fn with_function_parameter_types<T>(
     result
 }
 
+fn callback_binding<'a>(
+    name: &(impl binders::BinderKey + ?Sized),
+    functions: &'a BinderMap<ClickFunctionType>,
+) -> Option<&'a ClickFunctionType> {
+    functions
+        .get(name)
+        .filter(|function| function.value_parameter)
+}
+
 pub(super) fn callback_binding_type(
     name: &(impl binders::BinderKey + ?Sized),
     functions: &BinderMap<ClickFunctionType>,
 ) -> Option<ClickType> {
-    let function = functions
-        .get(name)
-        .filter(|function| function.value_parameter)?;
+    let function = callback_binding(name, functions)?;
     Some(ClickType::Function {
         parameters: function
             .parameters
@@ -1392,724 +1323,776 @@ pub(super) fn infer_scoped_spec_value_type(
     context: &str,
     expected_integer: bool,
 ) -> Result<SpecValueType, ClickError> {
-    if let Some(id) = expression.generated_binder() {
-        if integer_bindings.contains(&id) {
-            return Ok(SpecValueType::Integer);
-        }
-        if let Some(ty) = callback_binding_type(&id, click_functions) {
-            return Ok(SpecValueType::Function(ty));
-        }
-        return Ok(SpecValueType::Scalar(variables.get(&id).copied()));
+    ScopedSpecTypes {
+        variables,
+        integer_bindings,
+        click_functions,
+        context,
     }
-
-    match expression {
-        SyntaxTerm::IntegerContext(value) => {
-            let actual = infer_scoped_spec_value_type(
-                value,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                true,
-            )?;
-            if actual != SpecValueType::Integer {
-                return Err(ClickError::new(
-                    "Integer context requires an Integer expression",
-                ));
-            }
-            Ok(SpecValueType::Integer)
-        }
-
-        SyntaxTerm::Binding(name)
-            if !variables.contains_key(name)
-                && !integer_bindings.contains(name)
-                && callback_binding_type(name, click_functions).is_some() =>
-        {
-            Ok(SpecValueType::Function(
-                callback_binding_type(name, click_functions).unwrap(),
-            ))
-        }
-        SyntaxTerm::Proposition(proposition) => {
-            validate_scoped_proposition_expression_types(
-                proposition,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                true,
-            )?;
-            Ok(SpecValueType::Proposition)
-        }
-        SyntaxTerm::Lambda {
-            parameters,
-            result,
-            body,
-        } => {
-            validate_lambda_value(
-                parameters,
-                result,
-                body,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-            )?;
-            Ok(SpecValueType::Function(lambdas::signature(
-                parameters, result,
-            )))
-        }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            crate::instrumentation::record_deterministic_work(1 + arguments.len());
-            if matches!(function.as_ref(), SyntaxTerm::Lambda { .. }) {
-                infer_scoped_spec_value_type(
-                    function,
-                    variables,
-                    integer_bindings,
-                    click_functions,
-                    context,
-                    false,
-                )?;
-            }
-            if !matches!(function.as_ref(), SyntaxTerm::Lambda { .. }) {
-                let actual = infer_scoped_spec_value_type(
-                    function,
-                    variables,
-                    integer_bindings,
-                    click_functions,
-                    context,
-                    false,
-                )?;
-                let SpecValueType::Function(ClickType::Function { parameters, result }) = actual
-                else {
-                    return Err(ClickError::new(
-                        "application expects a specification lambda value",
-                    ));
-                };
-                let SyntaxTerm::Apply { arguments, .. } = expression else {
-                    unreachable!()
-                };
-                if parameters.len() != arguments.len() {
-                    return Err(ClickError::new(format!(
-                        "lambda expects {} arguments, got {}",
-                        parameters.len(),
-                        arguments.len()
-                    )));
-                }
-                for (expected, argument) in parameters.iter().zip(arguments) {
-                    let actual = infer_scoped_spec_value_type(
-                        argument,
-                        variables,
-                        integer_bindings,
-                        click_functions,
-                        context,
-                        *expected == ClickType::Integer,
-                    )?;
-                    if !spec_value_matches_click_type(&actual, expected) {
-                        return Err(ClickError::new(format!(
-                            "lambda argument expects {}, got {}",
-                            describe_click_type(expected),
-                            describe_spec_value_type(&actual)
-                        )));
-                    }
-                }
-                return Ok(match *result {
-                    ClickType::Integer => SpecValueType::Integer,
-                    ClickType::Proposition => SpecValueType::Proposition,
-                    ClickType::Program(ty) => SpecValueType::Scalar(Some(ty)),
-                    _ => return Err(ClickError::new("unsupported callback result")),
-                });
-            }
-            let applied = lambdas::reduce_head(expression)
-                .map_err(ClickError::new)?
-                .expect("an application reduces");
-            infer_scoped_spec_value_type(
-                &applied,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                expected_integer,
-            )
-        }
-
-        SyntaxTerm::ResourceField(access) if access.click_type == Some(ClickType::Integer) => {
-            Ok(SpecValueType::Integer)
-        }
-        SyntaxTerm::IntegerLiteral(_) if expected_integer => Ok(SpecValueType::Integer),
-        SyntaxTerm::Binding(name) if integer_bindings.contains(name) => Ok(SpecValueType::Integer),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        ))
-        | SyntaxTerm::ProgramBinding(name)
-            if integer_bindings.contains(name) =>
-        {
-            Ok(SpecValueType::Integer)
-        }
-        SyntaxTerm::Negate(inner) => {
-            if !expected_integer && matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)) {
-                // Type the signed literal as a whole: INT32_MIN's positive
-                // magnitude alone needs int64, but its negation is int32.
-                return infer_contract_expression_type(
-                    expression,
-                    variables,
-                    click_functions,
-                    context,
-                )
-                .map(SpecValueType::Scalar);
-            }
-            let inner = infer_scoped_spec_value_type(
-                inner,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                expected_integer,
-            )?;
-            match inner {
-                SpecValueType::Integer => Ok(SpecValueType::Integer),
-                SpecValueType::Scalar(interface_type) => Ok(SpecValueType::Scalar(interface_type)),
-                other => Err(ClickError::new(format!(
-                    "negation expects a scalar or Integer in {context}, got {}",
-                    describe_spec_value_type(&other)
-                ))),
-            }
-        }
-        SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right) => {
-            let (left, right) = infer_scoped_arithmetic_operands(
-                left,
-                right,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                expected_integer,
-            )?;
-            if matches!(&left, SpecValueType::Integer) && matches!(&right, SpecValueType::Integer) {
-                return Ok(SpecValueType::Integer);
-            }
-            let left_c = scoped_scalar_type(&left);
-            let right_c = scoped_scalar_type(&right);
-            let result = match expression {
-                SyntaxTerm::Add(_, _) => pointer_arithmetic_type(left_c, right_c)
-                    .or_else(|| arithmetic_result_type(left_c, right_c)),
-                SyntaxTerm::Subtract(_, _) => subtract_expression_type(left_c, right_c),
-                SyntaxTerm::Multiply(_, _) => arithmetic_result_type(left_c, right_c),
-                _ => unreachable!(),
-            };
-            Ok(SpecValueType::Scalar(result))
-        }
-        SyntaxTerm::Divide(left, right) => {
-            let (left, right) = infer_scoped_arithmetic_operands(
-                left,
-                right,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                expected_integer,
-            )?;
-            if matches!(&left, SpecValueType::Integer) || matches!(&right, SpecValueType::Integer) {
-                return Err(ClickError::new(format!(
-                    "division is not supported for mathematical Integer expressions in {context}"
-                )));
-            }
-            Ok(SpecValueType::Scalar(arithmetic_result_type(
-                scoped_scalar_type(&left),
-                scoped_scalar_type(&right),
-            )))
-        }
-        SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right) => {
-            let (left, right) = infer_scoped_arithmetic_operands(
-                left,
-                right,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                false,
-            )?;
-            if matches!(&left, SpecValueType::Integer) || matches!(&right, SpecValueType::Integer) {
-                return Err(ClickError::new(format!(
-                    "C bitwise or remainder operators cannot be applied to mathematical Integer expressions in {context}"
-                )));
-            }
-            if matches!(
-                expression,
-                SyntaxTerm::RustShiftLeft(..) | SyntaxTerm::RustShiftRight(..)
-            ) {
-                return Ok(left);
-            }
-            if matches!(
-                expression,
-                SyntaxTerm::ShiftLeft(..) | SyntaxTerm::ShiftRight(..)
-            ) {
-                return Ok(SpecValueType::Scalar(contract_shift_result_type(
-                    scoped_scalar_type(&left),
-                    scoped_scalar_type(&right),
-                    false,
-                )));
-            }
-            Ok(SpecValueType::Scalar(arithmetic_result_type(
-                scoped_scalar_type(&left),
-                scoped_scalar_type(&right),
-            )))
-        }
-        SyntaxTerm::BitwiseNot(inner) => {
-            let inner = infer_scoped_spec_value_type(
-                inner,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                false,
-            )?;
-            if matches!(
-                &inner,
-                SpecValueType::Function(_) | SpecValueType::Proposition
-            ) {
-                return Err(ClickError::new(
-                    "specification functions cannot be bitwise operands",
-                ));
-            }
-            if matches!(&inner, SpecValueType::Integer) {
-                return Err(ClickError::new(format!(
-                    "C bitwise operators cannot be applied to mathematical Integer expressions in {context}"
-                )));
-            }
-            Ok(SpecValueType::Scalar(
-                scoped_scalar_type(&inner)
-                    .filter(|interface_type| type_is_scalar(*interface_type))
-                    .map(|interface_type| {
-                        scalar_arithmetic_result_type(interface_type, interface_type)
-                    }),
-            ))
-        }
-        SyntaxTerm::Index(base, index) => {
-            let _ = infer_scoped_spec_value_type(
-                index,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                false,
-            )?;
-            let base = infer_scoped_spec_value_type(
-                base,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                false,
-            )?;
-            if matches!(&base, SpecValueType::Integer) {
-                return Err(ClickError::new(format!(
-                    "mathematical Integer expressions cannot be indexed in {context}"
-                )));
-            }
-            Ok(SpecValueType::Scalar(
-                scoped_scalar_type(&base).and_then(InterfaceType::subscript_type),
-            ))
-        }
-        SyntaxTerm::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            let then_type = infer_scoped_spec_value_type(
-                then_branch,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                expected_integer,
-            )?;
-            let else_type = infer_scoped_spec_value_type(
-                else_branch,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                expected_integer,
-            )?;
-            if matches!(&then_type, SpecValueType::Integer)
-                || matches!(&else_type, SpecValueType::Integer)
-            {
-                if matches!(&then_type, SpecValueType::Integer)
-                    && matches!(&else_type, SpecValueType::Integer)
-                {
-                    Ok(SpecValueType::Integer)
-                } else {
-                    Err(ClickError::new(format!(
-                        "conditional branches mix mathematical Integer and C values in {context}"
-                    )))
-                }
-            } else if then_type == else_type {
-                Ok(then_type)
-            } else {
-                Ok(SpecValueType::Scalar(arithmetic_result_type(
-                    scoped_scalar_type(&then_type),
-                    scoped_scalar_type(&else_type),
-                )))
-            }
-        }
-        SyntaxTerm::RangeFold { .. } => infer_scoped_range_fold_type(
-            expression,
-            variables,
-            integer_bindings,
-            click_functions,
-            context,
-            expected_integer,
-        ),
-        SyntaxTerm::Let {
-            name,
-            click_type,
-            value,
-            body,
-        } => {
-            let value_expected_integer = match click_type {
-                Some(ClickType::Integer) => true,
-                Some(_) => false,
-                None => expected_integer,
-            };
-            let mut value_type = infer_scoped_spec_value_type(
-                value,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                value_expected_integer,
-            )?;
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-                && let Some(narrow) = narrow_arithmetic_value_type(
-                    value,
-                    expected,
-                    &format!("`let {name}`"),
-                    &mut |leaf| {
-                        infer_scoped_spec_value_type(
-                            leaf,
-                            variables,
-                            integer_bindings,
-                            click_functions,
-                            context,
-                            false,
-                        )
-                    },
-                )?
-            {
-                value_type = narrow;
-            }
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-            {
-                return Err(ClickError::new(format!(
-                    "let binding `{name}` expects {}, got {} in {context}",
-                    describe_click_type(expected),
-                    describe_spec_value_type(&value_type)
-                )));
-            }
-
-            if matches!(
-                value_type,
-                SpecValueType::Function(_) | SpecValueType::Proposition
-            ) {
-                let replacements = BTreeMap::from([(name.clone(), value.as_ref().clone())]);
-                let reduced =
-                    crate::surface::lowering::substitute_contract_expression(body, &replacements)
-                        .map_err(ClickError::new)?;
-                return infer_scoped_spec_value_type(
-                    &reduced,
-                    variables,
-                    integer_bindings,
-                    click_functions,
-                    context,
-                    expected_integer,
-                );
-            }
-            let mut names = BinderSet::new();
-            collect_contract_expression_referenced_binders(body, &mut names);
-            let mut body_variables = BinderMap::new();
-            let mut body_integer_bindings = BinderSet::new();
-            for name in names {
-                crate::instrumentation::record_deterministic_work(1);
-                if let Some(ty) = variables.get(&name) {
-                    body_variables.insert(name.clone(), *ty);
-                }
-                if integer_bindings.contains(&name) {
-                    body_integer_bindings.insert(name);
-                }
-            }
-            body_variables.remove(name);
-            body_integer_bindings.remove(name);
-            match (&value_type, click_type) {
-                (SpecValueType::Integer, _) | (_, Some(ClickType::Integer)) => {
-                    body_integer_bindings.insert(name.clone());
-                }
-                (SpecValueType::Scalar(Some(interface_type)), _) => {
-                    body_variables.insert(name.clone(), *interface_type);
-                }
-                _ => {}
-            }
-            infer_scoped_spec_value_type(
-                body,
-                &body_variables,
-                &body_integer_bindings,
-                click_functions,
-                context,
-                expected_integer,
-            )
-        }
-        SyntaxTerm::Call { name, arguments } if is_integer_truncation(name) => {
-            let (left, right) =
-                integer_truncation_arguments(name, arguments).map_err(ClickError::new)?;
-            for argument in [left, right] {
-                if infer_scoped_spec_value_type(
-                    argument,
-                    variables,
-                    integer_bindings,
-                    click_functions,
-                    context,
-                    true,
-                )? != SpecValueType::Integer
-                {
-                    return Err(ClickError::new(format!(
-                        "{name} expects two Integer arguments"
-                    )));
-                }
-            }
-            Ok(SpecValueType::Integer)
-        }
-        SyntaxTerm::Call { name, arguments } if name == "to_integer" => {
-            let argument = integer_conversion_argument(name, arguments).map_err(ClickError::new)?;
-            let argument_type = infer_scoped_spec_value_type(
-                argument,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                false,
-            )?;
-            match argument_type {
-                SpecValueType::Algebraic(application)
-                    if application.name() == "Nat" && application.arguments().is_empty() =>
-                {
-                    Ok(SpecValueType::Integer)
-                }
-                SpecValueType::Scalar(interface_type) => {
-                    if let Some(interface_type) = interface_type
-                        && !machine_integer_source_type(interface_type)
-                    {
-                        return Err(ClickError::new(
-                            "to_integer expects a signed or unsigned machine integer",
-                        ));
-                    }
-                    Ok(SpecValueType::Integer)
-                }
-                // An Integer is its own exact value.
-                SpecValueType::Integer => Ok(SpecValueType::Integer),
-                other => Err(ClickError::new(format!(
-                    "to_integer expects a machine integer or Nat, got {} in {context}",
-                    describe_spec_value_type(&other)
-                ))),
-            }
-        }
-        SyntaxTerm::Call { name, arguments } if name == "to_nat" => {
-            let argument = integer_conversion_argument(name, arguments).map_err(ClickError::new)?;
-            validate_to_nat_argument_type(argument, variables, click_functions, context)?;
-            Ok(SpecValueType::Algebraic(
-                AlgebraicTypeApplication::concrete("Nat"),
-            ))
-        }
-        SyntaxTerm::Call { name, arguments } => {
-            let Some(function) = click_functions.get(name) else {
-                return Ok(SpecValueType::Scalar(infer_contract_expression_type(
-                    expression,
-                    variables,
-                    click_functions,
-                    context,
-                )?));
-            };
-            for (index, (parameter, argument)) in
-                function.parameters.iter().zip(arguments).enumerate()
-            {
-                let expected = parameter.click_type();
-                let actual = infer_scoped_spec_value_type(
-                    argument,
-                    variables,
-                    integer_bindings,
-                    click_functions,
-                    context,
-                    matches!(expected, ClickType::Integer),
-                )?;
-                if matches!(expected, ClickType::Function { .. }) {
-                    if !spec_value_matches_click_type(&actual, expected) {
-                        return Err(ClickError::new(format!(
-                            "function `{name}` callback expects {}, got {}",
-                            describe_click_type(expected),
-                            describe_spec_value_type(&actual)
-                        )));
-                    }
-                    continue;
-                }
-                if matches!(
-                    &actual,
-                    SpecValueType::Function(_) | SpecValueType::Proposition
-                ) {
-                    return Err(ClickError::new(format!(
-                        "function `{name}` argument {index} expects {}, got a specification function in {context}",
-                        describe_click_type(expected)
-                    )));
-                }
-                match expected {
-                    ClickType::Integer if !matches!(&actual, SpecValueType::Integer) => {
-                        return Err(ClickError::new(format!(
-                            "function `{name}` argument {index} expects Integer in {context}"
-                        )));
-                    }
-                    // The C null pointer constant types as any pointer
-                    // parameter, in a pure function exactly as in a resource
-                    // argument.
-                    ClickType::Program(expected)
-                        if crate::surface::lowering::argument_is_null_pointer_constant(
-                            argument, *expected,
-                        ) => {}
-                    ClickType::Program(expected) => {
-                        if matches!(&actual, SpecValueType::Integer) {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects {}, got Integer in {context}",
-                                describe_interface_type(*expected)
-                            )));
-                        }
-                        if let SpecValueType::Scalar(Some(actual)) = &actual
-                            && !click_argument_types_compatible(*actual, *expected)
-                        {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects {}, got {} in {context}",
-                                describe_interface_type(*expected),
-                                describe_interface_type(*actual)
-                            )));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            // A generic pointer or slice result, `T*` or `Slice<T>`, such as
-            // `slice::as_ptr`'s, has its type at the call's instance.
-            if !function.type_parameters.is_empty()
-                && matches!(function.return_type, ClickType::Program(ty) if ty.element_parameter().is_some())
-            {
-                return infer_spec_value_type(expression, variables, click_functions, context);
-            }
-            Ok(match &function.return_type {
-                ClickType::Proposition => SpecValueType::Proposition,
-                ClickType::Resource => {
-                    return Err(ClickError::new(
-                        "Resource function results are not supported",
-                    ));
-                }
-                ClickType::Integer => SpecValueType::Integer,
-                ClickType::Program(interface_type) => SpecValueType::Scalar(Some(*interface_type)),
-                ClickType::Algebraic(application) => SpecValueType::Algebraic(application.clone()),
-                ClickType::Function { .. } | ClickType::Parameter(_) => SpecValueType::Scalar(None),
-            })
-        }
-        SyntaxTerm::Old(inner)
-        | SyntaxTerm::Exact(inner)
-        | SyntaxTerm::At {
-            expression: inner, ..
-        } => infer_scoped_spec_value_type(
-            inner,
-            variables,
-            integer_bindings,
-            click_functions,
-            context,
-            expected_integer,
-        ),
-        _ => infer_spec_value_type(expression, variables, click_functions, context),
-    }
+    .infer(expression, expected_integer)
 }
 
-fn infer_scoped_arithmetic_operands(
-    left: &SyntaxTerm,
-    right: &SyntaxTerm,
+pub(super) fn infer_scoped_range_fold_bindings(
+    expression: &SyntaxTerm,
     variables: &BinderMap<InterfaceType>,
     integer_bindings: &BinderSet,
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
     expected_integer: bool,
-) -> Result<(SpecValueType, SpecValueType), ClickError> {
-    let mut left_type = infer_scoped_spec_value_type(
-        left,
+) -> Result<(ClickType, ClickType), ClickError> {
+    ScopedSpecTypes {
         variables,
         integer_bindings,
         click_functions,
         context,
-        expected_integer,
-    )?;
-    let mut right_type = infer_scoped_spec_value_type(
-        right,
-        variables,
-        integer_bindings,
-        click_functions,
-        context,
-        expected_integer,
-    )?;
-    if matches!(&left_type, SpecValueType::Integer)
-        || matches!(&right_type, SpecValueType::Integer)
-        || expected_integer
-    {
-        if !matches!(&left_type, SpecValueType::Integer) {
-            left_type = infer_scoped_spec_value_type(
-                left,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                true,
-            )?;
+    }
+    .range_fold_bindings(expression, expected_integer)
+}
+
+struct ScopedSpecTypes<'a> {
+    variables: &'a BinderMap<InterfaceType>,
+    integer_bindings: &'a BinderSet,
+    click_functions: &'a BinderMap<ClickFunctionType>,
+    context: &'a str,
+}
+
+impl ScopedSpecTypes<'_> {
+    fn body_bindings(&self, body: &SyntaxTerm) -> (BinderMap<InterfaceType>, BinderSet) {
+        let mut referenced = BinderSet::new();
+        collect_contract_expression_referenced_binders(body, &mut referenced);
+        let mut body_variables = BinderMap::new();
+        let mut body_integer_bindings = BinderSet::new();
+        for name in referenced {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(ty) = self.variables.get(&name) {
+                body_variables.insert(name.clone(), *ty);
+            }
+            if self.integer_bindings.contains(&name) {
+                body_integer_bindings.insert(name);
+            }
         }
-        if !matches!(&right_type, SpecValueType::Integer) {
-            right_type = infer_scoped_spec_value_type(
-                right,
-                variables,
-                integer_bindings,
-                click_functions,
-                context,
-                true,
-            )?;
+        (body_variables, body_integer_bindings)
+    }
+
+    fn infer(
+        &self,
+        expression: &SyntaxTerm,
+        expected_integer: bool,
+    ) -> Result<SpecValueType, ClickError> {
+        let Self {
+            variables,
+            integer_bindings,
+            click_functions,
+            context,
+        } = *self;
+        if let Some(id) = expression.generated_binder() {
+            if integer_bindings.contains(&id) {
+                return Ok(SpecValueType::Integer);
+            }
+            if let Some(ty) = callback_binding_type(&id, click_functions) {
+                return Ok(SpecValueType::Function(ty));
+            }
+            return Ok(SpecValueType::Scalar(variables.get(&id).copied()));
         }
-        if matches!(&left_type, SpecValueType::Integer)
-            != matches!(&right_type, SpecValueType::Integer)
+
+        if let SyntaxTerm::Binding(name) = expression
+            && !variables.contains_key(name)
+            && !integer_bindings.contains(name)
+            && let Some(ty) = callback_binding_type(name, click_functions)
         {
+            return Ok(SpecValueType::Function(ty));
+        }
+        match expression {
+            SyntaxTerm::IntegerContext(value) => {
+                let actual = self.infer(value, true)?;
+                if actual != SpecValueType::Integer {
+                    return Err(ClickError::new(
+                        "Integer context requires an Integer expression",
+                    ));
+                }
+                Ok(SpecValueType::Integer)
+            }
+
+            SyntaxTerm::Proposition(proposition) => {
+                validate_scoped_proposition_expression_types(
+                    proposition,
+                    variables,
+                    integer_bindings,
+                    click_functions,
+                    context,
+                    true,
+                )?;
+                Ok(SpecValueType::Proposition)
+            }
+            SyntaxTerm::Lambda {
+                parameters,
+                result,
+                body,
+            } => {
+                validate_lambda_value(
+                    parameters,
+                    result,
+                    body,
+                    variables,
+                    integer_bindings,
+                    click_functions,
+                    context,
+                )?;
+                Ok(SpecValueType::Function(lambdas::signature(
+                    parameters, result,
+                )))
+            }
+            SyntaxTerm::Apply {
+                function,
+                arguments,
+            } => {
+                crate::instrumentation::record_deterministic_work(1 + arguments.len());
+                if matches!(function.as_ref(), SyntaxTerm::Lambda { .. }) {
+                    self.infer(function, false)?;
+                }
+                if !matches!(function.as_ref(), SyntaxTerm::Lambda { .. }) {
+                    let actual = self.infer(function, false)?;
+                    let SpecValueType::Function(ClickType::Function { parameters, result }) =
+                        actual
+                    else {
+                        return Err(ClickError::new(
+                            "application expects a specification lambda value",
+                        ));
+                    };
+                    let SyntaxTerm::Apply { arguments, .. } = expression else {
+                        unreachable!()
+                    };
+                    if parameters.len() != arguments.len() {
+                        return Err(ClickError::new(format!(
+                            "lambda expects {} arguments, got {}",
+                            parameters.len(),
+                            arguments.len()
+                        )));
+                    }
+                    for (expected, argument) in parameters.iter().zip(arguments) {
+                        let actual = self.infer(argument, *expected == ClickType::Integer)?;
+                        if !spec_value_matches_click_type(&actual, expected) {
+                            return Err(ClickError::new(format!(
+                                "lambda argument expects {}, got {}",
+                                describe_click_type(expected),
+                                describe_spec_value_type(&actual)
+                            )));
+                        }
+                    }
+                    return Ok(match *result {
+                        ClickType::Integer => SpecValueType::Integer,
+                        ClickType::Proposition => SpecValueType::Proposition,
+                        ClickType::Program(ty) => SpecValueType::Scalar(Some(ty)),
+                        _ => return Err(ClickError::new("unsupported callback result")),
+                    });
+                }
+                let applied = lambdas::reduce_head(expression)
+                    .map_err(ClickError::new)?
+                    .expect("an application reduces");
+                self.infer(&applied, expected_integer)
+            }
+
+            SyntaxTerm::ResourceField(access) if access.click_type == Some(ClickType::Integer) => {
+                Ok(SpecValueType::Integer)
+            }
+            SyntaxTerm::IntegerLiteral(_) if expected_integer => Ok(SpecValueType::Integer),
+            SyntaxTerm::Binding(name) if integer_bindings.contains(name) => {
+                Ok(SpecValueType::Integer)
+            }
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            ))
+            | SyntaxTerm::ProgramBinding(name)
+                if integer_bindings.contains(name) =>
+            {
+                Ok(SpecValueType::Integer)
+            }
+            SyntaxTerm::Negate(inner) => {
+                if !expected_integer && matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)) {
+                    // Type the signed literal as a whole: INT32_MIN's positive
+                    // magnitude alone needs int64, but its negation is int32.
+                    return infer_contract_expression_type(
+                        expression,
+                        variables,
+                        click_functions,
+                        context,
+                    )
+                    .map(SpecValueType::Scalar);
+                }
+                let inner = self.infer(inner, expected_integer)?;
+                match inner {
+                    SpecValueType::Integer => Ok(SpecValueType::Integer),
+                    SpecValueType::Scalar(interface_type) => {
+                        Ok(SpecValueType::Scalar(interface_type))
+                    }
+                    other => Err(ClickError::new(format!(
+                        "negation expects a scalar or Integer in {context}, got {}",
+                        describe_spec_value_type(&other)
+                    ))),
+                }
+            }
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) => {
+                let (left, right) = self.arithmetic_operands(left, right, expected_integer)?;
+                if matches!(&left, SpecValueType::Integer)
+                    && matches!(&right, SpecValueType::Integer)
+                {
+                    return Ok(SpecValueType::Integer);
+                }
+                let left_c = scoped_scalar_type(&left);
+                let right_c = scoped_scalar_type(&right);
+                let result = match expression {
+                    SyntaxTerm::Add(_, _) => pointer_arithmetic_type(left_c, right_c)
+                        .or_else(|| arithmetic_result_type(left_c, right_c)),
+                    SyntaxTerm::Subtract(_, _) => subtract_expression_type(left_c, right_c),
+                    SyntaxTerm::Multiply(_, _) => arithmetic_result_type(left_c, right_c),
+                    _ => unreachable!(),
+                };
+                Ok(SpecValueType::Scalar(result))
+            }
+            SyntaxTerm::Divide(left, right) => {
+                let (left, right) = self.arithmetic_operands(left, right, expected_integer)?;
+                if matches!(&left, SpecValueType::Integer)
+                    || matches!(&right, SpecValueType::Integer)
+                {
+                    return Err(ClickError::new(format!(
+                        "division is not supported for mathematical Integer expressions in {context}"
+                    )));
+                }
+                Ok(SpecValueType::Scalar(arithmetic_result_type(
+                    scoped_scalar_type(&left),
+                    scoped_scalar_type(&right),
+                )))
+            }
+            SyntaxTerm::Remainder(left, right)
+            | SyntaxTerm::BitwiseAnd(left, right)
+            | SyntaxTerm::BitwiseOr(left, right)
+            | SyntaxTerm::BitwiseXor(left, right)
+            | SyntaxTerm::ShiftLeft(left, right)
+            | SyntaxTerm::RustShiftLeft(left, right)
+            | SyntaxTerm::ShiftRight(left, right)
+            | SyntaxTerm::RustShiftRight(left, right) => {
+                let (left, right) = self.arithmetic_operands(left, right, false)?;
+                if matches!(&left, SpecValueType::Integer)
+                    || matches!(&right, SpecValueType::Integer)
+                {
+                    return Err(ClickError::new(format!(
+                        "C bitwise or remainder operators cannot be applied to mathematical Integer expressions in {context}"
+                    )));
+                }
+                if matches!(
+                    expression,
+                    SyntaxTerm::RustShiftLeft(..) | SyntaxTerm::RustShiftRight(..)
+                ) {
+                    return Ok(left);
+                }
+                if matches!(
+                    expression,
+                    SyntaxTerm::ShiftLeft(..) | SyntaxTerm::ShiftRight(..)
+                ) {
+                    return Ok(SpecValueType::Scalar(contract_shift_result_type(
+                        scoped_scalar_type(&left),
+                        scoped_scalar_type(&right),
+                        false,
+                    )));
+                }
+                Ok(SpecValueType::Scalar(arithmetic_result_type(
+                    scoped_scalar_type(&left),
+                    scoped_scalar_type(&right),
+                )))
+            }
+            SyntaxTerm::BitwiseNot(inner) => {
+                let inner = self.infer(inner, false)?;
+                if matches!(
+                    &inner,
+                    SpecValueType::Function(_) | SpecValueType::Proposition
+                ) {
+                    return Err(ClickError::new(
+                        "specification functions cannot be bitwise operands",
+                    ));
+                }
+                if matches!(&inner, SpecValueType::Integer) {
+                    return Err(ClickError::new(format!(
+                        "C bitwise operators cannot be applied to mathematical Integer expressions in {context}"
+                    )));
+                }
+                Ok(SpecValueType::Scalar(
+                    scoped_scalar_type(&inner)
+                        .filter(|interface_type| interface_type.is_c_integer())
+                        .map(|interface_type| {
+                            scalar_arithmetic_result_type(interface_type, interface_type)
+                        }),
+                ))
+            }
+            SyntaxTerm::Index(base, index) => {
+                let _ = self.infer(index, false)?;
+                let base = self.infer(base, false)?;
+                if matches!(&base, SpecValueType::Integer) {
+                    return Err(ClickError::new(format!(
+                        "mathematical Integer expressions cannot be indexed in {context}"
+                    )));
+                }
+                Ok(SpecValueType::Scalar(
+                    scoped_scalar_type(&base).and_then(InterfaceType::pointee_type),
+                ))
+            }
+            SyntaxTerm::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let then_type = self.infer(then_branch, expected_integer)?;
+                let else_type = self.infer(else_branch, expected_integer)?;
+                if matches!(&then_type, SpecValueType::Integer)
+                    || matches!(&else_type, SpecValueType::Integer)
+                {
+                    if matches!(&then_type, SpecValueType::Integer)
+                        && matches!(&else_type, SpecValueType::Integer)
+                    {
+                        Ok(SpecValueType::Integer)
+                    } else {
+                        Err(ClickError::new(format!(
+                            "conditional branches mix mathematical Integer and C values in {context}"
+                        )))
+                    }
+                } else if then_type == else_type {
+                    Ok(then_type)
+                } else {
+                    Ok(SpecValueType::Scalar(arithmetic_result_type(
+                        scoped_scalar_type(&then_type),
+                        scoped_scalar_type(&else_type),
+                    )))
+                }
+            }
+            SyntaxTerm::RangeFold { .. } => self.range_fold_type(expression, expected_integer),
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => {
+                let value_expected_integer = match click_type {
+                    Some(ClickType::Integer) => true,
+                    Some(_) => false,
+                    None => expected_integer,
+                };
+                let mut value_type = self.infer(value, value_expected_integer)?;
+                if let Some(expected) = click_type
+                    && !spec_value_matches_click_type(&value_type, expected)
+                    && let Some(narrow) = narrow_arithmetic_value_type(
+                        value,
+                        expected,
+                        &format!("`let {name}`"),
+                        &mut |leaf| self.infer(leaf, false),
+                    )?
+                {
+                    value_type = narrow;
+                }
+                if let Some(expected) = click_type
+                    && !spec_value_matches_click_type(&value_type, expected)
+                {
+                    return Err(ClickError::new(format!(
+                        "let binding `{name}` expects {}, got {} in {context}",
+                        describe_click_type(expected),
+                        describe_spec_value_type(&value_type)
+                    )));
+                }
+
+                if matches!(
+                    value_type,
+                    SpecValueType::Function(_) | SpecValueType::Proposition
+                ) {
+                    let replacements = BTreeMap::from([(name.clone(), value.as_ref().clone())]);
+                    let reduced = crate::surface::lowering::substitute_contract_expression(
+                        body,
+                        &replacements,
+                    )
+                    .map_err(ClickError::new)?;
+                    return self.infer(&reduced, expected_integer);
+                }
+                let (mut body_variables, mut body_integer_bindings) = self.body_bindings(body);
+                body_variables.remove(name);
+                body_integer_bindings.remove(name);
+                match (&value_type, click_type) {
+                    (SpecValueType::Integer, _) | (_, Some(ClickType::Integer)) => {
+                        body_integer_bindings.insert(name.clone());
+                    }
+                    (SpecValueType::Scalar(Some(interface_type)), _) => {
+                        body_variables.insert(name.clone(), *interface_type);
+                    }
+                    _ => {}
+                }
+                ScopedSpecTypes {
+                    variables: &body_variables,
+                    integer_bindings: &body_integer_bindings,
+                    ..*self
+                }
+                .infer(body, expected_integer)
+            }
+            SyntaxTerm::Call { name, arguments } if is_integer_truncation(name) => {
+                let (left, right) =
+                    integer_truncation_arguments(name, arguments).map_err(ClickError::new)?;
+                for argument in [left, right] {
+                    if self.infer(argument, true)? != SpecValueType::Integer {
+                        return Err(ClickError::new(format!(
+                            "{name} expects two Integer arguments"
+                        )));
+                    }
+                }
+                Ok(SpecValueType::Integer)
+            }
+            SyntaxTerm::Call { name, arguments } if name == "to_integer" => {
+                let argument =
+                    integer_conversion_argument(name, arguments).map_err(ClickError::new)?;
+                let argument_type = self.infer(argument, false)?;
+                match argument_type {
+                    SpecValueType::Algebraic(application)
+                        if application.name() == "Nat" && application.arguments().is_empty() =>
+                    {
+                        Ok(SpecValueType::Integer)
+                    }
+                    SpecValueType::Scalar(interface_type) => {
+                        if let Some(interface_type) = interface_type
+                            && !machine_integer_source_type(interface_type)
+                        {
+                            return Err(ClickError::new(
+                                "to_integer expects a signed or unsigned machine integer",
+                            ));
+                        }
+                        Ok(SpecValueType::Integer)
+                    }
+                    // An Integer is its own exact value.
+                    SpecValueType::Integer => Ok(SpecValueType::Integer),
+                    other => Err(ClickError::new(format!(
+                        "to_integer expects a machine integer or Nat, got {} in {context}",
+                        describe_spec_value_type(&other)
+                    ))),
+                }
+            }
+            SyntaxTerm::Call { name, arguments } if name == "to_nat" => {
+                let argument =
+                    integer_conversion_argument(name, arguments).map_err(ClickError::new)?;
+                validate_to_nat_argument_type(argument, variables, click_functions, context)?;
+                Ok(SpecValueType::Algebraic(
+                    AlgebraicTypeApplication::concrete("Nat"),
+                ))
+            }
+            SyntaxTerm::Call { name, arguments } => {
+                let Some(function) = click_functions.get(name) else {
+                    return Ok(SpecValueType::Scalar(infer_contract_expression_type(
+                        expression,
+                        variables,
+                        click_functions,
+                        context,
+                    )?));
+                };
+                for (index, (parameter, argument)) in
+                    function.parameters.iter().zip(arguments).enumerate()
+                {
+                    let expected = parameter.click_type();
+                    let actual = self.infer(argument, matches!(expected, ClickType::Integer))?;
+                    if matches!(expected, ClickType::Function { .. }) {
+                        if !spec_value_matches_click_type(&actual, expected) {
+                            return Err(ClickError::new(format!(
+                                "function `{name}` callback expects {}, got {}",
+                                describe_click_type(expected),
+                                describe_spec_value_type(&actual)
+                            )));
+                        }
+                        continue;
+                    }
+                    if matches!(
+                        &actual,
+                        SpecValueType::Function(_) | SpecValueType::Proposition
+                    ) {
+                        return Err(ClickError::new(format!(
+                            "function `{name}` argument {index} expects {}, got a specification function in {context}",
+                            describe_click_type(expected)
+                        )));
+                    }
+                    match expected {
+                        ClickType::Integer if !matches!(&actual, SpecValueType::Integer) => {
+                            return Err(ClickError::new(format!(
+                                "function `{name}` argument {index} expects Integer in {context}"
+                            )));
+                        }
+                        // The C null pointer constant types as any pointer
+                        // parameter, in a pure function exactly as in a resource
+                        // argument.
+                        ClickType::Program(expected)
+                            if crate::surface::lowering::argument_is_null_pointer_constant(
+                                argument, *expected,
+                            ) => {}
+                        ClickType::Program(expected) => {
+                            if matches!(&actual, SpecValueType::Integer) {
+                                return Err(ClickError::new(format!(
+                                    "function `{name}` argument {index} expects {}, got Integer in {context}",
+                                    describe_interface_type(*expected)
+                                )));
+                            }
+                            if let SpecValueType::Scalar(Some(actual)) = &actual
+                                && !click_argument_types_compatible(*actual, *expected)
+                            {
+                                return Err(ClickError::new(format!(
+                                    "function `{name}` argument {index} expects {}, got {} in {context}",
+                                    describe_interface_type(*expected),
+                                    describe_interface_type(*actual)
+                                )));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // A generic pointer or slice result, `T*` or `Slice<T>`, such as
+                // `slice::as_ptr`'s, has its type at the call's instance.
+                if !function.type_parameters.is_empty()
+                    && matches!(
+                        function.return_type,
+                        ClickType::Program(
+                            InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
+                                | InterfaceType::Pointer(interned!(InterfaceType::Slice(
+                                    interned!(InterfaceType::Parameter(_))
+                                )))
+                        )
+                    )
+                {
+                    return infer_spec_value_type(expression, variables, click_functions, context);
+                }
+                function_result_type(&function.return_type)
+            }
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::Exact(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            } => self.infer(inner, expected_integer),
+            _ => infer_spec_value_type(expression, variables, click_functions, context),
+        }
+    }
+
+    fn arithmetic_operands(
+        &self,
+        left: &SyntaxTerm,
+        right: &SyntaxTerm,
+        expected_integer: bool,
+    ) -> Result<(SpecValueType, SpecValueType), ClickError> {
+        let context = self.context;
+        let mut left_type = self.infer(left, expected_integer)?;
+        let mut right_type = self.infer(right, expected_integer)?;
+        if matches!(&left_type, SpecValueType::Integer)
+            || matches!(&right_type, SpecValueType::Integer)
+            || expected_integer
+        {
+            if !matches!(&left_type, SpecValueType::Integer) {
+                left_type = self.infer(left, true)?;
+            }
+            if !matches!(&right_type, SpecValueType::Integer) {
+                right_type = self.infer(right, true)?;
+            }
+            if matches!(&left_type, SpecValueType::Integer)
+                != matches!(&right_type, SpecValueType::Integer)
+            {
+                return Err(ClickError::new(format!(
+                    "mathematical Integer arithmetic cannot mix with C values in {context}"
+                )));
+            }
+        }
+        if matches!(
+            &left_type,
+            SpecValueType::Function(_) | SpecValueType::Proposition
+        ) || matches!(
+            &right_type,
+            SpecValueType::Function(_) | SpecValueType::Proposition
+        ) {
             return Err(ClickError::new(format!(
-                "mathematical Integer arithmetic cannot mix with C values in {context}"
+                "specification functions cannot be arithmetic operands in {context}"
             )));
         }
+        Ok((left_type, right_type))
     }
-    if matches!(
-        &left_type,
-        SpecValueType::Function(_) | SpecValueType::Proposition
-    ) || matches!(
-        &right_type,
-        SpecValueType::Function(_) | SpecValueType::Proposition
-    ) {
-        return Err(ClickError::new(format!(
-            "specification functions cannot be arithmetic operands in {context}"
-        )));
+
+    fn range_fold_bindings(
+        &self,
+        expression: &SyntaxTerm,
+        expected_integer: bool,
+    ) -> Result<(ClickType, ClickType), ClickError> {
+        let context = self.context;
+        let SyntaxTerm::RangeFold {
+            start,
+            end,
+            initial,
+            accumulator,
+            item,
+            body,
+        } = expression
+        else {
+            unreachable!()
+        };
+        let start_type = self.infer(start, false)?;
+        let end_type = self.infer(end, false)?;
+        // A range with a `uint64` endpoint ranges over `uint64` values. The
+        // other endpoint is a `uint64` too, or a literal, which is that number.
+        let uint64_index = {
+            let uint64 = |ty: &SpecValueType| {
+                matches!(ty, SpecValueType::Scalar(Some(InterfaceType::UInt64(_))))
+            };
+            let literal = |expression: &SyntaxTerm| {
+                matches!(
+                    contract_expression_as_program_expression(expression),
+                    Some(ProgramExpression::Value(value))
+                        if value.int32_word().and_then(|word| word.word32_constant()).is_some_and(|value| value <= i32::MAX as u32)
+                )
+            };
+            (uint64(&start_type) && (uint64(&end_type) || literal(end)))
+                || (uint64(&end_type) && literal(start))
+        };
+        let integer_index = match (&start_type, &end_type) {
+            (SpecValueType::Integer, SpecValueType::Integer) => true,
+            (SpecValueType::Integer, _) | (_, SpecValueType::Integer) => {
+                return Err(ClickError::new(format!(
+                    "range fold bounds cannot mix mathematical Integer and C values in {context}"
+                )));
+            }
+            (SpecValueType::Scalar(Some(start)), SpecValueType::Scalar(Some(end)))
+                if (*start != InterfaceType::Int32 || *end != InterfaceType::Int32)
+                    && !uint64_index =>
+            {
+                return Err(ClickError::new(format!(
+                    "range fold bounds must both be int32 or both be uint64 in {context}"
+                )));
+            }
+            _ => false,
+        };
+
+        let step_integer = if let Some(step) = lambdas::range_fold_step(expression) {
+            matches!(self.infer(step, false)?, SpecValueType::Function(ClickType::Function { result, .. }) if *result == ClickType::Integer)
+        } else {
+            false
+        };
+        let initial_type =
+            self.infer(initial, expected_integer || integer_index || step_integer)?;
+        // Fold binders are represented as ordinary parser variables until this
+        // scoped pass assigns their carriers.  Seed the signal walk with the
+        // binders that are already known to be mathematical so an expression
+        // such as `acc + to_integer(k)` can establish an Integer accumulator
+        // even when its initial value is the untyped literal `0`.
+        let mut body_signal_locals = BinderSet::new();
+        if integer_index || matches!(&initial_type, SpecValueType::Integer) || expected_integer {
+            body_signal_locals.insert(accumulator.clone());
+        }
+        if integer_index {
+            body_signal_locals.insert(item.clone());
+        }
+        let body_may_be_integer = contains_integer_expression_signal(
+            body,
+            self.integer_bindings,
+            self.click_functions,
+            &body_signal_locals,
+        );
+        let integer_accumulator = integer_index
+            || matches!(&initial_type, SpecValueType::Integer)
+            || expected_integer
+            || body_may_be_integer;
+
+        let accumulator_type = if integer_accumulator {
+            ClickType::Integer
+        } else {
+            if uint64_index {
+                return Err(ClickError::new(format!(
+                    "range fold with uint64 bounds requires an Integer accumulator in {context}; C-valued range folds support only int32 bounds"
+                )));
+            }
+            if initial_type != SpecValueType::Scalar(Some(InterfaceType::Int32)) {
+                return Err(ClickError::new(format!(
+                    "C-valued range fold requires an int32 accumulator in {context}; other C accumulator types are not supported"
+                )));
+            }
+            ClickType::Program(InterfaceType::Int32)
+        };
+        let item_type = if integer_index {
+            ClickType::Integer
+        } else if uint64_index {
+            ClickType::Program(InterfaceType::UInt64(LongRank::Long))
+        } else {
+            ClickType::Program(InterfaceType::Int32)
+        };
+        if let Some(step) = lambdas::range_fold_step(expression) {
+            let actual = self.infer(step, false)?;
+            let expected = ClickType::Function {
+                parameters: vec![accumulator_type.clone(), item_type.clone()],
+                result: Box::new(accumulator_type.clone()),
+            };
+            if actual != SpecValueType::Function(expected.clone()) {
+                return Err(ClickError::new(format!(
+                    "range fold step expects {}, got {} in {context}",
+                    describe_click_type(&expected),
+                    describe_spec_value_type(&actual),
+                )));
+            }
+            let initial_type = self.infer(initial, accumulator_type == ClickType::Integer)?;
+            if !spec_value_matches_click_type(&initial_type, &accumulator_type) {
+                return Err(ClickError::new(format!(
+                    "range fold initial value expects {}, got {} in {context}",
+                    describe_click_type(&accumulator_type),
+                    describe_spec_value_type(&initial_type),
+                )));
+            }
+        }
+        Ok((accumulator_type, item_type))
     }
-    Ok((left_type, right_type))
+
+    fn range_fold_type(
+        &self,
+        expression: &SyntaxTerm,
+        expected_integer: bool,
+    ) -> Result<SpecValueType, ClickError> {
+        let context = self.context;
+        let SyntaxTerm::RangeFold {
+            accumulator,
+            item,
+            body,
+            ..
+        } = expression
+        else {
+            unreachable!()
+        };
+        let (accumulator_type, item_type) =
+            self.range_fold_bindings(expression, expected_integer)?;
+        let (mut body_variables, mut body_integer_bindings) = self.body_bindings(body);
+        for (name, ty) in [(accumulator, &accumulator_type), (item, &item_type)] {
+            body_variables.remove(name);
+            body_integer_bindings.remove(name);
+            match ty {
+                ClickType::Integer => {
+                    body_integer_bindings.insert(name.clone());
+                }
+                ClickType::Program(ty) => {
+                    body_variables.insert(name.clone(), *ty);
+                }
+                _ => unreachable!(),
+            }
+        }
+        let body_type = ScopedSpecTypes {
+            variables: &body_variables,
+            integer_bindings: &body_integer_bindings,
+            ..*self
+        }
+        .infer(body, accumulator_type == ClickType::Integer)?;
+        match (accumulator_type, body_type) {
+            (ClickType::Integer, SpecValueType::Integer) => Ok(SpecValueType::Integer),
+            (ClickType::Integer, _) => Err(ClickError::new(format!(
+                "range fold body must preserve Integer accumulator in {context}"
+            ))),
+            (ClickType::Program(initial), SpecValueType::Scalar(body))
+                if body.is_none_or(|body| click_types_compatible(initial, body)) =>
+            {
+                Ok(SpecValueType::Scalar(Some(initial)))
+            }
+            _ => Err(ClickError::new(format!(
+                "range fold body must preserve accumulator type in {context}"
+            ))),
+        }
+    }
 }
 
 fn scoped_scalar_type(value_type: &SpecValueType) -> Option<InterfaceType> {
@@ -2128,247 +2111,6 @@ fn range_item_type(start: Option<InterfaceType>, end: Option<InterfaceType>) -> 
         InterfaceType::UInt64(LongRank::Long)
     } else {
         InterfaceType::Int32
-    }
-}
-
-pub(super) fn infer_scoped_range_fold_bindings(
-    expression: &SyntaxTerm,
-    variables: &BinderMap<InterfaceType>,
-    integer_bindings: &BinderSet,
-    click_functions: &BinderMap<ClickFunctionType>,
-    context: &str,
-    expected_integer: bool,
-) -> Result<(ClickType, ClickType), ClickError> {
-    let SyntaxTerm::RangeFold {
-        start,
-        end,
-        initial,
-        accumulator,
-        item,
-        body,
-    } = expression
-    else {
-        unreachable!()
-    };
-    let start_type = infer_scoped_spec_value_type(
-        start,
-        variables,
-        integer_bindings,
-        click_functions,
-        context,
-        false,
-    )?;
-    let end_type = infer_scoped_spec_value_type(
-        end,
-        variables,
-        integer_bindings,
-        click_functions,
-        context,
-        false,
-    )?;
-    // A range with a `uint64` endpoint ranges over `uint64` values. The
-    // other endpoint is a `uint64` too, or a literal, which is that number.
-    let uint64_index = {
-        let uint64 = |ty: &SpecValueType| {
-            matches!(ty, SpecValueType::Scalar(Some(InterfaceType::UInt64(_))))
-        };
-        let literal = |expression: &SyntaxTerm| {
-            matches!(
-                contract_expression_as_program_expression(expression),
-                Some(ProgramExpression::Value(value))
-                    if value.int32_word().and_then(|word| word.word32_constant()).is_some_and(|value| value <= i32::MAX as u32)
-            )
-        };
-        (uint64(&start_type) && (uint64(&end_type) || literal(end)))
-            || (uint64(&end_type) && literal(start))
-    };
-    let integer_index = match (&start_type, &end_type) {
-        (SpecValueType::Integer, SpecValueType::Integer) => true,
-        (SpecValueType::Integer, _) | (_, SpecValueType::Integer) => {
-            return Err(ClickError::new(format!(
-                "range fold bounds cannot mix mathematical Integer and C values in {context}"
-            )));
-        }
-        (SpecValueType::Scalar(Some(start)), SpecValueType::Scalar(Some(end)))
-            if (*start != InterfaceType::Int32 || *end != InterfaceType::Int32)
-                && !uint64_index =>
-        {
-            return Err(ClickError::new(format!(
-                "range fold bounds must both be int32 or both be uint64 in {context}"
-            )));
-        }
-        _ => false,
-    };
-
-    let step_integer = if let Some(step) = lambdas::range_fold_step(expression) {
-        matches!(infer_scoped_spec_value_type(step, variables, integer_bindings, click_functions, context, false)?, SpecValueType::Function(ClickType::Function { result, .. }) if *result == ClickType::Integer)
-    } else {
-        false
-    };
-    let initial_type = infer_scoped_spec_value_type(
-        initial,
-        variables,
-        integer_bindings,
-        click_functions,
-        context,
-        expected_integer || integer_index || step_integer,
-    )?;
-    // Fold binders are represented as ordinary parser variables until this
-    // scoped pass assigns their carriers.  Seed the signal walk with the
-    // binders that are already known to be mathematical so an expression
-    // such as `acc + to_integer(k)` can establish an Integer accumulator
-    // even when its initial value is the untyped literal `0`.
-    let mut body_signal_locals = BinderSet::new();
-    if integer_index || matches!(&initial_type, SpecValueType::Integer) || expected_integer {
-        body_signal_locals.insert(accumulator.clone());
-    }
-    if integer_index {
-        body_signal_locals.insert(item.clone());
-    }
-    let body_may_be_integer = contains_integer_expression_signal(
-        body,
-        integer_bindings,
-        click_functions,
-        &body_signal_locals,
-    );
-    let integer_accumulator = integer_index
-        || matches!(&initial_type, SpecValueType::Integer)
-        || expected_integer
-        || body_may_be_integer;
-
-    let accumulator_type = if integer_accumulator {
-        ClickType::Integer
-    } else {
-        if uint64_index {
-            return Err(ClickError::new(format!(
-                "range fold with uint64 bounds requires an Integer accumulator in {context}; C-valued range folds support only int32 bounds"
-            )));
-        }
-        if initial_type != SpecValueType::Scalar(Some(InterfaceType::Int32)) {
-            return Err(ClickError::new(format!(
-                "C-valued range fold requires an int32 accumulator in {context}; other C accumulator types are not supported"
-            )));
-        }
-        ClickType::Program(InterfaceType::Int32)
-    };
-    let item_type = if integer_index {
-        ClickType::Integer
-    } else if uint64_index {
-        ClickType::Program(InterfaceType::UInt64(LongRank::Long))
-    } else {
-        ClickType::Program(InterfaceType::Int32)
-    };
-    if let Some(step) = lambdas::range_fold_step(expression) {
-        let actual = infer_scoped_spec_value_type(
-            step,
-            variables,
-            integer_bindings,
-            click_functions,
-            context,
-            false,
-        )?;
-        let expected = ClickType::Function {
-            parameters: vec![accumulator_type.clone(), item_type.clone()],
-            result: Box::new(accumulator_type.clone()),
-        };
-        if actual != SpecValueType::Function(expected.clone()) {
-            return Err(ClickError::new(format!(
-                "range fold step expects {}, got {} in {context}",
-                describe_click_type(&expected),
-                describe_spec_value_type(&actual),
-            )));
-        }
-        let initial_type = infer_scoped_spec_value_type(
-            initial,
-            variables,
-            integer_bindings,
-            click_functions,
-            context,
-            accumulator_type == ClickType::Integer,
-        )?;
-        if !spec_value_matches_click_type(&initial_type, &accumulator_type) {
-            return Err(ClickError::new(format!(
-                "range fold initial value expects {}, got {} in {context}",
-                describe_click_type(&accumulator_type),
-                describe_spec_value_type(&initial_type),
-            )));
-        }
-    }
-    Ok((accumulator_type, item_type))
-}
-
-fn infer_scoped_range_fold_type(
-    expression: &SyntaxTerm,
-    variables: &BinderMap<InterfaceType>,
-    integer_bindings: &BinderSet,
-    click_functions: &BinderMap<ClickFunctionType>,
-    context: &str,
-    expected_integer: bool,
-) -> Result<SpecValueType, ClickError> {
-    let SyntaxTerm::RangeFold {
-        accumulator,
-        item,
-        body,
-        ..
-    } = expression
-    else {
-        unreachable!()
-    };
-    let (accumulator_type, item_type) = infer_scoped_range_fold_bindings(
-        expression,
-        variables,
-        integer_bindings,
-        click_functions,
-        context,
-        expected_integer,
-    )?;
-    let mut referenced = BinderSet::new();
-    collect_contract_expression_referenced_binders(body, &mut referenced);
-    let mut body_variables = BinderMap::new();
-    let mut body_integer_bindings = BinderSet::new();
-    for name in referenced {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(ty) = variables.get(&name) {
-            body_variables.insert(name.clone(), *ty);
-        }
-        if integer_bindings.contains(&name) {
-            body_integer_bindings.insert(name);
-        }
-    }
-    for (name, ty) in [(accumulator, &accumulator_type), (item, &item_type)] {
-        body_variables.remove(name);
-        body_integer_bindings.remove(name);
-        match ty {
-            ClickType::Integer => {
-                body_integer_bindings.insert(name.clone());
-            }
-            ClickType::Program(ty) => {
-                body_variables.insert(name.clone(), *ty);
-            }
-            _ => unreachable!(),
-        }
-    }
-    let body_type = infer_scoped_spec_value_type(
-        body,
-        &body_variables,
-        &body_integer_bindings,
-        click_functions,
-        context,
-        accumulator_type == ClickType::Integer,
-    )?;
-    match (accumulator_type, body_type) {
-        (ClickType::Integer, SpecValueType::Integer) => Ok(SpecValueType::Integer),
-        (ClickType::Integer, _) => Err(ClickError::new(format!(
-            "range fold body must preserve Integer accumulator in {context}"
-        ))),
-        (ClickType::Program(initial), SpecValueType::Scalar(body))
-            if body.is_none_or(|body| click_types_compatible(initial, body)) =>
-        {
-            Ok(SpecValueType::Scalar(Some(initial)))
-        }
-        _ => Err(ClickError::new(format!(
-            "range fold body must preserve accumulator type in {context}"
-        ))),
     }
 }
 
@@ -2715,9 +2457,7 @@ fn refuse_bool_integer_comparison(
     };
     let is_integer = |expression: &SyntaxTerm, value_type: &SpecValueType| match value_type {
         SpecValueType::Scalar(Some(InterfaceType::Bool)) => false,
-        SpecValueType::Scalar(Some(interface_type)) => {
-            type_is_arithmetic(*interface_type) && !type_is_float(*interface_type)
-        }
+        SpecValueType::Scalar(Some(interface_type)) => interface_type.is_c_integer(),
         SpecValueType::Integer => true,
         SpecValueType::Scalar(None) => is_untyped_integer_literal_expression(expression),
         _ => false,
@@ -2863,12 +2603,62 @@ fn return_type_needs_instantiation(click_type: &ClickType) -> bool {
     }
 }
 
+fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
+    Ok(match ty {
+        ClickType::Proposition => SpecValueType::Proposition,
+        ClickType::Resource => {
+            return Err(ClickError::new(
+                "Resource function results are not supported",
+            ));
+        }
+        ClickType::Integer => SpecValueType::Integer,
+        ClickType::Program(interface_type) => SpecValueType::Scalar(Some(*interface_type)),
+        ClickType::Algebraic(application) => SpecValueType::Algebraic(application.clone()),
+        ClickType::Function { .. } | ClickType::Parameter(_) => SpecValueType::Scalar(None),
+    })
+}
+
+fn checked_let_body(
+    name: &SurfaceBinder,
+    click_type: Option<&ClickType>,
+    value: &SyntaxTerm,
+    body: &SyntaxTerm,
+    mut value_type: SpecValueType,
+    context: &str,
+    infer: &mut dyn FnMut(&SyntaxTerm) -> Result<SpecValueType, ClickError>,
+) -> Result<SyntaxTerm, ClickError> {
+    if let Some(expected) = click_type
+        && !spec_value_matches_click_type(&value_type, expected)
+        && let Some(narrow) =
+            narrow_arithmetic_value_type(value, expected, &format!("`let {name}`"), infer)?
+    {
+        value_type = narrow;
+    }
+    if let Some(expected) = click_type
+        && !spec_value_matches_click_type(&value_type, expected)
+    {
+        return Err(ClickError::new(format!(
+            "let binding `{name}` expects {}, got {} in {context}",
+            describe_click_type(expected),
+            describe_spec_value_type(&value_type)
+        )));
+    }
+    substitute_contract_expression(body, &BTreeMap::from([(name.clone(), value.clone())]))
+        .map_err(ClickError::new)
+}
+
 fn infer_spec_value_type(
     expression: &SyntaxTerm,
     variables: &BinderMap<InterfaceType>,
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<SpecValueType, ClickError> {
+    if let SyntaxTerm::Binding(name) = expression
+        && !variables.contains_key(name)
+        && let Some(ty) = callback_binding_type(name, click_functions)
+    {
+        return Ok(SpecValueType::Function(ty));
+    }
     match expression {
         SyntaxTerm::IntegerContext(value) => infer_scoped_spec_value_type(
             value,
@@ -2879,15 +2669,6 @@ fn infer_spec_value_type(
             true,
         ),
 
-        SyntaxTerm::Binding(name)
-            if !variables.contains_key(name)
-                && callback_binding_type(name, click_functions).is_some() =>
-        {
-            Ok(SpecValueType::Function(
-                callback_binding_type(name, click_functions).unwrap(),
-            ))
-        }
-
         SyntaxTerm::Proposition(_) => Ok(SpecValueType::Proposition),
         SyntaxTerm::Lambda {
             parameters, result, ..
@@ -2895,18 +2676,12 @@ fn infer_spec_value_type(
             parameters, result,
         ))),
         SyntaxTerm::Apply { function, .. } => Ok(
-            match match function.as_ref() {
-                SyntaxTerm::Binding(name)
-                    if callback_binding_type(name, click_functions).is_some() =>
-                {
-                    let ClickType::Function { result, .. } =
-                        callback_binding_type(name, click_functions).unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    *result
-                }
-                _ => lambdas::application_result_type(function).map_err(ClickError::new)?,
+            match if let SyntaxTerm::Binding(name) = function.as_ref()
+                && let Some(callback) = callback_binding(name, click_functions)
+            {
+                callback.return_type.clone()
+            } else {
+                lambdas::application_result_type(function).map_err(ClickError::new)?
             } {
                 ClickType::Proposition => SpecValueType::Proposition,
                 ClickType::Integer => SpecValueType::Integer,
@@ -3057,38 +2832,22 @@ fn infer_spec_value_type(
             // its surrounding spec expression supplies a context.  A typed
             // Integer let is one such context, including a theorem with no
             // Integer parameter at all.
-            let mut value_type = if matches!(click_type, Some(ClickType::Integer))
+            let value_type = if matches!(click_type, Some(ClickType::Integer))
                 && is_untyped_integer_literal_expression(value)
             {
                 SpecValueType::Integer
             } else {
                 infer_spec_value_type(value, variables, click_functions, context)?
             };
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-                && let Some(narrow) = narrow_arithmetic_value_type(
-                    value,
-                    expected,
-                    &format!("`let {name}`"),
-                    &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
-                )?
-            {
-                value_type = narrow;
-            }
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-            {
-                return Err(ClickError::new(format!(
-                    "let binding `{name}` expects {}, got {} in {context}",
-                    describe_click_type(expected),
-                    describe_spec_value_type(&value_type)
-                )));
-            }
-            let substituted = substitute_contract_expression(
+            let substituted = checked_let_body(
+                name,
+                click_type.as_ref(),
+                value,
                 body,
-                &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
-            )
-            .map_err(ClickError::new)?;
+                value_type,
+                context,
+                &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
+            )?;
             infer_spec_value_type(&substituted, variables, click_functions, context)
         }
         expression @ SyntaxTerm::Call { name, .. } if is_integer_truncation(name) => {
@@ -3202,20 +2961,8 @@ fn infer_spec_value_type(
                     generics::instantiate_click_type(&function.return_type, substitution)
                         .map_err(ClickError::new)
                 })
-                .transpose()?
-                .unwrap_or_else(|| function.return_type.clone());
-            Ok(match return_type {
-                ClickType::Proposition => SpecValueType::Proposition,
-                ClickType::Resource => {
-                    return Err(ClickError::new(
-                        "Resource function results are not supported",
-                    ));
-                }
-                ClickType::Algebraic(application) => SpecValueType::Algebraic(application),
-                ClickType::Program(interface_type) => SpecValueType::Scalar(Some(interface_type)),
-                ClickType::Integer => SpecValueType::Integer,
-                ClickType::Function { .. } | ClickType::Parameter(_) => SpecValueType::Scalar(None),
-            })
+                .transpose()?;
+            function_result_type(return_type.as_ref().unwrap_or(&function.return_type))
         }
         _ => Ok(SpecValueType::Scalar(infer_contract_expression_type(
             expression,
@@ -3226,7 +2973,7 @@ fn infer_spec_value_type(
     }
 }
 
-fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
+pub(super) fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
     match expression {
         SyntaxTerm::IntegerLiteral(_) => true,
         SyntaxTerm::Negate(inner) => is_untyped_integer_literal_expression(inner),
@@ -3241,12 +2988,7 @@ fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
 }
 
 fn sequence_element_type_supported(interface_type: InterfaceType) -> bool {
-    !matches!(
-        interface_type,
-        InterfaceType::Void
-            | InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
-            | InterfaceType::Array(..)
-    )
+    crate::kernel::SequenceType::of(interface_type.to_kernel_type()).is_some()
 }
 
 fn validate_resource_subject_expression_types(
@@ -3255,6 +2997,22 @@ fn validate_resource_subject_expression_types(
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
 ) -> Result<(), ClickError> {
+    let check_arguments =
+        |name: &str, arguments: &[SyntaxTerm], parameter_types: &[InterfaceType]| {
+            for (index, argument) in arguments.iter().enumerate() {
+                if matches!(resource, ResourceSubject::Authority(_))
+                    && matches!(argument, SyntaxTerm::ResourceWildcard)
+                {
+                    continue;
+                }
+                let actual =
+                    infer_contract_expression_type(argument, variables, click_functions, context)?;
+                if let (Some(actual), Some(&expected)) = (actual, parameter_types.get(index)) {
+                    check_resource_argument_type(name, index, argument, expected, actual, context)?;
+                }
+            }
+            Ok(())
+        };
     match resource {
         ResourceSubject::At { resource, .. } => validate_resource_subject_expression_types(
             resource,
@@ -3287,54 +3045,16 @@ fn validate_resource_subject_expression_types(
             arguments,
             parameter_types,
             ..
-        } => {
-            for (index, argument) in arguments.iter().enumerate() {
-                let actual =
-                    infer_contract_expression_type(argument, variables, click_functions, context)?;
-                if let (Some(actual), Some(expected)) = (actual, parameter_types.get(index))
-                    && !resource_types_compatible(name, index, actual, *expected)
-                    && !crate::surface::lowering::argument_is_null_pointer_constant(
-                        argument, *expected,
-                    )
-                {
-                    return Err(ClickError::new(resource_argument_type_message(
-                        name, index, *expected, actual, context,
-                    )));
-                }
-            }
-            Ok(())
-        }
-        ResourceSubject::Authority(protected) => {
-            let ResourceClause::Declared {
+        } => check_arguments(name, arguments, parameter_types),
+        ResourceSubject::Authority(protected) => match protected.as_ref() {
+            ResourceClause::Declared {
                 name,
+                arguments,
                 parameter_types,
                 ..
-            } = protected.as_ref()
-            else {
-                return Ok(());
-            };
-            for (index, argument) in crate::surface::authority_subject_arguments(protected)
-                .iter()
-                .enumerate()
-            {
-                if matches!(argument, SyntaxTerm::ResourceWildcard) {
-                    continue;
-                }
-                let actual =
-                    infer_contract_expression_type(argument, variables, click_functions, context)?;
-                if let (Some(actual), Some(expected)) = (actual, parameter_types.get(index))
-                    && !resource_types_compatible(name, index, actual, *expected)
-                    && !crate::surface::lowering::argument_is_null_pointer_constant(
-                        argument, *expected,
-                    )
-                {
-                    return Err(ClickError::new(resource_argument_type_message(
-                        name, index, *expected, actual, context,
-                    )));
-                }
-            }
-            Ok(())
-        }
+            } => check_arguments(name, arguments, parameter_types),
+            _ => Ok(()),
+        },
     }
 }
 
@@ -3376,12 +3096,10 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::IntroAs(_)
             | ProofTactic::IntroBinder(_)
             | ProofTactic::Enumerate
-            | ProofTactic::Preserve(_)
             | ProofTactic::Rewrite(_)
             | ProofTactic::Instantiate { .. }
             | ProofTactic::Witness(_)
             | ProofTactic::LetSatisfy(_)
-            | ProofTactic::Choose(_)
             | ProofTactic::Solve
             | ProofTactic::ImplicitSolve
             | ProofTactic::Finish
@@ -3493,7 +3211,6 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::Witness(_) => "witness",
         ProofTactic::LetSatisfy(_) => "obtain",
         ProofTactic::Sorry => "sorry",
-        ProofTactic::Choose(_) => "choose",
         ProofTactic::CheckTerminationLocal(_) => "check_termination_local",
         ProofTactic::CheckTerminationComponent { .. } => "check_termination_component",
         ProofTactic::CheckTerminationCallbacks => "check_termination_callbacks",
@@ -3507,7 +3224,6 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::Enumerate => "enumerate",
         ProofTactic::CloseInvariants => "close_invariants",
         ProofTactic::CloseInvariantsBy(_) => "close_invariants",
-        ProofTactic::Preserve(_) => "preserve",
         ProofTactic::Rewrite(_) => "rewrite",
         ProofTactic::Instantiate { .. } => "instantiate",
         ProofTactic::Solve => "solve",
@@ -3601,76 +3317,9 @@ pub(in crate::surface) fn describe_resource_clause(resource: &ResourceClause) ->
     }
 }
 
-/// Read the actual callback types. A diagnostic never decodes a numeric key.
-pub(in crate::surface) fn describe_callback_signature(
-    signature: crate::kernel::CallbackSignature,
-) -> String {
-    let Some(declaration) = signature.declaration() else {
-        return "a function pointer of unspecified type".to_string();
-    };
-    let spell = |(ty, constant)| (describe_interface_type(InterfaceType::from(ty)), constant);
-    let mut declarator = crate::types::Declarator::default();
-    declarator.pointer();
-    declarator.function(
-        spell(declaration.result),
-        declaration.parameters.iter().copied().map(spell),
-        declaration
-            .exceptional
-            .payload_type()
-            .map(|ty| describe_interface_type(ty.into())),
-    )
-}
-
-pub(in crate::surface) fn describe_interface_type(interface_type: InterfaceType) -> String {
-    match interface_type {
-        InterfaceType::Parameter(name) => name.name().to_string(),
-        InterfaceType::Int128 => "int128".to_string(),
-        InterfaceType::UInt128 => "uint128".to_string(),
-
-        // Click's logical sort (Stage 5); a head's own spelling is its
-        // language's.
-        InterfaceType::Bool => "Bool".to_string(),
-        InterfaceType::Void => "void".to_string(),
-        InterfaceType::Pointer(interned!(InterfaceType::Opaque)) => "Pointer".to_string(),
-        InterfaceType::Int8 => "int8".to_string(),
-        InterfaceType::Int16 => "int16".to_string(),
-        InterfaceType::Int32 => "int32".to_string(),
-        InterfaceType::Char(_) => "char".to_string(),
-        InterfaceType::UInt8 => "uint8".to_string(),
-        InterfaceType::UInt16 => "uint16".to_string(),
-        InterfaceType::UInt32 => "uint32".to_string(),
-        InterfaceType::Int64(_) => "int64".to_string(),
-        InterfaceType::UInt64(_) => "uint64".to_string(),
-        InterfaceType::Float32 => "float".to_string(),
-        InterfaceType::Float64 => "double".to_string(),
-        InterfaceType::Pointer(t) => match t.get() {
-            InterfaceType::Slice(element) => {
-                format!("Slice<{}>", describe_interface_type(element.get()))
-            }
-            InterfaceType::Str => "Str".into(),
-            InterfaceType::Function(signature) => describe_callback_signature(
-                signature.map_or(crate::kernel::CallbackSignature::UNSPECIFIED, |s| {
-                    s.value().kernel_signature()
-                }),
-            ),
-            element => format!("{}*", describe_interface_type(element)),
-        },
-        InterfaceType::Function(signature) => describe_callback_signature(
-            signature.map_or(crate::kernel::CallbackSignature::UNSPECIFIED, |s| {
-                s.value().kernel_signature()
-            }),
-        ),
-        InterfaceType::Struct(id) => format!("struct {}", id.name()),
-        InterfaceType::Union(id) => format!("union {}", id.name()),
-        InterfaceType::Opaque => "opaque".into(),
-        InterfaceType::Array(t, length) => {
-            format!("{}[{length}]", describe_interface_type(t.get()))
-        }
-        InterfaceType::Slice(element) => format!("[{}]", describe_interface_type(element.get())),
-        InterfaceType::Str => "str".into(),
-    }
-}
-
+pub(in crate::surface) use crate::program_types::{
+    describe_callback_signature, describe_interface_type,
+};
 pub(in crate::surface) fn describe_click_type(click_type: &ClickType) -> String {
     match click_type {
         ClickType::Proposition => "Prop".into(),
@@ -3766,14 +3415,12 @@ pub(in crate::surface) fn implicitly_converts(
     actual: InterfaceType,
     expected: InterfaceType,
 ) -> bool {
-    use crate::kernel::{MachineIntegerType, ProgramType};
+    use crate::kernel::ProgramType;
     let (actual, expected) = (actual.to_kernel_type(), expected.to_kernel_type());
     if actual == expected {
         return true;
     }
-    let integer = |ty: ProgramType| {
-        crate::kernel::MachineIntegerType::from_program_type(ty).map(MachineIntegerType::format)
-    };
+    let integer = |ty: ProgramType| crate::kernel::MachineIntegerType::from_program_type(ty);
     // A float holds an integer exactly when its significand covers the
     // integer's magnitude bits: 24 for `float`, 53 for `double`.
     let significand = |ty: ProgramType| match ty {
@@ -3807,7 +3454,7 @@ pub(in crate::surface) fn literal_fits(
         _ => return None,
     };
     let ty = crate::kernel::MachineIntegerType::from_program_type(expected.to_kernel_type())?;
-    Some(crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text).is_some())
+    Some(crate::kernel::MachineIntegerConstant::parse_decimal(ty, &text).is_some())
 }
 
 pub(in crate::surface) fn click_types_compatible(
@@ -3843,7 +3490,7 @@ pub(in crate::surface) fn click_types_compatible(
         {
             true
         }
-        (actual, expected) if type_is_arithmetic(actual) && type_is_arithmetic(expected) => {
+        (actual, expected) if actual.is_c_arithmetic() && expected.is_c_arithmetic() => {
             implicitly_converts(actual, expected)
         }
         // A generic slice, `Slice<T>`, takes a slice of any element, but not
@@ -3868,29 +3515,35 @@ pub(in crate::surface) fn click_types_compatible(
 /// A resource argument follows the predicate rule,
 /// [`click_argument_types_compatible`]: a character pointer is passed as
 /// `uint8` bytes, so `cstr_at(s, n)` takes a C `char *s`.
-/// A resource argument of the wrong type. The heap `allocation` size
-/// names the two byte-count formats it takes.
-fn resource_argument_type_message(
+fn check_resource_argument_type(
     name: &str,
     index: usize,
+    argument: &SyntaxTerm,
     expected: InterfaceType,
     actual: InterfaceType,
     context: &str,
-) -> String {
-    if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
-        return format!(
+) -> Result<(), ClickError> {
+    if resource_types_compatible(name, index, actual, expected)
+        || crate::surface::lowering::argument_is_null_pointer_constant(argument, expected)
+    {
+        return Ok(());
+    }
+    let message = if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
+        format!(
             "resource `{name}` argument {index} expects int32 or uint64, got {} in {context}: \
              the byte count is a heap block's size, a 32-bit `int32` or a 64-bit `uint64` \
              (`size_t`) one; a signed 64-bit size is stated through its `size_t` conversion, \
              such as `allocation(result, bytes as uint64)`",
             describe_interface_type(actual)
-        );
-    }
-    format!(
-        "resource `{name}` argument {index} expects {}, got {} in {context}",
-        describe_interface_type(expected),
-        describe_interface_type(actual)
-    )
+        )
+    } else {
+        format!(
+            "resource `{name}` argument {index} expects {}, got {} in {context}",
+            describe_interface_type(expected),
+            describe_interface_type(actual)
+        )
+    };
+    Err(ClickError::new(message))
 }
 
 /// Argument 1 of `allocation` is the heap block's size: declared `int32`,
@@ -3979,13 +3632,7 @@ pub(super) fn infer_contract_expression_type(
                     "arbitrary Integer literal `{value}` needs Integer context"
                 ))
             })?;
-            Ok(Some(if value <= i32::MAX as u64 {
-                InterfaceType::Int32
-            } else if value <= i64::MAX as u64 {
-                InterfaceType::Int64(LongRank::Long)
-            } else {
-                InterfaceType::UInt64(LongRank::Long)
-            }))
+            Ok(Some(literal_interface_type(value)))
         }
         SyntaxTerm::Negate(inner) => {
             if let SyntaxTerm::IntegerLiteral(value) = inner.as_ref()
@@ -4071,7 +3718,7 @@ pub(super) fn infer_contract_expression_type(
             ..
         } if let Some(base_type) =
             infer_contract_expression_type(base, variables, click_functions, context)?
-            && (type_is_arithmetic(base_type) || base_type == InterfaceType::Bool) =>
+            && base_type.is_c_arithmetic() =>
         {
             Err(ClickError::new(format!(
                 "cannot read field `{field}` of `{}` in {context}: `{}` has no fields",
@@ -4142,7 +3789,7 @@ pub(super) fn infer_contract_expression_type(
                 context,
             )?;
             Ok(match (left, right) {
-                (Some(left), Some(right)) if type_is_scalar(left) && type_is_scalar(right) => {
+                (Some(left), Some(right)) if left.is_c_integer() && right.is_c_integer() => {
                     Some(scalar_arithmetic_result_type(left, right))
                 }
                 _ => None,
@@ -4171,7 +3818,7 @@ pub(super) fn infer_contract_expression_type(
                 context,
             )?;
             Ok(expression
-                .filter(|interface_type| type_is_scalar(*interface_type))
+                .filter(|interface_type| interface_type.is_c_integer())
                 .map(|interface_type| {
                     scalar_arithmetic_result_type(interface_type, interface_type)
                 }))
@@ -4219,32 +3866,16 @@ pub(super) fn infer_contract_expression_type(
             value,
             body,
         } => {
-            let mut value_type = infer_spec_value_type(value, variables, click_functions, context)?;
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-                && let Some(narrow) = narrow_arithmetic_value_type(
-                    value,
-                    expected,
-                    &format!("`let {name}`"),
-                    &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
-                )?
-            {
-                value_type = narrow;
-            }
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-            {
-                return Err(ClickError::new(format!(
-                    "let binding `{name}` expects {}, got {} in {context}",
-                    describe_click_type(expected),
-                    describe_spec_value_type(&value_type)
-                )));
-            }
-            let substituted = substitute_contract_expression(
+            let value_type = infer_spec_value_type(value, variables, click_functions, context)?;
+            let substituted = checked_let_body(
+                name,
+                click_type.as_ref(),
+                value,
                 body,
-                &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
-            )
-            .map_err(ClickError::new)?;
+                value_type,
+                context,
+                &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
+            )?;
             infer_contract_expression_type(&substituted, variables, click_functions, context)
         }
         SyntaxTerm::MethodCall { method, .. } => Err(ClickError::new(format!(
@@ -4464,50 +4095,9 @@ fn validate_pointer_cast_operands(
             }
             validate_pointer_cast_operands(operand, variables, context)
         }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::StepResult { .. } => Ok(()),
-        ProgramExpression::Negate(inner)
-        | ProgramExpression::FloatNegate(inner)
-        | ProgramExpression::FloatClassification {
-            expression: inner, ..
-        }
-        | ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(_, inner)
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::BitwiseNot(inner)
-        | ProgramExpression::Load(inner)
-        | ProgramExpression::TypedLoad { pointer: inner, .. }
-        | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
-        | ProgramExpression::Subobject { pointer: inner, .. }
-        | ProgramExpression::EnumField { value: inner, .. }
-        | ProgramExpression::EnumIs { value: inner, .. }
-        | ProgramExpression::SliceLength(inner)
-        | ProgramExpression::SliceData(inner) => {
-            validate_pointer_cast_operands(inner, variables, context)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .try_for_each(|field| validate_pointer_cast_operands(field, variables, context)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            validate_pointer_cast_operands(condition, variables, context)?;
-            validate_pointer_cast_operands(then_branch, variables, context)?;
-            validate_pointer_cast_operands(else_branch, variables, context)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            validate_pointer_cast_operands(left, variables, context)?;
-            validate_pointer_cast_operands(right, variables, context)
-        }
+        _ => crate::kernel::program_expression::try_for_each_child(expression, |child| {
+            validate_pointer_cast_operands(child, variables, context)
+        }),
     }
 }
 
@@ -4569,9 +4159,7 @@ pub(in crate::surface) fn infer_program_expression_type(
         } => match infer_program_expression_type(value, variables)? {
             InterfaceType::Parameter(enum_type) => enum_type
                 .algebraic_type()
-                .variants
-                .iter()
-                .find(|declared| &declared.name == variant)
+                .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 .and_then(|field| match field {
                     crate::kernel::AlgebraicValueType::Program(interface_type) => {
@@ -4646,7 +4234,7 @@ pub(in crate::surface) fn infer_program_expression_type(
             let left = infer_program_expression_type(left, variables);
             let right = infer_program_expression_type(right, variables);
             match (left, right) {
-                (Some(left), Some(right)) if type_is_scalar(left) && type_is_scalar(right) => {
+                (Some(left), Some(right)) if left.is_c_integer() && right.is_c_integer() => {
                     Some(scalar_arithmetic_result_type(left, right))
                 }
                 _ => None,
@@ -4659,11 +4247,11 @@ pub(in crate::surface) fn infer_program_expression_type(
         | ProgramExpression::RustShiftRight(left, right) => {
             let left = infer_program_expression_type(left, variables)?;
             let right = infer_program_expression_type(right, variables)?;
-            (type_is_scalar(left) && type_is_scalar(right)).then_some(left)
+            (left.is_c_integer() && right.is_c_integer()).then_some(left)
         }
         ProgramExpression::BitwiseNot(expression) => {
             infer_program_expression_type(expression, variables)
-                .filter(|interface_type| type_is_scalar(*interface_type))
+                .filter(|interface_type| interface_type.is_c_integer())
                 .map(|interface_type| scalar_arithmetic_result_type(interface_type, interface_type))
         }
         ProgramExpression::Load(pointer) => infer_program_expression_type(pointer, variables)
@@ -4754,12 +4342,12 @@ fn void_pointer_step_type(
 ) -> Option<InterfaceType> {
     match (left?, right?) {
         (InterfaceType::Pointer(interned!(InterfaceType::Void)), offset)
-            if type_is_scalar(offset) =>
+            if offset.is_c_integer() =>
         {
             Some(InterfaceType::Void.ptr())
         }
         (offset, InterfaceType::Pointer(interned!(InterfaceType::Void)))
-            if !subtract && type_is_scalar(offset) =>
+            if !subtract && offset.is_c_integer() =>
         {
             Some(InterfaceType::Void.ptr())
         }
@@ -4848,7 +4436,7 @@ fn subtract_expression_type(
     right: Option<InterfaceType>,
 ) -> Option<InterfaceType> {
     match (left, right) {
-        (Some(left), Some(right)) if type_is_data_pointer(left) && type_is_scalar(right) => {
+        (Some(left), Some(right)) if type_is_data_pointer(left) && right.is_c_integer() => {
             Some(left)
         }
         (Some(left), Some(right)) if type_is_data_pointer(left) && type_is_data_pointer(right) => {
@@ -4863,10 +4451,10 @@ fn pointer_arithmetic_type(
     right: Option<InterfaceType>,
 ) -> Option<InterfaceType> {
     match (left, right) {
-        (Some(left), Some(right)) if type_is_data_pointer(left) && type_is_scalar(right) => {
+        (Some(left), Some(right)) if type_is_data_pointer(left) && right.is_c_integer() => {
             Some(left)
         }
-        (Some(left), Some(right)) if type_is_scalar(left) && type_is_data_pointer(right) => {
+        (Some(left), Some(right)) if left.is_c_integer() && type_is_data_pointer(right) => {
             Some(right)
         }
         _ => None,
@@ -4885,7 +4473,7 @@ fn arithmetic_result_type(
     right: Option<InterfaceType>,
 ) -> Option<InterfaceType> {
     match (left, right) {
-        (Some(left), Some(right)) if type_is_arithmetic(left) && type_is_arithmetic(right) => {
+        (Some(left), Some(right)) if left.is_c_arithmetic() && right.is_c_arithmetic() => {
             if matches!(left, InterfaceType::Float64) || matches!(right, InterfaceType::Float64) {
                 Some(InterfaceType::Float64)
             } else if matches!(left, InterfaceType::Float32)
@@ -4907,7 +4495,7 @@ fn infer_c_shift_type(
 ) -> Option<InterfaceType> {
     let left_type = infer_program_expression_type(left, variables)?;
     let right_type = infer_program_expression_type(right, variables)?;
-    if !type_is_scalar(left_type) || !type_is_scalar(right_type) {
+    if !left_type.is_c_integer() || !right_type.is_c_integer() {
         return None;
     }
     Some(match left_type {
@@ -4941,7 +4529,7 @@ fn contract_shift_result_type(
     retain_operand_width: bool,
 ) -> Option<InterfaceType> {
     match (left_type, right_type) {
-        (Some(left), Some(right)) if type_is_scalar(left) && type_is_scalar(right) => {
+        (Some(left), Some(right)) if left.is_c_integer() && right.is_c_integer() => {
             if retain_operand_width {
                 return Some(left);
             }
@@ -4954,26 +4542,6 @@ fn contract_shift_result_type(
         }
         _ => None,
     }
-}
-
-fn type_is_scalar(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Bool
-            | InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::Char(_)
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-    )
-}
-
-pub(super) fn type_is_arithmetic(interface_type: InterfaceType) -> bool {
-    type_is_scalar(interface_type) || type_is_float(interface_type)
 }
 
 fn scalar_arithmetic_result_type(left: InterfaceType, right: InterfaceType) -> InterfaceType {
@@ -5194,16 +4762,14 @@ pub(super) fn validate_resource_clause(
                     click_function_types,
                     context,
                 )? {
-                    let expected = parameter_types[index];
-                    if !resource_types_compatible(name, index, actual, expected)
-                        && !crate::surface::lowering::argument_is_null_pointer_constant(
-                            argument, expected,
-                        )
-                    {
-                        return Err(ClickError::new(resource_argument_type_message(
-                            name, index, expected, actual, context,
-                        )));
-                    }
+                    check_resource_argument_type(
+                        name,
+                        index,
+                        argument,
+                        parameter_types[index],
+                        actual,
+                        context,
+                    )?;
                 }
             }
             Ok(())
@@ -5217,141 +4783,107 @@ pub(super) fn validate_predicate_calls_in_proposition(
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
+    validate_proposition_calls(
+        proposition,
+        click_functions,
+        context,
+        PredicateCalls::Declared(predicates),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum PredicateCalls<'a> {
+    Declared(&'a BTreeMap<String, usize>),
+    ArgumentsOnly,
+    IfCondition,
+}
+
+fn validate_proposition_calls(
+    proposition: &SyntaxProposition,
+    click_functions: &BTreeMap<String, usize>,
+    context: &str,
+    policy: PredicateCalls<'_>,
+) -> Result<(), ClickError> {
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            proposition => {
-                validate_predicate_calls_in_proposition_one(
-                    proposition,
-                    predicates,
-                    click_functions,
-                    context,
-                )?;
+        if let SyntaxProposition::PredicateCall { name, arguments } = proposition {
+            match policy {
+                PredicateCalls::IfCondition if name != "ieee_eq" => {
+                    return Err(ClickError::new(format!(
+                        "predicate call `{name}` is not supported in `if` expression condition in {context}"
+                    )));
+                }
+                PredicateCalls::Declared(predicates) => {
+                    validate_predicate_arity(name, arguments.len(), predicates, context)?
+                }
+                PredicateCalls::ArgumentsOnly | PredicateCalls::IfCondition => {}
             }
         }
+        let first = pending.len();
+        AnalysisInput::Proposition(proposition).try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => {
+                validate_contract_expression_calls(term, click_functions, context)
+            }
+            AnalysisInput::Resource(subject) => {
+                validate_resource_subject_calls(subject, click_functions, context)
+            }
+            AnalysisInput::Proposition(prop) => {
+                pending.push(prop);
+                Ok(())
+            }
+        })?;
+        pending[first..].reverse();
     }
     Ok(())
 }
 
-fn validate_predicate_calls_in_proposition_one(
-    proposition: &SyntaxProposition,
+fn validate_predicate_arity(
+    name: &str,
+    arity_found: usize,
     predicates: &BTreeMap<String, usize>,
-    click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
-    match proposition {
-        SyntaxProposition::Value(expression) => {
-            validate_contract_expression_calls(expression, click_functions, context)
+    if name == "held" {
+        if arity_found != 1 {
+            return Err(ClickError::new(format!(
+                "held expects one mutex pointer in {context}, got {arity_found}"
+            )));
+        }
+        return Ok(());
+    }
+    if name == "little_endian" {
+        return if arity_found == 0 {
+            Ok(())
+        } else {
+            Err(ClickError::new("little_endian expects no arguments"))
+        };
+    }
+    if matches!(name, "same_allocation" | "ieee_eq") {
+        if arity_found != 2 {
+            let operands = if name == "same_allocation" {
+                "two pointer arguments"
+            } else {
+                "two floating-point operands"
+            };
+            return Err(ClickError::new(format!(
+                "{name} expects {operands} in {context}, got {arity_found}"
+            )));
         }
 
-        SyntaxProposition::Comparison { left, right, .. } => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            validate_resource_subject_calls(left, click_functions, context)?;
-            validate_resource_subject_calls(right, click_functions, context)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            validate_resource_subject_calls(resource, click_functions, context)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            validate_resource_subject_calls(parent, click_functions, context)?;
-            validate_resource_subject_calls(child, click_functions, context)
-        }
-        SyntaxProposition::Loadable { segment } => {
-            validate_contract_segment_calls(segment, click_functions, context)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => validate_contract_expression_calls(expression, click_functions, context),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            validate_predicate_calls_in_proposition(left, predicates, click_functions, context)?;
-            validate_predicate_calls_in_proposition(right, predicates, click_functions, context)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::At {
-            proposition: body, ..
-        }
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            validate_predicate_calls_in_proposition(body, predicates, click_functions, context)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            validate_contract_expression_calls(start, click_functions, context)?;
-            validate_contract_expression_calls(end, click_functions, context)?;
-            validate_predicate_calls_in_proposition(body, predicates, click_functions, context)
-        }
-        SyntaxProposition::PredicateCall { name, arguments } => {
-            if name == "held" {
-                if arguments.len() != 1 {
-                    return Err(ClickError::new(format!(
-                        "held expects one mutex pointer in {context}, got {}",
-                        arguments.len()
-                    )));
-                }
-                return validate_contract_expression_calls(&arguments[0], click_functions, context);
-            }
-            if name == "little_endian" {
-                return if arguments.is_empty() {
-                    Ok(())
-                } else {
-                    Err(ClickError::new("little_endian expects no arguments"))
-                };
-            }
-            if matches!(name.as_str(), "same_allocation" | "ieee_eq") {
-                if arguments.len() != 2 {
-                    let operands = if name == "same_allocation" {
-                        "two pointer arguments"
-                    } else {
-                        "two floating-point operands"
-                    };
-                    return Err(ClickError::new(format!(
-                        "{name} expects {operands} in {context}, got {}",
-                        arguments.len()
-                    )));
-                }
-                for argument in arguments {
-                    validate_contract_expression_calls(argument, click_functions, context)?;
-                }
-                return Ok(());
-            }
-            let Some(arity) = predicates.get(name) else {
-                return Err(ClickError::new(format!(
-                    "unknown predicate `{name}` in {context}{}",
-                    crate::surface::validation::library_import_hint(name)
-                )));
-            };
-            if *arity != arguments.len() {
-                return Err(ClickError::new(format!(
-                    "predicate `{name}` expects {arity} argument(s), got {} in {context}",
-                    arguments.len()
-                )));
-            }
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
+        return Ok(());
     }
+    let Some(arity) = predicates.get(name) else {
+        return Err(ClickError::new(format!(
+            "unknown predicate `{name}` in {context}{}",
+            crate::surface::validation::library_import_hint(name)
+        )));
+    };
+    if *arity != arity_found {
+        return Err(ClickError::new(format!(
+            "predicate `{name}` expects {arity} argument(s), got {arity_found} in {context}"
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn validate_program_valued_function_folds(
@@ -5411,33 +4943,13 @@ pub(super) fn validate_click_function_expression(
     validate_contract_expression_calls(expression, click_functions, context)
 }
 
-fn validate_contract_segment_calls(
-    segment: &ContractSegment,
-    click_functions: &BTreeMap<String, usize>,
-    context: &str,
-) -> Result<(), ClickError> {
-    validate_contract_expression_calls(
-        &SyntaxTerm::ProgramExpression(segment.base.clone()),
-        click_functions,
-        context,
-    )?;
-    validate_contract_expression_calls(
-        &SyntaxTerm::ProgramExpression(segment.start.clone()),
-        click_functions,
-        context,
-    )?;
-    validate_contract_expression_calls(
-        &SyntaxTerm::ProgramExpression(segment.end.clone()),
-        click_functions,
-        context,
-    )
-}
-
 fn validate_contract_expression_calls(
     expression: &SyntaxTerm,
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
+    let validate =
+        |child: &SyntaxTerm| validate_contract_expression_calls(child, click_functions, context);
     if deep_literal_add_type(expression).is_some() {
         return Ok(());
     }
@@ -5448,75 +4960,24 @@ fn validate_contract_expression_calls(
         && matches!(function.as_ref(), SyntaxTerm::Binding(_))
     {
         for argument in arguments {
-            validate_contract_expression_calls(argument, click_functions, context)?;
+            validate(argument)?;
         }
         return Ok(());
     }
     if let Some(reduced) = lambdas::reduce_head(expression).map_err(ClickError::new)? {
         if let SyntaxTerm::Let { value, .. } = expression {
-            validate_contract_expression_calls(value, click_functions, context)?;
+            validate(value)?;
         }
-        return validate_contract_expression_calls(&reduced, click_functions, context);
+        return validate(&reduced);
     }
     match expression {
-        SyntaxTerm::IntegerContext(value) => {
-            validate_contract_expression_calls(value, click_functions, context)
-        }
-
-        SyntaxTerm::Proposition(proposition) => {
-            validate_value_proposition_calls(proposition, click_functions, context, true)
-        }
-        SyntaxTerm::Resource(subject) => {
-            validate_resource_subject_calls(subject, click_functions, context)
-        }
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(()),
-        SyntaxTerm::Lambda { body, .. } => {
-            validate_contract_expression_calls(body, click_functions, context)
-        }
         SyntaxTerm::Apply { .. } => Err(ClickError::new("application needs a concrete lambda")),
 
-        SyntaxTerm::IntegerLiteral(_) => Ok(()),
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => {
-            validate_contract_expression_calls(inner, click_functions, context)
-        }
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => Ok(()),
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            validate_contract_expression_calls(scrutinee, click_functions, context)?;
-            for arm in arms {
-                validate_contract_expression_calls(&arm.body, click_functions, context)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                validate_contract_expression_calls(element, click_functions, context)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
-        }
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_) => Ok(()),
         SyntaxTerm::ResourceCount(resource) => match resource.as_ref() {
             ResourceClause::Declared { arguments, .. } => {
                 for argument in arguments {
                     if !matches!(argument, SyntaxTerm::ResourceWildcard) {
-                        validate_contract_expression_calls(argument, click_functions, context)?;
+                        validate(argument)?;
                     }
                 }
                 Ok(())
@@ -5526,50 +4987,14 @@ fn validate_contract_expression_calls(
         SyntaxTerm::ResourceWildcard => Err(ClickError::new(
             "`_` is only valid inside a `count(...)` resource pattern",
         )),
-        SyntaxTerm::Field { base, .. } => {
-            validate_contract_expression_calls(base, click_functions, context)
-        }
-        SyntaxTerm::ArrayIndex { base, .. } => {
-            validate_contract_expression_calls(base, click_functions, context)?;
-            Ok(())
-        }
-        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) => {
-            validate_contract_expression_calls(body, click_functions, context)
-        }
-        SyntaxTerm::At { expression, .. } => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-        crate::surface::binary_contract_expression!(left, right) => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
-        }
-        SyntaxTerm::BitwiseNot(expression) => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
         SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
         } => {
             validate_if_condition_proposition(condition, click_functions, context)?;
-            validate_contract_expression_calls(then_branch, click_functions, context)?;
-            validate_contract_expression_calls(else_branch, click_functions, context)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            validate_contract_expression_calls(start, click_functions, context)?;
-            validate_contract_expression_calls(end, click_functions, context)?;
-            validate_contract_expression_calls(initial, click_functions, context)?;
-            validate_contract_expression_calls(body, click_functions, context)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            validate_contract_expression_calls(value, click_functions, context)?;
-            validate_contract_expression_calls(body, click_functions, context)
+            validate(then_branch)?;
+            validate(else_branch)
         }
         SyntaxTerm::MethodCall { method, .. } => Err(ClickError::new(format!(
             "the method `{method}` was not resolved by its receiver's type"
@@ -5593,11 +5018,20 @@ fn validate_contract_expression_calls(
                     arguments.len()
                 )));
             }
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
+            arguments.iter().try_for_each(validate)
         }
+        _ => AnalysisInput::Term(expression).try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => validate(term),
+            AnalysisInput::Proposition(prop) => validate_proposition_calls(
+                prop,
+                click_functions,
+                context,
+                PredicateCalls::ArgumentsOnly,
+            ),
+            AnalysisInput::Resource(subject) => {
+                validate_resource_subject_calls(subject, click_functions, context)
+            }
+        }),
     }
 }
 
@@ -5606,43 +5040,12 @@ fn validate_resource_subject_calls(
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
-    match resource {
-        ResourceSubject::At { resource, .. } => {
-            validate_resource_subject_calls(resource, click_functions, context)
+    try_for_each_resource_input(resource, &mut |input| match input {
+        ResourceInput::Expression(argument) => {
+            validate_contract_expression_calls(argument, click_functions, context)
         }
-        ResourceSubject::Emp => Ok(()),
-        ResourceSubject::Star(left, right) => {
-            validate_resource_subject_calls(left, click_functions, context)?;
-            validate_resource_subject_calls(right, click_functions, context)
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => Ok(()),
-        ResourceSubject::Memory(segment) => {
-            validate_contract_segment_calls(segment, click_functions, context)
-        }
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-        ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-    }
+        ResourceInput::Segment(_) => Ok(()),
+    })
 }
 
 fn validate_if_condition_proposition(
@@ -5650,82 +5053,12 @@ fn validate_if_condition_proposition(
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
-    validate_value_proposition_calls(proposition, click_functions, context, false)
-}
-
-fn validate_value_proposition_calls(
-    proposition: &SyntaxProposition,
-    click_functions: &BTreeMap<String, usize>,
-    context: &str,
-    allow_predicates: bool,
-) -> Result<(), ClickError> {
-    match proposition {
-        SyntaxProposition::Value(expression) => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            validate_resource_subject_calls(left, click_functions, context)?;
-            validate_resource_subject_calls(right, click_functions, context)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            validate_resource_subject_calls(resource, click_functions, context)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            validate_resource_subject_calls(parent, click_functions, context)?;
-            validate_resource_subject_calls(child, click_functions, context)
-        }
-        SyntaxProposition::Loadable { segment } => {
-            validate_contract_segment_calls(segment, click_functions, context)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => validate_contract_expression_calls(expression, click_functions, context),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            validate_value_proposition_calls(left, click_functions, context, allow_predicates)?;
-            validate_value_proposition_calls(right, click_functions, context, allow_predicates)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::At {
-            proposition: body, ..
-        }
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            validate_value_proposition_calls(body, click_functions, context, allow_predicates)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            validate_contract_expression_calls(start, click_functions, context)?;
-            validate_contract_expression_calls(end, click_functions, context)?;
-            validate_value_proposition_calls(body, click_functions, context, allow_predicates)
-        }
-        SyntaxProposition::PredicateCall { name, arguments }
-            if allow_predicates || name == "ieee_eq" =>
-        {
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-        SyntaxProposition::PredicateCall { name, .. } => Err(ClickError::new(format!(
-            "predicate call `{name}` is not supported in `if` expression condition in {context}"
-        ))),
-    }
+    validate_proposition_calls(
+        proposition,
+        click_functions,
+        context,
+        PredicateCalls::IfCondition,
+    )
 }
 
 /// Retained declaration aliases must be typed even when no clause uses them.
@@ -5785,7 +5118,7 @@ fn validate_lambda_value(
         *ty == ClickType::Integer
             || ty
                 .interface_type()
-                .is_some_and(|ty| type_is_arithmetic(ty) && ty != InterfaceType::Void)
+                .is_some_and(InterfaceType::is_c_arithmetic)
     };
     if (!supported(result) && *result != ClickType::Proposition)
         || parameters.iter().any(|(_, ty)| !supported(ty))
@@ -5851,6 +5184,31 @@ fn validate_lambda_value(
         )));
     }
     Ok(())
+}
+
+#[test]
+fn deep_add_requires_more_than_128_additions_and_preserves_literal_widths() {
+    let add = |left, value: &str| {
+        SyntaxTerm::Add(
+            Box::new(left),
+            Box::new(SyntaxTerm::IntegerLiteral(value.into())),
+        )
+    };
+    let shallow = (0..128).fold(SyntaxTerm::IntegerLiteral("1".into()), |sum, _| {
+        add(sum, "1")
+    });
+    assert_eq!(deep_literal_add_type(&shallow), None);
+    assert_eq!(
+        deep_literal_add_type(&add(shallow.clone(), "2147483648")),
+        Some(InterfaceType::Int64(LongRank::Long))
+    );
+    let oversized = add(shallow, "18446744073709551616");
+    assert!(
+        deep_add_operands(&oversized)
+            .unwrap()
+            .all(|term| matches!(term, SyntaxTerm::IntegerLiteral(_)))
+    );
+    assert_eq!(deep_literal_add_type(&oversized), None);
 }
 
 #[cfg(test)]

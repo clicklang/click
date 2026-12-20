@@ -139,11 +139,12 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
             }
             let mut last = None;
             for i in 0..if grow_aliases { 1 } else { size } {
-                let owner = ResourceFact::own_memory(MemoryRange::new(
-                    Address::symbolic(Variable(9_832_000 + i)),
-                    0u32.into(),
-                    1u32.into(),
-                ));
+                let owner =
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                        Address::symbolic(Variable(9_832_000 + i)),
+                        0,
+                        1,
+                    ));
                 let support = ResourceContext::new()
                     .unchecked_with_fact(owner.clone())
                     .unique_owned_occurrence_for_fact(&owner)
@@ -184,8 +185,8 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
             };
             let expected = Resource::Memory(MemoryRange::from_pointer_value(
                 &Pointer::new(target.clone(), ProgramType::UInt8.ptr()),
-                0u32.into(),
-                layout.size_bytes().into(),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(layout.size_bytes()),
                 1,
             ));
             assert_eq!(left.as_ref(), &expected);
@@ -219,7 +220,7 @@ fn aggregate_copy_refuses_scalar_matches_without_assembling_the_arms() {
     let (state, pointer, layout) = fixture(2);
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

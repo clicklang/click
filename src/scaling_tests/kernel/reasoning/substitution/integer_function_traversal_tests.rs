@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, integer_observation};
 
 #[test]
 fn shared_integer_application_substitution_scales_with_dag_size() {
@@ -10,7 +11,7 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
     let mut samples = Vec::new();
     for depth in [8, 16, 32, 64] {
         let mut term: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(from))
+            integer_observation(MachineIntegerType::Int32, int32_var(from))
                 .unwrap()
                 .into();
         for _ in 0..depth {
@@ -24,11 +25,7 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
             .into();
         }
         let (changed, work) = crate::instrumentation::measure_deterministic_work(|| {
-            substitute_bitvector_variable_in_integer(
-                &term,
-                from,
-                &OldMachineTerm::var(Variable(832)),
-            )
+            substitute_bitvector_variable_in_integer(&term, from, &int32_var(Variable(832)))
         });
         assert_ne!(&changed, term.as_ref());
         assert!(work > 0);

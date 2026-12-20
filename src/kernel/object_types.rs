@@ -32,17 +32,17 @@ pub(super) fn checked_call_type_fact(
 /// The predicate name of the fact that the object `p` points to is of
 /// `class`: `object_type[T]` for the C type `T` of `class`, written
 /// `is_a<T>(p)` in Surface.
-pub(crate) fn object_type_predicate_name(class: &effective_type::CAccessClass) -> String {
+pub fn object_type_predicate_name(class: &effective_type::CAccessClass) -> String {
     format!("object_type[{}]", object_class_spelling(class))
 }
 
 /// Whether `name` is an [`object_type_predicate_name`].
-pub(crate) fn is_object_type_predicate_name(name: &str) -> bool {
+pub fn is_object_type_predicate_name(name: &str) -> bool {
     object_type_predicate_spelling(name).is_some()
 }
 
 /// The C type an [`object_type_predicate_name`] names.
-pub(crate) fn object_type_predicate_spelling(name: &str) -> Option<&str> {
+pub fn object_type_predicate_spelling(name: &str) -> Option<&str> {
     name.strip_prefix("object_type[")?.strip_suffix(']')
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn object_type_predicate_spelling(name: &str) -> Option<&str> {
 /// one `is_a<T>(p)` can write: `struct S`, or a pointer to one, `struct
 /// S*`. The struct's identity is its tag, so the class is known without its
 /// layout.
-pub(crate) fn object_type_predicate_class(name: &str) -> Option<effective_type::CAccessClass> {
+pub fn object_type_predicate_class(name: &str) -> Option<effective_type::CAccessClass> {
     use effective_type::{CAccessClass, CPointeeBase, CStructClass};
     let spelling = object_type_predicate_spelling(name)?;
     let without_stars = spelling.trim_end_matches('*');
@@ -72,7 +72,7 @@ pub(crate) fn object_type_predicate_class(name: &str) -> Option<effective_type::
 
 /// The C type of an object class: `struct S`, or a pointer to one,
 /// `struct S*`. A class with no C spelling keeps the kernel's.
-pub(crate) fn object_class_spelling(class: &effective_type::CAccessClass) -> String {
+pub fn object_class_spelling(class: &effective_type::CAccessClass) -> String {
     use effective_type::{CAccessClass, CPointeeBase};
     match class {
         CAccessClass::Struct(class) => format!("struct {}", class.tag()),
@@ -85,7 +85,7 @@ pub(crate) fn object_class_spelling(class: &effective_type::CAccessClass) -> Str
 }
 
 /// Whether `fact` is a receipt made by [`checked_call_type_fact`].
-pub(crate) fn is_checked_call_type_fact(fact: &Proposition) -> bool {
+pub fn is_checked_call_type_fact(fact: &Proposition) -> bool {
     matches!(
         fact,
         Proposition::Predicate { name, arguments }
@@ -424,10 +424,13 @@ mod tests {
         let ProgramValue::Pointer(source) = &original else {
             unreachable!()
         };
-        let bits =
-            OldMachineTerm::object_pointer_address(source.address().clone(), source.object_class());
-        let decoded = super::super::eval::pointer_tags::cast_tagged_address_to_pointer(
-            &bits,
+        let bits = crate::kernel::KernelTerm::rewritten_integer_address(
+            crate::kernel::MachineIntegerType::UInt64,
+            source.address(),
+            source.object_class(),
+        );
+        let decoded = super::super::eval::pointer_tags::cast_tagged_address_to_pointer_view(
+            crate::kernel::MachineOperandView::Shared(&bits),
             &PureFactContext::new(),
             &mut Vec::new(),
             ProgramType::Int32.ptr(),
@@ -472,7 +475,7 @@ mod tests {
     fn returned_alternatives_combine_origins_without_demanding_equal_origin_ids() {
         let values: Vec<_> = (0..2)
             .map(|index| {
-                PureFunctionArgument::Value(
+                PureFunctionArgument::from(
                     ProgramValue::typed_pointer(
                         Address::symbolic(Variable(900_002 + index as u64)),
                         ProgramType::Int32.ptr(),
@@ -490,11 +493,71 @@ mod tests {
             classes: Default::default(),
             arguments: BTreeSet::from([0, 1]),
         };
-        let (_, evidence) = pure_pointer_result_class(Some(&summary), &values);
+        let (_, evidence) = pure_pointer_result_class(Some(&summary), |index| values.get(index));
         let evidence = evidence.unwrap();
         assert!(evidence.has_class(&class()));
         assert_eq!(evidence.premises.len(), 2);
     }
+
+    #[test]
+    fn pointer_result_uses_only_selected_native_and_descriptor_positions() {
+        let pointer = |index: usize, origin: CAccessClass| {
+            ProgramValue::typed_pointer(
+                Address::symbolic(Variable(900_020 + index as u64)),
+                ProgramType::Int32.ptr(),
+            )
+            .with_contract_pointer_object_class(
+                Some(origin.clone()),
+                Some(origin),
+                index,
+                44,
+            )
+        };
+        let native = [
+            crate::kernel::test_terms::int32_literal_value(7),
+            pointer(1, class()),
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32.ptr()),
+            pointer(3, class()),
+            pointer(4, CAccessClass::Struct(CStructClass::opaque("other"))),
+        ];
+        let mut descriptors = native.clone().map(PureFunctionArgument::from);
+        descriptors[1] = PureFunctionArgument::ArrayRef {
+            point: None,
+            pointer: native[1].clone(),
+            element_type: ProgramType::Int32,
+        };
+        let check = |positions: &[usize], all_null: bool, premises: Option<usize>| {
+            let summary = PurePointerResult {
+                classes: Default::default(),
+                arguments: positions.iter().copied().collect(),
+            };
+            for (null, evidence) in [
+                pure_pointer_result_class_from(Some(&summary), |index| {
+                    assert!(positions.contains(&index));
+                    native.get(index)
+                }),
+                pure_pointer_result_class(Some(&summary), |index| {
+                    assert!(positions.contains(&index));
+                    descriptors.get(index)
+                }),
+            ] {
+                assert_eq!(null, all_null);
+                assert_eq!(
+                    evidence.map(|e| {
+                        assert!(e.has_class(&class()));
+                        e.premises.len()
+                    }),
+                    premises
+                );
+            }
+        };
+        check(&[1, 2, 3], false, Some(2));
+        check(&[2], true, None);
+        check(&[1, 4], false, None);
+        check(&[0, 1], false, None);
+        check(&[1, 5], false, None);
+    }
+
     mod scaling_tests {
         include!("../scaling_tests/kernel/object_types/tests.rs");
     }

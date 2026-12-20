@@ -4,12 +4,21 @@ use crate::kernel::{
     SharedMachineIntegerTerm, VerificationSession,
 };
 
-fn retained(ty: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineIntegerTerm {
-    SharedMachineIntegerTerm::from_shared(
-        ty,
-        KernelTerm::retained_machine_operand(ty, V::Old(term)),
+use crate::kernel::test_terms::{
+    binary, int32_fold_node, int32_literal, int32_var, machine_if, machine_literal,
+    machine_variable, read_word, shared_machine,
+};
+
+/// The `int32` fold over `0..2` from `initial` with `body`, unsimplified.
+fn fold_node(initial: KernelTerm, accumulator: u64, item: u64, body: KernelTerm) -> KernelTerm {
+    int32_fold_node(
+        int32_literal(0),
+        int32_literal(2),
+        initial,
+        Variable(accumulator),
+        Variable(item),
+        body,
     )
-    .unwrap()
 }
 fn offset(
     value: SharedMachineIntegerTerm,
@@ -41,12 +50,11 @@ fn quantified(variable: Variable, offset: crate::kernel::AddressOffset) -> Propo
 }
 fn bindings() -> AlphaBindings {
     AlphaBindings {
-        integer: BTreeMap::new(),
-        bitvector: BTreeMap::new(),
-        algebraic: BTreeMap::new(),
+        names: ScopedNames::default(),
         integer_scope: 0,
         bitvector_scope: 0,
         next_scope_id: 1,
+        roots: Default::default(),
         state_aware: false,
         checked_state_binder: None,
         raw_state_load_seen: false,
@@ -62,49 +70,35 @@ fn bindings() -> AlphaBindings {
 #[test]
 fn pointer_index_keys_match_native_arithmetic_and_opaque_binders() {
     let _session = VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(1019001));
-    let fold = OldMachineTerm::RangeFold {
-        start: OldMachineTerm::constant(0).into(),
-        end: OldMachineTerm::constant(2).into(),
-        initial: x.clone().into(),
-        accumulator: Variable(1019002),
-        item: Variable(1019003),
-        body: OldMachineTerm::var(Variable(1019002)).into(),
-    };
-    for ty in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
-        for leaf in [
+    for ty in crate::kernel::machine_integer::FORMATS_32_64 {
+        let x = machine_variable(ty, Variable(1019001));
+        let fold = fold_node(
+            int32_var(Variable(1019001)),
+            1019002,
+            1019003,
+            int32_var(Variable(1019002)),
+        );
+        let choice = machine_if(
+            &crate::kernel::StoredConditionTerm::variable(Variable(1019004)),
             x.clone(),
-            fold.clone(),
-            OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::variable(Variable(1019004)),
-                then_term: x.clone().into(),
-                else_term: OldMachineTerm::constant(3).into(),
-            },
-        ] {
+            machine_literal(ty, 3),
+        );
+        for leaf in [x.clone(), fold, choice] {
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
                 MachineBinaryOp::Multiply,
                 MachineBinaryOp::BitwiseAnd,
             ] {
-                let term = OldMachineTerm::written_binary(ty, op, leaf.clone(), leaf.clone());
-                let leaf_root = KernelTerm::retained_machine_operand(ty, V::Old(&leaf));
+                let leaf_root = leaf.with_machine_observation_type(ty);
                 let root =
                     KernelTerm::machine_binary_shared(ty, op, [leaf_root.clone(), leaf_root]);
-                let value = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
-                let native = value.structural_value();
-                let expected_state = memory_erased_bitvector_key(native);
-                let expected_alpha =
-                    alpha_machine_key::<true>(V::Old(native), &mut bindings(), &mut 0);
+                let value = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
                 let exports = KernelTermExport::machine_export_count();
                 let actual_alpha =
                     alpha_machine_key::<true>(value.operand_view(), &mut bindings(), &mut 0);
-                assert_eq!(expected_alpha, actual_alpha, "{term:?}");
+                assert!(actual_alpha.is_some(), "{root:?}");
+                let expected_state = memory_operands::operand(V::Shared(&root));
                 let key = memory_erased_address_offset_key(
                     &(offset(value.clone(), 4, ty == MachineIntegerType::UInt64)).clone(),
                 );
@@ -132,15 +126,15 @@ fn pointer_index_keys_match_native_arithmetic_and_opaque_binders() {
 fn pointer_index_keys_preserve_quantifiers_free_variables_and_stride() {
     let _session = VerificationSession::enter();
     let build = |bound, free, width, unsigned, ty| {
-        let term = OldMachineTerm::written_binary(
+        let term = binary(
             ty,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(bound)),
-            OldMachineTerm::var(Variable(free)),
+            machine_variable(ty, Variable(bound)),
+            machine_variable(ty, Variable(free)),
         );
         quantified(
             Variable(bound),
-            offset(retained(ty, &term), width, unsigned),
+            offset(shared_machine(ty, term), width, unsigned),
         )
     };
     for ty in [
@@ -181,18 +175,22 @@ fn pointer_index_keys_erase_states_only_for_candidate_selection() {
         crate::kernel::test_terms::int32_literal_value(7),
     );
     let make = |memory, kind| {
-        let load = OldMachineTerm::read_named(
+        let load = read_word(
             crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
             Box::new(pointer.clone()),
             kind,
         );
-        let sum = OldMachineTerm::written_binary(
+        let sum = binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
             load.clone(),
             load,
         );
-        fact(offset(retained(MachineIntegerType::Int32, &sum), 4, false))
+        fact(offset(
+            shared_machine(MachineIntegerType::Int32, sum),
+            4,
+            false,
+        ))
     };
     let a = make(before.clone(), LoadKind::Int32);
     let b = make(after, LoadKind::Int32);
@@ -215,21 +213,17 @@ fn pointer_index_fold_keys_restore_shadowed_binders_and_keep_free_variables() {
     let _session = VerificationSession::enter();
     let make = |bound, item, free| {
         let ty = MachineIntegerType::Int32;
-        let fold = OldMachineTerm::RangeFold {
-            start: OldMachineTerm::constant(0).into(),
-            end: OldMachineTerm::constant(2).into(),
-            initial: OldMachineTerm::var(Variable(bound)).into(),
-            accumulator: Variable(bound),
-            item: Variable(item),
-            body: OldMachineTerm::written_binary(
+        let leaf = fold_node(
+            int32_var(Variable(bound)),
+            bound,
+            item,
+            binary(
                 ty,
                 MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(bound)),
-                OldMachineTerm::var(Variable(free)),
-            )
-            .into(),
-        };
-        let leaf = KernelTerm::retained_machine_operand(ty, V::Old(&fold));
+                int32_var(Variable(bound)),
+                int32_var(Variable(free)),
+            ),
+        );
         let repeated =
             KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [leaf.clone(), leaf]);
         let root = KernelTerm::machine_binary_shared(

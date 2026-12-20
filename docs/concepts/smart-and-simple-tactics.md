@@ -109,7 +109,7 @@ state tactic.
 ## Fact transport
 
 To establish a proposition in the current state, state it with `have`.
-The closer can search for evidence that an earlier fact still holds. Use `have` to state supporting facts, `preserve` to prove
+The closer can search for evidence that an earlier fact still holds. Use `have` to state supporting facts, `close()` to prove
 that reads stay unchanged across named footprints, and `rewrite` to relate
 the reads. Expansion keeps those ordinary steps when it finds a replayable
 derivation.

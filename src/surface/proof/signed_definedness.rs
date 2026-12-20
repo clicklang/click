@@ -37,16 +37,24 @@ impl<'a> Proof<'a> {
         }
     }
 
-    fn signed_definedness_surface_operands(&self) -> Option<(&SyntaxTerm, &SyntaxTerm)> {
-        let SyntaxProposition::Defined { expression } = self.surface_goal()? else {
-            return None;
-        };
-        match expression {
-            SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) => {
-                Some((left.as_ref(), right.as_ref()))
-            }
-            _ => None,
-        }
+    /// The goal's signed addition or subtraction domain, read from the
+    /// kernel goal, and its two operands' spellings. A domain over operands
+    /// with domains of their own is its one outermost operation. Each
+    /// operand is raised as its producer wrote it, so a local holding that
+    /// read names it.
+    fn signed_definedness_surface_operation(
+        &self,
+    ) -> Option<(SignedDefinedOperation<'_>, [SyntaxTerm; 2])> {
+        let goal = self.goal()?;
+        let operation = signed_definedness_query(goal).or_else(|| {
+            let mut outermost = outermost_overflow_conjuncts(goal);
+            (outermost.len() == 1).then(|| outermost.remove(0))
+        })?;
+        let [left, right] = operation
+            .1
+            .each_ref()
+            .map(|operand| self.machine_operand_spelling(operand.written_operand_view()));
+        Some((operation, [left?, right?]))
     }
 }
 
@@ -74,13 +82,7 @@ fn spell_signed_bound(
     {
         return None;
     }
-    let operator = match view.relation {
-        CompareRelation::Equal => ComparisonOperator::Equal,
-        CompareRelation::LessThan => ComparisonOperator::LessThan,
-        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-        CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-        CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-    };
+    let operator = ComparisonOperator::from(view.relation);
     let expected = term.try_retain(format)?;
     let side = |side: crate::kernel::MachineOperandView<'_>| {
         if side.retain(format) == expected {
@@ -93,7 +95,7 @@ fn spell_signed_bound(
                 SignedDefinedWidth::Int64 => side.int64_constant(),
             };
             number.map(|value| match width {
-                SignedDefinedWidth::Int32 => signed_literal(value),
+                SignedDefinedWidth::Int32 => SyntaxTerm::signed_literal(value),
                 SignedDefinedWidth::Int64 => SyntaxTerm::ProgramExpression(
                     ProgramExpression::value(ProgramValue::int64_literal(value)),
                 ),
@@ -114,15 +116,6 @@ fn spell_signed_bound(
     } else {
         SyntaxProposition::Not(Box::new(comparison))
     })
-}
-
-fn signed_literal(value: i64) -> SyntaxTerm {
-    let magnitude = SyntaxTerm::IntegerLiteral(value.unsigned_abs().to_string());
-    if value < 0 {
-        SyntaxTerm::Negate(Box::new(magnitude))
-    } else {
-        magnitude
-    }
 }
 
 /// `term` with each summand of its sums and differences that `constant`

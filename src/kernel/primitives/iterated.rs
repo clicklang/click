@@ -88,17 +88,17 @@ pub struct IteratedMemory {
 }
 
 impl IteratedMemory {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
+    pub fn new(
         owner: &str,
         element_base: Address,
         element_width: u32,
         stride: u32,
         start_offset: i32,
         end_offset: i32,
-        lower: OldMachineTerm,
-        upper: OldMachineTerm,
+        lower: KernelTerm,
+        upper: KernelTerm,
         guard: IteratedGuard,
     ) -> Option<Self> {
         Self::new_stored(
@@ -108,14 +108,14 @@ impl IteratedMemory {
             stride,
             start_offset,
             end_offset,
-            lower.into(),
-            upper.into(),
+            StoredMachineTerm::new(MachineIntegerType::Int32, lower),
+            StoredMachineTerm::new(MachineIntegerType::Int32, upper),
             guard,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_stored(
+    pub fn new_stored(
         owner: &str,
         element_base: Address,
         element_width: u32,
@@ -160,16 +160,16 @@ impl IteratedMemory {
         self.element_width
     }
 
-    pub(crate) fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
+    pub fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
         (&self.lower, &self.upper)
     }
 
-    pub fn lower(&self) -> &OldMachineTerm {
-        self.lower.old_form()
+    pub(crate) fn lower(&self) -> &StoredMachineTerm {
+        &self.lower
     }
 
-    pub fn upper(&self) -> &OldMachineTerm {
-        self.upper.old_form()
+    pub(crate) fn upper(&self) -> &StoredMachineTerm {
+        &self.upper
     }
 
     pub fn guard(&self) -> &IteratedGuard {
@@ -180,18 +180,50 @@ impl IteratedMemory {
         &self.holes
     }
 
-    /// The element index expressed in the clause's range coordinates.
-    fn scaled(&self, index: &OldMachineTerm, offset: i32) -> OldMachineTerm {
-        OldMachineTerm::add(
-            OldMachineTerm::multiply(index.clone(), OldMachineTerm::constant(self.stride)),
-            OldMachineTerm::constant(offset as u32),
+    /// The element index expressed in the clause's range coordinates:
+    /// `index * stride + offset` at `int32`.
+    fn scaled(&self, index: MachineOperandView<'_>, offset: i32) -> StoredMachineTerm {
+        let int32 = MachineIntegerType::Int32;
+        let stride = KernelTerm::int32_literal(self.stride);
+        let product = KernelTerm::machine_binary_folded(
+            int32,
+            MachineBinaryOp::Multiply,
+            [index, MachineOperandView::Shared(&stride)],
+        );
+        let offset = KernelTerm::int32_literal(offset as u32);
+        StoredMachineTerm::new(
+            int32,
+            KernelTerm::machine_binary_folded(
+                int32,
+                MachineBinaryOp::Add,
+                [
+                    MachineOperandView::Shared(&product),
+                    MachineOperandView::Shared(&offset),
+                ],
+            ),
+        )
+    }
+
+    /// An `int32`-indexed range of this fact's elements' width.
+    fn int32_range(
+        base: &Address,
+        start: StoredMachineTerm,
+        end: StoredMachineTerm,
+        element_width: u32,
+    ) -> MemoryRange {
+        MemoryRange::from_bound_operands(
+            base.clone(),
+            start,
+            end,
+            element_width,
+            RangeIndexKind::Int32,
         )
     }
 
     /// The memory range element `index` covers.
-    pub(crate) fn element_range(&self, index: &OldMachineTerm) -> MemoryRange {
-        MemoryRange::new_with_element_width(
-            self.element_base.clone(),
+    pub fn element_range(&self, index: MachineOperandView<'_>) -> MemoryRange {
+        Self::int32_range(
+            &self.element_base,
             self.scaled(index, self.start_offset),
             self.scaled(index, self.end_offset),
             self.element_width,
@@ -204,10 +236,10 @@ impl IteratedMemory {
     pub(crate) fn covering_range(&self) -> Option<MemoryRange> {
         (i64::from(self.end_offset) - i64::from(self.start_offset) == i64::from(self.stride)).then(
             || {
-                MemoryRange::new_with_element_width(
-                    self.element_base.clone(),
-                    self.scaled(self.lower.old_form(), self.start_offset),
-                    self.scaled(self.upper.old_form(), self.start_offset),
+                Self::int32_range(
+                    &self.element_base,
+                    self.scaled(self.lower.operand_view(), self.start_offset),
+                    self.scaled(self.upper.operand_view(), self.start_offset),
                     self.element_width,
                 )
             },
@@ -220,32 +252,41 @@ impl IteratedMemory {
     /// memory the fact can ever hold, whatever its guards and holes say.
     pub(crate) fn spanning_range(&self) -> MemoryRange {
         self.covering_range().unwrap_or_else(|| {
-            let last = OldMachineTerm::subtract(
-                self.upper.old_form().clone(),
-                OldMachineTerm::constant(1),
-            );
-            MemoryRange::new_with_element_width(
-                self.element_base.clone(),
-                self.scaled(self.lower.old_form(), self.start_offset),
-                self.scaled(&last, self.end_offset),
+            Self::int32_range(
+                &self.element_base,
+                self.scaled(self.lower.operand_view(), self.start_offset),
+                self.scaled(self.last_index().operand_view(), self.end_offset),
                 self.element_width,
             )
         })
     }
 
+    /// The range's last index, `upper - 1` at `int32`.
+    pub(crate) fn last_index(&self) -> StoredMachineTerm {
+        let one = KernelTerm::int32_literal(1);
+        StoredMachineTerm::new(
+            MachineIntegerType::Int32,
+            KernelTerm::machine_binary_folded(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Subtract,
+                [self.upper.operand_view(), MachineOperandView::Shared(&one)],
+            ),
+        )
+    }
+
     /// The address of the guard cell at `index`.
-    pub(crate) fn guard_cell(&self, index: &OldMachineTerm) -> Address {
+    pub(crate) fn guard_cell(&self, index: MachineOperandView<'_>) -> Address {
         self.guard
             .base
-            .offset_by_elements(index.clone(), self.guard.cell_width)
+            .offset_by_elements(index, self.guard.cell_width)
     }
 
     /// The guard cells of every index in the range.
-    pub(crate) fn guard_range(&self) -> MemoryRange {
-        MemoryRange::new_with_element_width(
-            self.guard.base.clone(),
-            self.lower.old_form().clone(),
-            self.upper.old_form().clone(),
+    pub fn guard_range(&self) -> MemoryRange {
+        Self::int32_range(
+            &self.guard.base,
+            self.lower.clone(),
+            self.upper.clone(),
             self.guard.cell_width,
         )
     }
@@ -258,11 +299,7 @@ impl IteratedMemory {
         }
     }
 
-    pub(crate) fn with_hole(&self, index: OldMachineTerm) -> Self {
-        self.with_stored_hole(index.into())
-    }
-
-    pub(crate) fn with_stored_hole(&self, index: StoredMachineTerm) -> Self {
+    pub fn with_hole(&self, index: StoredMachineTerm) -> Self {
         let mut holes = self.holes.to_vec();
         holes.push(index);
         Self {
@@ -309,11 +346,11 @@ impl IteratedMemory {
     }
 
     /// Every machine operand the fact carries, excluding pointer offsets.
-    pub(crate) fn operands(&self) -> impl Iterator<Item = MachineOperandView<'_>> {
+    pub(crate) fn operand_roots(&self) -> impl Iterator<Item = &KernelTerm> {
         [&self.lower, &self.upper, &self.guard.value]
             .into_iter()
             .chain(self.holes.iter())
-            .map(StoredMachineTerm::operand_view)
+            .map(StoredMachineTerm::operand_root)
     }
 
     /// Both pointers the fact carries.
@@ -328,17 +365,23 @@ impl IteratedMemory {
 }
 
 impl IteratedGuard {
-    #[cfg(test)]
-    pub(crate) fn new(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new(
         base: Address,
         cell_type: ProgramType,
         cell_width: u32,
         holds_when_equal: bool,
-        value: OldMachineTerm,
+        value: KernelTerm,
     ) -> Self {
-        Self::new_stored(base, cell_type, cell_width, holds_when_equal, value.into())
+        Self::new_stored(
+            base,
+            cell_type,
+            cell_width,
+            holds_when_equal,
+            StoredMachineTerm::new(MachineIntegerType::Int32, value),
+        )
     }
-    pub(crate) fn new_stored(
+    pub fn new_stored(
         base: Address,
         cell_type: ProgramType,
         cell_width: u32,
@@ -362,12 +405,8 @@ impl IteratedGuard {
         self.holds_when_equal
     }
 
-    pub(crate) fn value_operand(&self) -> MachineOperandView<'_> {
+    pub fn value_operand(&self) -> MachineOperandView<'_> {
         self.value.operand_view()
-    }
-
-    pub fn value(&self) -> &OldMachineTerm {
-        self.value.old_form()
     }
 }
 

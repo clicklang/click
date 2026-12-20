@@ -1,8 +1,7 @@
 # Tactics after `outcomes` in a branch arm name the shared continuation
 
 The C `if` has no `else`, and its then arm calls a function that may throw.
-The proof `if` at that C `if` is checked as one `branch`, so each arm stops at
-the shared continuation after the C `if`. The first `step()` after
+The C branch stops at the shared continuation. The first `step()` after
 `outcomes` completes the assignment on the returned path. The second
 reaches past the branch boundary and gets the ordinary branch-step refusal.
 
@@ -30,22 +29,22 @@ int32 inside(int32 x) throws int32 {
     exceptional ensures exception == 7 by {
         step();
         step();
-        if at(region(2).entry, x) > at(region(2).entry, 0) {
-            step();
-            outcomes {
-                returned => {
-                }
-                threw => {
-                    have exception == 7 by {
+        branch {
+            true => {
+                outcomes {
+                    returned => {
+                    }
+                    threw => {
+                        have exception == 7 by {
+                            close();
+                        }
                         close();
                     }
-                    close();
                 }
+                step();
+                step();
             }
-            step();
-            step();
-        } else {
-            step();
+            false => {}
         }
     }
 }

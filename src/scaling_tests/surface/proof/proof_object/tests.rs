@@ -4,30 +4,31 @@
 
 use super::*;
 use crate::kernel::CompareRelation;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::StoredConditionTerm;
-use crate::kernel::binary_node;
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::surface::tests::raw_machine_comparison;
+use crate::kernel::test_terms as t;
+use crate::surface::tests::raw_root_comparison;
+use crate::surface::validation::proposition_contains_at_expression;
 
 #[test]
 fn a_missing_premise_spelling_walks_recorded_history_only_once() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let visible = OldMachineTerm::var(Variable(8_179_800));
-    let state = ExecutionState::new().with_local("visible", crate::kernel::int32(visible.clone()));
+    let visible = t::int32_var(Variable(8_179_800));
+    let state = ExecutionState::new().with_local("visible", t::int32_value(visible.clone()));
     let equal_zero = |term| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &term,
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
             ),
             true,
         )
     };
-    let missing = equal_zero(OldMachineTerm::var(Variable(8_179_801)));
+    let missing = equal_zero(t::int32_var(Variable(8_179_801)));
     let named = equal_zero(visible);
     let facts = [missing.clone(), named.clone()];
     let surfaces = SurfacePropositionMap::default();
@@ -46,7 +47,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("missing premise raising"),
             0,
             &facts,
@@ -58,10 +59,9 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         let (spelled, events) = crate::instrumentation::collect(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &missing)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &missing)
         });
         assert!(spelled.is_none(), "no state names the missing variable");
         let walks = events
@@ -78,10 +78,10 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             "size {size}: a completed history miss must not restart ({walks} walks)"
         );
         let spelled =
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &named)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &named)
                 .expect("a named current value remains available");
         assert_eq!(
-            root.lower_surface_proposition_direct(&spelled, "named control")
+            root.lower_surface_proposition(&spelled, "named control")
                 .unwrap(),
             named
         );
@@ -99,24 +99,29 @@ fn same_block_offset_rewrite_work(
     let theorems = TheoremEnvironment::new(&[]);
     let base = Address::new(
         crate::kernel::AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(8_179_100)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(8_179_100), 4),
     );
-    let remaining = OldMachineTerm::var(Variable(8_179_101));
-    // `k as uint32 as int32`: σ of the low word, as written.
-    let k = OldMachineTerm::sign_cast32(
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int32,
-        OldMachineTerm::legacy_cast(
+    use crate::kernel::{
+        MachineIntegerType::{Int32, UInt32, UInt64},
+        test_terms as t,
+    };
+    let remaining = t::uint64_var(Variable(8_179_101));
+    // Keep both conversions of `k as uint32 as int32` in the source premise.
+    let k = t::machine_cast(
+        UInt32,
+        Int32,
+        t::machine_cast_spelled(
             MachineCastSpelling::UInt32From64,
-            Box::new(remaining.clone()),
+            UInt64,
+            UInt32,
+            remaining.clone(),
         ),
     );
+    let displacement =
+        |count| t::scaled_int32_root(t::int32_subtract(t::int32_literal(4), count), 4);
     let shifted = base.with_offset(AddressOffset::raw_add(
         base.offset.clone(),
-        AddressOffset::scaled_int32_node(
-            binary_node!(Int32, Subtract, OldMachineTerm::constant(4), k.clone(),),
-            4,
-        ),
+        displacement(k.clone()),
     ));
     let cursor = Address::symbolic(Variable(8_179_099));
     let state = ExecutionState::new()
@@ -128,41 +133,27 @@ fn same_block_offset_rewrite_work(
             "base",
             crate::kernel::test_terms::int32_pointer(base.clone()),
         )
-        .with_local(
-            "k",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(remaining)),
-        );
+        .with_local("k", t::uint64_value(remaining));
     let mut facts = (0..pointer_history)
         .flat_map(|i| {
-            let old = OldMachineTerm::legacy_cast(
-                MachineCastSpelling::UInt32From64,
-                Box::new(OldMachineTerm::var(Variable(8_180_000 + i as u64))),
-            );
+            let old = t::uint64_var(Variable(8_180_000 + i as u64)).checking_low_word();
             [
                 Proposition::condition_is(
                     StoredConditionTerm::address_equal(
                         &base.with_offset(AddressOffset::raw_add(
                             base.offset.clone(),
-                            AddressOffset::scaled_int32_node(
-                                binary_node!(
-                                    Int32,
-                                    Subtract,
-                                    OldMachineTerm::constant(4),
-                                    old.clone(),
-                                ),
-                                4,
-                            ),
+                            displacement(old.clone()),
                         )),
                         &base.clone(),
                     ),
                     true,
                 ),
                 Proposition::condition_is(
-                    raw_machine_comparison(
+                    crate::surface::tests::raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         &old,
-                        &OldMachineTerm::constant(4),
+                        &t::int32_literal(4),
                     ),
                     true,
                 ),
@@ -170,11 +161,11 @@ fn same_block_offset_rewrite_work(
         })
         .collect::<Vec<_>>();
     let bound = Proposition::condition_is(
-        raw_machine_comparison(
+        crate::surface::tests::raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &k,
-            &OldMachineTerm::constant(4),
+            &t::int32_literal(4),
         ),
         true,
     );
@@ -249,7 +240,7 @@ fn same_block_offset_rewrite_work(
         region: CodeRegionRef::Region(state_count - 1),
         kind: ProgramPointKind::Entry,
     };
-    let root = Proof::for_fixed_state_goal_with_requirements(
+    let root = Proof::for_fixed_state_goal_in_frame(
         crate::surface::ClaimId::test("same-block offset equality"),
         0,
         &facts,
@@ -267,10 +258,9 @@ fn same_block_offset_rewrite_work(
         SpecDefinitions::new(&predicates, &functions),
         &theorems,
         &[],
-        &[],
     );
     let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
-        crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+        crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
     });
     let closed = closed.expect("the offset's k == 4 fact should close the pointer equality");
     assert!(closed.is_complete());
@@ -315,8 +305,8 @@ fn both_and_scopes_are_isolated_check_lineage_and_scale() {
     let context = pure_identity_fixture();
     let truth = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let other = Proposition::Equal(
-        Term::Bitvector32(OldMachineTerm::constant(7).into()),
-        Term::Bitvector32(OldMachineTerm::constant(7).into()),
+        Term::Bitvector32(crate::kernel::StoredMachineTerm::from(7)),
+        Term::Bitvector32(crate::kernel::StoredMachineTerm::from(7)),
     );
     let goal = Proposition::And(Box::new(truth.clone()), Box::new(other.clone()));
     let samples = [16, 32, 64, 128].map(|size| {
@@ -401,30 +391,23 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    // Loop producers may capture a value that the phase's source naming
-    // tables do not spell. The producer's kernel judgment is authoritative;
-    // its source proposition is a presentation, not a replacement judgment.
-    let surface = SyntaxProposition::Comparison {
-        left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into())),
-        operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-    };
+    // A fixed-state goal selects an exact premise among ambient assumptions
+    // without raising unrelated values or rebuilding the proof context.
     let goal = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_than(
-            OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
-            OldMachineTerm::uint64_constant(22208),
+        t::root_condition::uint64_less_than(
+            t::uint64_var(crate::kernel::Variable(1_000_000)),
+            t::uint64_literal(22208),
         ),
         true,
     );
-    let obligation = crate::kernel::ProofObligation::new(goal.clone());
     let mut previous_work = None;
     for size in [16_u32, 64, 256, 1024] {
         let mut facts = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    StoredConditionTerm::uint64_less_than(
-                        OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
-                        OldMachineTerm::uint64_constant(22209 + u64::from(index)),
+                    t::root_condition::uint64_less_than(
+                        t::uint64_var(crate::kernel::Variable(1_000_000)),
+                        t::uint64_literal(22209 + u64::from(index)),
                     ),
                     true,
                 )
@@ -442,24 +425,18 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             &theorems,
             &[],
         );
-        let scope = root
-            .begin_loop_entry_goal(surface.clone(), &obligation)
-            .unwrap();
+        let focused = root.focus_fixed_state_goal(goal.clone()).unwrap();
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            (scope).driver().try_solve_closure().unwrap().unwrap()
+            focused.driver().apply_close().unwrap()
         });
-        assert_eq!(
-            checked.body().certificate().steps(),
-            &[ProofStep::CloseByFact]
-        );
-        let completion = checked.completed_loop_entry_goal().unwrap();
+        assert_eq!(checked.certificate().steps(), &[ProofStep::CloseByFact]);
+        let completion = checked.completed_proposition().unwrap();
         assert_eq!(completion.proposition(), &goal);
         assert!(
             completion
                 .root_assumptions()
                 .shares_assumptions_with(root.facts())
         );
-        assert!(checked.join().unwrap().facts().contains(&goal));
         if let Some(previous) = previous_work {
             assert!(
                 work <= previous + 128,
@@ -478,28 +455,16 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             &theorems,
             &[],
         );
-        let missing = missing
-            .begin_loop_entry_goal(surface.clone(), &obligation)
-            .unwrap();
+        let missing = missing.focus_fixed_state_goal(goal.clone()).unwrap();
         assert!(missing.driver().apply_step(ProofStep::CloseByFact).is_err());
-        assert!(missing.join().is_err());
+        assert!(missing.completed_proposition().is_err());
     }
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn choose_body_indexing_scales_with_selected_body_size() {
-    let click_file = crate::surface::parse(
-        r#"
-            int32 identity(int32 x) {
-                requires exists (k: int32) { k == x };
-                ensures result == x;
-            }
-        "#,
-    )
-    .expect("the existential requirement should parse");
-    let function_block = &click_file.function_blocks()[0];
+fn obtain_body_indexing_scales_with_selected_body_size() {
     let parsed_function = syntax::parse_function("int32 identity(int32 x) { return x; }")
         .expect("test function should parse");
     let function = parsed_function.to_kernel_function();
@@ -511,47 +476,35 @@ fn choose_body_indexing_scales_with_selected_body_size() {
     let state = ExecutionState::new();
     let arguments = vec![ProgramExpression::value(int32(7))];
 
-    fn balanced_and(mut leaves: Vec<Proposition>) -> Proposition {
-        while leaves.len() > 1 {
-            let mut next = Vec::with_capacity(leaves.len().div_ceil(2));
-            let mut pairs = leaves.into_iter();
-            while let Some(left) = pairs.next() {
-                let Some(right) = pairs.next() else {
-                    next.push(left);
-                    break;
-                };
-                next.push(Proposition::And(Box::new(left), Box::new(right)));
-            }
-            leaves = next;
+    fn body(start: u32, size: u32) -> String {
+        if size == 1 {
+            return format!("k == {start}");
         }
-        leaves
-            .pop()
-            .expect("a selected body must have at least one leaf")
+        let half = size / 2;
+        format!(
+            "({} and {})",
+            body(start, half),
+            body(start + half, size - half)
+        )
     }
 
     let run = |size: u32| {
-        let chosen_variable = Variable(9_300_000);
-        let body = balanced_and(
-            (0..size)
-                .map(|index| {
-                    Proposition::condition_is(
-                        raw_machine_comparison(
-                            MachineIntegerType::Int32,
-                            CompareRelation::Equal,
-                            &OldMachineTerm::var(chosen_variable),
-                            &OldMachineTerm::constant(index),
-                        ),
-                        true,
-                    )
-                })
-                .collect(),
-        );
-        let source = crate::kernel::quantifiers::test_exists(
-            "source_value".to_string(),
-            chosen_variable,
-            Sort::ProgramInt32,
-            body,
-        );
+        let click_file = crate::surface::parse(&format!(
+            "int32 identity(int32 x) {{ requires exists (k: int32) {{ {} }}; ensures result == x; }}",
+            body(0, size)
+        )).unwrap();
+        let function_block = &click_file.function_blocks()[0];
+        let Requirement::Proposition(source_surface) = &function_block.requires()[0] else {
+            unreachable!()
+        };
+        let source = lower_fixed_state_proposition_with_assumptions(
+            source_surface,
+            &PureFactContext::new(),
+            ParameterBinding::new(parsed_function.parameters(), &arguments),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            SpecDefinitions::new(&predicates, &click_functions),
+        )
+        .unwrap();
         let owner = CallerSourceOwnerId::ordinary("test.c", "identity");
         let entry_origins = vec![EntryFactOrigin::Requirement {
             source_id: RequirementSourceId {
@@ -600,9 +553,18 @@ fn choose_body_indexing_scales_with_selected_body_size() {
         );
         let chosen = root
             .driver()
-            .apply_step(ProofStep::Choose(ProofChoice {
-                name: "candidate".to_string(),
-                source: ProofFactSource::Requirement(0),
+            .apply_step(ProofStep::LetSatisfy(ProofLetSatisfy {
+                bindings: vec![(
+                    "candidate".to_string(),
+                    Some(ClickType::Program(InterfaceType::Int32)),
+                )],
+                proposition: SyntaxProposition::At {
+                    selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                    proposition: Box::new(source_surface.clone()),
+                },
             }))
             .expect("the selected existential should check");
         assert!(chosen.local_binding(&"candidate".to_string()).is_some());
@@ -615,7 +577,7 @@ fn choose_body_indexing_scales_with_selected_body_size() {
         // The counter also includes the fixed cost of opening the execution frontier.
         assert!(
             allocations <= 32 * size as usize * index_height + 96,
-            "choose indexing exceeded the selected-body bound at {size}: {allocations}"
+            "obtain indexing exceeded the selected-body bound at {size}: {allocations}"
         );
     }
 }
@@ -726,6 +688,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
         let explicit = root
             .driver()
             .apply_step(ProofStep::Have {
+                name: None,
                 proposition: surface.clone(),
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
@@ -753,7 +716,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
             .certify_loop_invariant_bundle(&checks, &[])
             .unwrap();
         let execution = certified.execution().unwrap();
-        let record = execution.core.checked_invariant_lowerings.as_ref().unwrap();
+        let record = execution.core.checked_invariant_lowerings().unwrap();
         assert_eq!(record.checks(), checks);
         assert!(matches!(
             prepared.certificate().steps().last(),
@@ -922,8 +885,8 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
         ClickFunctionEnvironment::new(click_file.click_function_definitions());
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
-    let run = |size: u32| {
-        let root = Proof::for_execution_frontier(
+    let prepare = |size: u32| {
+        Proof::for_execution_frontier(
             crate::surface::ClaimId::test("cursor load scaling proof"),
             0,
             ExecutionProofState::at_entry(
@@ -949,7 +912,11 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
             &resource_environment,
             SpecDefinitions::new(&predicate_environment, &click_function_environment),
             &theorem_environment,
-        );
+        )
+    };
+    // Measure the cursor transition on a prepared frontier, excluding
+    // construction and indexing of the unrelated input propositions.
+    let run = |root: Proof<'_>| {
         let (split, record) = root
             .split_focused_execution_branch()
             .expect("scaling branch should split");
@@ -989,10 +956,14 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     for size in [8_u32, 32, 128, 512] {
         // Warm the shared parser/kernel caches so the measured cursor work
         // reflects the transition and join paths rather than one-time setup.
-        let _ = run(size);
-        let (first, first_work) = crate::instrumentation::measure_deterministic_work(|| run(size));
-        let (second, _second_work) =
-            crate::instrumentation::measure_deterministic_work(|| run(size));
+        let _ = run(prepare(size));
+        let measure = || {
+            let root = prepare(size);
+            crate::instrumentation::measure_deterministic_work(|| run(root))
+        };
+        let (first, first_work) = measure();
+        let (second, second_work) = measure();
+        assert_eq!(first_work, second_work, "cursor work at size {size}");
         assert_eq!(
             first, second,
             "cursor result must be deterministic at size {size}"
@@ -1122,11 +1093,11 @@ fn state_premise_raising_does_no_per_state_work() {
     let parameter_binding = ParameterBinding::new(parameters.parameters(), &[]);
     let equals_zero = |variable| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(variable),
-                &OldMachineTerm::constant(0),
+                &t::int32_var(variable),
+                &t::int32_literal(0),
             ),
             true,
         )
@@ -1199,15 +1170,15 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
-    let x = OldMachineTerm::var(Variable(9_920_000));
-    let y = OldMachineTerm::var(Variable(9_920_001));
-    let bound = OldMachineTerm::uint64_constant(22208);
+    let x = t::uint64_var(Variable(9_920_000));
+    let y = t::uint64_var(Variable(9_920_001));
+    let bound = t::uint64_literal(22208);
     let equality = Proposition::condition_is(
-        raw_machine_comparison(MachineIntegerType::Int64, CompareRelation::Equal, &x, &y),
+        raw_root_comparison(MachineIntegerType::Int64, CompareRelation::Equal, &x, &y),
         true,
     );
     let known = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             &y,
@@ -1216,7 +1187,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
         true,
     );
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             &x,
@@ -1234,20 +1205,18 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
     let goal_surface = SyntaxProposition::Comparison {
         left: expression("x"),
         operator: ComparisonOperator::LessThan,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(bound),
-        ))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(t::uint64_value(bound))),
     };
     let mut costs = Vec::new();
     for ambient in [0, 16, 64, 256, 1024] {
         let mut facts = vec![equality.clone(), known.clone()];
         for i in 0..ambient {
             facts.push(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     &y,
-                    &OldMachineTerm::var(Variable(9_921_000 + i)),
+                    &t::uint64_var(Variable(9_921_000 + i)),
                 ),
                 true,
             ));
@@ -1263,14 +1232,8 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([
-                (
-                    "x".into(),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(x.clone())),
-                ),
-                (
-                    "y".into(),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(y.clone())),
-                ),
+                ("x".into(), t::uint64_value(x.clone())),
+                ("y".into(), t::uint64_value(y.clone())),
             ]),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -1287,7 +1250,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             &theorem_environment,
         );
         let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::try_indexed_direct_equality_rewrite(&(root), false)
+            crate::surface::proof::ProofSearch::try_indexed_direct_equality_rewrite(&(root), false)
                 .break_value()
                 .flatten()
         });
@@ -1314,64 +1277,37 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
 fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     let parsed = syntax::parse_function("void span(const uint8* buf, uint64 len) { }").unwrap();
     let pointer = Address::symbolic(Variable(812_000));
-    let original = OldMachineTerm::var(Variable(812_001));
-    let remaining =
-        OldMachineTerm::uint64_subtract(original.clone(), OldMachineTerm::uint64_constant(16));
+    let original = t::uint64_var(Variable(812_001));
+    let remaining = t::uint64_binary(
+        crate::kernel::MachineBinaryOp::Subtract,
+        original.clone(),
+        t::uint64_literal(16),
+    );
     // The source retains `16 + len`, including when len stores `original - 16`.
     // Algebraic cancellation is a comparison rule, not the source's term.
-    let span = OldMachineTerm::logical_machine_binary(
+    let span = t::machine_binary(
         crate::kernel::MachineIntegerType::UInt64,
         crate::kernel::MachineBinaryOp::Add,
-        OldMachineTerm::uint64_constant(16),
+        t::uint64_literal(16),
         remaining.clone(),
     );
     let goal = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_equal(
-            span,
-            OldMachineTerm::uint64_constant(i64::MAX as u64),
-        ),
+        t::root_condition::uint64_less_equal(span, t::uint64_literal(i64::MAX as u64)),
         true,
     );
-    let obligation = crate::kernel::ProofObligation::new(goal.clone());
-    let base = ProgramExpression::Variable("buf".into());
-    let start = ProgramExpression::value(ProgramValue::uint64_literal(0));
-    let end = ProgramExpression::Add(
-        Box::new(ProgramExpression::value(ProgramValue::uint64_literal(16))),
-        Box::new(ProgramExpression::Variable("len".into())),
-    );
-    let surface = SyntaxProposition::Loadable {
-        segment: ContractSegment {
-            element_type: None,
-            uninitialized: false,
-            state: ContractSegmentState::Current,
-            base: base.clone(),
-            start: start.clone(),
-            end: end.clone(),
-            surface: ContractSegmentSurface::Range {
-                base: SyntaxTerm::ProgramExpression(base),
-                start: SyntaxTerm::ProgramExpression(start),
-                end: SyntaxTerm::ProgramExpression(end),
-            },
-        },
-    };
     let arguments = vec![
         ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ProgramType::UInt8.ptr(),
         )),
-        ProgramExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(original.clone()),
-        )),
+        ProgramExpression::value(t::uint64_value(original.clone())),
     ];
     let entry = ExecutionState::new()
         .with_local(
             "buf",
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8.ptr()),
         )
-        .with_local(
-            "len",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(original)),
-        );
+        .with_local("len", t::uint64_value(original));
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
     let predicates = PredicateEnvironment::new(&[]);
@@ -1379,12 +1315,9 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     let theorems = TheoremEnvironment::new(&[]);
     let mut work = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut state = entry.clone().with_local(
-            "len",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                remaining.clone(),
-            )),
-        );
+        let mut state = entry
+            .clone()
+            .with_local("len", t::uint64_value(remaining.clone()));
         for index in 0..size {
             state = state.with_local(format!("unused_{index}"), int32(index));
         }
@@ -1401,10 +1334,12 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
             &[],
         );
         let (_, units) = crate::instrumentation::measure_deterministic_work(|| {
-            let scope = root
-                .begin_loop_entry_goal(surface.clone(), &obligation)
+            let spelling = root
+                .structural_proposition_candidate(&goal)
+                .expect("span bound has its own source");
+            let before = root
+                .focus_fixed_state_goal_with_surface(goal.clone(), Some(spelling))
                 .unwrap();
-            let before = scope.body().clone();
             let completed = before.driver().apply_step(ProofStep::CloseByFact).unwrap();
             let retained = before.retain_completed_goal(&completed, &[]).unwrap();
             assert!(retained.facts().contains(&goal));
@@ -1422,13 +1357,16 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let entry_len = OldMachineTerm::var(Variable(813_000));
-    let current_len =
-        OldMachineTerm::uint64_subtract(entry_len.clone(), OldMachineTerm::uint64_constant(16));
-    let limit = OldMachineTerm::uint64_constant(22208);
+    let entry_len = t::uint64_var(Variable(813_000));
+    let current_len = t::uint64_binary(
+        crate::kernel::MachineBinaryOp::Subtract,
+        entry_len.clone(),
+        t::uint64_literal(16),
+    );
+    let limit = t::uint64_literal(22208);
     let bound = |length| {
         Proposition::condition_is(
-            StoredConditionTerm::uint64_less_equal(length, limit.clone()),
+            t::root_condition::uint64_less_equal(length, limit.clone()),
             true,
         )
     };
@@ -1437,25 +1375,17 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("len".into())),
         operator: ComparisonOperator::LessEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(limit),
-        ))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(t::uint64_value(limit))),
     };
-    let entry = ExecutionState::new().with_local(
-        "len",
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(entry_len)),
-    );
+    let entry = ExecutionState::new().with_local("len", t::uint64_value(entry_len));
     let retained_states = RecordedStates::new();
     let mut surfaces = SurfacePropositionMap::default();
     surfaces.record_lowering(&surface, &old_goal).unwrap();
     let mut work = Vec::new();
     for size in [0, 16, 64, 256, 1024] {
-        let mut state = entry.clone().with_local(
-            "len",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                current_len.clone(),
-            )),
-        );
+        let mut state = entry
+            .clone()
+            .with_local("len", t::uint64_value(current_len.clone()));
         for index in 0..size {
             state = state.with_local(format!("unused_{index}"), int32(index));
         }
@@ -1475,10 +1405,12 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
             &theorems,
             &[],
         );
+        // A recorded spelling never changes what a written proposition
+        // means: `len` is read in the current state.
         assert_eq!(
             root.lower_surface_proposition(&surface, "stale source")
                 .unwrap(),
-            old_goal
+            current_goal
         );
         let completed = root.driver().apply_step(ProofStep::CloseByFact).unwrap();
         let (retained, units) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1531,36 +1463,35 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             crate::kernel::SymbolicMemory::new().with_block("rewrite_reads", 4096),
         );
         let mut facts = Vec::new();
+        use crate::kernel::test_terms::{
+            int32_add, int32_literal, int32_read, int32_value, int32_var, name_integer_read,
+            root_condition,
+        };
         let mut reads = Vec::new();
         for index in 0..size {
-            let load = OldMachineTerm::read_named(
+            let read = int32_read(
                 crate::kernel::ProgramPoint::at(&memory),
-                Box::new(Address::new(
+                Address::new(
                     "rewrite_reads".into(),
                     AddressOffset::constant(index as i64 * 4),
-                )),
-                crate::kernel::LoadKind::Int32,
-            );
-            let (variable, registered) = crate::kernel::load_variable_for_term(&load).unwrap();
-            let fact = Proposition::condition_is(
-                raw_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    &OldMachineTerm::var(variable),
-                    &registered,
                 ),
+            );
+            let (variable, registered) = name_integer_read(&read);
+            let name = int32_var(variable);
+            let fact = Proposition::condition_is(
+                root_condition::int32_equal(name.clone(), registered),
                 true,
             );
             assert!(crate::kernel::is_verified_load_variable_defining_fact(
                 &fact
             ));
             facts.push(fact);
-            reads.push(OldMachineTerm::var(variable));
+            reads.push(name);
         }
         let state = ExecutionState::new()
             .with_memory(memory.memory().clone())
-            .with_local("first", crate::kernel::int32(reads[0].clone()))
-            .with_local("second", crate::kernel::int32(reads[1].clone()));
+            .with_local("first", int32_value(reads[0].clone()))
+            .with_local("second", int32_value(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
         for index in 0..8 {
             retained_states.insert(
@@ -1576,22 +1507,10 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             kind: ProgramPointKind::Entry,
         };
         let surfaces = SurfacePropositionMap::default();
-        let sum = reads
-            .iter()
-            .cloned()
-            .fold(OldMachineTerm::constant(0), |sum, read| {
-                binary_node!(Int32, Add, sum, read)
-            });
-        let goal = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &sum,
-                &OldMachineTerm::constant(7),
-            ),
-            true,
-        );
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let sum = reads.iter().cloned().fold(int32_literal(0), int32_add);
+        let goal =
+            Proposition::condition_is(root_condition::int32_equal(sum, int32_literal(7)), true);
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("registered read rewrite candidates"),
             0,
             &facts,
@@ -1603,11 +1522,10 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         let ((closed, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
             })
         });
         assert!(
@@ -1628,7 +1546,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
         );
         assert!(facts.iter().all(|fact| root.facts().contains(fact)));
         let alias = Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &reads[0],
@@ -1643,7 +1561,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             .record_lowering(&alias_surface, &alias)
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
-            let proof = Proof::for_fixed_state_goal_with_requirements(
+            let proof = Proof::for_fixed_state_goal_in_frame(
                 crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
@@ -1655,10 +1573,9 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,
                 &[],
-                &[],
             );
             assert_eq!(
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
                     .is_some_and(|proof| proof.is_complete()),
                 expected
             );
@@ -1676,17 +1593,17 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let before = OldMachineTerm::var(Variable(8_179_500));
-    let now = OldMachineTerm::var(Variable(8_179_501));
-    let entry = ExecutionState::new().with_local("value", crate::kernel::int32(before.clone()));
-    let state = ExecutionState::new().with_local("value", crate::kernel::int32(now.clone()));
+    let before = t::int32_var(Variable(8_179_500));
+    let now = t::int32_var(Variable(8_179_501));
+    let entry = ExecutionState::new().with_local("value", t::int32_value(before.clone()));
+    let state = ExecutionState::new().with_local("value", t::int32_value(now.clone()));
     let equal_zero = |value| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &value,
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
             ),
             true,
         )
@@ -1711,7 +1628,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("current scalar premise"),
             0,
             &facts,
@@ -1723,30 +1640,29 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &current)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &current)
         });
         let surface = surface.expect("the current state names this selected fact");
         assert!(!proposition_contains_at_expression(&surface));
         assert!(!proposition_contains_old_expression(&surface));
         assert_eq!(
-            root.lower_surface_proposition_direct(&surface, "current premise control")
+            root.lower_surface_proposition(&surface, "current premise control")
                 .unwrap(),
             current
         );
         // The same name has another value at entry. Its older fact must keep
         // that state instead of being reinterpreted as the current value.
         let old_surface =
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &old)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &old)
                 .expect("the entry state names the older selected fact");
         assert!(
             proposition_contains_at_expression(&old_surface)
                 || proposition_contains_old_expression(&old_surface)
         );
         assert_eq!(
-            root.lower_surface_proposition_direct(&old_surface, "old premise control")
+            root.lower_surface_proposition(&old_surface, "old premise control")
                 .unwrap(),
             old
         );
@@ -1775,22 +1691,22 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         )
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(8_179_510)),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                Variable(8_179_510),
             )),
         );
     let state = entry
         .clone()
-        .with_memory(entry.memory().clone().store(
-            pointer,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::constant(5),
-            )),
-        ))
+        .with_memory(
+            entry
+                .memory()
+                .clone()
+                .store(pointer, t::uint32_value(t::uint32_literal(5))),
+        )
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(8_179_511)),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                Variable(8_179_511),
             )),
         );
     let fixture = crate::surface::parse("theorem mixed(p: uint32*, now: uint32) { requires now == old(p[0]) % 7u32; ensures true; }").unwrap();
@@ -1823,7 +1739,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         )
         .unwrap();
         let facts = [kernel.clone()];
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("mixed entry/current premise"),
             0,
             &facts,
@@ -1835,15 +1751,14 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &kernel)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &kernel)
         });
         let spelled = spelled.expect("entry and current states together name this fact");
         assert!(proposition_contains_old_expression(&spelled));
         assert_eq!(
-            root.lower_surface_proposition_direct(&spelled, "mixed premise control")
+            root.lower_surface_proposition(&spelled, "mixed premise control")
                 .unwrap(),
             kernel
         );
@@ -1859,6 +1774,9 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
+    use crate::kernel::{KernelTerm, LoadKind, MachineIntegerType::Int32 as I32, test_terms as t};
+    use crate::surface::tests::raw_root_comparison;
+
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
@@ -1886,13 +1804,13 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 "rewrite_reads".into(),
                 AddressOffset::constant(index as i64 * 4),
             );
-            let stored = binary_node!(
+            let stored = t::binary_root!(
                 UInt32,
                 Remainder,
-                OldMachineTerm::var(Variable(8_179_600 + index as u64,)),
-                OldMachineTerm::constant(7),
+                t::uint32_var(Variable(8_179_600 + index as u64)),
+                t::uint32_literal(7),
             );
-            memory = memory.store(pointer.clone(), crate::kernel::uint32(stored.clone()));
+            memory = memory.store(pointer.clone(), t::uint32_value(stored.clone()));
             let point = if index < 2 {
                 let store_state = ExecutionState::new()
                     .with_memory(memory.clone())
@@ -1904,23 +1822,11 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             } else {
                 crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory)))
             };
-            let load = OldMachineTerm::read_named(
-                point,
-                Box::new(pointer),
-                crate::kernel::LoadKind::Int32,
-            );
+            let load = t::read_root(I32, point, pointer, LoadKind::Int32);
             // The `int32` read of a `uint32` store is σ of the stored value.
+            let observed = t::machine_cast(MachineIntegerType::UInt32, I32, stored);
             facts.push(Proposition::condition_is(
-                raw_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    &load,
-                    &OldMachineTerm::sign_cast32(
-                        MachineIntegerType::UInt32,
-                        MachineIntegerType::Int32,
-                        stored,
-                    ),
-                ),
+                raw_root_comparison(I32, CompareRelation::Equal, &load, &observed),
                 true,
             ));
             reads.push(load);
@@ -1928,11 +1834,12 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         let Proposition::ConditionIs(condition, true) = &facts[0] else {
             unreachable!()
         };
-        let Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right])) =
-            condition.written_comparison_operands()
+        let Some((I32, CompareRelation::Equal, [left, right], true)) =
+            facts[0].machine_comparison_operands()
         else {
             unreachable!()
         };
+        let stored = KernelTerm::retained_machine_operand(I32, right);
         assert!(crate::kernel::is_store_fact(
             condition.producer_view(),
             true
@@ -1941,28 +1848,23 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             condition.producer_view(),
             false
         ));
-        let different_value = raw_machine_comparison(
-            MachineIntegerType::Int32,
+        let different_value = raw_root_comparison(
+            I32,
             CompareRelation::Equal,
-            left,
-            &binary_node!(Int32, Add, right.clone(), OldMachineTerm::constant(1)),
+            &reads[0],
+            &t::binary_root!(Int32, Add, stored.clone(), t::int32_literal(1)),
         );
         assert!(!crate::kernel::is_store_fact(
             different_value.producer_view(),
             true
         ));
-        let OldMachineTerm::MemoryLoad(point, pointer, _) = left else {
-            unreachable!()
-        };
-        let different_read = raw_machine_comparison(
-            MachineIntegerType::Int32,
+        let (point, pointer, kind) = left.written_read_parts().expect("written store read");
+        assert_eq!(kind, LoadKind::Int32);
+        let different_read = raw_root_comparison(
+            I32,
             CompareRelation::Equal,
-            &OldMachineTerm::MemoryLoad(
-                point.clone(),
-                pointer.clone(),
-                crate::kernel::LoadKind::Bits64,
-            ),
-            right,
+            &t::read_root(I32, point.clone(), pointer.clone(), LoadKind::Bits64),
+            &stored,
         );
         assert!(!crate::kernel::is_store_fact(
             different_read.producer_view(),
@@ -1977,8 +1879,8 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                     ProgramType::Int32.ptr(),
                 ),
             )
-            .with_local("first", crate::kernel::int32(reads[0].clone()))
-            .with_local("second", crate::kernel::int32(reads[1].clone()));
+            .with_local("first", t::int32_value(reads[0].clone()))
+            .with_local("second", t::int32_value(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
         for index in 0..8 {
             retained_states.insert(
@@ -1997,19 +1899,14 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         let sum = reads
             .iter()
             .cloned()
-            .fold(OldMachineTerm::constant(0), |sum, read| {
-                binary_node!(Int32, Add, sum, read)
+            .fold(t::int32_literal(0), |sum, read| {
+                t::binary_root!(Int32, Add, sum, read)
             });
         let goal = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &sum,
-                &OldMachineTerm::constant(7),
-            ),
+            raw_root_comparison(I32, CompareRelation::Equal, &sum, &t::int32_literal(7)),
             true,
         );
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("stored read rewrite candidates"),
             0,
             &facts,
@@ -2021,11 +1918,10 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         let ((closed, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
             })
         });
         assert!(
@@ -2046,7 +1942,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         );
         assert!(facts.iter().all(|fact| root.facts().contains(fact)));
         let (spelled, direct_events) = crate::instrumentation::collect(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(
+            crate::surface::proof::ProofSearch::available_surface_fact(
                 &(root),
                 &surfaces,
                 &facts[0],
@@ -2065,18 +1961,10 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             "direct premise resolution searched unrelated history"
         );
         // An explicitly retained store equality remains a source rewrite.
-        let Some((MachineIntegerType::Int32, CompareRelation::Equal, [_, stored], true)) =
-            facts[0].written_machine_comparison()
-        else {
-            unreachable!()
-        };
         let recorded_state = state
             .clone()
-            .with_local(
-                "x0",
-                crate::kernel::uint32(OldMachineTerm::var(Variable(8_179_600))),
-            )
-            .with_local("second", crate::kernel::int32(stored.clone()));
+            .with_local("x0", t::uint32_value(t::uint32_var(Variable(8_179_600))))
+            .with_local("second", t::int32_value(stored));
         let mut recorded_surfaces = SurfacePropositionMap::default();
         recorded_surfaces
             .record_lowering(&alias_surface, &facts[0])
@@ -2091,7 +1979,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 store_state.clone(),
             );
         }
-        let recorded = Proof::for_fixed_state_goal_with_requirements(
+        let recorded = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("retained store source"),
             0,
             &facts,
@@ -2108,26 +1996,20 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         assert_eq!(
             recorded
-                .lower_surface_proposition_direct(&alias_surface, "retained store source control")
+                .lower_surface_proposition(&alias_surface, "retained store source control")
                 .unwrap(),
             facts[0]
         );
         assert!(
-            crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&recorded)
+            crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&recorded)
                 .is_some_and(|proof| proof.is_complete()),
             "a retained store source must remain usable"
         );
         let alias = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &reads[0],
-                &reads[1],
-            ),
+            raw_root_comparison(I32, CompareRelation::Equal, &reads[0], &reads[1]),
             true,
         );
         let mut alias_facts = facts.clone();
@@ -2137,7 +2019,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .record_lowering(&alias_surface, &alias)
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
-            let proof = Proof::for_fixed_state_goal_with_requirements(
+            let proof = Proof::for_fixed_state_goal_in_frame(
                 crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
@@ -2149,10 +2031,9 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,
                 &[],
-                &[],
             );
             assert_eq!(
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
                     .is_some_and(|proof| proof.is_complete()),
                 expected
             );
@@ -2184,22 +2065,17 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
     let mut costs = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let words = (0..=size)
-            .map(|index| OldMachineTerm::var(Variable(8_987_000 + index as u64)))
+            .map(|index| t::uint32_var(Variable(8_987_000 + index as u64)))
             .collect::<Vec<_>>();
         let terms = words
             .iter()
-            .map(|word| {
-                IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    word.clone(),
-                ))
-            })
+            .map(|word| t::integer_observation(MachineIntegerType::UInt32, word.clone()).unwrap())
             .collect::<Vec<_>>();
         let mut surfaces = SurfacePropositionMap::default();
         let facts = (1..=size)
             .map(|index| {
                 let fact = Proposition::condition_is(
-                    raw_machine_comparison(
+                    raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         &words[0],
@@ -2220,11 +2096,14 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
         );
         let goal = Proposition::condition_is(
             if native {
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     &words[0],
-                    &binary_node!(Int32, Add, words[base].clone(), OldMachineTerm::constant(1),),
+                    &t::int32_add(
+                        words[base].with_machine_observation_type(MachineIntegerType::Int32),
+                        t::int32_literal(1),
+                    ),
                 )
             } else {
                 crate::kernel::IntegerComparisonOperator::Equal
@@ -2248,14 +2127,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             values: words
                 .iter()
                 .enumerate()
-                .map(|(index, word)| {
-                    (
-                        format!("offset{index}"),
-                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                            word.clone(),
-                        )),
-                    )
-                })
+                .map(|(index, word)| (format!("offset{index}"), t::uint32_value(word.clone())))
                 .collect(),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -2272,7 +2144,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             &theorems,
         );
         let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+            crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
         });
         assert!(closed.is_none(), "offset equality must remain rejected");
         costs.push(work);
@@ -2296,7 +2168,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             &theorems,
         );
         assert!(
-            crate::kernel::search::ProofSearch::try_solve_closure(&(unreachable))
+            crate::surface::proof::ProofSearch::try_solve_closure(&(unreachable))
                 .ok()
                 .flatten()
                 .is_some_and(|proof| proof.is_complete()),
@@ -2401,7 +2273,7 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(0),
-                Sort::machine_integer(MachineIntegerType::UInt8),
+                Sort::ProgramInteger(MachineIntegerType::UInt8),
                 truth.clone(),
             ),
             SyntaxProposition::ForAll {
@@ -2440,13 +2312,13 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
     let theorems = TheoremEnvironment::new(&[]);
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
-    let term = OldMachineTerm::var(Variable(8_199_901));
+    let term = t::int32_var(Variable(8_199_901));
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
             &term,
-            &OldMachineTerm::constant(1),
+            &t::int32_literal(1),
         ),
         true,
     );
@@ -2455,10 +2327,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         let mut state = ExecutionState::new();
         for index in 0..size {
             state = state
-                .with_local(
-                    format!("alias_{index:04}"),
-                    crate::kernel::int32(term.clone()),
-                )
+                .with_local(format!("alias_{index:04}"), t::int32_value(term.clone()))
                 .with_local(format!("unrelated_{index:04}"), int32(index));
         }
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
@@ -2497,7 +2366,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         });
         let spelled = spelled.expect("a smart goal retains its structural name");
         assert_eq!(
-            root.lower_surface_proposition_direct(&spelled, "round trip")
+            root.lower_surface_proposition(&spelled, "round trip")
                 .unwrap(),
             goal
         );
@@ -2521,15 +2390,14 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
     let surfaces = SurfacePropositionMap::default();
     let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
     let read = |index| {
-        OldMachineTerm::read_named(
+        t::int32_read(
             crate::kernel::ProgramPoint::at(&memory),
-            Box::new(crate::kernel::Address::symbolic(Variable(index))),
-            crate::kernel::LoadKind::Int32,
+            crate::kernel::Address::symbolic(Variable(index)),
         )
     };
     let equal = |left, right| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &left,
@@ -2539,7 +2407,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
         )
     };
     let selected = read(8_185_000);
-    let goal = equal(selected.clone(), OldMachineTerm::constant(7));
+    let goal = equal(selected.clone(), t::int32_literal(7));
 
     for related in [false, true] {
         for exact in [false, true] {
@@ -2554,7 +2422,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                     };
                     facts = facts.with_kernel_checked_fact(equal(
                         endpoint,
-                        OldMachineTerm::var(Variable(8_187_000 + index)),
+                        t::int32_var(Variable(8_187_000 + index)),
                     ));
                 }
                 if exact {
@@ -2564,7 +2432,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                     let proof = Proof::for_fixed_state(
                         crate::surface::ClaimId::test("load equality"),
                         0,
-                        FixedStateFacts::Slice(&[]),
+                        facts,
                         |state| OpenBranch::proposition_in(state, goal.clone()),
                         ParameterBinding::default(),
                         FixedStateFrame::new(&state, &state, None, &retained_states),
@@ -2573,8 +2441,6 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                         SpecDefinitions::new(&predicates, &functions),
                         &theorems,
                         &[],
-                        &[],
-                        Some(facts),
                     );
                     proof.apply_close_by_fact().is_ok()
                 });
@@ -2596,17 +2462,17 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let variable = OldMachineTerm::var(Variable(8_180_000));
-    let state = ExecutionState::new().with_local("x", crate::kernel::int32(variable.clone()));
+    let variable = t::int32_var(Variable(8_180_000));
+    let state = ExecutionState::new().with_local("x", t::int32_value(variable.clone()));
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
-    let bound = |variable: OldMachineTerm, limit| {
+    let bound = |variable: KernelTerm, limit| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 &variable,
-                &OldMachineTerm::constant(limit),
+                &t::int32_literal(limit),
             ),
             true,
         )
@@ -2626,7 +2492,7 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
                         if related {
                             variable.clone()
                         } else {
-                            OldMachineTerm::var(Variable(9_000_000 + u64::from(index)))
+                            t::int32_var(Variable(9_000_000 + u64::from(index)))
                         },
                         100 + index,
                     )
@@ -2998,35 +2864,24 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let a = OldMachineTerm::var(Variable(8_179_900));
-    let b = OldMachineTerm::var(Variable(8_179_901));
-    let result = OldMachineTerm::var(Variable(8_179_902));
-    let conditional = OldMachineTerm::If {
-        condition: StoredConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
-        then_term: Box::new(a.clone()),
-        else_term: Box::new(b.clone()),
-    };
+    let [a, b, result] = [8_179_900, 8_179_901, 8_179_902].map(|id| t::uint32_var(Variable(id)));
+    let conditional = t::machine_if(
+        &t::root_condition::unsigned_less_equal(a.clone(), b.clone()),
+        a.clone(),
+        b.clone(),
+    );
     let observe = |word| {
-        crate::kernel::SharedIntegerTerm::from(crate::kernel::IntegerTerm::Machine(
-            crate::kernel::SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
-        ))
+        crate::kernel::SharedIntegerTerm::from(
+            t::integer_observation(MachineIntegerType::UInt32, word).unwrap(),
+        )
     };
     let condition = crate::kernel::IntegerComparisonOperator::Equal
         .written(observe(result.clone()), observe(conditional));
     let fact = Proposition::condition_is(condition.clone(), true);
     let state = ExecutionState::new()
-        .with_local(
-            "a",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(a)),
-        )
-        .with_local(
-            "b",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(b)),
-        )
-        .with_local(
-            "chosen",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(result)),
-        );
+        .with_local("a", t::uint32_value(a))
+        .with_local("b", t::uint32_value(b))
+        .with_local("chosen", t::uint32_value(result));
     let entry = state.clone();
     let surfaces = SurfacePropositionMap::default();
     let facts = [fact.clone()];
@@ -3046,7 +2901,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("retained conditional spelling"),
             0,
             &facts,
@@ -3058,16 +2913,15 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         let ((spelled, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::search::ProofSearch::available_surface_fact(&root, &surfaces, &fact)
+                crate::surface::proof::ProofSearch::available_surface_fact(&root, &surfaces, &fact)
             })
         });
         let spelled = spelled.expect("the selected conditional equality has a source form");
         let lowered = root
-            .lower_surface_proposition_direct(&spelled, "conditional round trip")
+            .lower_surface_proposition(&spelled, "conditional round trip")
             .unwrap();
         assert!(
             crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available(
@@ -3105,6 +2959,9 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
             ProgramType::Int32.ptr(),
         )))
     };
+    // Measure changes to the binding indexes. The rigid type belongs to
+    // the surrounding declaration and is selected once for all bindings.
+    let model_type = crate::kernel::AlgebraicType::parameter("T".into());
     let mut samples = Vec::new();
     for size in [8_u64, 32, 128, 512] {
         let mut locals = ProofLocals::default();
@@ -3131,7 +2988,7 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
                     locals.set_algebraic_values(locals.algebraic_values.with_inserted(
                         format!("model{index:05}"),
                         crate::kernel::SpecAlgebraicExpression {
-                            algebraic_type: crate::kernel::AlgebraicType::parameter("T".into()),
+                            algebraic_type: model_type.clone(),
                             node: crate::kernel::SpecAlgebraicExpressionNode::Variable(Variable(
                                 9_850_000 + index,
                             )),
@@ -3289,4 +3146,79 @@ fn check_local_predicate_reveal_scaling(present: bool) {
             );
         }
     }
+}
+
+#[test]
+fn fact_name_lookup_uses_the_local_binding_index() {
+    let root = pure_have_presentation_root(crate::surface::bool_truth(
+        crate::surface::bool_literal(true),
+    ));
+    let citation = SyntaxProposition::Value(SyntaxTerm::Binding("fact0".into()));
+    for size in [16_u32, 256, 4096] {
+        let mut locals = root.state.locals().clone();
+        for i in 0..size {
+            locals.named_facts.insert(
+                format!("fact{i}"),
+                Arc::new(NamedFact {
+                    kernel: indexed_fact(i),
+                    written: citation.clone(),
+                }),
+            );
+        }
+        let proof = root.with_kernel_state(root.state.with_locals(locals));
+        let (fact, work) = crate::instrumentation::measure_deterministic_work(|| {
+            proof
+                .lower_cited_surface_proposition(&citation, "named fact")
+                .unwrap()
+        });
+        assert_eq!(fact, indexed_fact(0));
+        assert!(work < 256, "{size} names cost {work} work units");
+    }
+}
+
+#[test]
+fn signed_goal_diagnostics_visit_each_shared_sum_once() {
+    use super::super::step_application::signed_goal_shape_flags;
+    use crate::kernel::test_terms::{binary_root, int32_literal, int32_variable, root_condition};
+    use crate::kernel::{KernelTermExport, MachineIntegerType as T};
+
+    let mut samples = Vec::new();
+    for size in [8, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = int32_variable(912770);
+        let mut sum = binary_root!(Int32, Subtract, x.clone(), x.clone());
+        for _ in 0..size {
+            sum = binary_root!(Int32, Add, sum.clone(), sum);
+        }
+        let product = binary_root!(Int32, Multiply, x.clone(), sum.clone());
+        let relation = |root| {
+            Proposition::condition_is(
+                root_condition::compare(
+                    T::Int32,
+                    CompareRelation::LessThan,
+                    root,
+                    &int32_literal(10),
+                ),
+                true,
+            )
+        };
+        let goal = relation(&product);
+        let exports = KernelTermExport::machine_export_count();
+        let (flags, work) =
+            crate::instrumentation::measure_deterministic_work(|| signed_goal_shape_flags(&goal));
+        assert_eq!(flags, Some((false, true)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let nonlinear = binary_root!(Int32, Multiply, x, int32_variable(912771));
+        assert_eq!(
+            signed_goal_shape_flags(&relation(&nonlinear)),
+            Some((true, true))
+        );
+        samples.push(work);
+    }
+    assert!(
+        samples
+            .windows(2)
+            .all(|pair| pair[0] < pair[1] && pair[1] <= 5 * pair[0]),
+        "{samples:?}"
+    );
 }

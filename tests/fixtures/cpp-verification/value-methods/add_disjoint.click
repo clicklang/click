@@ -26,7 +26,7 @@ void FeeFrac::operator+=(const FeeFrac& other) {
         separate(memory(this->fee), memory((&other.size)[0..1]))
     );
     have at(region(0).exit, other.size) == at(region(0).entry, other.size) by {
-        preserve(memory((&other.size)[0..1]), region(0));
+        close();
     }
     have other.size == old(other.size) by deduce(
         at(region(0).exit, other.size) == at(region(0).entry, other.size)
@@ -38,7 +38,7 @@ void FeeFrac::operator+=(const FeeFrac& other) {
     have separate(memory(this->fee), memory((&other.fee)[0..1]));
     have separate(region(0).footprint, memory((&other.fee)[0..1]));
     have other.fee == at(region(0).entry, other.fee) by {
-        preserve(memory((&other.fee)[0..1]), region(0));
+        close();
     }
     have other.fee == old(other.fee);
     step_until(function.exit);
@@ -51,10 +51,10 @@ void FeeFrac::operator+=(const FeeFrac& other) {
         separate(memory((&this->size)[0..1]), memory((&other.size)[0..1]))
     );
     have other.fee == at(region(1).entry, other.fee) by {
-        preserve(memory((&other.fee)[0..1]), region(1));
+        close();
     }
     have other.size == at(region(1).entry, other.size) by {
-        preserve(memory((&other.size)[0..1]), region(1));
+        close();
     }
     close();
 }

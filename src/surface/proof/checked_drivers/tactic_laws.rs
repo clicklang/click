@@ -38,7 +38,10 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     (
         StructuralClause,
         Vec<Proposition>,
-        Option<FinishingLoopGuard>,
+        Option<(
+            FinishingLoopGuard,
+            crate::surface::proof::driver::branching::GuardTransfer,
+        )>,
     ),
     ClickError,
 > {
@@ -286,17 +289,21 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         annotation,
     }));
     if execution.core.frontier.is_at_function_entry() {
-        let entry_state = program_function_entry_state(&initial_state, &annotated, arguments)
-            .ok_or_else(|| {
-                ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: `loop` could not bind function arguments"
-                ))
-            })?;
-        execution.core.frontier.execution_start_state = Some(initial_state.clone());
+        // A proof split or member exchange can already have bound the
+        // arguments. Rebinding from the caller would lose any resources
+        // folded since then, even though no C statement has run.
+        if !execution.core.frontier.entry_member_prefix {
+            *state = program_function_entry_state(&initial_state, &annotated, arguments)
+                .ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` tactic {tactic_index}: `loop` could not bind function arguments"
+                    ))
+                })?;
+            execution.core.frontier.execution_start_state = Some(initial_state.clone());
+        }
         execution.core.frontier.position = FrontierPosition::StatementEntry {
             remaining: annotated.body().clone().into(),
         };
-        *state = entry_state;
     }
     let mut found_loop_index = 0;
     #[cfg(debug_assertions)]
@@ -476,7 +483,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             certificates
                 .otherwise
                 .as_ref()
-                .map_or_else(Vec::new, |certificate| {
+                .map_or_else(Vec::new, |(certificate, _)| {
                     certificate.to_proof_tactics().to_vec()
                 }),
         ));
@@ -527,17 +534,10 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             .record_ambiguous_exit_points(loop_index, paths),
         _ => {}
     }
-    // The rule was verified on its own copy of this proof's state, counting
-    // identities from this proof's mark, and applying it leaves the ones it
-    // invented in the state here: the head's havoc of every local the body
-    // writes is what those locals hold after the loop. The counter has to
-    // move past them, or the next thing this proof invents (a join's fresh
-    // local, a heap block) is given one of them and two values become one.
-    let rule_mark = exit_contexts
-        .iter()
-        .map(|context| context.next_kernel_variable)
-        .max()
-        .unwrap_or(0);
+    // Applying the rule can retain identities from the head or a body
+    // join even when no normal planning context survives (for example,
+    // a guard-false exit from a do-while loop).
+    let rule_mark = certificates.next_kernel_variable;
     if rule_mark > execution.core.kernel_variable_mark() {
         execution
             .core
@@ -605,6 +605,16 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             .push(loop_rule.clone());
     }
     execution.core.frontier_loop_rules.push(loop_rule);
+    let guard = guard
+        .map(|guard| {
+            let transfer = certificates
+                .otherwise
+                .as_ref()
+                .and_then(|(_, transfer)| *transfer)
+                .ok_or_else(|| ClickError::new("a finishing loop guard lost its source cursor"))?;
+            Ok::<_, ClickError>((guard, transfer))
+        })
+        .transpose()?;
     Ok((expanded_loop, introduced, guard))
 }
 

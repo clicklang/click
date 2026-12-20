@@ -1,25 +1,25 @@
 use super::*;
 use crate::kernel::StoredConditionTerm;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn floating_outcome_literals_keep_their_ieee_bits_without_native_output() {
-    use crate::kernel::{ExecutionValue, KernelFloatType, KernelTermImport};
+    use crate::kernel::{ExecutionValue, KernelFloatType};
     for (format, bits, expected) in [
         (
             KernelFloatType::Float32,
-            OldMachineTerm::constant(0x8000_0000),
+            0x8000_0000,
             "float32_from_bits(0x80000000)",
         ),
         (
             KernelFloatType::Float64,
-            OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0007),
+            0x7ff8_0000_0000_0007,
             "float64_from_bits(0x7ff8000000000007u64)",
         ),
     ] {
-        let root = KernelTermImport::default().float(format, &bits);
+        let root = format.literal_from_bits(bits);
         let value = ExecutionValue::Shared(root.clone());
         assert_eq!(
             crate::surface::diagnostics::describe_execution_value(
@@ -906,15 +906,12 @@ fn concise_reason_keeps_list_entries_and_definitions_whole() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_05")]
 fn click_addition_cancels_a_negated_pointer_base() {
-    let base = OldMachineTerm::var(Variable(90));
-    let index = OldMachineTerm::var(Variable(91));
-    let negative_base = binary_node!(Int32, Subtract, OldMachineTerm::constant(0), base.clone(),);
-
+    use crate::kernel::test_terms::{int32_add, int32_literal, int32_subtract, int32_variable};
+    let base = int32_variable(90);
+    let index = int32_variable(91);
+    let negative_base = int32_subtract(int32_literal(0), base.clone());
     assert_eq!(
-        super::lowering::bitvector32_add(
-            negative_base,
-            binary_node!(Int32, Add, base, index.clone()),
-        ),
+        super::lowering::root32_add(negative_base, int32_add(base, index.clone())),
         index
     );
 }
@@ -933,7 +930,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
     let base = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
         )
     };
     let parameters = vec![
@@ -961,7 +958,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
         AddressBase::ExternalArgument,
         AddressOffset::raw_add(
             base(100_001).offset.clone(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1_000_000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(1_000_000), 4),
         ),
     );
     assert_eq!(
@@ -979,7 +976,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
 fn exact_struct_field_offsets_remain_resolvable_after_deadline() {
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100000)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(100000), 4),
     );
     let field = base.offset_by_bytes(4);
 
@@ -987,7 +984,7 @@ fn exact_struct_field_offsets_remain_resolvable_after_deadline() {
         super::checking::pointer_element_index_from_base(&field, &base, &PureFactContext::new())
     });
 
-    assert_eq!(index, Some(OldMachineTerm::constant(1)));
+    assert_eq!(index, Some(crate::kernel::test_terms::int32_literal(1)));
 }
 
 #[test]
@@ -1019,21 +1016,21 @@ fn verifier_diagnostics_are_bounded_deterministically_at_utf8_boundaries() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_06")]
 fn a_condition_search_miss_spells_its_goal_and_premises() {
-    let x = OldMachineTerm::var(Variable(1));
-    let y = OldMachineTerm::var(Variable(2));
-    let at_most = |term: &OldMachineTerm, bound: u32| {
+    let x = t::int32_var(Variable(1));
+    let y = t::int32_var(Variable(2));
+    let at_most = |term: &crate::kernel::KernelTerm, bound: u32| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 term,
-                &OldMachineTerm::constant(bound),
+                &t::int32_literal(bound),
             ),
             true,
         )
     };
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             &x,
@@ -1046,8 +1043,8 @@ fn a_condition_search_miss_spells_its_goal_and_premises() {
         crate::languages::interface::ImportedParameter::new(InterfaceType::Int32, "y".to_string()),
     ];
     let arguments = vec![
-        ProgramExpression::value(crate::kernel::int32(x.clone())),
-        ProgramExpression::value(crate::kernel::int32(y.clone())),
+        ProgramExpression::value(t::int32_value(x.clone())),
+        ProgramExpression::value(t::int32_value(y.clone())),
     ];
     let message = super::proof::describe_condition_search_miss(
         &goal,
@@ -1067,11 +1064,11 @@ fn verifier_diagnostics_bound_fact_items() {
     let facts = (0..20)
         .map(|index| {
             Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    &OldMachineTerm::constant(index),
-                    &OldMachineTerm::constant(index),
+                    &t::int32_literal(index),
+                    &t::int32_literal(index),
                 ),
                 true,
             )
@@ -1238,17 +1235,13 @@ fn negative_mdtest_failures_include_structured_proof_context() {
         "write_second_old_rejects_overwritten_cell",
         "resource_summary_requires_returned_write",
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate::workspace_root()
             .join("mdtests")
             .join(format!("{name}.md"));
         let source = std::fs::read_to_string(&path).unwrap();
-        let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
+        let fixture = crate::inputs::parse_mdtest(&path, &source).unwrap();
         let click = fixture.click_source.as_deref().unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let error = verify_c_sources(click, &sources).expect_err(name);
         let message = error.message();
         if name == "resource_summary_requires_returned_write" {
@@ -1615,11 +1608,11 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
 
     // An inequality the facts already state is not offered again: stating it
     // a second time cannot change what this check concludes.
-    use crate::kernel::{OldMachineTerm, Proposition, Variable};
-    let i = OldMachineTerm::var(Variable(1));
-    let j = OldMachineTerm::var(Variable(2));
+    use crate::kernel::{Proposition, Variable};
+    let i = t::int32_var(Variable(1));
+    let j = t::int32_var(Variable(2));
     let differ = Proposition::condition_is(
-        raw_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, &j, &i),
+        raw_root_comparison(MachineIntegerType::Int32, CompareRelation::Equal, &j, &i),
         false,
     );
     assert_eq!(
@@ -1637,31 +1630,13 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
     );
 
     let format = MachineIntegerType::Int32;
-    let sum = crate::kernel::KernelTerm::machine_binary_shared(
-        format,
-        crate::kernel::MachineBinaryOp::Add,
-        [
-            crate::kernel::KernelTerm::variable(
-                crate::kernel::KernelType::Program(ProgramType::Int32),
-                Variable(1),
-            ),
-            crate::kernel::KernelTerm::int32_literal(1),
-        ],
-    );
-    let sum_as_written = crate::kernel::KernelTermExport::machine(&sum).unwrap();
+    let sum = t::int32_add(i.clone(), t::int32_literal(1));
+    let before = crate::kernel::KernelTermExport::machine_export_count();
     let differ = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::written_machine_comparison(
-            format,
-            CompareRelation::Equal,
-            [crate::kernel::MachineOperandView::Shared(&sum), (&j).into()],
-        ),
+        raw_root_comparison(format, CompareRelation::Equal, &sum, &j),
         false,
     );
-    let before = crate::kernel::KernelTermExport::machine_export_count();
-    for (read, store) in [
-        (sum_as_written.clone(), j.clone()),
-        (j.clone(), sum_as_written),
-    ] {
+    for (read, store) in [(sum.clone(), j.clone()), (j.clone(), sum)] {
         let cause = super::diagnostics::store_cause_between_indexes_with_facts_for_tests(
             "a",
             ("i + 1", Some(read)),
@@ -1678,11 +1653,11 @@ fn a_store_wider_than_an_element_is_refused_by_bytes_not_by_index() {
         before
     );
     let unrelated = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &i,
-            &OldMachineTerm::constant(0),
+            &t::int32_literal(0),
         ),
         false,
     );
@@ -1714,20 +1689,16 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
         StoredConditionTerm::address_equal(&alias.clone(), &global),
         true,
     );
-    let recorded = [
-        crate::kernel::RecordedWrites {
-            accesses: [(alias.clone(), crate::kernel::AccessExtent::from(4))].into(),
-            ..Default::default()
-        },
-        crate::kernel::RecordedWrites {
-            ranges: vec![(
-                crate::kernel::test_terms::int32_literal_range(alias, 0, 1),
-                crate::kernel::intern_memory(before),
-            )],
-            ..Default::default()
-        },
-    ];
-    for writes in &recorded {
+    let mut single = crate::kernel::RecordedWrites::default();
+    single
+        .accesses
+        .insert((alias.clone(), crate::kernel::AccessExtent::from(4)));
+    let mut range = crate::kernel::RecordedWrites::default();
+    range.ranges.push((
+        crate::kernel::test_terms::int32_literal_range(alias, 0, 1),
+        crate::kernel::intern_memory(before),
+    ));
+    for writes in [&single, &range] {
         crate::kernel::check_empty_contract_write_footprint(
             &pre_state,
             writes,
@@ -1753,13 +1724,13 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_10")]
 fn a_conditional_term_spells_its_unsigned_guard() {
-    let x = OldMachineTerm::var(crate::kernel::Variable(7));
-    let term = OldMachineTerm::If {
-        condition: StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
-        then_term: Box::new(x),
-        else_term: Box::new(OldMachineTerm::constant(5)),
-    };
-    let rendered = super::diagnostics::describe_bitvector(&term);
+    let x = t::int32_variable(7);
+    let guard = t::root_condition::unsigned_less_than(x.clone(), t::int32_literal(4));
+    let term = t::machine_if(&guard, x, t::int32_literal(5));
+    let rendered = super::diagnostics::describe_machine_operand(
+        crate::kernel::MachineOperandView::Shared(&term),
+        ParameterBinding::default(),
+    );
     assert!(rendered.contains(" < 4 (unsigned)"), "{rendered}");
     assert!(!rendered.contains('^'), "{rendered}");
 }
@@ -1769,29 +1740,28 @@ fn a_conditional_term_spells_its_unsigned_guard() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_10")]
 fn a_uint32_order_is_named_as_unsigned() {
-    let (x, y) = (
-        OldMachineTerm::var(crate::kernel::Variable(8)),
-        OldMachineTerm::var(crate::kernel::Variable(9)),
-    );
+    let ty = MachineIntegerType::UInt32;
+    let (x, y) = (Variable(8), Variable(9));
+    let [x32, y32] = [x, y].map(|variable| t::machine_variable(ty, variable));
     for (condition, kind) in [
         (
-            StoredConditionTerm::unsigned_less_than(x.clone(), y.clone()),
+            t::root_condition::unsigned_less_than(x32.clone(), y32.clone()),
             "uint32 less-than",
         ),
         (
-            StoredConditionTerm::unsigned_less_equal(x.clone(), y.clone()),
+            t::root_condition::unsigned_less_equal(x32.clone(), y32.clone()),
             "uint32 less-or-equal",
         ),
         (
-            StoredConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
+            t::root_condition::unsigned_greater_than(x32.clone(), y32.clone()),
             "uint32 greater-than",
         ),
         (
-            StoredConditionTerm::unsigned_greater_equal(x.clone(), y.clone()),
+            t::root_condition::unsigned_greater_equal(x32.clone(), y32.clone()),
             "uint32 greater-or-equal",
         ),
         (
-            StoredConditionTerm::uint64_less_than(x.clone(), y.clone()),
+            t::root_condition::uint64_less_than(t::uint64_var(x), t::uint64_var(y)),
             "uint64 less-than",
         ),
     ] {
@@ -1802,15 +1772,11 @@ fn a_uint32_order_is_named_as_unsigned() {
     }
 
     use crate::kernel::{
-        BooleanOperandView, CompareRelation, KernelTerm, KernelTermExport, KernelTermImport,
-        MachineIntegerType, OverflowOperation,
+        BooleanOperandView, KernelTerm, KernelTermExport, MachineBinaryOp, OverflowOperation,
     };
-    let ty = MachineIntegerType::UInt32;
-    let mut import = KernelTermImport::default();
-    let term = OldMachineTerm::add(x, y);
     let operands = [
-        import.machine(ty, &term),
-        import.machine(ty, &OldMachineTerm::constant(5)),
+        t::machine_binary(ty, MachineBinaryOp::Add, x32, y32),
+        t::uint32_literal(5),
     ];
     let exports = KernelTermExport::machine_export_count();
     for (condition, kind) in [
@@ -2036,7 +2002,10 @@ fn failed_generated_loop_closer_reports_a_short_summary_at_the_loop_tactic() {
     let error = verify_c_sources(click_source, &[("settle.c", c_source)])
         .expect_err("a loop whose measure does not decrease is refused");
     let (report, context) = error.concise_report_parts();
-    assert!(report.contains("`state < state` remained open"), "{report}");
+    assert!(
+        report.contains("`state < at(statement(0).statement(0).entry, state)` remained open"),
+        "{report}"
+    );
     assert!(report.lines().count() <= 4, "{report}");
     for internal in ["stage", "search candidates", "18446744073709551615"] {
         assert!(!report.contains(internal), "{report}");
@@ -2142,10 +2111,10 @@ int32 f() { ensures result == 2; } by { step(); close(); }
     );
 }
 
-fn folded_child_loop_fixture() -> crate::cli::MdTest {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+fn folded_child_loop_fixture() -> crate::inputs::MdTest {
+    let path = crate::workspace_root()
         .join("mdtests/loop_invariant_old_model_of_an_instance_folded_into_a_parent.md");
-    crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap()
+    crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap()
 }
 
 #[test]
@@ -2153,11 +2122,7 @@ fn folded_child_loop_fixture() -> crate::cli::MdTest {
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
     let fixture = folded_child_loop_fixture();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources).unwrap_err();
     assert!(
         error
@@ -2171,10 +2136,10 @@ fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
     );
     assert!(!error.message().contains("unfold(c)"), "{error:?}");
     assert!(!error.message().contains("let { model:"), "{error:?}");
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
+    let path =
+        crate::workspace_root().join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
     let repaired =
-        crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(fixture.c_sources, repaired.c_sources);
     verify_c_sources(repaired.click_source.as_deref().unwrap(), &sources)
         .unwrap_or_else(|error| panic!("the suggested payload binding must verify: {error:?}"));
@@ -2184,11 +2149,11 @@ fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn unfolded_algebraic_field_keeps_its_captured_model() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
+    let path =
+        crate::workspace_root().join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
     let fixture =
-        crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+        crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let click = fixture.click_source.unwrap();
     let insertion = "        Wrap::Wrap(entry_model) => {";
     assert!(click.contains(insertion));
@@ -2374,20 +2339,14 @@ fn callback_script_tails_report_missing_authority_and_complete_valid_steps() {
         ),
         ("rb_augment_callbacks_helper_owns.md", None),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests")
-            .join(fixture_name);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let path = crate::workspace_root().join("mdtests").join(fixture_name);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
         let mut source = fixture.click_source.unwrap();
         if expected.is_none() {
             // Three lowered operations per callback and the implicit void return.
             source = source.replace("step_until(function.exit);", &"step(); ".repeat(10));
         }
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let result = verify_c_sources(&source, &sources);
         if let Some(expected) = expected {
             let error = result.expect_err("missing callback authority must be refused");
@@ -2437,10 +2396,8 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
         "rb_augment_callbacks_helper_owns.md",
         "rb_augment_callbacks_helper_rejects_changed_cell.md",
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests")
-            .join(fixture_name);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let path = crate::workspace_root().join("mdtests").join(fixture_name);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
         let source = fixture.click_source.unwrap();
         let (source, c_sources) = if fixture_name.ends_with("owns.md") {
             // The written steps stop after the first callback; the script's
@@ -2474,10 +2431,7 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
                 .collect();
             (source, c_sources)
         };
-        let sources = c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&c_sources);
         let result = verify_c_sources(&source, &sources);
         if fixture_name.ends_with("owns.md") {
             let verified =
@@ -2640,12 +2594,7 @@ fn wide_conjunction_expansion_stays_parseable_and_checked() {
         conjuncts.join(" and ")
     );
     verify_click_theorems(&source).unwrap();
-    let expanded = crate::surface::expand_c_claim_source_by_label(
-        &source,
-        &[],
-        &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
     verify_click_theorems(&expanded).unwrap();
     assert!(expanded.contains("have "), "{expanded}");
     let invalid = expanded.replacen("requires x <= 0;", "requires x <= 2;", 1);
@@ -3613,10 +3562,12 @@ fn failed_invariant_closure_trace_keeps_its_branch_guard() {
                 initialize by close();
                 maintain by {
                     if flag == 0 {
+                        finish();
                         step();
                         step();
                         have len == 0u64 by close();
                     } else {
+                        finish();
                         step();
                         step();
                     }
@@ -3683,8 +3634,7 @@ fn native_view_solve_distinguishes_a_rejected_kernel_query() {
 fn pending_call_obligations_use_shared_goal_printer_and_state_legend() {
     let _typed = crate::surface::proof_diagnostics::render::TypedNotationScope::enter();
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, ProofObligation, Proposition, RuntimeError,
-        SymbolicMemory,
+        Address, AddressOffset, ProofObligation, Proposition, RuntimeError, SymbolicMemory,
     };
     use crate::surface::proof_diagnostics::render::{
         MemoryStateLabels, render_proposition_labeled,
@@ -3692,15 +3642,14 @@ fn pending_call_obligations_use_shared_goal_printer_and_state_legend() {
     let memory = SymbolicMemory::new();
     let pointer = Address::new("pending_read_cell".into(), AddressOffset::constant(0));
     let goal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                Box::new(pointer),
-                crate::kernel::LoadKind::Int32,
+            &t::int32_read(
+                crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(memory)),
+                pointer,
             ),
-            &OldMachineTerm::constant(7),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -3834,8 +3783,8 @@ void symbolic(int32* p, const struct callbacks* cb) {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_19")]
 fn call_resource_diagnostic_distinguishes_exact_pointer_arguments_and_states() {
     use crate::kernel::{
-        Address, AddressBase, AddressOffset, AlgebraicValue, LoadKind, Pointer, ProgramType,
-        ProgramValue, Resource, SymbolicMemory, Variable, intern_memory,
+        Address, AddressBase, AddressOffset, AlgebraicValue, Pointer, ProgramType, ProgramValue,
+        Resource, SymbolicMemory, intern_memory,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let read = Address::new(
@@ -3848,16 +3797,13 @@ fn call_resource_diagnostic_distinguishes_exact_pointer_arguments_and_states() {
         AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
             Address::new(
                 AddressBase::Concrete("nodes".into()),
-                AddressOffset::scale_int32(
-                    binary_node!(
-                        Int32,
-                        Subtract,
-                        OldMachineTerm::read_named(
+                crate::kernel::test_terms::scale_int32_root(
+                    crate::kernel::test_terms::int32_subtract(
+                        crate::kernel::test_terms::int32_read(
                             crate::kernel::ProgramPoint::at(&(intern_memory(memory))),
-                            Box::new(read.clone()),
-                            LoadKind::Int32,
+                            read.clone(),
                         ),
-                        OldMachineTerm::var(Variable(993451)),
+                        crate::kernel::test_terms::int32_variable(993451),
                     ),
                     4,
                 ),
@@ -4135,16 +4081,10 @@ fn a_failed_retain_names_the_population_count_requirement() {
         ),
         ("repeated_child_retains_grown_count_requirement.md", 12),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests")
-            .join(name);
+        let path = crate::workspace_root().join("mdtests").join(name);
         let markdown = std::fs::read_to_string(&path).unwrap();
-        let fixture = crate::cli::parse_mdtest(&path, &markdown).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let fixture = crate::inputs::parse_mdtest(&path, &markdown).unwrap();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
             .expect_err("the caller does not establish the helper's stricter count bound");
         let (report, _) = error.concise_report_parts();
@@ -4402,8 +4342,8 @@ fn struct_pointer_pointer_ranges_print_pointer_units() {
     for (start, end) in [(0, 4), (1, 3)] {
         let range = MemoryRange::from_pointer_value(
             &pointer,
-            OldMachineTerm::constant(start),
-            OldMachineTerm::constant(end),
+            &crate::kernel::test_terms::int32_literal(start),
+            &crate::kernel::test_terms::int32_literal(end),
             8,
         );
         assert_eq!(
@@ -4667,17 +4607,12 @@ fn a_static_struct_field_goal_reads_back_with_a_dot() {
     // A static's declaration reference names the object, so a refused goal
     // about its field is written `"file.c"::static(0).b`, which lowers back
     // to the same read; `->` would take the object for a pointer.
-    let fixture = crate::cli::read_mdtest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/static_struct_fields_by_declaration_reference.md"),
+    let fixture = crate::inputs::read_mdtest(
+        &crate::workspace_root().join("mdtests/static_struct_fields_by_declaration_reference.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let written = r#"ensures result == "static_fields.c"::static(0).b;"#;
     assert!(source.contains(written), "{source}");
     let false_claim = source.replace(written, r#"ensures "static_fields.c"::static(0).b == 6;"#);
@@ -4697,17 +4632,12 @@ fn an_open_callback_obligation_through_a_static_object_reads_back() {
     // The field of a file-static object read through its address is written
     // `(&"file.c"::static(0))->field`; without the parentheses, `&` would
     // take the address of the field instead of the pointer stored in it.
-    let fixture = crate::cli::read_mdtest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/const_callback_table_abstract.md"),
+    let fixture = crate::inputs::read_mdtest(
+        &crate::workspace_root().join("mdtests/const_callback_table_abstract.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let step = "    apply(propagate_contract());\n    apply(copy_contract());\n    have Propagate(suite.propagate) by close();\n    have Copy(suite.copy) by close();\n    fold(callbacks_storage(&suite));\n    step();\n";
     assert!(source.contains(step), "{source}");
     let with_entries = |propagate: &str, copy: &str| {
@@ -4823,7 +4753,7 @@ fn explicit_call_constant_proofs_reject_changed_values() {
             "{4}",
         ),
     ] {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), markdown).unwrap();
+        let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), markdown).unwrap();
         let changed: Vec<_> = fixture
             .c_sources
             .iter()
@@ -4953,9 +4883,9 @@ fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
             "function `id` does not return a C value",
         ),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
-        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let path = crate::workspace_root().join(fixture);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
+        let inputs = crate::inputs::prepare_mdtest_inputs(&fixture).unwrap();
         let program = inputs.program_inputs();
         let project = crate::surface::ClickProject::new(
             "proof.click",
@@ -5019,9 +4949,9 @@ fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
             "unknown function `change`: no verified source defines it",
         ),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
-        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let path = crate::workspace_root().join(fixture);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
+        let inputs = crate::inputs::prepare_mdtest_inputs(&fixture).unwrap();
         let program = inputs.program_inputs();
         let project = crate::surface::ClickProject::new(
             "proof.click",
@@ -5048,10 +4978,7 @@ fn fold_refusal_names_an_owner_read_through_a_match_binder() {
     let (source, sources) = super::expansion_tests::mdtest_sources(
         "mdtests/a_fold_refusal_names_an_owner_read_through_a_match_binder.md",
     );
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&sources);
     let report = verify_c_sources(&source, &sources)
         .unwrap_err()
         .concise_report();
@@ -5240,4 +5167,57 @@ fn an_initialized_local_array_read_gets_no_may_have_changed_hint() {
         "int32 f(int32 x) {\n    int32 values[4] = {0};\n    int32 r = 0;\n    if (0 <= x && x < 4) {\n        r = values[x];\n    }\n    return r;\n}\n",
         "verifying \"t.c\";\nint32 f(int32 x) {\n    ensures result == 1;\n}\n",
     );
+}
+
+/// A wide range's bound read is spelled from the read, not from how it is
+/// stored: the rootless written read and its typed descriptor root raise
+/// the same Surface. The rooted form used to reach the proof printer, whose
+/// labels lack the call's current state, and spell `old(len[0])`.
+#[test]
+fn a_wide_range_bound_read_raises_the_same_rootless_or_rooted() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let parameter = |variable: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
+        )
+    };
+    let parameters = vec![
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Int32.ptr(),
+            "data".to_string(),
+        ),
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::UInt64(crate::languages::c::target::LongRank::Long).ptr(),
+            "len".to_string(),
+        ),
+    ];
+    let arguments = vec![
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            parameter(100_000),
+            ProgramType::Int32.ptr(),
+        )),
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            parameter(100_001),
+            ProgramType::UInt64.ptr(),
+        )),
+    ];
+    let (written, rooted) =
+        crate::kernel::test_terms::uint64_entry_read_bound_forms(&parameter(100_001));
+    assert!(written.root().is_some() && rooted.root().is_some());
+    let start = crate::kernel::test_terms::stored(crate::kernel::test_terms::uint64_literal(0));
+    let describe = |end: crate::kernel::StoredMachineTerm| {
+        let range = crate::kernel::test_terms::uint64_stored_range(
+            parameter(100_000),
+            start.clone(),
+            end,
+            4,
+        );
+        super::diagnostics::describe_memory_range(
+            &range,
+            ParameterBinding::new(&parameters, &arguments),
+        )
+    };
+    assert_eq!(describe(written), "data[0u64..*len]");
+    assert_eq!(describe(rooted), "data[0u64..*len]");
 }

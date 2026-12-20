@@ -1,21 +1,15 @@
 //! Proof script orchestration; explicit operations remain on Proof.
 use super::*;
 use crate::surface::proof::driver::ProofDriver;
+use crate::surface::proof::driver::branching::{
+    ArmResult, Departures, LiveArm, ScriptStep, interpret_arms, interpret_script,
+};
 
 use crate::kernel::proof::{
     PropositionIdentityKey, proposition_identity_key, proposition_with_canonical_binders,
     propositions_are_alpha_equal,
 };
-use std::collections::{HashMap, VecDeque};
-
-fn fact_only_proposition_arm(body: &[ProofTactic]) -> bool {
-    body.iter().all(|tactic| {
-        matches!(
-            tactic,
-            ProofTactic::Have(_) | ProofTactic::ApplyFact(_) | ProofTactic::ApplyTheorem(_)
-        )
-    })
-}
+use std::collections::VecDeque;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum ConjunctKey {
@@ -38,7 +32,85 @@ pub(in crate::surface::proof) struct ReturnJoinFacts(
     Option<BTreeMap<Proposition, Option<SyntaxProposition>>>,
 );
 
+// A discharged goal need not mean an impossible path. Once a nested
+// arm proves the goal normally, later facts no longer cover every case.
+struct ArmProgress<'a> {
+    end: Proof<'a>,
+    // Facts learned after a partial join may cover only the survivors.
+    all_cases: Proof<'a>,
+    departures: Departures,
+    refuted: bool,
+}
+
+impl<'a> ArmProgress<'a> {
+    fn new(entry: &Proof<'a>) -> Self {
+        Self {
+            end: entry.clone(),
+            all_cases: entry.clone(),
+            departures: Departures::default(),
+            refuted: false,
+        }
+    }
+}
+
+// Sibling goals share a kernel proof cursor. Always keep the checked
+// cursor, but collect facts only from the arm's live continuation.
+type PropositionResult<'a> = ArmResult<(), Proof<'a>>;
+
+fn retain_proposition_arm<'a>(
+    root: &Proof<'a>,
+    cursor: &mut Proof<'a>,
+    assumption: Option<&SyntaxProposition>,
+    arm: PropositionResult<'a>,
+) -> Result<ArmResult<ReturnJoinFacts, ()>, ClickError> {
+    let result = arm.map(|proof| *cursor = proof);
+    let result = if result.continuation.is_some() && cursor.facts().holds_false() {
+        // A fixed-state fact block (for example, loop otherwise) has no
+        // proposition to close. In a proposition proof the kernel must also
+        // discharge this child, so it cannot resurrect the parent at join.
+        cursor.retire_refuted_proposition()?;
+        result.refute()
+    } else {
+        result
+    };
+    result.try_map_state(|()| {
+        let mut facts = ReturnJoinFacts::default();
+        facts.include_with_case(root, cursor, assumption)?;
+        Ok(facts)
+    })
+}
+
+fn join_proposition_arms<'a, E>(
+    result: ArmResult<ReturnJoinFacts, E>,
+    join: impl FnOnce(ReturnJoinFacts, E) -> Result<Proof<'a>, ClickError>,
+) -> Result<PropositionResult<'a>, ClickError> {
+    let proof = join(result.continuation.unwrap_or_default(), result.evidence)?;
+    Ok(ArmResult {
+        continuation: (!proof.focused_discharged()).then_some(()),
+        evidence: proof,
+        departures: result.departures,
+    })
+}
+
 impl ReturnJoinFacts {
+    // Walk the incoming delta, never the inherited context.
+    pub(in crate::surface::proof) fn join(self, next: Self) -> Result<Self, ClickError> {
+        let (Some(current), Some(mut delta)) = (self.0, next.0) else {
+            return Ok(Self::default());
+        };
+        crate::instrumentation::record_deterministic_work(delta.len());
+        delta.retain(|key, spelling| {
+            let Some(previous) = current.get(key) else {
+                return false;
+            };
+            if previous.is_some() {
+                *spelling = previous.clone();
+            }
+            true
+        });
+        Ok(Self(Some(delta)))
+    }
+
     pub(in crate::surface::proof) fn include(
         &mut self,
         entry: &Proof<'_>,
@@ -47,7 +119,7 @@ impl ReturnJoinFacts {
         self.include_with_case(entry, end, None)
     }
 
-    fn include_with_case(
+    pub(in crate::surface::proof) fn include_with_case(
         &mut self,
         entry: &Proof<'_>,
         end: &Proof<'_>,
@@ -56,7 +128,7 @@ impl ReturnJoinFacts {
         if end.facts().holds_false() {
             return Ok(());
         }
-        let delta = end
+        let mut delta = end
             .facts()
             .introduced_since(entry.facts())
             .ok_or_else(|| entry.step_error("return join arm has a different fact lineage"))?;
@@ -66,8 +138,21 @@ impl ReturnJoinFacts {
                 .ok()
                 .map(|fact| (surface, fact))
         });
+        // The kernel may retain Not(P) while lowering the source
+        // negation produces a complemented comparison. Export that
+        // spelling only if the arm independently establishes it.
+        if let Some((SyntaxProposition::Not(_), lowered)) = &case
+            && !entry.facts().contains_top_level(lowered)
+            && !delta.contains(lowered)
+            && crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                end.facts().assumptions(),
+                lowered,
+            )
+        {
+            delta.push(lowered.clone());
+        }
         let spelling = |fact: &Proposition| {
-            end.premise_surface_facts()
+            end.context_surface_propositions()
                 .and_then(|sources| sources.recorded_surface(fact))
                 .or_else(|| end.local_surface_facts().recorded_surface(fact))
                 .cloned()
@@ -114,50 +199,43 @@ impl ReturnJoinFacts {
 struct ConjunctArms<'proof, 'a, 'source> {
     parent: &'proof Proof<'a>,
     arms: &'source [ProofAllArm],
-    written: HashMap<&'source SyntaxProposition, VecDeque<usize>>,
     lowered: Option<BTreeMap<ConjunctKey, VecDeque<(usize, Proposition)>>>,
     used: Vec<bool>,
     grouped: usize,
+    label_errors: Vec<(usize, ClickError)>,
 }
 
 impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
+    // Definedness of signed arithmetic can lower to a conjunction of
+    // bounds. Match its label before splitting those bounds into leaves.
+    fn may_group(label: &SyntaxProposition) -> bool {
+        matches!(
+            label,
+            SyntaxProposition::And(..) | SyntaxProposition::Defined { .. }
+        )
+    }
+
     fn new(parent: &'proof Proof<'a>, arms: &'source [ProofAllArm]) -> Self {
-        let mut written = HashMap::<_, VecDeque<_>>::new();
         let mut grouped = 0;
-        for (index, arm) in arms.iter().enumerate() {
+        for arm in arms {
             crate::instrumentation::record_deterministic_work(1);
-            written
-                .entry(&arm.proposition)
-                .or_default()
-                .push_back(index);
-            grouped += usize::from(matches!(arm.proposition, SyntaxProposition::And(..)));
+            grouped += usize::from(Self::may_group(parent.fact_spelling(&arm.proposition)));
         }
         Self {
             parent,
             arms,
-            written,
             lowered: None,
             used: vec![false; arms.len()],
             grouped,
+            label_errors: Vec::new(),
         }
     }
 
-    fn take(
-        &mut self,
-        proof: &Proof<'a>,
-        goal: &Proposition,
-    ) -> Option<(usize, &'source ProofAllArm)> {
-        let written = proof.surface_goal().and_then(|surface| {
-            let candidates = self.written.get_mut(surface)?;
-            while candidates.front().is_some_and(|&index| self.used[index]) {
-                candidates.pop_front();
-            }
-            candidates.pop_front()
-        });
-        let index = written.or_else(|| self.take_lowered(goal))?;
+    fn take(&mut self, goal: &Proposition) -> Option<(usize, &'source ProofAllArm)> {
+        let index = self.take_lowered(goal)?;
         self.used[index] = true;
         let arm = &self.arms[index];
-        self.grouped -= usize::from(matches!(arm.proposition, SyntaxProposition::And(..)));
+        self.grouped -= usize::from(Self::may_group(self.parent.fact_spelling(&arm.proposition)));
         Some((index, arm))
     }
 
@@ -178,70 +256,133 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
                 .filter(|(index, _)| !self.used[*index])
             {
                 crate::instrumentation::record_deterministic_work(1);
-                if let Ok(label) = self.parent.lower_conjunct_label(&arm.proposition) {
-                    lowered
+                match self.parent.lower_conjunct_label(&arm.proposition) {
+                    Ok(label) => lowered
                         .entry(ConjunctKey::of(&label))
                         .or_default()
-                        .push_back((index, label));
+                        .push_back((index, label)),
+                    Err(error) => self.label_errors.push((index, error)),
                 }
             }
             lowered
         });
-        let candidates = lowered.get_mut(&ConjunctKey::of(goal))?;
-        while candidates
-            .front()
-            .is_some_and(|(index, _)| self.used[*index])
-        {
-            candidates.pop_front();
-        }
-        // The identity indexes the labels in this explicit block. The
-        // ordinary check also compares the non-memory storage of predicates.
-        let matching = candidates.iter().position(|(index, label)| {
-            !self.used[*index]
-                && (!grouped || matches!(self.arms[*index].proposition, SyntaxProposition::And(..)))
-                && propositions_are_alpha_equal(label, goal)
-        })?;
-        candidates.remove(matching).map(|(index, _)| index)
-    }
-}
-
-impl<'a> ProofScope<'a> {
-    pub(in crate::surface::proof) fn check_return_interface(
-        self,
-        have: &ProofHave,
-        assertions: &[ProofAssertion],
-    ) -> Result<Proof<'a>, ClickError> {
-        self.check_join_interface(have, assertions, false)
-    }
-
-    fn check_join_interface(
-        self,
-        have: &ProofHave,
-        assertions: &[ProofAssertion],
-        implicit_tail: bool,
-    ) -> Result<Proof<'a>, ClickError> {
-        let SourceProof::Script(script) = &have.proof else {
-            unreachable!("a fact interface always has a case script");
-        };
-        let mut common = ReturnJoinFacts::default();
-        let body = self
-            .body()
-            .driver()
-            .run_return_interface(script, &mut common, implicit_tail)?
-            .ok_or_else(|| {
-                self.body()
-                    .step_error("joining arms did not establish their interface")
+        let mut lookup = |goal: &Proposition| {
+            let candidates = lowered.get_mut(&ConjunctKey::of(goal))?;
+            while candidates
+                .front()
+                .is_some_and(|(index, _)| self.used[*index])
+            {
+                candidates.pop_front();
+            }
+            // The identity indexes the labels in this explicit block. The
+            // ordinary check also compares the non-memory storage of predicates.
+            let matching = candidates.iter().position(|(index, label)| {
+                !self.used[*index] && propositions_are_alpha_equal(label, goal)
             })?;
-        self.join_return_interface(body, assertions, common.into_common().collect())
+            candidates.remove(matching).map(|(index, _)| index)
+        };
+        lookup(goal).or_else(|| {
+            let mirror = crate::kernel::proof::fact_reasoning::mirrored_comparison_leaf(goal)?;
+            lookup(&mirror)
+        })
+    }
+
+    fn unmatched_label_error(&self) -> Option<ClickError> {
+        self.label_errors
+            .iter()
+            .find(|(index, _)| !self.used[*index])
+            .map(|(_, error)| error.clone())
     }
 }
 
-#[derive(Default)]
-struct PropositionArmFinish<'a> {
-    position: Option<usize>,
-    // After a partial join, later facts may hold only in the cases that
-    // still owe the interface. Keep the last context that covered them all.
-    all_cases: Option<Proof<'a>>,
+/// Evidence for an active fact goal. The sequence stack owns the source
+/// cursor and decides when control passes back to the enclosing outcome.
+pub(in crate::surface::proof) struct ReturnInterface<'a> {
+    scope: ProofScope<'a>,
+    progress: ArmProgress<'a>,
+    current: Proof<'a>,
+    closer: Option<&'static str>,
+}
+
+impl<'a> ReturnInterface<'a> {
+    pub(in crate::surface::proof) fn open(
+        state: &Proof<'a>,
+        goal: SyntaxProposition,
+    ) -> Result<Self, ClickError> {
+        let scope = state.driver().open_have(goal)?;
+        Ok(Self {
+            progress: ArmProgress::new(scope.body()),
+            current: scope.body().clone(),
+            scope,
+            closer: None,
+        })
+    }
+
+    pub(in crate::surface::proof) fn current(&self) -> &Proof<'a> {
+        &self.current
+    }
+
+    pub(in crate::surface::proof) fn step(
+        &mut self,
+        tactic: &ProofTactic,
+        source: usize,
+    ) -> Result<(), ClickError> {
+        let site = self.current.site().at_source_tactic(source);
+        if let Some(closer) = self.closer {
+            return Err(self.current.at_site(&site).step_error(format!(
+                "`{}` follows a goal-closing tactic: `{closer}` already closed this goal",
+                tactic_name(tactic)
+            )));
+        }
+        let mut pending = None;
+        let done = self.current.driver().run_linear_script(
+            std::slice::from_ref(tactic),
+            std::slice::from_ref(&site),
+            &mut None,
+            Some(&mut pending),
+            !implicit_solve_disabled(),
+            false,
+            Some(&mut self.progress),
+            None,
+        )?;
+        if done.is_some() {
+            self.closer = Some(tactic_name(tactic));
+        }
+        self.current = done.or(pending).ok_or_else(|| {
+            self.current
+                .at_site(&site)
+                .step_error("could not check the return interface step")
+        })?;
+        Ok(())
+    }
+
+    pub(in crate::surface::proof) fn resume(
+        self,
+        joining: bool,
+    ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
+        let Self {
+            scope,
+            mut progress,
+            current,
+            closer,
+        } = self;
+        let completed = closer.is_some();
+        if joining {
+            let (done, pending) = if completed {
+                (Some(current), None)
+            } else {
+                (None, Some(current))
+            };
+            return ProofDriver::join_interface(scope, done, pending, progress);
+        }
+        if current.arm_context_covers_all_cases() {
+            progress.all_cases = current.clone();
+        }
+        let checked = current.certificate_since(&scope.body().checkpoint())?;
+        let resumed =
+            scope.finish_proposition_interface_arm(&progress.all_cases, &current, completed)?;
+        Ok((resumed, checked))
+    }
 }
 
 struct PropositionArmInterface<'a> {
@@ -278,23 +419,6 @@ impl<'a> PropositionArmInterface<'a> {
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
-    /// Check a logical join by proving its interface in the constructor or
-    /// proposition arms, then publish just the facts shared by those arms.
-    fn check_logical_interface(
-        &self,
-        split: ProofTactic,
-        assertions: &[ProofAssertion],
-        implicit_tail: bool,
-    ) -> Result<Proof<'a>, ClickError> {
-        let proposition = PropositionArmInterface::new(self.proof, assertions)?.goal;
-        let have = ProofHave {
-            proposition,
-            proof: SourceProof::Script(vec![split]),
-        };
-        self.open_have(have.proposition.clone())?
-            .check_join_interface(&have, assertions, implicit_tail)
-    }
-
     /// Checks source whose caller has already selected this Proof driver as
     /// the semantic authority. Explicit operation failures propagate instead
     /// of being converted into a compatibility miss; recursive scopes and
@@ -349,12 +473,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .map(|proof| proof.map(|proof| proof.at_site(driver_proof.site())))
     }
 
-    /// The linear script runner. `sites[index]` is where `tactics[index]`
-    /// was written. A proof `if` or `cases` arm is checked together with the
-    /// tactics after it, so its script joins the arm's own tactics, addressed
-    /// inside that arm, to the continuation, which keeps the addresses it has
-    /// in the enclosing block: every written tactic reports its own source
-    /// position however many arms check it.
+    /// Each tactic keeps its written site. An arm runs its own block, then
+    /// the enclosing script resumes once on the joined proof.
     pub(in crate::surface::proof) fn try_addressed_linear_script(
         &self,
         tactics: &[ProofTactic],
@@ -395,230 +515,92 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             )
     }
 
-    fn run_return_interface(
-        &self,
-        tactics: &[ProofTactic],
-        facts: &mut ReturnJoinFacts,
-        implicit_tail: bool,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        let sites = (0..tactics.len())
-            .map(|index| self.proof.site().at_block_position(index))
-            .collect::<Vec<_>>();
-        self.run_linear_script(
-            tactics,
-            &sites,
-            &mut None,
-            None,
-            implicit_tail,
-            true,
-            Some(facts),
-            None,
-            None,
-        )
-    }
-
-    fn run_return_arm(
-        &self,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-        unfinished: Option<&mut Option<Proof<'a>>>,
-        implicit_tail: bool,
-        common: Option<&mut ReturnJoinFacts>,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        let Some(common) = common else {
-            return self.run_addressed_linear_script(
-                tactics,
-                sites,
-                &mut None,
-                unfinished,
-                implicit_tail,
-            );
-        };
-        let mut end = self.proof.clone();
-        let done = self.run_linear_script(
-            tactics,
-            sites,
-            &mut None,
-            unfinished,
-            implicit_tail,
-            true,
-            None,
-            Some(&mut end),
-            None,
-        )?;
-        if done.is_some() {
-            common.include(self.proof, &end)?;
-        }
-        Ok(done)
-    }
-
-    /// Check a returned arm on the written fact interface. The ordinary
-    /// proposition runner stops at the actual finish, leaving the outcome's
-    /// contract goal and the remaining source tactics to the outcome driver.
-    pub(in crate::surface::proof) fn run_return_interface_arm(
-        &self,
-        proposition: SyntaxProposition,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-    ) -> Result<(Proof<'a>, Vec<ProofTactic>, usize), ClickError> {
-        let (proof, certificate, finish) =
-            self.check_interface_arm(proposition, tactics, sites, !implicit_solve_disabled())?;
-        Ok((
-            proof,
-            certificate.to_proof_tactics(),
-            finish.unwrap_or(tactics.len()),
-        ))
-    }
-
     fn run_proposition_arm(
         &self,
         body: &[ProofTactic],
         sites: &[ProofStepSite],
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
-    ) -> Result<Proof<'a>, ClickError> {
-        if matches!(body.first(), Some(ProofTactic::Finish)) {
-            return self.complete_finishing_proposition_arm(
-                &body[1..],
-                &sites[1..],
-                implicit_tail,
-                &sites[0],
-            );
-        }
-        if let Some(interface) = interface {
-            return self.run_proposition_interface_arm(body, sites, implicit_tail, interface);
-        }
-        if body.is_empty() {
-            return Ok(self.proof.clone());
-        }
-        let mut awaiting_join = None;
-        let mut finish_at = PropositionArmFinish::default();
-        let done = self.run_linear_script(
+    ) -> Result<PropositionResult<'a>, ClickError> {
+        let scope = interface
+            .map(|interface| self.open_have(interface.goal.clone()))
+            .transpose()?;
+        let entry = scope.as_ref().map_or(self.proof, |scope| scope.body());
+        let mut progress = ArmProgress::new(entry);
+        let mut pending = None;
+        let mut arm = LiveArm::proposition(scope.as_ref());
+        let done = entry.driver().run_linear_script(
             body,
             sites,
-            &mut None,
-            Some(&mut awaiting_join),
-            implicit_tail,
-            false,
-            None,
-            None,
-            Some(&mut finish_at),
-        )?;
-        let proof = done.or(awaiting_join).ok_or_else(|| {
-            self.proof
-                .step_error("proposition arm did not complete its proof")
-        })?;
-        match finish_at.position {
-            Some(index) => proof.driver().complete_finishing_proposition_arm(
-                &body[index + 1..],
-                &sites[index + 1..],
-                implicit_tail,
-                &sites[index],
-            ),
-            None => Ok(proof),
-        }
-    }
-
-    fn complete_finishing_proposition_arm(
-        &self,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-        implicit_tail: bool,
-        site: &ProofStepSite,
-    ) -> Result<Proof<'a>, ClickError> {
-        let proof = self.proof.at_site(site).retain_proposition_arm_finish();
-        proof
-            .driver()
-            .run_linear_script(
-                tactics,
-                sites,
-                &mut None,
-                None,
-                implicit_tail,
-                true,
-                None,
-                None,
-                None,
-            )?
-            .ok_or_else(|| {
-                proof.step_error("finishing arm did not prove the enclosing proposition")
-            })
-    }
-
-    fn run_proposition_interface_arm(
-        &self,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-        implicit_tail: bool,
-        interface: &PropositionArmInterface<'_>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let (proof, _, finish) =
-            self.check_interface_arm(interface.goal.clone(), tactics, sites, implicit_tail)?;
-        let Some(index) = finish else {
-            return Ok(proof);
-        };
-        proof.driver().complete_finishing_proposition_arm(
-            &tactics[index + 1..],
-            &sites[index + 1..],
-            implicit_tail,
-            &sites[index],
-        )
-    }
-
-    fn check_interface_arm(
-        &self,
-        proposition: SyntaxProposition,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-        implicit_tail: bool,
-    ) -> Result<(Proof<'a>, ProofCertificate, Option<usize>), ClickError> {
-        let scope = self.open_have(proposition)?;
-        let entry = scope.body();
-        let marker = entry.checkpoint();
-        let mut body = tactics.to_vec();
-        body.push(ProofTactic::Close);
-        let mut locations = sites.to_vec();
-        locations.push(
-            sites
-                .last()
-                .cloned()
-                .unwrap_or_else(|| self.proof.site().clone()),
-        );
-        let mut end = entry.clone();
-        let mut pending = None;
-        let mut finish_at = PropositionArmFinish::default();
-        let completed = entry.driver().run_linear_script(
-            &body,
-            &locations,
             &mut None,
             Some(&mut pending),
             implicit_tail,
             false,
-            None,
-            Some(&mut end),
-            Some(&mut finish_at),
+            Some(&mut progress),
+            Some(&mut arm),
         )?;
-        let all_cases = finish_at.all_cases.as_ref().unwrap_or(entry);
-        if let Some(index) = finish_at.position {
-            let prefix = completed.as_ref().or(pending.as_ref()).ok_or_else(|| {
-                self.proof
-                    .step_error("could not check this arm up to `finish()`")
-            })?;
-            let checked = prefix.certificate_since(&marker)?;
-            let resumed =
-                scope.finish_proposition_interface_arm(all_cases, prefix, completed.is_some())?;
-            return Ok((resumed, checked, Some(index)));
+        let done = match arm.end(done, false, |done, _| {
+            done.map(|proof| ArmResult::continuing((), proof).finish())
+                .ok_or_else(|| {
+                    self.proof
+                        .step_error("finishing arm did not prove the enclosing proposition")
+                })
+        }) {
+            std::ops::ControlFlow::Break(completed) => return completed,
+            std::ops::ControlFlow::Continue(done) => done,
+        };
+        if let Some(scope) = scope {
+            let (proof, _) = Self::join_interface(scope, done, pending, progress)?;
+            return Ok(ArmResult::continuing((), proof));
         }
-        let completed = completed.ok_or_else(|| {
+        let proof = done.or(pending).ok_or_else(|| {
             self.proof
-                .step_error("joining arm did not establish its interface")
+                .step_error("proposition arm did not complete its proof")
         })?;
+        let mut checked = ArmResult::continuing((), proof).after(progress.departures);
+        if checked.evidence.focused_discharged() {
+            checked = if progress.refuted {
+                checked.refute()
+            } else {
+                checked.finish()
+            };
+        }
+        Ok(checked)
+    }
+
+    fn join_interface(
+        scope: ProofScope<'a>,
+        completed: Option<Proof<'a>>,
+        pending: Option<Proof<'a>>,
+        end: ArmProgress<'a>,
+    ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
+        let entry = scope.body();
+        let marker = entry.checkpoint();
+        let all_cases = pending
+            .as_ref()
+            .filter(|proof| proof.arm_context_covers_all_cases())
+            .cloned()
+            .unwrap_or(end.all_cases);
+        let completed = match (completed, pending) {
+            (Some(proof), _) => proof,
+            (_, Some(proof)) => proof.driver().apply_close()?,
+            _ => {
+                return Err(entry.step_error("joining arm did not establish its interface"));
+            }
+        };
         let checked = completed.certificate_since(&marker)?;
         let mut common = ReturnJoinFacts::default();
-        common.include(entry, all_cases)?;
-        let resumed =
-            scope.join_proposition_interface_arm(completed, common.into_common().collect())?;
-        Ok((resumed, checked, None))
+        common.include(entry, &all_cases)?;
+        let mut shared = common.into_common().collect::<Vec<_>>();
+        // A proof of the interface alone says nothing about reachability.
+        // Only a checked contradiction covering the entire arm can cross
+        // this scope as false, including a refutation by exhaustive cases.
+        if end.refuted {
+            let falsehood = SyntaxProposition::Value(crate::surface::bool_literal(false));
+            shared.push((entry.lower_proposition_spelling(&falsehood)?, falsehood));
+        }
+        let resumed = scope.join_proposition_interface_arm(completed, shared)?;
+        Ok((resumed, checked))
     }
 
     fn run_joining_proposition_cases(
@@ -627,7 +609,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         site: &ProofStepSite,
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
-    ) -> Result<Proof<'a>, ClickError> {
+    ) -> Result<PropositionResult<'a>, ClickError> {
         let (last, leading) = arms
             .split_last()
             .expect("a case split has at least two arms");
@@ -639,232 +621,57 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let prepared = self.prove_cases_disjunction(&disjunction)?;
         let (split_proof, split, ids) = prepared.split_focused_cases(disjunction.clone())?;
         let marker = split_proof.checkpoint();
-        let run_leaf = |proof: Proof<'a>, index: usize, arm: &ProofCaseArm| {
-            let body = arm.tactics();
-            let name = if arms.len() == 2 {
-                ["left", "right"][index]
-            } else {
-                "case"
-            };
-            let locations = (0..body.len())
-                .map(|slot| site.in_arm(index, name, slot))
-                .collect::<Vec<_>>();
-            proof
-                .driver()
-                .run_proposition_arm(body, &locations, implicit_tail, interface)
-        };
-        let left = split_proof.focus_branch(ids[0])?;
-        let left = match leading {
-            [first] => run_leaf(left, 0, first)?,
-            _ => left.driver().run_joining_proposition_cases(
-                leading,
-                site,
-                implicit_tail,
-                interface,
-            )?,
-        };
-        let right = left
-            .focus_branch(ids[1])?
-            .restore_branch_local_scope_from(&split_proof);
-        let right = run_leaf(right, arms.len() - 1, last)?;
-        let mut shared = ReturnJoinFacts::default();
-        if !left.focused_discharged() {
-            shared.include_with_case(&prepared, &left, Some(&leading_case))?;
-        }
-        if !right.focused_discharged() {
-            shared.include_with_case(&prepared, &right, Some(last.assumption()))?;
-        }
-        right.join_proposition_branch(
-            &prepared,
-            &marker,
-            split,
-            ids,
-            shared.into_common(),
-            |left, right| ProofStep::Cases {
-                disjunction,
-                ensuring: interface.map(|interface| interface.assertions.to_vec()),
-                left_proof: Box::new(left),
-                right_proof: Box::new(right),
-            },
-        )
-    }
-
-    /// Runs the arms of one `cases` to completion. The kernel splits a
-    /// disjunction in two, so more than two arms split the leading arms'
-    /// disjunction against the last arm and recurse into the leading branch;
-    /// each arm still runs at the sites of its own source block.
-    fn run_case_arms(
-        &self,
-        arms: &[CaseArmScript<'_>],
-        mut unfinished: Option<&mut Option<Proof<'a>>>,
-        implicit_tail: bool,
-        mut common: Option<&mut ReturnJoinFacts>,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        let (last, leading) = arms.split_last().expect("`cases` has arms");
-        let disjunction = leading.iter().skip(1).fold(
-            leading
-                .first()
-                .expect("`cases` has at least two arms")
-                .assumption
-                .clone(),
-            |disjunction, arm| {
-                SyntaxProposition::Or(Box::new(disjunction), Box::new(arm.assumption.clone()))
-            },
-        );
-        let disjunction =
-            SyntaxProposition::Or(Box::new(disjunction), Box::new(last.assumption.clone()));
-        let prepared = driver_proof
-            .driver()
-            .prove_cases_disjunction(&disjunction)?;
-        let (split_proof, split, ids) = prepared.split_focused_cases(disjunction.clone())?;
-        let marker = split_proof.checkpoint();
-        let leading_branch = split_proof.focus_branch(ids[0])?;
-        let leading_done = match leading {
-            [only] => leading_branch.driver().run_return_arm(
-                &only.tactics,
-                &only.sites,
-                unfinished.as_deref_mut(),
-                implicit_tail,
-                common.as_deref_mut(),
-            )?,
-            _ => leading_branch.driver().run_case_arms(
-                leading,
-                unfinished.as_deref_mut(),
-                implicit_tail,
-                common.as_deref_mut(),
-            )?,
-        };
-        let Some(leading_done) = leading_done else {
-            return Ok(None);
-        };
-        let Some(all_done) = leading_done
-            .restore_induction_scope_from(&split_proof)
-            .focus_branch(ids[1])?
-            .driver()
-            .run_return_arm(
-                &last.tactics,
-                &last.sites,
-                unfinished,
-                implicit_tail,
-                common,
-            )?
-        else {
-            return Ok(None);
-        };
-        all_done
-            .join_focused_cases(&marker, split, ids, disjunction)
-            .map(Some)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn run_pure_match_group(
-        &self,
-        plan: &super::proof_object::PureMatchPlan,
-        source: &ProofMatch,
-        indices: &[usize],
-        arm_tactics: &[Vec<ProofTactic>],
-        arm_sites: &[Vec<ProofStepSite>],
-        certificates: &mut Vec<ProofCertificate>,
-        trace: &mut Option<crate::surface::proof_trace::TraceMatch>,
-        mut unfinished: Option<&mut Option<Proof<'a>>>,
-        implicit_tail: bool,
-        mut common: Option<&mut ReturnJoinFacts>,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        if let [index] = indices {
-            let (arm, constructor_equation) = driver_proof.enter_pure_match_case(plan, *index)?;
-            let marker = arm.checkpoint();
-            let written = source.arms[*index].tactics.len()
-                - usize::from(script_finish_position(&source.arms[*index].tactics).is_some());
-            let mut pending = None;
-            let terminal = written == arm_tactics[*index].len();
-            let closed = if written == 0 && !(terminal && implicit_tail) {
-                Some(arm.clone())
-            } else {
-                arm.driver().run_return_arm(
-                    &arm_tactics[*index][..written],
-                    &arm_sites[*index][..written],
-                    Some(&mut pending),
-                    terminal && implicit_tail,
-                    common,
-                )?
-            };
-            let Some(body_done) = closed.or(pending) else {
-                return Ok(None);
-            };
-            let body_done = body_done.leave_pure_match_case(plan, *index)?;
-            let done = if written < arm_tactics[*index].len() {
-                let Some(done) = body_done.driver().run_addressed_linear_script(
-                    &arm_tactics[*index][written..],
-                    &arm_sites[*index][written..],
-                    &mut None,
-                    unfinished,
-                    implicit_tail,
-                )?
-                else {
-                    return Ok(None);
+        let mut entered = split_proof.clone();
+        let result = interpret_arms(
+            [(ids[0], &leading_case), (ids[1], last.assumption())]
+                .into_iter()
+                .enumerate(),
+            |(side, (branch, guard))| {
+                let arm = entered
+                    .focus_branch(branch)?
+                    .restore_branch_local_scope_from(&split_proof);
+                let checked = if side == 0 && leading.len() > 1 {
+                    // The kernel certifies the left-associated disjunction
+                    // one binary split at a time.
+                    arm.driver().run_joining_proposition_cases(
+                        leading,
+                        site,
+                        implicit_tail,
+                        interface,
+                    )?
+                } else {
+                    let index = if side == 0 { 0 } else { arms.len() - 1 };
+                    let body = arms[index].tactics();
+                    let name = if arms.len() == 2 {
+                        ["left", "right"][side]
+                    } else {
+                        "case"
+                    };
+                    let locations = (0..body.len())
+                        .map(|slot| site.in_arm(index, name, slot))
+                        .collect::<Vec<_>>();
+                    arm.driver()
+                        .run_proposition_arm(body, &locations, implicit_tail, interface)?
                 };
-                done
-            } else if body_done.focused_discharged() {
-                body_done
-            } else {
-                if let Some(unfinished) = unfinished {
-                    *unfinished = Some(body_done);
-                }
-                return Ok(None);
-            };
-            certificates.push(done.certificate_since(&marker)?);
-            if let Some(trace) = trace {
-                let equation = constructor_equation
-                    .as_ref()
-                    .expect("traced match arm retains its constructor equation");
-                trace.arms[*index] =
-                    Some(done.pure_match_arm_trace(&arm, &marker, source, *index, equation));
-            }
-            return Ok(Some(done.leave_pure_match_case(plan, *index)?));
-        }
-        let middle = indices.len() / 2;
-        let (split_proof, split, ids) = driver_proof.split_pure_match_group()?;
-        let marker = split_proof.checkpoint();
-        let Some(left_done) = split_proof
-            .focus_branch(ids[0])?
-            .driver()
-            .run_pure_match_group(
-                plan,
-                source,
-                &indices[..middle],
-                arm_tactics,
-                arm_sites,
-                certificates,
-                trace,
-                unfinished.as_deref_mut(),
-                implicit_tail,
-                common.as_deref_mut(),
-            )?
-        else {
-            return Ok(None);
-        };
-        let Some(done) = left_done
-            .restore_induction_scope_from(&split_proof)
-            .focus_branch(ids[1])?
-            .driver()
-            .run_pure_match_group(
-                plan,
-                source,
-                &indices[middle..],
-                arm_tactics,
-                arm_sites,
-                certificates,
-                trace,
-                unfinished,
-                implicit_tail,
-                common,
-            )?
-        else {
-            return Ok(None);
-        };
-        done.join_focused_both(&marker, split, ids).map(Some)
+                retain_proposition_arm(&prepared, &mut entered, Some(guard), checked)
+            },
+            ReturnJoinFacts::join,
+        )?;
+        join_proposition_arms(result, |facts, _| {
+            entered.join_proposition_branch(
+                &prepared,
+                &marker,
+                split,
+                ids,
+                facts.into_common(),
+                |left, right| ProofStep::Cases {
+                    disjunction,
+                    ensuring: interface.map(|interface| interface.assertions.to_vec()),
+                    left_proof: Box::new(left),
+                    right_proof: Box::new(right),
+                },
+            )
+        })
     }
 
     fn run_joining_pure_match(
@@ -875,48 +682,54 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         site: &ProofStepSite,
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let branches = plan
-            .joining_arms()
-            .ok_or_else(|| root.step_error("constructor match lost its join"))?;
+    ) -> Result<PropositionResult<'a>, ClickError> {
+        let branches = plan.joining_arms();
         let marker = self.proof.checkpoint();
         let mut entered = self.proof.clone();
-        let mut common = ReturnJoinFacts::default();
-        let mut certificates = Vec::with_capacity(branches.len());
         let mut trace = root.new_pure_match_trace(source);
-        for (index, (pattern, &branch)) in source.arms.iter().zip(branches).enumerate() {
-            let (arm, equation) = entered
-                .focus_branch(branch)?
-                .restore_branch_local_scope_from(root)
-                .enter_pure_match_case(plan, index)?;
-            let arm_marker = arm.checkpoint();
-            let sites = (0..pattern.tactics.len())
-                .map(|slot| site.in_arm(index, "case", slot))
-                .collect::<Vec<_>>();
-            entered = arm.driver().run_proposition_arm(
-                &pattern.tactics,
-                &sites,
-                implicit_tail,
-                interface,
-            )?;
-            certificates.push(entered.certificate_since(&arm_marker)?);
-            if let Some(trace) = &mut trace {
-                let equation = equation
-                    .as_ref()
-                    .expect("traced constructor case checked its equation");
-                trace.arms[index] =
-                    Some(entered.pure_match_arm_trace(&arm, &arm_marker, source, index, equation));
-            }
-            if !entered.focused_discharged() {
+        let result = interpret_arms(
+            source.arms.iter().zip(branches).enumerate(),
+            |(index, (pattern, &branch))| {
+                let (arm, equation) = entered
+                    .focus_branch(branch)?
+                    .restore_branch_local_scope_from(root)
+                    .enter_pure_match_case(plan, index)?;
+                let arm_marker = arm.checkpoint();
+                let sites = (0..pattern.tactics.len())
+                    .map(|slot| site.in_arm(index, "case", slot))
+                    .collect::<Vec<_>>();
                 let case = equation.as_ref().and_then(|equation| {
                     Proof::nullary_match_case_spelling(&source.scrutinee, pattern, equation)
                 });
-                common.include_with_case(root, &entered, case.as_ref())?;
-            }
-        }
-        entered
-            .join_pure_match_arms(plan, root, common.into_common())?
-            .finish_execution_match(&marker, source, certificates, trace)
+                let checked = arm.driver().run_proposition_arm(
+                    &pattern.tactics,
+                    &sites,
+                    implicit_tail,
+                    interface,
+                )?;
+                let result = retain_proposition_arm(root, &mut entered, case.as_ref(), checked)?;
+                let certificate = entered.certificate_since(&arm_marker)?;
+                if let Some(trace) = &mut trace {
+                    let equation = equation
+                        .as_ref()
+                        .expect("traced constructor case checked its equation");
+                    trace.arms[index] = Some(entered.pure_match_arm_trace(
+                        &arm,
+                        &arm_marker,
+                        source,
+                        index,
+                        equation,
+                    ));
+                }
+                Ok(result.map(|_| certificate))
+            },
+            ReturnJoinFacts::join,
+        )?;
+        join_proposition_arms(result, |facts, certificates| {
+            entered
+                .join_pure_match_arms(plan, root, facts.into_common())?
+                .finish_execution_match(&marker, source, certificates, trace)
+        })
     }
 
     /// Keep the kernel's binary splits and joins in goal order. Source sites
@@ -933,7 +746,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let Some(goal) = proof.goal() else {
             return Err(proof.step_error("`all` requires a conjunction goal"));
         };
-        if !at_root && let Some((index, arm)) = arms.take(proof, goal) {
+        if !at_root && let Some((index, arm)) = arms.take(goal) {
             let sites = (0..arm.tactics.len())
                 .map(|position| site.in_arm(index, "conjunct", position))
                 .collect::<Vec<_>>();
@@ -949,6 +762,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .map(|done| (done, Some(Arc::new(arm.proposition.clone())))));
         }
         if !proof.has_conjunctive_goal() {
+            if let Some(error) = arms.unmatched_label_error() {
+                return Err(error);
+            }
             return Err(proof.step_error(if at_root {
                 "`all` requires a conjunction goal"
             } else {
@@ -1022,7 +838,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let mut search = attempt::search_scope("close fallback");
                 let (result, checks) =
                     crate::surface::proof_diagnostics::capture_check_observations(|| {
-                        crate::kernel::search::ProofSearch::try_solve_closure(self.proof)
+                        crate::surface::proof::ProofSearch::try_solve_closure(self.proof)
                     });
                 match result {
                     Ok(Some(closed)) => {
@@ -1057,7 +873,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             true,
             None,
             None,
-            None,
         )
     }
 
@@ -1078,7 +893,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             false,
             None,
             None,
-            None,
         )?;
         end.ok_or_else(|| {
             self.proof.step_error(format!(
@@ -1097,21 +911,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         mut unfinished: Option<&mut Option<Proof<'a>>>,
         implicit_tail: bool,
         close_on_end: bool,
-        mut common: Option<&mut ReturnJoinFacts>,
-        mut arm_end: Option<&mut Proof<'a>>,
-        mut finish_at: Option<&mut PropositionArmFinish<'a>>,
+        mut arm_end: Option<&mut ArmProgress<'a>>,
+        arm: Option<&mut LiveArm<(), Option<&ProofScope<'a>>>>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let driver_proof = self.proof;
         debug_assert_eq!(tactics.len(), sites.len());
         let solve = |proof: &Proof<'a>| {
             crate::surface::proof_diagnostics::capture_check_observations(|| {
-                crate::kernel::search::ProofSearch::try_solve_closure(proof)
+                crate::surface::proof::ProofSearch::try_solve_closure(proof)
             })
         };
-        let finish = |proof: Proof<'a>, unfinished: Option<&mut Option<Proof<'a>>>| {
+        let finish = |proof: Proof<'a>, unfinished: Option<&mut Option<Proof<'a>>>, close: bool| {
             if proof.focused_discharged() {
                 Ok(Some(proof))
-            } else if implicit_tail && close_on_end {
+            } else if implicit_tail && close {
                 check_verification_deadline()?;
                 let _timing = TacticTiming::new(
                     proof.claim_label().as_str(),
@@ -1144,40 +957,65 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Ok(None)
             }
         };
-        let pure_source = matches!(driver_proof.context.as_ref(), ProofContext::Pure(_));
-        let fixed_state_frontier = driver_proof.is_fixed_state_frontier();
-        let joining_source = fixed_state_frontier
-            || pure_source
-            || driver_proof.goal().is_some() && driver_proof.focused_outcome_data().is_some();
-        if tactics.is_empty() && !implicit_tail {
+        let pure_source = matches!(driver_proof.context.as_ref(), ProofContext::Pure(_))
+            || driver_proof.is_loop_entry_goal();
+        if tactics.is_empty() && !implicit_tail && arm_end.is_none() {
             *declined = Some(LinearScriptDecline::Shape);
             return Ok(None);
         }
-        let arm_sites = |index: usize, arm: usize, name: &'static str, written: &[ProofTactic]| {
-            let finish = script_finish_position(written);
-            let continuation = if finish.is_some() {
-                &[]
-            } else {
-                &sites[index + 1..]
-            };
-            (0..written.len())
-                .filter(|position| Some(*position) != finish)
-                .map(|position| sites[index].in_arm(arm, name, position))
-                .chain(continuation.iter().cloned())
-                .collect::<Vec<_>>()
-        };
-
         let mut proof = driver_proof.clone();
-        for (index, tactic) in tactics.iter().enumerate() {
+        let mut borrowed = false;
+        // The proof cursor also holds certificates for discharged goals.
+        // Keep it for the caller even when no continuation survives.
+        let mut close_on_end = close_on_end;
+        let mut refusal = None;
+        // A declined attempt has neither a live proof nor a checked departure.
+        let mut decline = |reason| {
+            refusal = Some(reason);
+            Ok(ArmResult {
+                continuation: None,
+                evidence: (),
+                departures: Departures::default(),
+            })
+        };
+        let steps = tactics.iter().enumerate();
+        let is_finish = |(_, tactic): &(usize, &ProofTactic)| matches!(tactic, ProofTactic::Finish);
+        interpret_script(arm, steps, is_finish, |(index, tactic), event| {
             proof = proof.at_site(&sites[index]);
-            if let Some(arm) = finish_at.as_deref_mut() {
-                if arm_end.is_some() && proof.arm_context_covers_all_cases() {
-                    arm.all_cases = Some(proof.clone());
+            if let Some(progress) = arm_end.as_deref_mut()
+                && proof.arm_context_covers_all_cases()
+            {
+                progress.all_cases = proof.clone();
+            }
+            match event {
+                ScriptStep::AfterClose => {
+                    let closer = tactic_name(&tactics[index - 1]);
+                    let name = tactic_name(tactic);
+                    return Err(proof.step_error(format!(
+                        "`{name}` follows a goal-closing tactic: `{closer}` already closed this goal",
+                    )));
                 }
-                if matches!(tactic, ProofTactic::Finish) {
-                    arm.position = Some(index);
-                    return finish(proof, unfinished);
+                ScriptStep::Finish(target) => {
+                    if borrowed {
+                        return Err(
+                            proof.step_error("a resource refutation cannot leave through finish()")
+                        );
+                    }
+                    if let Some(scope) = target {
+                        let progress = arm_end.as_ref().expect("interface arm progress");
+                        proof = scope.finish_proposition_interface_arm(
+                            &progress.all_cases,
+                            &proof,
+                            proof.focused_discharged(),
+                        )?;
+                    }
+                    proof = proof.at_site(&sites[index]).retain_proposition_arm_finish();
+                    arm_end = None;
+                    unfinished = None;
+                    close_on_end = true;
+                    return Ok(ArmResult::continuing((), ()));
                 }
+                ScriptStep::Run => {}
             }
             let _timing = if pure_source {
                 proof.site().written_source_tactic_path().and_then(|path| {
@@ -1188,38 +1026,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
             let _origin = super::timing::trace_origin(tactic);
             let nested_capture = proof.begin_nested_tactic_capture();
-            if proof.focused_discharged() {
-                // A closer after a step that already discharged the goal
-                // asserts the completed judgment without emitting a step.
-                // Any other suffix names the tactic that closed the goal.
-                if matches!(
-                    tactic,
-                    ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
-                ) {
-                    // The harmless closer checks nothing: its expansion is
-                    // empty.
-                    if let Some(capture) = nested_capture {
-                        capture.finish(&proof);
-                    }
-                    continue;
-                }
-                let closer = index
-                    .checked_sub(1)
-                    .and_then(|previous| tactics.get(previous))
-                    .map_or("an earlier tactic".to_string(), |closer| {
-                        format!("`{}`", tactic_name(closer))
-                    });
-                let name = tactic_name(tactic);
-                return Err(proof.step_error(format!(
-                    "`{name}` follows a goal-closing tactic: {closer} already closed this goal, so only `close()` may follow it",
-                )));
-            }
             // Save the last open context. A closer may refine its own goal
             // under additional assumptions, which belong to that proof only.
-            if let Some(end) = arm_end.as_deref_mut() {
-                *end = proof.clone();
+            if let Some(progress) = arm_end.as_deref_mut()
+                && !progress.departures.finished
+            {
+                progress.end = proof.clone();
             }
+            let mut result = ArmResult::continuing((), ());
             match tactic {
+                step if arm_end.is_some() && SourceContext::requires_outcome_resource(step) => {
+                    let resource = SourceContext::PostExecution
+                        .leaf_step(step)
+                        .ok_or_else(|| proof.unsupported_operation_error(tactic_name(step)))?;
+                    proof = proof.check_return_arm_resource_step(|local| {
+                        local.driver().apply_step_at(resource, usize::MAX)
+                    })?;
+                    borrowed = true;
+                }
+                ProofTactic::CloseUnreachable => {
+                    proof.check_return_arm_contradiction()?;
+                    proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                }
                 ProofTactic::IntroBlock { binder, body } => {
                     proof =
                         proof
@@ -1232,29 +1060,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 ProofTactic::ApplyTheorem(application) => {
                     proof = proof.driver().apply_theorem_application(application)?;
                 }
-                ProofTactic::ApplyInduction {
-                    hypothesis,
-                    arguments,
-                } => {
-                    proof = proof
-                        .driver()
-                        .apply_induction_application(hypothesis, arguments)?;
+                ProofTactic::Induct { .. } | ProofTactic::ApplyInduction { .. } => {
+                    let step = SourceContext::PureGoal
+                        .leaf_step(tactic)
+                        .ok_or_else(|| proof.unsupported_operation_error(tactic_name(tactic)))?;
+                    proof = proof.driver().apply_induction_application(step)?;
                 }
                 ProofTactic::Close => {
-                    proof = proof.driver().apply_close().map_err(|error| {
-                        if error.proof_refusal()
-                            == Some(crate::surface::ProofRefusal::UnsuccessfulSearch)
-                            && tactics[..index].iter().any(|previous| {
-                                matches!(previous, ProofTactic::Witness(_) | ProofTactic::Choose(_))
-                            })
-                        {
-                            error.with_context(
-                                "checked `close` after witness/choose could not close the remaining witness obligations. Split conjunctions and discharge each definedness condition explicitly",
-                            )
-                        } else {
-                            error
-                        }
-                    })?;
+                    proof = proof.driver().apply_close()?;
                 }
                 ProofTactic::Solve => {
                     let mut search = attempt::search_scope("written solve");
@@ -1268,13 +1081,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         }
                     };
                     let Some(closed) = selected else {
-                        if tactics[..index].iter().any(|previous| {
-                            matches!(previous, ProofTactic::Witness(_) | ProofTactic::Choose(_))
-                        }) {
-                            return Err(proof.step_error(
-                                "checked `close()` after witness/choose could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
-                            ).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
-                        }
                         return Err(proof
                             .solve_failure()
                             .with_check_observations(checks)
@@ -1287,20 +1093,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let mut search = attempt::search_scope("written deduce");
                     let (selected, checks) =
                         crate::surface::proof_diagnostics::capture_check_observations(|| {
-                            crate::kernel::search::ProofSearch::try_deduce(
+                            crate::surface::proof::ProofSearch::try_deduce(
                                 &(proof),
                                 &deduce.premises,
                             )
                         });
                     check_verification_deadline()?;
                     let Some(closed) = selected else {
-                        if tactics[..index].iter().any(|previous| {
-                            matches!(previous, ProofTactic::Witness(_) | ProofTactic::Choose(_))
-                        }) {
-                            return Err(proof.step_error(
-                                "checked `deduce` after witness/choose could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
-                            ).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
-                        }
                         // Preserve arithmetic's own refusal alongside theorem
                         // discovery: it says why the listed
                         // premises fall short, as `arithmetic() using`
@@ -1334,7 +1133,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = closed;
                 }
                 ProofTactic::Have(have) => {
-                    let scope = proof.driver().open_have(have.proposition.clone())?;
+                    let scope = proof
+                        .driver()
+                        .open_have(have.proposition.clone())?
+                        .name_have(have.name.clone());
                     let source_proof = have.checking_proof();
                     let _origin = source_proof.uses_implicit_tail().then(|| {
                         crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit solve")
@@ -1361,8 +1163,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         SourceProof::Default | SourceProof::Tactic(SmartTactic::Solve) => {
                             let selected = scope.driver().try_solve_closure()?;
                             if selected.is_none() {
-                                *declined = Some(LinearScriptDecline::UnsuccessfulSearch(index));
-                                return Ok(None);
+                                return decline(LinearScriptDecline::UnsuccessfulSearch(index));
                             }
                             selected
                         }
@@ -1376,35 +1177,33 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         }
                     };
                     let Some(selected) = selected else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
+                        return decline(LinearScriptDecline::Step(index));
                     };
                     proof = selected.join()?;
                 }
                 ProofTactic::If(proof_if) => {
-                    if joining_source && common.is_none() {
-                        let interface = proof_if
-                            .ensuring
-                            .as_deref()
-                            .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
-                            .transpose()?;
-                        let (split_proof, split, ids) =
-                            proof.split_focused_if(proof_if.condition.clone())?;
-                        let marker = split_proof.checkpoint();
-                        let mut entered = split_proof.clone();
-                        let mut common_facts = ReturnJoinFacts::default();
-                        let negated = SyntaxProposition::Not(Box::new(proof_if.condition.clone()));
-                        for (arm, (name, body, condition)) in [
+                    let interface = proof_if
+                        .ensuring
+                        .as_deref()
+                        .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
+                        .transpose()?;
+                    let (split_proof, split, ids) =
+                        proof.split_focused_if(proof_if.condition.clone())?;
+                    let marker = split_proof.checkpoint();
+                    let mut entered = split_proof.clone();
+                    let negated = SyntaxProposition::Not(Box::new(proof_if.condition.clone()));
+                    let arms = interpret_arms(
+                        [
                             ("then", &proof_if.then_tactics, &proof_if.condition),
                             ("else", &proof_if.else_tactics, &negated),
                         ]
                         .into_iter()
-                        .enumerate()
-                        {
+                        .enumerate(),
+                        |(arm, (name, body, condition))| {
                             let locations = (0..body.len())
                                 .map(|slot| sites[index].in_arm(arm, name, slot))
                                 .collect::<Vec<_>>();
-                            entered = entered
+                            let checked = entered
                                 .focus_branch(ids[arm])?
                                 .restore_branch_local_scope_from(&split_proof)
                                 .driver()
@@ -1414,107 +1213,26 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                     implicit_tail,
                                     interface.as_ref(),
                                 )?;
-                            if !entered.focused_discharged() {
-                                common_facts.include_with_case(
-                                    &proof,
-                                    &entered,
-                                    Some(condition),
-                                )?;
-                            }
-                        }
-                        proof = entered
-                            .join_proposition_branch(
-                                &proof,
-                                &marker,
-                                split,
-                                ids,
-                                common_facts.into_common(),
-                                |left, right| ProofStep::If {
-                                    condition: proof_if.condition.clone(),
-                                    ensuring: proof_if.ensuring.clone(),
-                                    then_proof: Box::new(left),
-                                    else_proof: Box::new(right),
-                                },
-                            )?
-                            .at_site(&sites[index]);
-                        if let Some(capture) = nested_capture {
-                            capture.finish(&proof);
-                        }
-                        continue;
-                    }
-                    let assertions = proof_if.ensuring.as_deref().or_else(|| {
-                        (common.is_none()
-                            && fact_only_proposition_arm(&proof_if.then_tactics)
-                            && fact_only_proposition_arm(&proof_if.else_tactics))
-                        .then_some(&[])
-                    });
-                    if let Some(assertions) = assertions {
-                        if [&proof_if.then_tactics, &proof_if.else_tactics]
-                            .iter()
-                            .any(|arm| script_finish_position(arm).is_some())
-                        {
-                            return Err(proof.step_error(
-                                "`finish()` in a proposition proof's `ensuring` split is not supported yet",
-                            ));
-                        }
-                        let mut split = proof_if.clone();
-                        split.ensuring = None;
-                        split.then_tactics.push(ProofTactic::Close);
-                        split.else_tactics.push(ProofTactic::Close);
-                        proof = proof.driver().check_logical_interface(
-                            ProofTactic::If(split),
-                            assertions,
-                            implicit_tail,
-                        )?;
-                        if let Some(capture) = nested_capture {
-                            capture.finish(&proof);
-                        }
-                        continue;
-                    }
-                    let then_tactics =
-                        script_arm_with_continuation(&proof_if.then_tactics, &tactics[index + 1..]);
-                    let else_tactics =
-                        script_arm_with_continuation(&proof_if.else_tactics, &tactics[index + 1..]);
-                    let then_sites = arm_sites(index, 0, "then", &proof_if.then_tactics);
-                    let else_sites = arm_sites(index, 1, "else", &proof_if.else_tactics);
-                    let (split_proof, split, ids) =
-                        proof.split_focused_if(proof_if.condition.clone())?;
-                    let marker = split_proof.checkpoint();
-                    let Some(then_done) =
-                        split_proof.focus_branch(ids[0])?.driver().run_return_arm(
-                            &then_tactics,
-                            &then_sites,
-                            unfinished.as_deref_mut(),
-                            implicit_tail,
-                            common.as_deref_mut(),
-                        )?
-                    else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
-                    };
-                    let Some(both_done) = then_done
-                        .restore_induction_scope_from(&split_proof)
-                        .focus_branch(ids[1])?
-                        .driver()
-                        .run_return_arm(
-                            &else_tactics,
-                            &else_sites,
-                            unfinished.as_deref_mut(),
-                            implicit_tail,
-                            common.as_deref_mut(),
-                        )?
-                    else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
-                    };
-                    proof = both_done
-                        .join_focused_if(&marker, split, ids, proof_if.condition.clone())?
-                        .at_site(&sites[index]);
-                    // Both arms checked the tactics after the `if`; a trace
-                    // to one of those follows the first arm.
-                    proof
-                        .note_trace_join_continuation_arm((index + 1 < tactics.len()).then_some(0));
-                    return finish(proof, unfinished);
+                            retain_proposition_arm(&proof, &mut entered, Some(condition), checked)
+                        },
+                        ReturnJoinFacts::join,
+                    )?;
+                    let joined = join_proposition_arms(arms, |common_facts, _| {
+                        entered.join_proposition_branch(
+                            &proof,
+                            &marker,
+                            split,
+                            ids,
+                            common_facts.into_common(),
+                            |left, right| ProofStep::If {
+                                condition: proof_if.condition.clone(),
+                                ensuring: proof_if.ensuring.clone(),
+                                then_proof: Box::new(left),
+                                else_proof: Box::new(right),
+                            },
+                        )
+                    })?;
+                    result = joined.map(|joined| proof = joined.at_site(&sites[index]));
                 }
                 ProofTactic::All(all) => {
                     let mut arms = ConjunctArms::new(&proof, &all.arms);
@@ -1526,10 +1244,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         true,
                     )?
                     else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
+                        return decline(LinearScriptDecline::Step(index));
                     };
                     if let Some(extra) = arms.used.iter().position(|used| !used) {
+                        proof.lower_conjunct_label(&arms.arms[extra].proposition)?;
                         return Err(proof.step_error(format!(
                             "`all` arm {} has no corresponding conjunct",
                             extra + 1
@@ -1559,8 +1277,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             implicit_tail,
                         )?
                     else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
+                        return decline(LinearScriptDecline::Step(index));
                     };
                     let Some(both_done) = left_done
                         .restore_induction_scope_from(&split_proof)
@@ -1574,227 +1291,42 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             implicit_tail,
                         )?
                     else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
+                        return decline(LinearScriptDecline::Step(index));
                     };
                     proof = both_done
                         .join_focused_both(&marker, split, ids)?
                         .at_site(&sites[index]);
                 }
-                ProofTactic::Match(source)
-                    if pure_source
-                        || fixed_state_frontier
-                        || proof.focused_outcome_data().is_some()
-                        || matches!(proof.context.as_ref(), ProofContext::FixedState(context)
-                            if context.fixed_state.result.is_some()) =>
-                {
-                    if source.ensuring.is_some() && proof.uses_structural_induction() {
-                        return Err(proof
-                            .step_error("a structural induction match does not take `ensuring`"));
-                    }
-                    let joining = joining_source && common.is_none();
-                    if joining {
-                        let interface = source
-                            .ensuring
-                            .as_deref()
-                            .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
-                            .transpose()?;
-                        let mut plain = source.clone();
-                        if interface.is_some() {
-                            Arc::make_mut(&mut plain).ensuring = None;
-                        }
-                        let (prepared, plan) = proof.prepare_pure_match(&plain, true)?;
-                        proof = prepared
-                            .driver()
-                            .run_joining_pure_match(
-                                &proof,
-                                &plan,
-                                source,
-                                &sites[index],
-                                implicit_tail,
-                                interface.as_ref(),
-                            )?
-                            .at_site(&sites[index]);
-                        if let Some(capture) = nested_capture {
-                            capture.finish(&proof);
-                        }
-                        continue;
-                    }
-                    let assertions = source.ensuring.as_deref().or_else(|| {
-                        (index + 1 < tactics.len()
-                            && common.is_none()
-                            && !proof.uses_structural_induction()
-                            && source
-                                .arms
-                                .iter()
-                                .all(|arm| fact_only_proposition_arm(&arm.tactics)))
-                        .then_some(&[])
-                    });
-                    if let Some(assertions) = assertions {
-                        if source
-                            .arms
-                            .iter()
-                            .any(|arm| script_finish_position(&arm.tactics).is_some())
-                        {
-                            return Err(proof.step_error(
-                                "`finish()` in a proposition proof's `ensuring` split is not supported yet",
-                            ));
-                        }
-                        let mut split = (**source).clone();
-                        split.ensuring = None;
-                        for arm in &mut split.arms {
-                            arm.tactics.push(ProofTactic::Close);
-                        }
-                        proof = proof.driver().check_logical_interface(
-                            ProofTactic::Match(Arc::new(split)),
-                            assertions,
-                            implicit_tail,
-                        )?;
-                        if let Some(capture) = nested_capture {
-                            capture.finish(&proof);
-                        }
-                        continue;
-                    }
-                    let (prepared, plan) = proof.prepare_pure_match(source, false)?;
-                    let marker = prepared.checkpoint();
-                    let bodies = source
-                        .arms
-                        .iter()
-                        .map(|arm| {
-                            script_arm_with_continuation(&arm.tactics, &tactics[index + 1..])
-                                .into_owned()
-                        })
-                        .collect::<Vec<_>>();
-                    let addressed = source
-                        .arms
-                        .iter()
-                        .enumerate()
-                        .map(|(arm, body)| arm_sites(index, arm, "case", &body.tactics))
-                        .collect::<Vec<_>>();
-                    let mut certificates = Vec::new();
-                    let mut trace = proof.new_pure_match_trace(source);
-                    let Some(done) = prepared.driver().run_pure_match_group(
+                ProofTactic::Match(source) => {
+                    let interface = source
+                        .ensuring
+                        .as_deref()
+                        .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
+                        .transpose()?;
+                    let (prepared, plan) = proof.prepare_pure_match(source)?;
+                    let joined = prepared.driver().run_joining_pure_match(
+                        &proof,
                         &plan,
                         source,
-                        &(0..source.arms.len()).collect::<Vec<_>>(),
-                        &bodies,
-                        &addressed,
-                        &mut certificates,
-                        &mut trace,
-                        unfinished.as_deref_mut(),
+                        &sites[index],
                         implicit_tail,
-                        common.as_deref_mut(),
-                    )?
-                    else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
-                    };
-                    proof = done
-                        .finish_execution_match(&marker, source, certificates, trace)?
-                        .at_site(&sites[index]);
-                    proof
-                        .note_trace_join_continuation_arm((index + 1 < tactics.len()).then_some(0));
-                    return finish(proof, unfinished);
+                        interface.as_ref(),
+                    )?;
+                    result = joined.map(|joined| proof = joined.at_site(&sites[index]));
                 }
                 ProofTactic::Cases(proof_cases) => {
-                    if joining_source && common.is_none() {
-                        let interface = proof_cases
-                            .ensuring
-                            .as_deref()
-                            .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
-                            .transpose()?;
-                        proof = proof
-                            .driver()
-                            .run_joining_proposition_cases(
-                                proof_cases.arms(),
-                                &sites[index],
-                                implicit_tail,
-                                interface.as_ref(),
-                            )?
-                            .at_site(&sites[index]);
-                        if let Some(capture) = nested_capture {
-                            capture.finish(&proof);
-                        }
-                        continue;
-                    }
-                    let assertions = proof_cases.ensuring.as_deref().or_else(|| {
-                        (common.is_none()
-                            && proof_cases
-                                .arms()
-                                .iter()
-                                .all(|arm| fact_only_proposition_arm(arm.tactics())))
-                        .then_some(&[])
-                    });
-                    if let Some(assertions) = assertions {
-                        if proof_cases
-                            .arms()
-                            .iter()
-                            .any(|arm| script_finish_position(arm.tactics()).is_some())
-                        {
-                            return Err(proof.step_error(
-                                "`finish()` in a proposition proof's `ensuring` split is not supported yet",
-                            ));
-                        }
-                        let split = proof_cases
-                            .try_map(
-                                |assumption| Ok::<_, std::convert::Infallible>(assumption.clone()),
-                                |body| {
-                                    let mut body = body.to_vec();
-                                    body.push(ProofTactic::Close);
-                                    Ok(body)
-                                },
-                            )
-                            .expect("cloning proof arms cannot fail")
-                            .with_ensuring(None);
-                        proof = proof.driver().check_logical_interface(
-                            ProofTactic::Cases(split),
-                            assertions,
-                            implicit_tail,
-                        )?;
-                        if let Some(capture) = nested_capture {
-                            capture.finish(&proof);
-                        }
-                        continue;
-                    }
-                    // Each arm runs its own tactics and then the rest of the
-                    // script, at the source sites of its own block.
-                    let arm_names = if proof_cases.arms().len() == 2 {
-                        ["left", "right"].as_slice()
-                    } else {
-                        ["case"].as_slice()
-                    };
-                    let arms = proof_cases
-                        .arms()
-                        .iter()
-                        .enumerate()
-                        .map(|(arm_index, arm)| CaseArmScript {
-                            assumption: arm.assumption(),
-                            tactics: script_arm_with_continuation(
-                                arm.tactics(),
-                                &tactics[index + 1..],
-                            ),
-                            sites: arm_sites(
-                                index,
-                                arm_index,
-                                arm_names[arm_index.min(arm_names.len() - 1)],
-                                arm.tactics(),
-                            ),
-                        })
-                        .collect::<Vec<_>>();
-                    let Some(done) = proof.driver().run_case_arms(
-                        &arms,
-                        unfinished.as_deref_mut(),
+                    let interface = proof_cases
+                        .ensuring
+                        .as_deref()
+                        .map(|assertions| PropositionArmInterface::at_join(&proof, assertions))
+                        .transpose()?;
+                    let joined = proof.driver().run_joining_proposition_cases(
+                        proof_cases.arms(),
+                        &sites[index],
                         implicit_tail,
-                        common.as_deref_mut(),
-                    )?
-                    else {
-                        *declined = Some(LinearScriptDecline::Step(index));
-                        return Ok(None);
-                    };
-                    proof = done.at_site(&sites[index]);
-                    proof
-                        .note_trace_join_continuation_arm((index + 1 < tactics.len()).then_some(0));
-                    return finish(proof, unfinished);
+                        interface.as_ref(),
+                    )?;
+                    result = joined.map(|joined| proof = joined.at_site(&sites[index]));
                 }
                 tactic => {
                     if matches!(tactic, ProofTactic::Sorry) {
@@ -1814,13 +1346,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             ));
                         }
                         let label = proof
-                            .surface_goal()
-                            .map(crate::surface::diagnostics::describe_click_proposition)
+                            .written_goal()
+                            .map(|written| written.diagnostic_text())
                             .map(|goal| format!("have {goal}"))
                             .unwrap_or_else(|| "have (goal unavailable)".to_string());
                         crate::surface::verification::record_sorry_admission(label, String::new());
                         proof = proof.admit_focused_goal_for_sorry()?;
-                        continue;
+                        return Ok(ArmResult::continuing((), ()).finish());
                     }
                     let step = SourceContext::PureGoal
                         .leaf_step(tactic)
@@ -1828,12 +1360,40 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = proof.driver().apply_step(step)?;
                 }
             }
+            if let Some(progress) = arm_end.as_deref_mut() {
+                progress.departures |= result.departures;
+                if proof.focused_discharged() {
+                    progress.refuted = !progress.departures.finished
+                        && (result.departures.refuted || progress.end.facts().holds_false());
+                    progress.departures.finished = !progress.refuted;
+                }
+            }
             if let Some(capture) = nested_capture {
                 capture.finish(&proof);
             }
+            if proof.focused_discharged() && result.continuation.is_some() {
+                result = if arm_end.as_ref().is_some_and(|progress| progress.refuted) {
+                    result.refute()
+                } else {
+                    result.finish()
+                };
+            }
+            Ok(result)
+        })?;
+        if let Some(reason) = refusal {
+            *declined = Some(reason);
+            return Ok(None);
         }
-
-        finish(proof, unfinished)
+        if borrowed {
+            if !proof.focused_discharged() && proof.facts().holds_false() {
+                proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
+                let progress = arm_end.expect("borrowed outcome belongs to an arm");
+                progress.refuted = !progress.departures.finished;
+            } else if !arm_end.is_some_and(|progress| progress.refuted) {
+                return Err(proof.step_error("the split arm is still possible and must restore its resource state before rejoining"));
+            }
+        }
+        finish(proof, unfinished, close_on_end)
     }
 }
 
@@ -1878,9 +1438,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if applied.is_complete() || applied.goal() != driver_proof.goal() {
             return Some(applied);
         }
-        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
             .ok()
             .flatten()
+    }
+}
+
+impl Proof<'_> {
+    pub(in crate::surface::proof) fn check_return_arm_contradiction(
+        &self,
+    ) -> Result<(), ClickError> {
+        if self.facts().holds_false() {
+            Ok(())
+        } else {
+            Err(self.step_error("this joining arm has no goal for `close()`; use `finish()` to prove the contract here, or establish `false` to rule out the arm"))
+        }
     }
 }
 

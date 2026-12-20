@@ -1,8 +1,9 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation, StoredConditionTerm,
 };
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -1603,22 +1604,18 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            [
-                &OldMachineTerm::var(Variable(1)),
-                &OldMachineTerm::constant(1),
-            ]
-            .map(MachineOperandView::Old),
+            [&t::int32_var(Variable(1)), &t::int32_literal(1)].map(MachineOperandView::Shared),
         ),
         false,
     );
     let constant =
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let equality = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::var(Variable(2)),
-            &OldMachineTerm::constant(7),
+            &t::int32_var(Variable(2)),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -1640,40 +1637,40 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         assert!(condition_polarity_equivalent(condition, condition));
     }
     let less_than = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::var(Variable(1)),
-            &OldMachineTerm::var(Variable(2)),
+            &t::int32_var(Variable(1)),
+            &t::int32_var(Variable(2)),
         ),
         true,
     );
     let greater_equal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            &OldMachineTerm::var(Variable(1)),
-            &OldMachineTerm::var(Variable(2)),
+            &t::int32_var(Variable(1)),
+            &t::int32_var(Variable(2)),
         ),
         false,
     );
     assert!(condition_polarity_equivalent(&less_than, &greater_equal));
 
     let greater_equal_true = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            &OldMachineTerm::var(Variable(2)),
-            &OldMachineTerm::var(Variable(1)),
+            &t::int32_var(Variable(2)),
+            &t::int32_var(Variable(1)),
         ),
         true,
     );
     let reversed_less_equal = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            &OldMachineTerm::var(Variable(1)),
-            &OldMachineTerm::var(Variable(2)),
+            &t::int32_var(Variable(1)),
+            &t::int32_var(Variable(2)),
         ),
         true,
     );
@@ -1934,8 +1931,7 @@ int32 unrelated() { ensures result == 0; } by close();
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn perpetual_service_example_verifies_stably_across_repeated_runs() {
-    let project =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/perpetual-service");
+    let project = crate::workspace_root().join("examples/perpetual-service");
     let mut click_paths = std::fs::read_dir(&project)
         .expect("the perpetual-service example project should exist")
         .map(|entry| {
@@ -1957,9 +1953,9 @@ fn perpetual_service_example_verifies_stably_across_repeated_runs() {
     for click_path in &click_paths {
         let click_source =
             std::fs::read_to_string(click_path).expect("the example sidecar should be readable");
-        let c_sources = crate::cli::read_verifying_sources(click_path, &click_source)
+        let c_sources = crate::inputs::read_verifying_sources(click_path, &click_source)
             .expect("the example C sources should resolve");
-        let sources = crate::cli::source_refs(&c_sources);
+        let sources = crate::source::source_refs(&c_sources);
         let (verified, _events) =
             crate::instrumentation::collect(|| verify_c_sources(&click_source, &sources));
         verified.unwrap_or_else(|error| {
@@ -1988,14 +1984,13 @@ fn perpetual_service_example_verifies_stably_across_repeated_runs() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn truncated_service_step_reports_the_budget_not_a_missing_fact() {
-    let project =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/perpetual-service");
+    let project = crate::workspace_root().join("examples/perpetual-service");
     let click_path = project.join("perpetual_service.click");
     let click_source =
         std::fs::read_to_string(&click_path).expect("the example sidecar should be readable");
-    let c_sources = crate::cli::read_verifying_sources(&click_path, &click_source)
+    let c_sources = crate::inputs::read_verifying_sources(&click_path, &click_source)
         .expect("the example C sources should resolve");
-    let sources = crate::cli::source_refs(&c_sources);
+    let sources = crate::source::source_refs(&c_sources);
     for simple_budget in [10_000, 40_000, 80_000, 160_000, 320_000] {
         let limits = crate::instrumentation::TacticWorkLimits {
             simple: simple_budget,
@@ -2024,13 +2019,13 @@ fn truncated_service_step_reports_the_budget_not_a_missing_fact() {
 /// resource projection, and call application all create terms there — and
 /// requires zero. One test per project keeps each under the per-test budget.
 fn example_project_creates_only_canonical_terms(project: &str, sidecar: &str) {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate::workspace_root();
     let path = manifest.join("examples").join(project).join(sidecar);
     let click_source = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let sources = crate::cli::read_verifying_sources(&path, &click_source)
+    let sources = crate::inputs::read_verifying_sources(&path, &click_source)
         .unwrap_or_else(|error| panic!("failed to load `{}`: {error}", path.display()));
-    let c_sources = crate::cli::source_refs(&sources);
+    let c_sources = crate::source::source_refs(&sources);
     let (verified, violations) = crate::kernel::count_canonical_at_creation_violations(|| {
         verify_c_sources(&click_source, &c_sources)
     });
@@ -2048,16 +2043,16 @@ fn example_project_creates_only_canonical_terms(project: &str, sidecar: &str) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3s in the parallel gate"]
 fn owned_split_buffer_carried_load_facts_stay_on_direct_proof_path() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate::workspace_root();
     let path = manifest
         .join("examples")
         .join("owned-split-buffer")
         .join("owned_split_buffer.click");
     let click_source = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()));
-    let sources = crate::cli::read_verifying_sources(&path, &click_source)
+    let sources = crate::inputs::read_verifying_sources(&path, &click_source)
         .unwrap_or_else(|error| panic!("failed to load `{}`: {error}", path.display()));
-    let c_sources = crate::cli::source_refs(&sources);
+    let c_sources = crate::source::source_refs(&sources);
     let verified = verify_c_sources(&click_source, &c_sources);
     verified.unwrap_or_else(|error| panic!("`{}` failed: {error:?}", path.display()));
 }
@@ -2127,7 +2122,7 @@ fn vector_push_creates_only_canonical_terms() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 13s in the parallel gate"]
 fn verifications_on_one_thread_are_independent() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate::workspace_root();
     for (project, sidecar) in [
         ("borrowed-slice", "borrowed_slice.click"),
         ("linked-list", "linked_list.click"),
@@ -2136,8 +2131,8 @@ fn verifications_on_one_thread_are_independent() {
     ] {
         let path = manifest.join("examples").join(project).join(sidecar);
         let click_source = std::fs::read_to_string(&path).unwrap();
-        let sources = crate::cli::read_verifying_sources(&path, &click_source).unwrap();
-        verify_c_sources(&click_source, &crate::cli::source_refs(&sources))
+        let sources = crate::inputs::read_verifying_sources(&path, &click_source).unwrap();
+        verify_c_sources(&click_source, &crate::source::source_refs(&sources))
             .unwrap_or_else(|error| panic!("`{project}` failed: {error:?}"));
     }
 }

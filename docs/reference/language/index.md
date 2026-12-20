@@ -2227,10 +2227,12 @@ not assume the control's facts on return: closing the block proves them from
 what the caller knows
 (`mdtests/call_inside_open_population_does_not_assume_its_body.md`).
 
-Establish or retire authority before function exit. An owned authority
-can still govern member creation or destruction on a normal return path,
-including an exchange at `result` (see
-`mdtests/authority_member_exchange_after_return.md`).
+Establish authority before function exit. On a normal return path, an
+owned authority can still govern member creation or destruction, including
+an exchange at `result`. The path may also retire the authority once the
+population is empty and no member custody remains outstanding. See
+`mdtests/authority_member_exchange_after_return.md` and
+`mdtests/authority_retirement_after_return.md`.
 
 `unfold` exposes a composite body and `fold` restores it. For an authorized
 member these operations preserve membership, require no population
@@ -3746,6 +3748,10 @@ uses:
 let { y: y, z: z } = divide(p, { x: x });
 ```
 
+As with `step`, the proof can omit the input map or pass `{}` when
+each input has a unique binding. A nonempty input map must be complete.
+The output pattern still names every produced instance.
+
 An application first proves its argument evaluation obligations and the
 instantiated `requires` clauses at the caller's frontier. It uses the same
 `by` and `requires` proof suffixes as `step`, with implicit `close()` for
@@ -4531,6 +4537,13 @@ function, be passed to a pointer parameter, or be compared with a pointer.
 Pointer-typed datatype constructor fields use the same rule in function
 contracts and pure expressions: a field declared `int32*` accepts `0` as its
 typed null pointer. Nonzero integers do not implicitly convert to pointers.
+
+A pointer-valued `if` in a specification can appear on either side of
+`==` or `!=`. For example, `result == (if tag == 0 { 0 } else { parent })`
+requires a null result for a zero tag and the parent pointer otherwise.
+The two arms can also be pointers of the same type. Split on the guard
+before using a symbolic choice where a single pointer is needed, such as
+a dereference.
 
 Supported C accepts the struct shapes listed in
 [struct subset](c.md#struct-subset). The C side lowers chained `obj->child->field` loads and stores at

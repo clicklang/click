@@ -88,3 +88,69 @@ theorem comparison_zero_when_equal(left: uint8[], right: uint8[], length: uint64
         close();
     }
 }
+
+// Length-delimited content ignores pointer identity. An embedded zero is a byte.
+predicate same_content(left: uint8[], left_len: uint64, right: uint8[], right_len: uint64) {
+    left_len == right_len and bytes::equal(left, 0u64, right, 0u64, left_len)
+}
+
+theorem same_content_length(left: uint8[], n: uint64, right: uint8[], m: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    ensures n == m by {
+        reveal(bytes::same_content(left, n, right, m));
+        close();
+    }
+}
+
+theorem same_content_byte(left: uint8[], n: uint64, right: uint8[], m: uint64, i: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    requires i < n;
+    ensures left[i] == right[i] by {
+        reveal(bytes::same_content(left, n, right, m));
+        reveal(bytes::equal(left, 0u64, right, 0u64, n));
+        instantiate((0u64..n).all(|k| { left[0u64 + k] == right[0u64 + k] }), i);
+        close();
+    }
+}
+
+// The five ASCII whitespace bytes used by Rust and the Infra standard.
+// Vertical tab (11) is deliberately excluded.
+predicate ascii_whitespace(b: uint8) {
+    b == 9u8 or b == 10u8 or b == 12u8 or b == 13u8 or b == 32u8
+}
+
+predicate ascii_trim(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
+    lo <= hi and hi <= len and
+    (forall (i: uint64) { i < lo implies bytes::ascii_whitespace(data[i]) }) and
+    (forall (i: uint64) { hi <= i and i < len implies bytes::ascii_whitespace(data[i]) }) and
+    (lo == hi or
+        (not bytes::ascii_whitespace(data[lo]) and not bytes::ascii_whitespace(data[hi - 1u64])))
+}
+
+predicate starts_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
+    n <= len and bytes::equal(data, 0u64, pattern, 0u64, n)
+}
+
+predicate ends_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
+    n <= len and bytes::equal(data, len - n, pattern, 0u64, n)
+}
+
+predicate ascii_digit(b: uint8) {
+    48u8 <= b and b <= 57u8
+}
+
+function decimal_value(data: uint8[], end: uint64) -> Integer {
+    (0u64..end).fold(0, |acc, k| {
+        acc * 10 + (to_integer(data[k]) - 48)
+    })
+}
+
+predicate decimal_u32_prefix(data: uint8[], n: uint64) {
+    (forall (k: uint64) {
+        k < n implies bytes::ascii_digit(data[k]) and bytes::decimal_value(data, k + 1u64) <= 4294967295
+    })
+}
+
+predicate valid_decimal_u32(data: uint8[], n: uint64) {
+    n != 0u64 and bytes::decimal_u32_prefix(data, n)
+}

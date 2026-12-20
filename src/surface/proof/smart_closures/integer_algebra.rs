@@ -41,9 +41,6 @@ fn product(terms: &[Expr]) -> Expr {
         [head, tail @ ..] => mul(head.clone(), product(tail)),
     }
 }
-fn have(p: SyntaxProposition, body: Vec<ProofStep>) -> ProofStep {
-    super::super::wide_arithmetic::have(p, body)
-}
 // Reject non-identities before evaluating Surface arguments or selecting laws.
 // In particular, native arithmetic stays an atom while its bridge is proved.
 fn symbolic_shape(
@@ -265,13 +262,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
             a,
             b,
             vec![
-                ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: format!("click::integer::{name}"),
-                        arguments: args,
-                    },
-                    premises,
-                },
+                integer_application(name, args, premises),
                 ProofStep::CloseByFact,
             ],
         )
@@ -817,7 +808,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 // Value-preserving widenings share an arithmetic atom. The
                 // ordinary known equation below retains the explicit bridge
                 // between this source expression and the chosen atom spelling.
-                let term = SharedIntegerTerm::from(captured.value_read().clone());
+                let term = captured.value_reading_or_self();
                 let (key, c) = if let Some(c) = term.as_constant() {
                     (vec![], c.clone())
                 } else {
@@ -867,7 +858,7 @@ fn has_integer_let(expression: &Expr) -> bool {
     false
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_integer_algebra(
         input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -937,8 +928,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
-        let Some(surface) = input
-            .surface_goal()
+        let goal_spelling = input.goal_spelling();
+        let Some(surface) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         else {
             return Ok(None);
@@ -1028,6 +1020,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             proof = super::super::without_implicit_solve(|| match step {
                 ProofStep::Have {
+                    name: None,
                     proposition,
                     proof: body,
                 } => {
@@ -1099,12 +1092,7 @@ mod tests {
         // This regression checks that algebra analysis keeps their domains.
         let native = "theorem bridge(i:int32,len:int32) { requires 0<=i; requires i<len; ensures to_integer(i)<=to_integer(i+1) by {deduce(0<=i,i<len);} }";
         verify_c_sources(native, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(
-            native,
-            &[],
-            &crate::surface::claim_labels::claim(native, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(native, &[], "ensures");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
 
         for source in [

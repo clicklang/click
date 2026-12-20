@@ -75,7 +75,12 @@ struct UnitJson {
     exceptions: Option<bool>,
     /// Whether a C++ unit is compiled with RTTI.
     rtti: Option<bool>,
+    #[serde(default)]
     sources: BTreeMap<String, SourceJson>,
+    manifest: Option<String>,
+    roots: Option<Vec<String>>,
+    features: Option<Vec<String>>,
+    default_features: Option<bool>,
 }
 
 /// The prepared inputs a sidecar selects from a project's units.
@@ -87,11 +92,17 @@ pub enum UnitSelection {
     Program(PreparedProgram),
 }
 
+#[derive(Clone, Copy)]
+enum CaptureTool {
+    Click,
+    Cargo,
+}
+
 fn project_directory() -> String {
     ".".to_string()
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SourceJson {
     #[serde(default)]
@@ -141,6 +152,7 @@ pub struct Project {
     target: CTarget,
     optimization: COptimization,
     units: BTreeMap<String, Unit>,
+    interfaces: BTreeSet<String>,
 }
 
 struct SelectedSource<'a> {
@@ -192,7 +204,7 @@ impl Project {
         let file = fs::canonicalize(file)
             .map_err(|error| format!("failed to resolve `{}`: {error}", file.display()))?;
         let bytes = read_bounded(&file, MAX_PROJECT_FILE_BYTES, "project file")?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
             format!("invalid Click project config `{}`: {error}", file.display())
         })?;
         let setting = |key: &str| match value.get(key) {
@@ -207,9 +219,9 @@ impl Project {
         let optimization = COptimization::from_setting(setting("optimization")?)
             .map_err(|error| format!("{error} in `{}`", file.display()))?;
         let mut units = BTreeMap::new();
-        if let Some(described) = value.get("units") {
+        if let Some(described) = value.get_mut("units") {
             let described = described
-                .as_object()
+                .as_object_mut()
                 .ok_or_else(|| format!("`units` in `{}` must be an object", file.display()))?;
             if described.len() > MAX_UNITS {
                 return Err(format!(
@@ -217,18 +229,41 @@ impl Project {
                     file.display()
                 ));
             }
-            for (name, description) in described {
-                validate_unit_name(name)?;
-                let spec = UnitJson::deserialize(description)
+            for (name, description) in std::mem::take(described) {
+                validate_unit_name(&name)?;
+                let mut spec = UnitJson::deserialize(&description)
                     .map_err(|error| format!("unit `{name}` in `{}`: {error}", file.display()))?;
-                validate_unit(name, &spec)?;
-                units.insert(
-                    name.clone(),
-                    Unit {
-                        description: description.clone(),
-                        spec,
-                    },
-                );
+                if let Some(manifest) = &spec.manifest {
+                    if spec.language != "rust"
+                        || spec.crate_config.is_some()
+                        || spec.roots.is_none()
+                        || !spec.sources.is_empty()
+                    {
+                        return Err(format!(
+                            "unit `{name}`: Rust manifest units require `roots` and infer `sources` and `crate`"
+                        ));
+                    }
+                    if let Some(features) = &spec.features {
+                        rust_import::CargoUnit::validate_features(features)
+                            .map_err(|e| format!("unit `{name}`: {e}"))?;
+                    }
+                    let root = file.parent().unwrap().join(&spec.root);
+                    let source = rust_import::manifest_source(&root, manifest)?;
+                    spec.sources.insert(source, SourceJson::default());
+                } else if spec.roots.is_some()
+                    || spec.features.is_some()
+                    || spec.default_features.is_some()
+                    || spec
+                        .crate_config
+                        .as_ref()
+                        .is_some_and(|c| c.registry.is_some())
+                {
+                    return Err(format!(
+                        "unit `{name}`: use a Rust `manifest` for Cargo resolution"
+                    ));
+                }
+                validate_unit(&name, &spec)?;
+                units.insert(name, Unit { description, spec });
             }
         }
         let root = file
@@ -241,7 +276,12 @@ impl Project {
             target,
             optimization,
             units,
+            interfaces: BTreeSet::new(),
         })
+    }
+
+    pub fn set_interfaces(&mut self, interfaces: BTreeSet<String>) {
+        self.interfaces = interfaces;
     }
 
     /// The project root: the directory of the project file.
@@ -293,7 +333,16 @@ impl Project {
         Ok(hex_digest(&data))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn c_unit(&self, name: &str) -> Result<UnitConfig, String> {
+        self.selected_c_unit(name, |_| true)
+    }
+
+    fn selected_c_unit(
+        &self,
+        name: &str,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<UnitConfig, String> {
         let unit = &self.units[name];
         let compiler = unit.spec.compiler.as_ref().ok_or_else(|| {
             format!(
@@ -304,7 +353,9 @@ impl Project {
         // Keep one artifact, argument vector and linkage domain per C file.
         let mut headers = BTreeMap::<&str, Vec<String>>::new();
         for (path, source) in &unit.spec.sources {
-            if let Some(owner) = source.translation_unit.as_deref() {
+            if let Some(owner) = source.translation_unit.as_deref()
+                && wanted(owner)
+            {
                 let roots = headers.entry(owner).or_default();
                 if source.functions.is_empty() {
                     roots.push(format!("{path}:*"));
@@ -328,7 +379,7 @@ impl Project {
                 .spec
                 .sources
                 .iter()
-                .filter(|(_, source)| source.translation_unit.is_none())
+                .filter(|(path, source)| source.translation_unit.is_none() && wanted(path))
                 .map(|(path, source)| UnitSource {
                     path: path.clone(),
                     args: unit.spec.args.iter().chain(&source.args).cloned().collect(),
@@ -355,6 +406,7 @@ impl Project {
             .expect("a validated Rust unit lists its crate root")
             .clone();
         Ok(rust_import::UnitConfig {
+            interfaces: self.interfaces.clone(),
             unit_name: name.to_string(),
             project_file: self.file.clone(),
             unit_digest: self.unit_digest(name)?,
@@ -364,16 +416,28 @@ impl Project {
                 .join(format!("{ARTIFACT_DIRECTORY}/{name}/{source}.ullbc")),
             source,
             crate_config: unit.spec.crate_config.clone(),
+            manifest: unit
+                .spec
+                .manifest
+                .as_ref()
+                .map(|path| rust_import::CargoUnit {
+                    path: path.clone(),
+                    roots: unit
+                        .spec
+                        .roots
+                        .clone()
+                        .expect("manifest roots checked at load"),
+                    features: unit.spec.features.clone().unwrap_or_default(),
+                    default_features: unit.spec.default_features.unwrap_or(true),
+                }),
             lock_path: self.lock_path(),
         })
     }
 
-    pub(crate) fn cpp_unit(
-        &self,
-        name: &str,
-    ) -> Result<(cpp_import::UnitConfig, Vec<cpp_import::UnitSource>), String> {
+    fn cpp_unit(&self, name: &str) -> Result<cpp_import::UnitConfig, String> {
         let unit = &self.units[name];
-        let config = cpp_import::UnitConfig {
+        Ok(cpp_import::UnitConfig {
+            interfaces: self.interfaces.clone(),
             unit_name: name.to_string(),
             project_root: self.root.clone(),
             unit_digest: self.unit_digest(name)?,
@@ -383,27 +447,24 @@ impl Project {
             optimization: self.optimization,
             args: unit.spec.args.clone(),
             lock_path: self.lock_path(),
-        };
-        let sources = unit
-            .spec
-            .sources
-            .iter()
-            .map(|(path, source)| cpp_import::UnitSource {
-                logical_source: path.clone(),
-                translation_unit: source
-                    .translation_unit
-                    .clone()
-                    .unwrap_or_else(|| path.clone()),
-                functions: source.functions.clone(),
-                dependencies: source.dependencies.clone(),
-                library_assertions: source.library_assertions.clone(),
-                exception_behavior: source.exception_behavior.unwrap_or_default(),
-                args: source.args.clone(),
-                templates: source.templates.clone(),
-                artifact: format!("{ARTIFACT_DIRECTORY}/{name}/{path}.click-cpp.json"),
-            })
-            .collect();
-        Ok((config, sources))
+        })
+    }
+
+    fn cpp_source(name: &str, path: &str, source: &SourceJson) -> cpp_import::UnitSource {
+        cpp_import::UnitSource {
+            logical_source: path.to_owned(),
+            translation_unit: source
+                .translation_unit
+                .clone()
+                .unwrap_or_else(|| path.to_owned()),
+            functions: source.functions.clone(),
+            dependencies: source.dependencies.clone(),
+            library_assertions: source.library_assertions.clone(),
+            exception_behavior: source.exception_behavior.unwrap_or_default(),
+            args: source.args.clone(),
+            templates: source.templates.clone(),
+            artifact: format!("{ARTIFACT_DIRECTORY}/{name}/{path}.click-cpp.json"),
+        }
     }
 
     /// Prepares every unit and writes the project lock and its artifacts.
@@ -414,11 +475,22 @@ impl Project {
     /// Prepares every unit as [`Project::lock`] does, running C++ units with
     /// `cpp_exporter` when given instead of `CLICK_CPP_EXPORTER`.
     pub fn lock_with_cpp_exporter(&self, cpp_exporter: Option<&Path>) -> Result<(), String> {
-        self.write_captures(None, cpp_exporter)
+        self.write_captures(None, cpp_exporter, CaptureTool::Click)
     }
 
     /// Captures the configured compilations of the given paths.
     pub fn capture_sources(&self, paths: &[PathBuf]) -> Result<(), String> {
+        self.capture_paths(paths, CaptureTool::Click)
+    }
+
+    pub fn capture_manifest(&self, paths: &[PathBuf]) -> Result<(), String> {
+        if paths.len() != 1 {
+            return Err("cargo click capture needs one Rust manifest unit".into());
+        }
+        self.capture_paths(paths, CaptureTool::Cargo)
+    }
+
+    fn capture_paths(&self, paths: &[PathBuf], tool: CaptureTool) -> Result<(), String> {
         let mut selected = BTreeMap::<String, BTreeSet<String>>::new();
         for path in paths {
             let canonical = fs::canonicalize(path)
@@ -432,13 +504,14 @@ impl Project {
             })?;
             selected.entry(unit.to_owned()).or_default().insert(source);
         }
-        self.write_captures(Some(&selected), None)
+        self.write_captures(Some(&selected), None, tool)
     }
 
     fn write_captures(
         &self,
         selected: Option<&BTreeMap<String, BTreeSet<String>>>,
         cpp_exporter: Option<&Path>,
+        tool: CaptureTool,
     ) -> Result<(), String> {
         if !self.has_units() {
             return Err(format!(
@@ -453,10 +526,11 @@ impl Project {
             .map_err(|error| format!("lock capture project: {error}"))?;
         let mut entries =
             if selected.is_some() && self.lock_path().try_exists().map_err(|e| e.to_string())? {
-                self.read_lock()?["units"]
-                    .as_object()
-                    .cloned()
-                    .ok_or("capture manifest has no units")?
+                let mut lock = self.read_lock()?;
+                let Some(serde_json::Value::Object(units)) = lock.get_mut("units") else {
+                    return Err("capture manifest has no units".into());
+                };
+                std::mem::take(units)
             } else {
                 serde_json::Map::new()
             };
@@ -472,48 +546,57 @@ impl Project {
             if selected.is_some_and(|units| !units.contains_key(name)) {
                 continue;
             }
-            let (language, mut lock, unit_artifacts) = match unit.spec.language.as_str() {
+            match (tool, unit.spec.manifest.is_some()) {
+                (CaptureTool::Click, true) => {
+                    return Err(format!(
+                        "unit `{name}` requires a Cargo build. In a trusted checkout run `cargo click capture <sidecar.click>`"
+                    ));
+                }
+                (CaptureTool::Cargo, false) => {
+                    return Err(format!("unit `{name}` is not a Rust manifest unit"));
+                }
+                _ => {}
+            }
+            let language = unit.spec.language.as_str();
+            let (mut lock, unit_artifacts) = match language {
                 "c++" => {
-                    let (config, mut sources) = self.cpp_unit(name)?;
-                    sources.retain(|source| wanted(name, &source.logical_source));
+                    let config = self.cpp_unit(name)?;
+                    let sources: Vec<_> = unit
+                        .spec
+                        .sources
+                        .iter()
+                        .filter(|(path, _)| wanted(name, path))
+                        .map(|(path, source)| Self::cpp_source(name, path, source))
+                        .collect();
                     let exporter = match cpp_exporter {
                         Some(exporter) => exporter.as_os_str().to_owned(),
-                        None => crate::languages::cpp::runtime::resolve_exporter()
+                        None => crate::languages::cpp::resolve_exporter()
                             .map_err(|error| format!("prepare C++ unit `{name}`: {error}"))?
                             .into_os_string(),
                     };
                     for source in &sources {
                         create_parent(&self.root.join(&source.artifact))?;
                     }
-                    let (lock, artifacts) =
-                        cpp_import::prepare_unit(&config, &sources, Path::new(&exporter))
-                            .map_err(|error| format!("unit `{name}`: {error}"))?;
-                    ("c++", lock, artifacts)
+                    cpp_import::prepare_unit(&config, &sources, Path::new(&exporter))
                 }
                 "rust" => {
                     let unit = self.rust_unit(name)?;
                     create_parent(&unit.artifact)?;
-                    let (lock, artifacts) = rust_import::prepare_unit(&unit)
-                        .map_err(|error| format!("unit `{name}`: {error}"))?;
-                    ("rust", lock, artifacts)
+                    rust_import::prepare_unit(&unit)
                 }
                 _ => {
-                    let mut unit = self.c_unit(name)?;
-                    unit.sources.retain(|source| wanted(name, &source.path));
+                    let unit = self.selected_c_unit(name, |path| wanted(name, path))?;
                     for source in &unit.sources {
                         create_parent(&self.root.join(&source.artifact))?;
                     }
-                    let (lock, artifacts) = compiler_import::prepare_unit(&unit)
-                        .map_err(|error| format!("unit `{name}`: {error}"))?;
-                    ("c", lock, artifacts)
+                    compiler_import::prepare_unit(&unit)
                 }
-            };
+            }
+            .map_err(|error| format!("unit `{name}`: {error}"))?;
             if let Some(previous) = entries.get(name).filter(|old| old["language"] == language) {
                 use crate::languages::envelope::Entry;
-                let next = Entry::parse(language, name, &lock)?;
                 let old = Entry::parse(language, name, &previous["lock"])?;
-                lock = serde_json::to_value(next.retain_other_sources(language, old)?)
-                    .map_err(|error| error.to_string())?;
+                lock = lock.retain_other_sources(language, old)?;
             }
             entries.insert(
                 name.clone(),
@@ -529,10 +612,10 @@ impl Project {
             return Err("project lock exceeds its 16 MiB limit".into());
         }
         for (path, bytes) in &artifacts {
-            crate::cli::write_file_atomically(path, bytes)?;
+            crate::source::write_file_atomically(path, bytes)?;
         }
         create_parent(&self.lock_path())?;
-        crate::cli::write_file_atomically(&self.lock_path(), &encoded)
+        crate::source::write_file_atomically(&self.lock_path(), &encoded)
     }
 
     fn selected_sources<'a>(
@@ -619,46 +702,47 @@ impl Project {
         };
         let lock = self.read_lock()?;
         let program: PreparedProgram = match self.units[first.unit].spec.language.as_str() {
-            "c++" if selected.len() > 1 => {
-                let sources = selected
-                    .iter()
-                    .map(|source| {
-                        Ok(self
-                            .load_cpp_unit(source.unit, &source.relative, &lock)?
-                            .named(source.spelling))
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                cpp_import::LinkedCppProgram::new(sources).into()
+            "c++" => {
+                let name = first.unit;
+                let unit_lock = self.lock_entry(name, "c++", &lock)?;
+                let config = self.cpp_unit(name)?;
+                let specs = &self.units[name].spec.sources;
+                let sources = selected.iter().map(|s| {
+                    (
+                        Self::cpp_source(name, &s.relative, &specs[&s.relative]),
+                        s.spelling,
+                    )
+                });
+                let mut imports = cpp_import::load_unit(&config, sources, unit_lock)
+                    .map_err(|error| format!("unit `{name}`: {error}"))?;
+                if imports.len() == 1 {
+                    imports.pop().unwrap().into()
+                } else {
+                    cpp_import::LinkedCppProgram::new(imports).into()
+                }
             }
-            "c++" => self
-                .load_cpp_unit(first.unit, &first.relative, &lock)?
-                .named(first.spelling)
-                .into(),
-            "rust" => self
-                .load_rust_unit(first.unit, &lock)?
-                .named(first.spelling)
-                .into(),
+            "rust" => self.load_rust_unit(first, &lock)?.into(),
             _ => {
-                let mut selected_by_unit = BTreeMap::<&str, BTreeSet<&str>>::new();
-                for source in selected {
+                // Validate in unit order, then restore the sidecar's source order.
+                let mut selected_by_unit = BTreeMap::<&str, BTreeMap<&str, (usize, &str)>>::new();
+                for (index, source) in selected.iter().enumerate() {
                     selected_by_unit
                         .entry(source.unit)
                         .or_default()
-                        .insert(&source.relative);
+                        .insert(&source.relative, (index, source.spelling));
                 }
-                let mut loaded = BTreeMap::new();
-                for (unit, sources) in selected_by_unit {
-                    for import in self.load_c_unit(unit, &sources, &lock)? {
-                        loaded.insert((unit, import.logical_source().to_owned()), import);
-                    }
+                let mut loaded = Vec::with_capacity(selected.len());
+                for (name, sources) in selected_by_unit {
+                    let unit_lock = self.lock_entry(name, "c", &lock)?;
+                    let unit = self.selected_c_unit(name, |path| sources.contains_key(path))?;
+                    loaded.extend(
+                        compiler_import::load_unit(&unit, unit_lock, &sources)
+                            .map_err(|error| format!("unit `{name}`: {error}"))?,
+                    );
                 }
+                loaded.sort_unstable_by_key(|(index, _)| *index);
                 return Ok(Some(UnitSelection::C(
-                    selected
-                        .iter()
-                        .map(|source| {
-                            loaded[&(source.unit, source.relative.clone())].named(source.spelling)
-                        })
-                        .collect(),
+                    loaded.into_iter().map(|(_, import)| import).collect(),
                 )));
             }
         };
@@ -675,6 +759,14 @@ impl Project {
             Ok(inputs) => return Ok(inputs),
             Err(error) => error,
         };
+        if selected
+            .iter()
+            .any(|s| self.units[s.unit].spec.manifest.is_some())
+        {
+            return Err(format!(
+                "{original_error}\nClick cannot refresh a Cargo build. In a trusted checkout run `cargo click capture <sidecar.click>`"
+            ));
+        }
         let mut stale = BTreeMap::<String, BTreeSet<String>>::new();
         for source in &selected {
             if selected.len() > 1
@@ -699,7 +791,7 @@ impl Project {
         if stale.is_empty() {
             return Err(original_error);
         }
-        self.write_captures(Some(&stale), None)?;
+        self.write_captures(Some(&stale), None, CaptureTool::Click)?;
         self.load_selected_sources(&selected)
     }
 
@@ -783,43 +875,14 @@ impl Project {
             .ok_or_else(|| format!("the project lock entry for unit `{name}` has no lock"))
     }
 
-    fn load_c_unit(
-        &self,
-        name: &str,
-        sources: &BTreeSet<&str>,
-        lock: &serde_json::Value,
-    ) -> Result<Vec<PreparedCImport>, String> {
-        let unit_lock = self.lock_entry(name, "c", lock)?;
-        let mut unit = self.c_unit(name)?;
-        unit.sources
-            .retain(|source| sources.contains(source.path.as_str()));
-        compiler_import::load_unit(&unit, unit_lock)
-            .map_err(|error| format!("unit `{name}`: {error}"))
-    }
-
-    fn load_cpp_unit(
-        &self,
-        name: &str,
-        logical_source: &str,
-        lock: &serde_json::Value,
-    ) -> Result<cpp_import::PreparedCppImport, String> {
-        let unit_lock = self.lock_entry(name, "c++", lock)?;
-        let (config, sources) = self.cpp_unit(name)?;
-        let source = sources
-            .iter()
-            .find(|source| source.logical_source == logical_source)
-            .expect("the unit lists the selected source");
-        cpp_import::load_unit(&config, source, unit_lock)
-            .map_err(|error| format!("unit `{name}`: {error}"))
-    }
-
     fn load_rust_unit(
         &self,
-        name: &str,
+        selected: &SelectedSource<'_>,
         lock: &serde_json::Value,
     ) -> Result<rust_import::PreparedRustImport, String> {
+        let name = selected.unit;
         let unit_lock = self.lock_entry(name, "rust", lock)?;
-        rust_import::load_unit(&self.rust_unit(name)?, unit_lock)
+        rust_import::load_unit(&self.rust_unit(name)?, unit_lock, selected.spelling)
             .map_err(|error| format!("unit `{name}`: {error}"))
     }
 }
@@ -1147,7 +1210,7 @@ mod tests {
                 }
             }
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = crate::workspace_root();
         let mut locks = Vec::new();
         for directory in ["design", "examples", "integrations", "mdtests", "tests"] {
             visit(&root.join(directory), &mut locks);

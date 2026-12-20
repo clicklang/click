@@ -8,7 +8,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         fact: &SyntaxProposition,
     ) -> Result<Proof<'a>, ClickError> {
-        let (antecedents, _) = crate::surface::proof::driver::fact_application_parts(fact);
+        let (antecedents, _) =
+            crate::surface::proof::driver::fact_application_parts(self.proof.fact_spelling(fact));
         if antecedents.is_empty() {
             return Err(self
                 .proof
@@ -19,14 +20,36 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if direct.is_ok() || implicit_solve_disabled() {
             return direct;
         }
+        // A failed direct application can mean the implication itself
+        // is missing. Only an available implication has antecedents to prove.
+        let source = self
+            .proof
+            .lower_cited_surface_proposition(fact, "`apply` fact")?;
+        if !self.proof.facts().contains_quantified_identity(&source) {
+            return direct.map_err(|error| {
+                error.with_missing_tactic_requirement(
+                    crate::surface::printing::source_click_proposition(fact),
+                )
+            });
+        }
         let mut current = self.proof.clone();
+        let mut residual = &source;
         for antecedent in &antecedents {
-            let lowered =
-                current.lower_cited_surface_proposition(antecedent, "implication antecedent")?;
-            if current.facts().pure_known_available(&lowered) {
+            let Proposition::Implies(lowered, consequent) = residual else {
+                return direct;
+            };
+            residual = consequent;
+            if current.facts().pure_known_available(lowered) {
                 continue;
             }
-            let scope = current.driver().open_have(antecedent.clone())?;
+            let spelling = if self.proof.named_fact(fact).is_some() {
+                current.structural_goal_spelling(lowered).ok_or_else(|| {
+                    current.step_error("cannot spell the captured implication antecedent here")
+                })?
+            } else {
+                antecedent.clone()
+            };
+            let scope = current.driver().open_have(spelling)?;
             let Some(closed) = scope.driver().try_solve_closure()? else {
                 return Err(scope
                     .body()
@@ -47,9 +70,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         application: &TheoremApplication,
     ) -> Result<Proof<'a>, ClickError> {
-        if let Some(steps) = self.proof.named_range_fold_steps(application)? {
-            return self.apply_range_fold_steps(steps);
-        }
         if !matches!(self.proof.context.as_ref(), ProofContext::Execution(_))
             || !self.proof.is_at_function_exit()
             || self.proof.focused_outcome_data().is_some()
@@ -77,7 +97,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_selected_theorem_application(step)
     }
 
-    /// Check the ordinary source steps produced by a named fold-law application.
+    /// Check the ordinary source steps planned by the closer for a range fold.
     pub(in crate::surface::proof) fn apply_range_fold_steps(
         &self,
         steps: Vec<ProofStep>,
@@ -93,18 +113,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         Ok(current)
     }
 
-    /// A written induction application uses ordinary premise proofs when its
-    /// checked step reports a missing prerequisite. Retain those proofs before
-    /// the application. Certificate steps themselves only run the checker.
+    /// Both introducing and applying an induction hypothesis can require
+    /// premises. Prove them in the preceding scope and retain their proofs
+    /// before the checked step. Certificate replay never searches.
     pub(in crate::surface::proof) fn apply_induction_application(
         &self,
-        hypothesis: &str,
-        arguments: &[SyntaxTerm],
+        step: ProofStep,
     ) -> Result<Proof<'a>, ClickError> {
-        let step = ProofStep::ApplyInduction {
-            hypothesis: hypothesis.to_string(),
-            arguments: arguments.to_vec(),
-        };
         if implicit_solve_disabled() {
             return self.apply_step(step);
         }
@@ -125,22 +140,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             if !proved.insert(spelling.surface.clone()) {
                 return Err(refusal);
             }
-            current =
-                current
-                    .driver()
-                    .prove_application_obligation(spelling.surface, true, |_| refusal)?;
+            current = current.driver().prove_application_obligation(
+                spelling.surface,
+                None,
+                true,
+                |_| refusal,
+            )?;
         }
     }
 
     /// An application's missing fact is an ordinary nested proof. Retaining
     /// the joined scope makes the same application replay using checked facts.
-    fn prove_application_obligation(
+    pub(in crate::surface::proof) fn prove_application_obligation(
         &self,
         surface: SyntaxProposition,
+        kernel: Option<Proposition>,
         allow_solve: bool,
         refusal: impl FnOnce(&Proof<'a>) -> ClickError,
     ) -> Result<Proof<'a>, ClickError> {
-        let scope = self.open_have(surface)?;
+        let scope = match kernel {
+            Some(goal) => self.open_have_kernel(goal, surface)?,
+            None => self.open_have(surface)?,
+        };
         if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
             return closed.join();
         }
@@ -178,6 +199,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .surface;
             current = current.driver().prove_application_obligation(
                 surface.clone(),
+                None,
                 allow_solve,
                 |body| {
                     let goal = crate::surface::printing::source_click_proposition(&surface);

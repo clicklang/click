@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) enum ContractRefinementPreparationError {
+pub enum ContractRefinementPreparationError {
     Unsupported(String),
     Incompatible(&'static str),
     Evaluation {

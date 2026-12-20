@@ -1,7 +1,7 @@
 use super::super::tests::bound_return_producer;
 use super::*;
-use crate::kernel::StoredConditionTerm;
-use crate::kernel::{OldMachineTerm, Variable};
+use crate::kernel::Variable;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 fn return_producer_ignores_unrelated_history_and_facts() {
@@ -9,10 +9,7 @@ fn return_producer_ignores_unrelated_history_and_facts() {
         let (mut core, _, mut facts) = bound_return_producer();
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1000 + index)),
-                    OldMachineTerm::constant(0),
-                ),
+                root_condition::int32_equal(int32_var(Variable(1000 + index)), int32_literal(0)),
                 false,
             ));
         }

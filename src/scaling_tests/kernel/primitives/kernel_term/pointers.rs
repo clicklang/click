@@ -140,7 +140,9 @@ fn wide_pointer_component_reads_stay_flat() {
     let costs = [8u64, 32, 128].map(|size| {
         let unrelated = (0..size)
             .map(|index| {
-                element_source().with_element_count(OldMachineTerm::var(Variable(1000200 + index)))
+                element_source().with_element_count(crate::kernel::test_terms::uint64_var(
+                    Variable(1000200 + index),
+                ))
             })
             .collect::<Vec<_>>();
         let mut count =
@@ -167,4 +169,46 @@ fn wide_pointer_component_reads_stay_flat() {
     });
     assert_eq!(costs[0], costs[1], "{costs:?}");
     assert_eq!(costs[1], costs[2], "{costs:?}");
+}
+
+/// Attaching evidence reads only the source allocation's own table: the
+/// work stays constant as unrelated evidence-qualified pointers grow, and a
+/// repeated attachment is one table hit.
+#[test]
+fn evidence_attachment_work_is_independent_of_unrelated_pointers() {
+    let class = CAccessClass::Scalar(CScalarClass::Int);
+    let source_at = |base: u64| {
+        let address = Address::symbolic(Variable(base));
+        Pointer::from_parts(
+            address.clone(),
+            address.clone(),
+            ArrayObject::opaque(Some(address)),
+            ProgramType::Int32.ptr(),
+        )
+    };
+    let mut costs = Vec::new();
+    for size in [16u64, 64, 256] {
+        let unrelated: Vec<_> = (0..size)
+            .map(|index| {
+                source_at(2_000_000 + index)
+                    .with_object_type_evidence(Some(ObjectTypeEvidence::from(class.clone())))
+            })
+            .collect();
+        let source = source_at(3_000_000 + size);
+        let first = source
+            .clone()
+            .with_object_type_evidence(Some(ObjectTypeEvidence::from(class.clone())));
+        let (second, work) = crate::instrumentation::measure_deterministic_work(|| {
+            source
+                .clone()
+                .with_object_type_evidence(Some(ObjectTypeEvidence::from(class.clone())))
+        });
+        assert!(first.shared() == second.shared(), "size={size}");
+        costs.push(work);
+        drop(unrelated);
+    }
+    assert!(
+        costs.windows(2).all(|pair| pair[0] == pair[1]),
+        "costs={costs:?}"
+    );
 }

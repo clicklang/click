@@ -103,10 +103,15 @@ fn framing_is_linear_in_applications_and_ignores_unrelated_facts_and_interval_le
         register_unmarked();
         let v = parameter_base(V);
         let before = SymbolicMemory::new();
-        let end = OldMachineTerm::constant(length);
+        let end = crate::kernel::test_terms::int32_literal(length);
         let after = before.clone().store(element(&v, end.clone()), one());
-        let old = application(&before, &v, OldMachineTerm::constant(0), end.clone());
-        let new = application(&after, &v, OldMachineTerm::constant(0), end);
+        let old = application(
+            &before,
+            &v,
+            crate::kernel::test_terms::int32_literal(0),
+            end.clone(),
+        );
+        let new = application(&after, &v, crate::kernel::test_terms::int32_literal(0), end);
         let (result, work) =
             crate::instrumentation::measure_deterministic_work(|| frame(&old, &new, &[]));
         assert_eq!(result, Ok(1));
@@ -145,7 +150,14 @@ fn repeated_framing_along_a_store_sequence_is_linear() {
         let facts = context(&facts);
         let applications = memories
             .iter()
-            .map(|memory| application(memory, &v, OldMachineTerm::constant(0), bv(HI)))
+            .map(|memory| {
+                application(
+                    memory,
+                    &v,
+                    crate::kernel::test_terms::int32_literal(0),
+                    bv(HI),
+                )
+            })
             .collect::<Vec<_>>();
         let (crossed, work) = crate::instrumentation::measure_deterministic_work(|| {
             applications
@@ -200,8 +212,5 @@ fn retained_offset_summary_does_not_expand_index_dags() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

@@ -9,6 +9,61 @@ pub mod interface;
 pub(crate) mod portable_paths;
 pub mod rust;
 
+/// Render whole importer identifiers, counting each prefix hit before checking its boundary.
+fn render_importer_names(
+    text: &str,
+    prefix: &str,
+    resolve: impl Fn(&str) -> Option<String>,
+    on_candidate: impl Fn(),
+) -> String {
+    render_identifiers(
+        text,
+        |rest| rest.find(prefix),
+        on_candidate,
+        |output, id| {
+            let path = resolve(id)?;
+            output.push_str(&path);
+            Some(())
+        },
+    )
+    .0
+}
+
+// Charge every candidate before testing its boundary. A renderer that
+// declines an identifier leaves the output untouched.
+fn render_identifiers(
+    text: &str,
+    find: impl Fn(&str) -> Option<usize>,
+    on_candidate: impl Fn(),
+    render: impl Fn(&mut String, &str) -> Option<()>,
+) -> (String, bool) {
+    let mut changed = false;
+    let mut output = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = find(rest) {
+        on_candidate();
+        let preceded_by_identifier = rest[..start]
+            .bytes()
+            .last()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+        output.push_str(&rest[..start]);
+        let candidate = &rest[start..];
+        let end = candidate
+            .bytes()
+            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
+            .unwrap_or(candidate.len());
+        let identifier = &candidate[..end];
+        if !preceded_by_identifier && render(&mut output, identifier).is_some() {
+            changed = true;
+        } else {
+            output.push_str(identifier);
+        }
+        rest = &candidate[end..];
+    }
+    output.push_str(rest);
+    (output, changed)
+}
+
 /// The language a program's sources are written in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceLanguage {
@@ -64,7 +119,7 @@ pub enum PreparedProgram {
     Rust(rust::PreparedRustImport),
 }
 impl PreparedProgram {
-    pub(crate) fn prepare_execution(&self) -> Result<std::sync::Arc<PreparedExecution>, String> {
+    pub fn prepare_execution(&self) -> Result<std::sync::Arc<PreparedExecution>, String> {
         match self {
             Self::Cpp(import) => import.prepared_execution(),
             Self::CppLinked(program) => program.prepared_execution(),
@@ -81,7 +136,7 @@ impl PreparedProgram {
         }
     }
     /// The source a function of the program belongs to.
-    pub(crate) fn source_of(&self, function: &str) -> &str {
+    pub fn source_of(&self, function: &str) -> &str {
         match self {
             Self::Cpp(p) => p.logical_source(),
             Self::CppLinked(p) => p.source_of(function).unwrap_or_default(),
@@ -154,7 +209,7 @@ impl ExecutionCache {
 /// A frontend's checked execution and contract-facing metadata. Language-specific
 /// interpretation is complete before the shared verifier consumes this package.
 #[derive(Clone, Debug)]
-pub(crate) struct PreparedExecution {
+pub struct PreparedExecution {
     pub functions: Vec<crate::languages::interface::ImportedFunction>,
     pub layouts: std::sync::Arc<
         std::collections::BTreeMap<String, crate::languages::interface::RecordLayout>,

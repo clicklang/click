@@ -17,7 +17,7 @@
                 "-DLABEL_CAPACITY=32"
               ],
               "click_headers": {
-                "string.h": "42e1f77a451e1c3f375e66af8f44fd8294f9807112f5d74477f64f567ac163d0"
+                "string.h": "5ae67b9e316a847eb0523839b3ce192613ebb48061f9676d5fb19908454777ac"
               },
               "local_dependencies": {
                 "label.h": "6c588c7e8f6e1180c63f8a38a72de5ee0ae7bfc8d2d5574752fab41d5b2e8c91"
@@ -198,11 +198,11 @@
         "sources": {
           "label_copy.c": {
             "artifact": {
-              "bytes": 779,
+              "bytes": 823,
               "path": ".click/captures/label/label_copy.c.i",
-              "sha256": "245ade435fff865d5c317f1fb7bf5edf2b2312d155c74537156cb46793c17a3f"
+              "sha256": "20274cce7f9f07866c9fe338d6db38387c73e5e144d9e871a6a672f48a96c38c"
             },
-            "identity": "f03b8365aacf0523947960731623cf1b0da8f7c60303eff27b892e12b30526b4",
+            "identity": "87dce32260a5cb4894e170e8c2575c9d8393f18e3bab0ebb89f23e970c27fccb",
             "inputs": {
               "$project/label.h": "6c588c7e8f6e1180c63f8a38a72de5ee0ae7bfc8d2d5574752fab41d5b2e8c91",
               "label_copy.c": "c2165466d1be7415e6a17011bb5808b1c6f09a228692fcc9a6af3fa34d2312bc"
@@ -214,7 +214,7 @@
               "path": ".click/captures/label/label_fit.c.i",
               "sha256": "94dbb747ca3f57be0cbb7a5d715e8f5803a163c3189a58274a2dd7901b828485"
             },
-            "identity": "06c3a015e59dedb3cfaa6f726acf3aff3d0e064b0edec7da993c38ef0b881c60",
+            "identity": "ebaf40eea6823d2ac3c6fa63e29839e972da55a08347b5c361dbc879f09b277d",
             "inputs": {
               "$project/include/label_config.h": "0df31092d5991f82d9d0dd156449f5932420fd74b247881d717bff19542fc3b8",
               "$project/label.h": "6c588c7e8f6e1180c63f8a38a72de5ee0ae7bfc8d2d5574752fab41d5b2e8c91",

@@ -195,12 +195,10 @@ loop {
 }
 ```
 
-`initialize` is a pure proof of all invariants at the actual loop entry. Its
-script may use exactly `reveal(predicate(args))`, `apply(theorem(args))`, `have`,
-`close()`, `rewrite(...)`, `all`, `cases`, and
-proof-level `if`;
-anything else is rejected with `` `initialize` is a pure proof and cannot use
-`<tactic>` ``. `maintain` assumes all invariants and the loop condition,
+`initialize` is one proposition proof at the actual loop entry. It can use
+the facts and resources available there. The program stays at that point
+throughout the proof, so execution tactics such as `step()` cannot run.
+`maintain` assumes all invariants and the loop condition,
 executes one complete body iteration, and proves all invariants again. Either
 proof may be omitted; bounded automation owned by the `loop` keyword supplies
 an omitted phase. Expanding that keyword writes all omitted phases explicitly.
@@ -227,41 +225,41 @@ Two kinds of `if` keep their arms as separate paths: one with an arm that
 leaves another way (a `break`, a `continue`, a `return`), and the body's last
 statement, which has nothing after it to walk twice.
 
-An invariant's side conditions are invariant content. These are what its
-terms need to denote a value: that `i + 1` does not overflow in
-`to_integer(i + 1)`, that an integer converted back to `int32` fits, or the
-span half of a stated range (see [Viewable ranges](viewability.md)). The
-head, the body and the exit assume them with the invariant, so the entry and
-every back edge owe them: each is an entry goal of its own beside the
-invariant's body, proved by that invariant's proof, and a member of the
-back-edge bundle. An entry that cannot establish one is refused by naming it,
-as in ``loop 0 invariant 1 entry, owing `defined((i + 1))` ``.
+## What `initialize` proves
 
-## How an `initialize` script divides up
+The goal is the conjunction of the declared invariants and the side conditions
+needed to read them. For example, `to_integer(i + 1)` requires the machine
+addition to be defined, and a [viewable range](viewability.md) requires its
+byte span to fit. The loop head and exit may rely on those conditions, so
+initialization and every back edge must establish them.
 
-Each invariant gets its own entry goal, so an `initialize by { ... }` script is
-read as three parts, in this order:
+The script runs once, in written order. A `have P` proves exactly `P` and
+makes it available to later steps. This holds even if several invariants
+say `P`. The order of the `have`s need not match the declarations.
+For example, given `invariant i >= 0;` and `invariant i <= n;` in a loop
+entered with `i == 0` and `n >= 0`, the following script proves the second
+bound first.
 
-- a leading run of `reveal(predicate(args))` and `have` steps that name something
-  other than an invariant. These are *helpers*: each is proved once, where it
-  is written, and its fact is available to everything below it.
-- one `have` per declared invariant, in declaration order, naming the
-  invariant exactly as the `loop` head writes it. Such a `have` is that
-  invariant's own proof, and no other invariant reads it.
-- an optional trailing `close()`.
+<!-- verified-example: mdtests/loop_initialize_smart_have_per_invariant.md -->
+```click
+initialize by {
+    have i <= n;
+    have i >= 0;
+}
+```
 
-A script that does not name the invariants individually — `initialize by
-close();`, or a helper prefix followed by `close()` — is one shared proof: every
-invariant's entry goal is proved by the same remaining steps, with the helper
-facts already available.
+The explicit or implicit `close()` first tries to close the whole goal
+from available facts. If needed, it proves remaining members in declaration
+order, including each declaration's side conditions before its body.
+A failure names the declaration and the condition still owed
+([`loop_invariant_viewable_range_span_is_owed_at_entry.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_invariant_viewable_range_span_is_owed_at_entry.md)).
 
-That division is what expansion prints. A smart tactic inside an invariant's
-own `have` expands to the same `have` with a checked body, left where it was
-written; a trailing `close()` that stands for the rest of the phase expands to
-one `have` per invariant, and the helpers above it are not copied into them. A
-`close()` written after the invariants are already named contributes nothing,
-so expanding it removes it. `maintain by close();` is the same whole-phase shape
-one phase over, and expands to the planned preservation proof.
+`click expand` retains each written step at its source location. A generated
+`have` states the actual condition proved. For example, in
+[`loop_initialize_narrows_a_held_range_under_a_universal.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_initialize_narrows_a_held_range_under_a_universal.md),
+the proof of `viewable(a[0..k])` and the proof that the span fits have
+different conclusions. The latter states `k <= 1073741823` under the same
+quantifier and hypothesis. A written proof of viewability runs only once.
 
 ## What invariants do
 
@@ -331,16 +329,15 @@ a conjunct that refutes an arm of a folded modeled instance can give the next
 conjunct the authority to read through it. That is the arm selection described
 under [structural loop measures](#structural-loop-measures).
 
-A `||` guard is the mirror image, and joins the same way on the way *in*.
-`while (a > 0 || b > 0)` has one way out and one way in per operand that can
-start an iteration, and the body is proved once against every entry path. So
-the entry paths export their join too: everything they all state, plus the
-disjunction of what each one states alone, here `a > 0 or b > 0`, in the
-guard's short-circuit order rather than the order the paths were enumerated.
-Each entry path checks the written `maintain` body under its own guard facts.
-Its tactics may produce different certificates on different paths; retained
-proofs and expansions keep those certificates under the corresponding entry
-guards. A proof can also use `cases` over the common entry disjunction:
+A short-circuit guard can also have several ways into the body.
+For `while (a > 0 || b > 0)`, the verifier checks that each operand can be
+read on the paths that evaluate it. It then joins the true paths at the
+loop head and runs `maintain` once. The proof gets the facts common to
+the paths and their disjunction, here `a > 0 or b > 0`. This also means
+a nested loop has one initialization proof even if several operands
+can start the outer iteration.
+
+Use `cases` when each way in needs a different argument.
 
 <!-- verified-example: mdtests/loop_disjunctive_guard_entry_join.md -->
 ```click

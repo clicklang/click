@@ -9,15 +9,7 @@ fn loadable_count_production_retains_growing_bound_dags() {
             } else {
                 MachineIntegerType::Int32
             };
-            let zero = if wide {
-                OldMachineTerm::uint64_constant(0)
-            } else {
-                OldMachineTerm::constant(0)
-            };
-            let mut end = KernelTerm::retained_machine_operand(
-                format,
-                MachineOperandView::Old(&OldMachineTerm::var(Variable(10993702))),
-            );
+            let mut end = crate::kernel::test_terms::machine_variable(format, Variable(10993702));
             for _ in 0..size {
                 end = KernelTerm::machine_binary_shared(
                     format,
@@ -25,17 +17,17 @@ fn loadable_count_production_retains_growing_bound_dags() {
                     [end.clone(), end],
                 );
             }
-            let mut range = if wide {
-                MemoryRange::new_wide(Address::symbolic(Variable(10993703)), zero.clone(), zero, 1)
-            } else {
-                MemoryRange::new_with_element_width(
-                    Address::symbolic(Variable(10993703)),
-                    zero.clone(),
-                    zero,
+            let base = Address::symbolic(Variable(10993703));
+            let range = if wide {
+                crate::kernel::test_terms::uint64_range(
+                    base,
+                    crate::kernel::test_terms::uint64_literal(0),
+                    end.clone(),
                     1,
                 )
+            } else {
+                crate::kernel::test_terms::int32_width_range(base, 0, &end, 1)
             };
-            range.end_bound = StoredMachineTerm::from_value(end.clone().into()).unwrap();
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..32 {
@@ -180,7 +172,7 @@ fn a_loadability_fact_quotes_its_point_state_under_stacked_views() {
                 top.memory(),
                 top.memory_point(),
                 base.clone(),
-                OldMachineTerm::constant(4).into(),
+                crate::kernel::StoredMachineTerm::from(4),
                 false,
             )
         });

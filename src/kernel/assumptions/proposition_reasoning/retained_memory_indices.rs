@@ -3,18 +3,8 @@ use crate::kernel::{
     KernelTerm, KernelTermExport, MachineBinaryOp, MachineCastSpelling, VerificationSession,
 };
 
-fn shared(value: &OldMachineTerm) -> KernelTerm {
-    KernelTerm::retained_machine_operand(MachineIntegerType::Int32, MachineOperandView::Old(value))
-}
-fn binary(
-    format: MachineIntegerType,
-    op: MachineBinaryOp,
-    a: OldMachineTerm,
-    b: OldMachineTerm,
-) -> OldMachineTerm {
-    OldMachineTerm::written_binary(format, op, a, b)
-}
-fn reads() -> [OldMachineTerm; 3] {
+use crate::kernel::test_terms::{self as terms, machine_binary as binary};
+fn reads() -> [KernelTerm; 3] {
     let pointer = Address::new("retained-retained_state".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new()
         .with_block(pointer.base.clone(), 64)
@@ -25,13 +15,27 @@ fn reads() -> [OldMachineTerm; 3] {
         .clone()
         .store(pointer.clone(), ProgramValue::int32_literal(3));
     [memory, separate, overlap].map(|memory| {
-        OldMachineTerm::read_named(
+        terms::machine_read(
+            MachineIntegerType::Int32,
             ProgramPoint::unplaced(&(crate::kernel::intern_memory(memory))),
-            Box::new(pointer.clone()),
+            pointer.clone(),
             LoadKind::Int32,
         )
     })
 }
+fn assert_source_cells_cold(read: &KernelTerm) {
+    let (point, _, _) = MachineOperandView::Shared(read)
+        .written_read_parts()
+        .unwrap();
+    let source = point.seen_memory();
+    let cells = source.memory().cells.concrete();
+    assert!(!cells.is_empty());
+    for (_, value) in cells.iter() {
+        let root = value.value().shared().expect("retained cell");
+        assert!(!root.has_boxed_machine_output());
+    }
+}
+
 fn scaled(root: &KernelTerm) -> AddressOffset {
     AddressOffset::int32_scaled(
         MachineOperandView::Shared(root).retain(MachineIntegerType::Int32),
@@ -40,7 +44,7 @@ fn scaled(root: &KernelTerm) -> AddressOffset {
 }
 
 #[test]
-fn state_indices_preserve_native_syntax_and_frame_limits() {
+fn state_indices_preserve_operand_syntax_and_frame_limits() {
     let _session = VerificationSession::enter();
     let context = PureFactContext::new();
     let [before, separate, overlap] = reads();
@@ -55,39 +59,22 @@ fn state_indices_preserve_native_syntax_and_frame_limits() {
             MachineBinaryOp::Multiply,
             MachineBinaryOp::BitwiseAnd,
         ] {
-            let left = binary(format, op, before.clone(), OldMachineTerm::constant(1));
+            let left = binary(format, op, before.clone(), terms::int32_literal(1));
             for (read, allowed) in [
                 (&before, true),
                 (
                     &separate,
-                    format.format().bits() == 32 && op != MachineBinaryOp::BitwiseAnd,
+                    format.bits() == 32 && op != MachineBinaryOp::BitwiseAnd,
                 ),
                 (&overlap, false),
             ] {
-                let right = binary(format, op, read.clone(), OldMachineTerm::constant(1));
-                assert_eq!(
-                    context.bitvector_terms_state_equivalent(&left, &right),
-                    allowed,
-                    "native {format:?} {op:?}"
-                );
-                let (a, b) = (shared(&left), shared(&right));
+                let right = binary(format, op, read.clone(), terms::int32_literal(1));
+                let a = left.with_machine_observation_type(MachineIntegerType::Int32);
+                let b = right.with_machine_observation_type(MachineIntegerType::Int32);
                 let exports = KernelTermExport::machine_export_count();
-                for (a, b) in [
-                    (
-                        MachineOperandView::Shared(&a),
-                        MachineOperandView::Shared(&b),
-                    ),
-                    (
-                        MachineOperandView::Shared(&a),
-                        MachineOperandView::Old(&right),
-                    ),
-                    (
-                        MachineOperandView::Old(&left),
-                        MachineOperandView::Shared(&b),
-                    ),
-                ] {
+                for (a, b) in [(&left, &right), (&a, &b), (&a, &right), (&left, &b)] {
                     assert_eq!(
-                        context.operands_state_equivalent(a, b),
+                        context.operands_state_equivalent(a.into(), b.into()),
                         allowed,
                         "{format:?} {op:?}"
                     );
@@ -96,23 +83,35 @@ fn state_indices_preserve_native_syntax_and_frame_limits() {
             }
         }
     }
-    let cast =
-        |value| OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, Box::new(value));
+    for read in [&before, &separate, &overlap] {
+        assert_source_cells_cold(read);
+    }
+    let cast = |value| {
+        terms::machine_cast_spelled(
+            MachineCastSpelling::Int64From32,
+            MachineIntegerType::Int32,
+            MachineIntegerType::Int64,
+            value,
+        )
+    };
     for (a, b, expected) in [
         (cast(before.clone()), cast(before.clone()), true),
         (cast(before.clone()), cast(separate.clone()), false),
-        (
-            OldMachineTerm::constant(1),
-            OldMachineTerm::uint32_constant(1),
-            false,
-        ),
-        (OldMachineTerm::var(Variable(994100)), before, false),
+        (terms::int32_literal(1), terms::uint32_literal(1), false),
+        (terms::int32_variable(994100), before, false),
     ] {
-        assert_eq!(context.bitvector_terms_state_equivalent(&a, &b), expected);
+        assert_eq!(
+            context.operands_state_equivalent((&a).into(), (&b).into()),
+            expected
+        );
         assert_eq!(
             context.operands_state_equivalent(
-                MachineOperandView::Shared(&shared(&a)),
-                MachineOperandView::Shared(&shared(&b))
+                MachineOperandView::Shared(
+                    &a.with_machine_observation_type(MachineIntegerType::Int32)
+                ),
+                MachineOperandView::Shared(
+                    &b.with_machine_observation_type(MachineIntegerType::Int32)
+                )
             ),
             expected
         );
@@ -125,16 +124,11 @@ fn state_source_index_matches_retained_signed_and_unsigned_ring_terms() {
     let [before, separate, overlap] = reads();
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
         let offsets = [before.clone(), separate.clone(), overlap.clone()].map(|read| {
-            let native = binary(
-                format,
-                MachineBinaryOp::Add,
-                read,
-                OldMachineTerm::constant(1),
-            );
-            let root = shared(&native);
+            let native = binary(format, MachineBinaryOp::Add, read, terms::int32_literal(1));
+            let root = native.with_machine_observation_type(MachineIntegerType::Int32);
             assert_eq!(
                 operand_fingerprint(
-                    MachineOperandView::Old(&native),
+                    MachineOperandView::Shared(&native),
                     OperandFingerprintPolicy::MemoryState(true)
                 ),
                 operand_fingerprint(
@@ -152,13 +146,20 @@ fn state_source_index_matches_retained_signed_and_unsigned_ring_terms() {
             true,
         );
         let parent = PureFactContext::new();
-        let context = parent.clone().assume_proposition(fact.clone());
         let exports = KernelTermExport::machine_export_count();
+        let context = parent.clone().assume_proposition(fact.clone());
+        // Registration follows the exact source cell to collect its dependencies.
+        // Both registration and subsequent lookups leave that cell unprojected.
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_source_cells_cold(&before);
         assert!(context.has_pointer_offset_state_fact(&target, &end.clone()));
         assert!(context.has_pointer_offset_state_fact(&end.clone(), &target));
         assert!(!context.has_pointer_offset_state_fact(&changed, &end.clone()));
         assert!(!parent.has_pointer_offset_state_fact(&target, &end.clone()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for read in [&before, &separate, &overlap] {
+            assert_source_cells_cold(read);
+        }
     }
 }
 
@@ -174,11 +175,12 @@ fn cached_state_syntax_never_caches_context_authority() {
         )
     });
     let roots = pointers.each_ref().map(|pointer| {
-        shared(&OldMachineTerm::read_named(
+        terms::machine_read(
+            MachineIntegerType::Int32,
             ProgramPoint::unplaced(&memory),
-            Box::new(pointer.clone()),
+            pointer.clone(),
             LoadKind::Int32,
-        ))
+        )
     });
     let fact = Proposition::condition_is(
         StoredConditionTerm::address_offset_equal(

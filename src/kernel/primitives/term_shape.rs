@@ -1,27 +1,25 @@
-//! The arithmetic shape of a [`OldMachineTerm`]: which operator a node
-//! applies and to which operands. Traversals that rebuild or describe every
-//! node keep their own arms for the variants they treat specially and handle
-//! the uniform arithmetic variants through this split and its rebuild.
+//! Arithmetic operators and their selected operands. A traversal handles
+//! expressions with a binder or guard separately from these operations.
 
 use super::*;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, cast_op};
 
-/// A two-operand arithmetic [`OldMachineTerm`] operator.
+/// A two-operand arithmetic operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) enum BitvectorBinaryOp {
-    /// A format-carrying machine operator ([`OldMachineTerm::RetainedBinary`]).
+pub enum BitvectorBinaryOp {
+    /// The machine operator and its evaluation format.
     Machine(MachineIntegerType, MachineBinaryOp),
     Float32(FloatBinaryOperator),
     Float64(FloatBinaryOperator),
 }
 
-/// A one-operand arithmetic [`OldMachineTerm`] operator or conversion.
+/// A one-operand arithmetic operator or conversion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorUnaryOp {
-    /// A format-carrying machine operator ([`OldMachineTerm::RetainedUnary`]).
+    /// The machine operator and its evaluation format.
     Machine(MachineIntegerType, MachineUnaryOp),
-    /// A conversion ([`OldMachineTerm::Cast`]): its spelling and formats.
+    /// The written conversion and its source and destination formats.
     Cast {
         spelling: MachineCastSpelling,
         from: MachineIntegerType,
@@ -31,160 +29,34 @@ pub(crate) enum BitvectorUnaryOp {
     Float64Negate,
 }
 
-/// The operator and format of a machine operator node, or the spelling of a
-/// conversion, which its variant alone does not name
-/// ([`OldMachineTerm::machine_operator`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum MachineOperator {
-    Binary(MachineBinaryOp, MachineIntegerType),
-    Unary(MachineUnaryOp, MachineIntegerType),
-    Cast(MachineCastSpelling),
-}
-
-impl OldMachineTerm {
-    /// The operator and format of a `Binary` or `Unary` node and the
-    /// spelling of a `Cast`, `None` for any other. Code that compares nodes
-    /// by variant (a discriminant test, a shape hash) compares this too,
-    /// since one variant spells every machine operator and every
-    /// conversion.
-    pub(crate) fn machine_operator(&self) -> Option<MachineOperator> {
-        match self {
-            Self::RetainedBinary { op, format, .. } => Some(MachineOperator::Binary(*op, *format)),
-            Self::RetainedUnary(unary) => {
-                let (format, op, _) = unary.parts();
-                Some(MachineOperator::Unary(op, format))
-            }
-            Self::Cast { spelling, .. } => Some(MachineOperator::Cast(*spelling)),
-            _ => None,
+impl<'a> MachineOperandView<'a> {
+    /// Load comparisons inspect the selected children at each operator's format.
+    pub(in crate::kernel) fn bitvector_binary(self) -> Option<(BitvectorBinaryOp, [Self; 2])> {
+        if let Some((format, op, operands)) = self.binary() {
+            return Some((BitvectorBinaryOp::Machine(format, op), operands));
         }
+        let float = self.float_operation()?;
+        let (operator, operands) = float.binary_roots()?;
+        let op = match float.format() {
+            KernelFloatType::Float32 => BitvectorBinaryOp::Float32(operator),
+            KernelFloatType::Float64 => BitvectorBinaryOp::Float64(operator),
+        };
+        Some((op, operands.map(Self::Shared)))
     }
 
-    /// The operator and operands of a two-operand arithmetic node, or `None`
-    /// for every other variant.
-    pub(crate) fn as_binary(&self) -> Option<(BitvectorBinaryOp, &Self, &Self)> {
-        match self {
-            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
-            Self::RetainedBinary {
-                format,
-                op,
-                left,
-                right,
-            } => Some((BitvectorBinaryOp::Machine(*format, *op), left, right)),
-            Self::FloatArithmetic(operation) => operation.binary_spelling(),
-
-            OldMachineTerm::RetainedLiteral(_)
-            | Self::RetainedVariable(_)
-            | Self::If { .. }
-            | Self::RangeFold { .. }
-            | Self::PureFunctionApplication { .. }
-            | Self::ClickFunctionApplication { .. }
-            | Self::AlgebraicMatch { .. }
-            | Self::MemoryLoad(..)
-            | Self::IntegerAddress(_, _)
-            | Self::IntegerToMachine { .. }
-            | Self::RetainedUnary(_)
-            | Self::Cast { .. }
-            | Self::BoolCast { .. } => None,
+    pub(in crate::kernel) fn bitvector_unary(self) -> Option<(BitvectorUnaryOp, Self)> {
+        if let Some((format, op, operand)) = self.unary() {
+            return Some((BitvectorUnaryOp::Machine(format, op), operand));
         }
-    }
-
-    /// The operator and operand of a one-operand arithmetic node or
-    /// conversion, or `None` for every other variant.
-    pub(crate) fn as_unary(&self) -> Option<(BitvectorUnaryOp, &Self)> {
-        match self {
-            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
-            Self::RetainedUnary(unary) => {
-                let (format, op, _) = unary.parts();
-                Some((BitvectorUnaryOp::Machine(format, op), unary.written_child()))
-            }
-            Self::Cast {
-                spelling,
-                value,
-                from,
-                to,
-            } => Some((
-                BitvectorUnaryOp::Cast {
-                    spelling: *spelling,
-                    from: *from,
-                    to: *to,
-                },
-                value,
-            )),
-            Self::FloatArithmetic(operation) => operation.unary_spelling(),
-
-            OldMachineTerm::RetainedLiteral(_)
-            | Self::RetainedVariable(_)
-            | Self::If { .. }
-            | Self::RangeFold { .. }
-            | Self::PureFunctionApplication { .. }
-            | Self::ClickFunctionApplication { .. }
-            | Self::AlgebraicMatch { .. }
-            | Self::MemoryLoad(..)
-            | Self::IntegerAddress(_, _)
-            | Self::IntegerToMachine { .. }
-            | crate::kernel::binary_machine_term!(..)
-            | Self::BoolCast { .. } => None,
+        if let Some((spelling, from, to, operand)) = self.cast() {
+            return Some((BitvectorUnaryOp::Cast { spelling, from, to }, operand));
         }
-    }
-}
-
-impl OldMachineTerm {
-    /// The discriminant the derived order and hash read first: a word of a
-    /// lower rank orders before one of a higher rank.
-    pub(crate) fn variant_rank(&self) -> isize {
-        match self {
-            Self::RetainedLiteral(_) => 0,
-            Self::RetainedVariable(_) => 1,
-            Self::RetainedBinary { .. } => 2,
-            Self::RetainedUnary(_) => 3,
-            Self::If { .. } => 4,
-            Self::RangeFold { .. } => 5,
-            Self::PureFunctionApplication { .. } => 6,
-            Self::ClickFunctionApplication { .. } => 7,
-            Self::AlgebraicMatch { .. } => 8,
-            Self::MemoryLoad(..) => 9,
-            Self::IntegerAddress(..) => 10,
-            Self::IntegerToMachine { .. } => 11,
-            Self::Cast { .. } => 12,
-            Self::FloatArithmetic(_) => 13,
-            Self::BoolCast { .. } => 17,
-            Self::SharedLeaf(_) => 18,
-            Self::PureApplicationCount(_) => 19,
-        }
-    }
-}
-
-impl OldMachineTerm {
-    /// The bare legacy-spelled conversion node of `value`, at the formats
-    /// its spelling fixes ([`MachineCastSpelling::legacy_formats`]).
-    pub(crate) fn legacy_cast(spelling: MachineCastSpelling, value: Box<Self>) -> Self {
-        let (from, to) = spelling
-            .legacy_formats()
-            .expect("a legacy conversion spelling");
-        Self::Cast {
-            spelling,
-            value,
-            from,
-            to,
-        }
-    }
-
-    /// The bare conversion node of `value` with this spelling, without
-    /// folding. A legacy spelling takes its own formats, whatever `from` and
-    /// `to` say ([`MachineCastSpelling::legacy_formats`]).
-    pub(crate) fn cast_node(
-        spelling: MachineCastSpelling,
-        from: MachineIntegerType,
-        to: MachineIntegerType,
-        value: Self,
-    ) -> Self {
-        let (from, to) = spelling.legacy_formats().unwrap_or((from, to));
-        Self::Cast {
-            spelling,
-            value: Box::new(value),
-            from,
-            to,
-        }
+        let float = self.float_operation()?;
+        let op = match float.format() {
+            KernelFloatType::Float32 => BitvectorUnaryOp::Float32Negate,
+            KernelFloatType::Float64 => BitvectorUnaryOp::Float64Negate,
+        };
+        Some((op, Self::Shared(float.negated_root()?)))
     }
 }
 
@@ -202,7 +74,7 @@ impl BitvectorUnaryOp {
 impl BitvectorBinaryOp {
     /// The C spelling of the operator. Signed and unsigned forms of one
     /// operation share a spelling.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Machine(_, op) => op.program_symbol(),
             Self::Float32(operator) | Self::Float64(operator) => match operator {
@@ -214,13 +86,9 @@ impl BitvectorBinaryOp {
         }
     }
 
-    /// Whether the operator is a float operation.
-    pub(crate) fn is_float(self) -> bool {
-        matches!(self, Self::Float32(_) | Self::Float64(_))
-    }
-
     /// Whether the operator is a 32-bit machine operator, which reads words.
     /// Some traversals rebuild exactly these as bare nodes.
+    #[cfg(test)]
     pub(crate) fn is_bitvector32(self) -> bool {
         matches!(
             self,
@@ -228,108 +96,54 @@ impl BitvectorBinaryOp {
         )
     }
 
-    /// Applies the operator through its smart constructor.
-    pub(crate) fn build(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        match self {
-            Self::Machine(format, op) => OldMachineTerm::machine_binary(format, op, left, right),
-            Self::Float32(operator) => crate::kernel::KernelFloatType::Float32
-                .evaluated_machine_binary(left, right, operator),
-            Self::Float64(operator) => crate::kernel::KernelFloatType::Float64
-                .evaluated_machine_binary(left, right, operator),
-        }
-    }
-
-    /// Applies the operator as the bare node, without folding or
-    /// normalization.
-    pub(crate) fn build_raw(self, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        // A 32-bit operator's constant operands are spelled in its format.
-        let (left, right) = match self {
-            Self::Machine(format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), _) => {
-                (left.constant_in32(format), right.constant_in32(format))
-            }
-            _ => (left, right),
-        };
-        let (left, right) = (Box::new(left), Box::new(right));
+    #[cfg(test)]
+    fn on_variables(self, left: Variable, right: Variable) -> KernelTerm {
+        let arguments =
+            |ty| [left, right].map(|v| KernelTerm::variable(KernelType::Program(ty), v));
         match self {
             Self::Machine(format, op) => {
-                OldMachineTerm::written_binary(format, op, *(left), *(right))
+                KernelTerm::machine_binary_shared(format, op, arguments(format.program_type()))
             }
-            Self::Float32(operator) => {
-                crate::kernel::KernelFloatType::Float32.written_binary(operator, [&left, &right])
-            }
-            Self::Float64(operator) => {
-                crate::kernel::KernelFloatType::Float64.written_binary(operator, [&left, &right])
-            }
+            Self::Float32(op) => KernelTerm::float_binary(
+                KernelFloatType::Float32,
+                op,
+                arguments(ProgramType::Float32),
+            )
+            .unwrap(),
+            Self::Float64(op) => KernelTerm::float_binary(
+                KernelFloatType::Float64,
+                op,
+                arguments(ProgramType::Float64),
+            )
+            .unwrap(),
         }
     }
 }
 
 impl BitvectorUnaryOp {
-    /// Whether the operator is a float negation.
-    pub(crate) fn is_float(self) -> bool {
-        matches!(self, Self::Float32Negate | Self::Float64Negate)
-    }
-
     /// Whether the operator converts an integer between C widths.
     pub(crate) fn is_width_conversion(self) -> bool {
         matches!(self, Self::Cast { .. })
     }
 
-    /// Whether the operator is the 32-bit word complement. Some traversals
-    /// rebuild exactly the 32-bit word operators as bare nodes.
-    pub(crate) fn is_bitvector32(self) -> bool {
-        matches!(
-            self,
-            Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
-        )
-    }
-
-    /// Applies the operator through its smart constructor.
-    pub(crate) fn build(self, value: OldMachineTerm) -> OldMachineTerm {
+    #[cfg(test)]
+    pub(crate) fn on_variable(self, variable: Variable) -> KernelTerm {
+        let value = |ty| KernelTerm::variable(KernelType::Program(ty), variable);
         match self {
-            Self::Machine(format, op) => OldMachineTerm::machine_unary(format, op, value),
-            Self::Cast { spelling, from, to } => match spelling {
-                MachineCastSpelling::Generic => {
-                    OldMachineTerm::machine_integer_cast(from, to, value)
-                }
-                MachineCastSpelling::Int64From32 => OldMachineTerm::int64_from_32(value),
-                MachineCastSpelling::UInt64From32 => OldMachineTerm::uint64_from_32(value),
-                MachineCastSpelling::UInt32From64 => OldMachineTerm::uint32_from_64(value),
-                MachineCastSpelling::Int64FromUInt32 => OldMachineTerm::int64_from_uint32(value),
-                MachineCastSpelling::UInt64FromInt32 => OldMachineTerm::uint64_from_int32(value),
-                MachineCastSpelling::UInt64FromInt64 => OldMachineTerm::uint64_from_int64(value),
-            },
+            Self::Machine(format, op) => {
+                KernelTerm::machine_unary_shared(format, op, value(format.program_type()))
+            }
+            Self::Cast { spelling, from, to } => {
+                KernelTerm::machine_cast_shared(spelling, from, to, value(from.program_type()))
+            }
             Self::Float32Negate => {
-                crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(value)
+                KernelTerm::float_negate(KernelFloatType::Float32, value(ProgramType::Float32))
+                    .unwrap()
             }
             Self::Float64Negate => {
-                crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(value)
+                KernelTerm::float_negate(KernelFloatType::Float64, value(ProgramType::Float64))
+                    .unwrap()
             }
-        }
-    }
-
-    /// Applies the operator as the bare node, without folding or
-    /// normalization.
-    pub(crate) fn build_raw(self, value: OldMachineTerm) -> OldMachineTerm {
-        let value = match self {
-            Self::Machine(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
-            | cast_op!(Int64From32)
-            | cast_op!(UInt64From32)
-            | cast_op!(Int64FromUInt32)
-            | cast_op!(UInt64FromInt32) => value.constant_word32(),
-            _ => value,
-        };
-        let value = Box::new(value);
-        match self {
-            Self::Machine(format, op) => OldMachineTerm::written_unary(format, op, *value),
-            Self::Cast { spelling, from, to } => OldMachineTerm::Cast {
-                spelling,
-                value,
-                from,
-                to,
-            },
-            Self::Float32Negate => crate::kernel::KernelFloatType::Float32.written_negate(&value),
-            Self::Float64Negate => crate::kernel::KernelFloatType::Float64.written_negate(&value),
         }
     }
 }
@@ -339,7 +153,7 @@ impl BitvectorUnaryOp {
 /// equality's format as `int32` (rule K6, [`CompareRelation::fact_format`]),
 /// as [`StoredConditionTerm`]'s do; the format itself is kept for presentation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum BitvectorComparisonOp {
+pub enum BitvectorComparisonOp {
     Compare(MachineIntegerType, CompareRelation),
     Overflows(MachineIntegerType, OverflowOperation),
 }
@@ -389,7 +203,7 @@ impl Ord for BitvectorComparisonOp {
 
 impl CompareRelation {
     /// The same comparison with its operands exchanged.
-    pub(in crate::kernel) fn mirrored(self) -> Self {
+    pub fn mirrored(self) -> Self {
         match self {
             Self::Equal => Self::Equal,
             Self::LessThan => Self::GreaterThan,
@@ -399,7 +213,18 @@ impl CompareRelation {
         }
     }
 
-    pub(crate) fn holds<T: Ord>(self, left: T, right: T) -> bool {
+    /// Equality has no complement in this relation set.
+    pub(in crate::kernel) fn order_complement(self) -> Option<Self> {
+        Some(match self {
+            Self::LessThan => Self::GreaterEqual,
+            Self::LessEqual => Self::GreaterThan,
+            Self::GreaterThan => Self::LessEqual,
+            Self::GreaterEqual => Self::LessThan,
+            Self::Equal => return None,
+        })
+    }
+
+    pub fn holds<T: Ord>(self, left: T, right: T) -> bool {
         match self {
             Self::LessThan => left < right,
             Self::LessEqual => left <= right,
@@ -459,7 +284,7 @@ impl CompareRelation {
     }
 
     /// The C spelling of the relation.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::LessThan => "<",
             Self::LessEqual => "<=",
@@ -472,7 +297,7 @@ impl CompareRelation {
 
 impl OverflowOperation {
     /// The C spelling of the operation.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Add => "+",
             Self::Subtract => "-",
@@ -486,7 +311,7 @@ impl OverflowOperation {
 impl MachineBinaryOp {
     /// The C spelling of the operator. Signed and unsigned forms share a
     /// spelling.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Add => "+",
             Self::Subtract => "-",
@@ -504,7 +329,7 @@ impl MachineBinaryOp {
 
 impl BitvectorComparisonOp {
     /// The format whose values the operands are read as.
-    pub(crate) fn format(self) -> MachineIntegerType {
+    pub fn format(self) -> MachineIntegerType {
         match self {
             Self::Compare(format, _) | Self::Overflows(format, _) => format,
         }
@@ -512,7 +337,7 @@ impl BitvectorComparisonOp {
 
     /// The C spelling of the comparison, or of the operation an overflow test
     /// guards. Signed and unsigned forms share a spelling.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Compare(_, relation) => relation.program_symbol(),
             Self::Overflows(_, op) => op.program_symbol(),
@@ -521,13 +346,13 @@ impl BitvectorComparisonOp {
 
     /// Whether the condition is an overflow test of the operation
     /// [`Self::program_symbol`] spells, rather than a comparison.
-    pub(crate) fn is_overflow(self) -> bool {
+    pub fn is_overflow(self) -> bool {
         matches!(self, Self::Overflows(..))
     }
 
     /// The machine type the operands are read as. 64-bit equality ignores
     /// signedness, so it reads its operands as bare 64-bit words.
-    pub(crate) fn operand_type(self) -> &'static str {
+    pub fn operand_type(self) -> &'static str {
         match self {
             Self::Compare(MachineIntegerType::Int64, CompareRelation::Equal) => "bits64",
             other => other.format().name(),
@@ -545,22 +370,6 @@ impl BitvectorComparisonOp {
             }
             Self::Overflows(format, operation) => {
                 StoredConditionTerm::written_overflow(format, operation, operands)
-            }
-        }
-    }
-
-    /// Applies the comparison through its smart constructor.
-    pub(crate) fn build(
-        self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> crate::kernel::StoredConditionTerm {
-        match self {
-            Self::Compare(format, relation) => {
-                StoredConditionTerm::machine_compare(format, relation, left, right)
-            }
-            Self::Overflows(format, op) => {
-                StoredConditionTerm::machine_overflows(format, op, left, right)
             }
         }
     }
@@ -683,30 +492,56 @@ mod tests {
         ]
     }
 
-    fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
-    }
-
     #[test]
     fn every_binary_operator_splits_back_from_its_bare_node() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
         for op in binary_ops() {
-            let node = op.build_raw(variable(1), variable(2));
+            let node = op.on_variables(Variable(1), Variable(2));
+            let view = MachineOperandView::Shared(&node);
+            let (found, children) = view.bitvector_binary().expect("binary operation");
+            assert_eq!(found, op);
             assert_eq!(
-                node.as_binary(),
-                Some((op, &variable(1), &variable(2))),
+                children.map(|child| child.variable().copied()),
+                [Some(Variable(1)), Some(Variable(2))],
                 "{op:?}"
             );
-            assert_eq!(node.as_unary(), None, "{op:?}");
+            assert!(view.bitvector_unary().is_none(), "{op:?}");
         }
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            ),
+            exports
+        );
     }
 
     #[test]
     fn every_unary_operator_splits_back_from_its_bare_node() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
         for op in unary_ops() {
-            let node = op.build_raw(variable(1));
-            assert_eq!(node.as_unary(), Some((op, &variable(1))), "{op:?}");
-            assert_eq!(node.as_binary(), None, "{op:?}");
+            let node = op.on_variable(Variable(1));
+            let view = MachineOperandView::Shared(&node);
+            let (found, child) = view.bitvector_unary().expect("unary operation");
+            assert_eq!(found, op);
+            assert_eq!(child.variable(), Some(&Variable(1)), "{op:?}");
+            assert!(view.bitvector_binary().is_none(), "{op:?}");
         }
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            ),
+            exports
+        );
     }
 
     /// The split covers exactly the arithmetic variants: one per binary
@@ -715,43 +550,33 @@ mod tests {
     /// own arm.
     #[test]
     fn the_split_covers_exactly_the_arithmetic_variants() {
+        use crate::kernel::test_terms::{
+            int32_literal, int32_variable, int64_literal, uint64_literal,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
         let others = [
-            OldMachineTerm::constant(1),
-            OldMachineTerm::int64_constant(1),
-            OldMachineTerm::uint64_constant(1),
-            variable(1),
-            OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::constant(true),
-                then_term: Box::new(variable(1)),
-                else_term: Box::new(variable(2)),
-            },
-            OldMachineTerm::PureFunctionApplication {
-                name: "f".to_string(),
-                arguments: vec![variable(1)],
-            },
+            int32_literal(1),
+            int64_literal(1),
+            uint64_literal(1),
+            int32_variable(1),
+            KernelTerm::machine_if_shared(
+                format,
+                [
+                    StoredConditionTerm::constant(true).kernel_operand(),
+                    int32_variable(1),
+                    int32_variable(2),
+                ],
+            ),
+            KernelTerm::machine_word_call(format, "f".into(), vec![int32_variable(1)]),
         ];
         for term in others {
-            assert_eq!(term.as_binary(), None, "{term:?}");
-            assert_eq!(term.as_unary(), None, "{term:?}");
+            let view = MachineOperandView::Shared(&term);
+            assert!(view.bitvector_binary().is_none(), "{term:?}");
+            assert!(view.bitvector_unary().is_none(), "{term:?}");
         }
         assert_eq!(binary_ops().len(), 33 + 2 * FLOAT_OPERATORS.len());
         assert_eq!(unary_ops().len(), 12);
-    }
-
-    /// `build` is the operator's smart constructor: on symbolic operands that
-    /// no rule folds, it produces the same node as `build_raw`.
-    #[test]
-    fn smart_build_agrees_with_the_bare_node_on_unfoldable_operands() {
-        for op in binary_ops() {
-            let smart = op.build(variable(1), variable(2));
-            let split = smart.as_binary().map(|(split_op, _, _)| split_op);
-            assert_eq!(split, Some(op), "{op:?} built {smart:?}");
-        }
-        for op in unary_ops() {
-            let smart = op.build(variable(1));
-            let split = smart.as_unary().map(|(split_op, _)| split_op);
-            assert_eq!(split, Some(op), "{op:?} built {smart:?}");
-        }
     }
 
     /// Exactly the original 32-bit word operators count as 32-bit: the 13
@@ -765,7 +590,7 @@ mod tests {
         assert_eq!(word_binaries, binary_ops()[..13].to_vec());
         let word_unaries = unary_ops()
             .into_iter()
-            .filter(|op| op.is_bitvector32())
+            .filter(|op| matches!(op,BitvectorUnaryOp::Machine(format,_) if format.bits() == 32))
             .collect::<Vec<_>>();
         assert_eq!(
             word_unaries,
@@ -805,10 +630,12 @@ mod tests {
 
     #[test]
     fn every_comparison_splits_back_from_its_bare_node() {
+        let _session = crate::kernel::VerificationSession::enter();
         for op in comparison_ops() {
-            let [left, right] = [variable(1), variable(2)];
-            let field =
-                op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old));
+            let ty = KernelType::Program(op.format().program_type());
+            let [left, right] =
+                [Variable(1), Variable(2)].map(|v| KernelTerm::variable(ty.clone(), v));
+            let field = op.build_written([&left, &right].map(MachineOperandView::Shared));
             let (operator, operands) = field.producer_view().machine_predicate().unwrap();
             assert_eq!(operator, op, "{op:?}");
             assert_eq!(operator.format(), op.format());
@@ -816,7 +643,7 @@ mod tests {
             for (written, operand) in [left, right].iter().zip(operands) {
                 assert!(
                     crate::kernel::machine_operand_syntax_cmp(
-                        crate::kernel::MachineOperandView::Old(written),
+                        MachineOperandView::Shared(written),
                         operand,
                     )
                     .is_eq()

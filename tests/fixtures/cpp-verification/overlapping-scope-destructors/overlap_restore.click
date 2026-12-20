@@ -33,7 +33,7 @@ int32 overlap_restore(bool early, int32& value) {
     step();
     have outer.p == &value by close();
     have outer.saved == old(value) by close();
-    let before_inner = statement(1).exit;
+    let before_inner = call(4).entry;
     step();
     have separate(memory(outer), memory(inner)) by close();
     have separate(memory(outer), memory(value)) by close();
@@ -47,11 +47,11 @@ int32 overlap_restore(bool early, int32& value) {
     ) by close();
     have separate(memory(outer.p), call(4).footprint) by close();
     have outer.p == at(before_inner, outer.p) by {
-        preserve(memory(outer.p), call(4));
+        close();
     }
     have separate(memory((outer as (int32 *))[2..3]), call(4).footprint) by close();
     have outer.saved == at(before_inner, outer.saved) by {
-        preserve(memory((outer as (int32 *))[2..3]), call(4));
+        close();
     }
     step_until(call(5).entry);
     have outer.p == &value by close();

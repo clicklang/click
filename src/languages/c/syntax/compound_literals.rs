@@ -75,7 +75,7 @@ impl Parser {
     ) -> Result<CExpression, CSyntaxError> {
         self.require_compound_literal_scope()?;
         let element_type = parsed_type.interface_type;
-        if !is_arithmetic_type(element_type)
+        if !element_type.is_c_arithmetic()
             || parsed_type
                 .interface_type
                 .base_type()
@@ -194,7 +194,7 @@ impl Parser {
         if parsed_type.aligned_typedef {
             return Err(self.error_here("aligned typedef compound literals are not supported"));
         }
-        let layout = self.scalar_struct_value_layout(&struct_name)?;
+        let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
         let name = self.compound_literal_binding();
         self.reserve_compound_literal_local_ordinal();
         if self
@@ -218,7 +218,7 @@ impl Parser {
             CExpression::AddressOf(Box::new(CExpression::Variable(name.clone()))),
             &struct_name,
         )?;
-        let initializer = balanced_statement_sequence(stores).unwrap_or(CStatement::Skip);
+        let initializer = statement_sequence(stores);
         let (initializer_call, initializer_assignment) =
             self.validate_compound_literal_initializer_order(&initializer)?;
         self.function_has_compound_literals = true;

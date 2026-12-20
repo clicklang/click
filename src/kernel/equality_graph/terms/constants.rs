@@ -1,6 +1,5 @@
 //! Literal values and selected conditional witnesses on shared term roots.
 use super::{MachineAtom, PendingUnions, TermClasses};
-use crate::kernel::MachineCastSpelling;
 use crate::kernel::assumptions::SignedConstantResolution;
 use crate::kernel::prelude::*;
 
@@ -36,10 +35,6 @@ impl TermClasses {
                 .copied()
                 .map(ScalarLeaf::Variable),
         }
-    }
-
-    pub(super) fn register_scalar_witness(&mut self, term: &OldMachineTerm, node: u64) {
-        self.register_scalar_witness_view(crate::kernel::MachineOperandView::Old(term), node);
     }
 
     pub(super) fn register_scalar_witness_view(
@@ -112,12 +107,12 @@ impl TermClasses {
         if bytes.is_empty() {
             return;
         }
-        let value = self.intern_node(super::Node::Int32(MachineAtom::literal(
+        let value = self.intern_node(super::Node::literal(
             MachineIntegerType::Int32,
             u128::from(value as i8 as u8),
-        )));
+        ));
         for byte in bytes.iter() {
-            pending.push((*byte, value));
+            pending.push(super::MergeRule::ByteInverse, (*byte, value));
         }
     }
 
@@ -211,29 +206,6 @@ impl TermClasses {
     }
 }
 
-/// The operand of an integer conversion between types that fit a 32-bit
-/// word, such as a signed byte read or a C narrowing conversion, with its
-/// source and destination. Its constant is a function of the operand's.
-pub(super) fn word_cast_operand(
-    term: &OldMachineTerm,
-) -> Option<(
-    &OldMachineTerm,
-    crate::kernel::MachineIntegerType,
-    crate::kernel::MachineIntegerType,
-)> {
-    match term {
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            from: source,
-            to: destination,
-        } if source.format().bits() <= 32 && destination.format().bits() <= 32 => {
-            Some((value, *source, *destination))
-        }
-        _ => None,
-    }
-}
-
 /// The byte load a signed byte read converts, when its operand is one.
 ///
 /// Inverting `int8(u) == k` needs `u` in `0..=255`, the domain on which the
@@ -241,64 +213,18 @@ pub(super) fn word_cast_operand(
 /// variable naming one) holds exactly one byte, zero-extended, whatever
 /// produced the term, so its range is structural rather than a fact. Other
 /// operands are folded forward but never inverted.
-pub(super) fn signed_byte_load_operand(term: &OldMachineTerm) -> Option<&OldMachineTerm> {
-    let operand = term.signed_byte_operand()?;
-    let read = crate::kernel::eval::viewed_as_written_read(operand)?;
-    (read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8).then_some(operand)
-}
-
-/// Folds an arithmetic term from its operands' resolutions: `Ambiguous` if
-/// any operand is, the evaluated constant if every operand is known, and
-/// `Unknown` otherwise (including a term that is not arithmetic).
-pub(in crate::kernel) fn fold_arithmetic(
-    term: &OldMachineTerm,
-    mut operand: impl FnMut(&OldMachineTerm) -> SignedConstantResolution,
-) -> SignedConstantResolution {
-    // Literal operands need no contextual class query or recursion guard.
-    let mut operand = |term: &OldMachineTerm| {
-        signed_bitvector_constant(term)
-            .map(SignedConstantResolution::Known)
-            .unwrap_or_else(|| operand(term))
-    };
-    if let Some((operator, left, right)) = term.as_binary()
-        && operator.is_bitvector32()
-    {
-        return match (operand(left), operand(right)) {
-            (SignedConstantResolution::Ambiguous, _) | (_, SignedConstantResolution::Ambiguous) => {
-                SignedConstantResolution::Ambiguous
-            }
-            (SignedConstantResolution::Known(left), SignedConstantResolution::Known(right)) => {
-                SignedConstantResolution::from_term(operator.build(
-                    OldMachineTerm::constant(left as i32 as u32),
-                    OldMachineTerm::constant(right as i32 as u32),
-                ))
-            }
-            _ => SignedConstantResolution::Unknown,
-        };
-    }
-    match term {
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0.format().bits() == 32 =>
-        {
-            let value = unary.written_child();
-            operand(value).map(|value| {
-                OldMachineTerm::bitwise_not(OldMachineTerm::constant(value as i32 as u32))
-            })
-        }
-        // The conversion's own constant fold: a byte constant `c` in
-        // `0..=255` converts to its two's-complement value, and a constant
-        // outside the byte range stays unfolded (`Unknown`).
-        term => match word_cast_operand(term) {
-            Some((value, source, destination)) => operand(value).map(|value| {
-                OldMachineTerm::machine_integer_cast(
-                    source,
-                    destination,
-                    OldMachineTerm::constant(value as i32 as u32),
-                )
-            }),
-            None => SignedConstantResolution::Unknown,
-        },
-    }
+/// Only a conversion of the corresponding unsigned byte load registers
+/// the inverse load in the equality graph.
+pub(super) fn has_byte_load_inverse(
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    operand: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    source == MachineIntegerType::UInt8
+        && destination == MachineIntegerType::Int8
+        && operand.has_read_source()
+        && crate::kernel::eval::written_read_operand(operand)
+            .is_some_and(|read| read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8)
 }
 
 impl TermClasses {

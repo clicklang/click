@@ -63,13 +63,14 @@ impl Prototype {
 
 // These operations are lowered to heap effects. Use the same names when
 // recognizing the calls and reporting their model assumptions.
-pub(crate) mod allocator {
-    pub(crate) const MALLOC: &str = "malloc";
-    pub(crate) const CALLOC: &str = "calloc";
-    pub(crate) const REALLOC: &str = "realloc";
-    pub(crate) const FREE: &str = "free";
+pub mod allocator {
 
-    pub(crate) fn named(name: &str) -> Option<&'static str> {
+    pub const MALLOC: &str = "malloc";
+    pub const CALLOC: &str = "calloc";
+    pub(crate) const REALLOC: &str = "realloc";
+    pub const FREE: &str = "free";
+
+    pub fn named(name: &str) -> Option<&'static str> {
         let (library, prototype) = super::lookup(|candidate| candidate == name)?;
         library.module.is_none().then_some(prototype.name)
     }
@@ -111,6 +112,15 @@ static LIBRARIES: LazyLock<[Library; 5]> = LazyLock::new(|| {
                     "void *memset(void *s, int c, size_t n)",
                     Void.ptr(),
                     vec![arg(Void.ptr()), arg(Int32), arg(size_t)],
+                ),
+                function(
+                    "strcmp",
+                    "int strcmp(const char *s1, const char *s2)",
+                    Int32,
+                    vec![
+                        read_only(InterfaceType::Char(PlainChar::Signed)),
+                        read_only(InterfaceType::Char(PlainChar::Signed)),
+                    ],
                 ),
                 function(
                     "strlen",
@@ -205,11 +215,11 @@ pub(super) fn declared(header: &CFunctionHeader) -> Option<(&'static Library, &'
     lookup(|name| name == header.linkage_name() || name == header.source_name)
 }
 
-pub(crate) fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str> {
+pub fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str> {
     declared(header)?.0.module
 }
 
-pub(crate) fn library_contract_module_named(name: &str) -> Option<&'static str> {
+pub fn library_contract_module_named(name: &str) -> Option<&'static str> {
     lookup(|candidate| candidate == name)?.0.module
 }
 

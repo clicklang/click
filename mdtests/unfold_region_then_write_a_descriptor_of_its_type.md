@@ -69,14 +69,14 @@ int32 peek(struct slot* s, struct slot* other) {
         deduce(separate(memory(other->at), memory(s->pool->data)));
     }
     have at(statement(1).exit, s->pool->data) == at(statement(1).entry, s->pool->data) by {
-        preserve(memory(s->pool->data), statement(1));
+        close();
     }
     have separate(memory(other->pool), memory(s->pool->data)) by { close(); }
     have separate(statement(2).footprint, memory(s->pool->data)) by {
         deduce(separate(memory(other->pool), memory(s->pool->data)));
     }
     have at(statement(2).exit, s->pool->data) == at(statement(2).entry, s->pool->data) by {
-        preserve(memory(s->pool->data), statement(2));
+        close();
     }
     have s->pool->data == at(statement(2).exit, s->pool->data) by { close(); }
     have s->pool->data == old(s->pool->data) by { close(); }

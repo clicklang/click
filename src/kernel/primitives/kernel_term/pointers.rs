@@ -5,50 +5,47 @@ use super::*;
 mod rewrite;
 mod written;
 pub(crate) use rewrite::{PointerRewrite, PointerRewriteError};
+use std::sync::{Mutex, OnceLock};
 pub(in crate::kernel) use written::ArrayObject;
-use written::MachineComponent;
 pub(in crate::kernel) use written::PointerMetadata;
 pub use written::{Pointer, SubobjectBounds};
 
 /// A pointer's bounds as the kernel reads them: the start address and the
 /// width term. The written view is [`SubobjectBounds`].
 #[derive(Clone, Debug)]
-pub(crate) struct KernelSubobjectBounds {
-    pub(crate) start: SharedAddress,
-    width: MachineComponent,
+pub struct KernelSubobjectBounds {
+    pub start: SharedAddress,
+    width: KernelTerm,
 }
 impl KernelSubobjectBounds {
     pub(crate) fn new(start: SharedAddress, width: KernelTerm) -> Self {
-        Self {
-            start,
-            width: MachineComponent::kernel(MachineIntegerType::Int32, width),
-        }
+        Self { start, width }
     }
     /// Keep the exact supplied width available to certificate syntax matching.
-    pub(crate) fn written_width(&self) -> MachineOperandView<'_> {
-        self.width.written_operand()
+    pub fn written_width(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(&self.width)
     }
-    /// The width term. A written width is imported when first read.
+    /// The retained width in bytes.
     pub(crate) fn width(&self) -> &KernelTerm {
-        self.width.kernel_term()
+        &self.width
     }
 }
 #[derive(Clone, Debug, Default)]
-pub(crate) struct KernelPointerQualifiers {
+pub struct KernelPointerQualifiers {
     pub(crate) object_class: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) object_type_evidence: Option<ObjectTypeEvidence>,
-    pub(crate) member_cast: Option<Arc<MemberCastSpelling>>,
+    pub member_cast: Option<Arc<MemberCastSpelling>>,
 }
 /// A pointer's array object; [`ArrayObject`] is its written view.
 #[derive(Clone, Debug)]
-pub(crate) enum KernelArrayObject {
+pub enum KernelArrayObject {
     Allocation,
     Opaque(Option<SharedAddress>),
     Member(Arc<KernelMemberArray>),
 }
 /// A member subobject (`design/pointer-subobject-bounds.md`).
 #[derive(Clone, Debug)]
-pub(crate) struct KernelMemberArray {
+pub struct KernelMemberArray {
     pub(crate) bounds: Option<KernelSubobjectBounds>,
     pub(crate) within: Option<SharedAddress>,
 }
@@ -68,16 +65,16 @@ impl KernelArrayObject {
             (bounds, within) => Self::Member(Arc::new(KernelMemberArray { bounds, within })),
         }
     }
-    pub(crate) fn is_known(&self) -> bool {
+    pub fn is_known(&self) -> bool {
         !matches!(self, Self::Opaque(_))
     }
-    pub(crate) fn bounds(&self) -> Option<&KernelSubobjectBounds> {
+    pub fn bounds(&self) -> Option<&KernelSubobjectBounds> {
         match self {
             Self::Member(member) => member.bounds.as_ref(),
             Self::Allocation | Self::Opaque(_) => None,
         }
     }
-    pub(crate) fn owner(&self) -> Option<&SharedAddress> {
+    pub fn owner(&self) -> Option<&SharedAddress> {
         match self {
             Self::Allocation => None,
             Self::Opaque(owner) => owner.as_ref(),
@@ -115,7 +112,7 @@ impl KernelArrayObject {
 #[derive(Clone, Debug)]
 pub(crate) enum KernelPointerMetadata {
     /// The element count, a `UInt64` (`usize`) term.
-    ElementCount(MachineComponent),
+    ElementCount(KernelTerm),
 }
 impl KernelPointerMetadata {
     pub(crate) fn element_count(term: KernelTerm) -> Self {
@@ -124,18 +121,18 @@ impl KernelPointerMetadata {
             &KernelType::Program(ProgramType::UInt64),
             "a wide pointer's element count is a usize term"
         );
-        Self::ElementCount(MachineComponent::kernel(MachineIntegerType::UInt64, term))
+        Self::ElementCount(term)
     }
     /// The element count term. Every metadata kind today is a count.
     pub(crate) fn count(&self) -> &KernelTerm {
         match self {
-            Self::ElementCount(count) => count.kernel_term(),
+            Self::ElementCount(count) => count,
         }
     }
     /// Exact payload equality: retained children by identity.
     fn same_payload(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::ElementCount(a), Self::ElementCount(b)) => a.kernel_term() == b.kernel_term(),
+            (Self::ElementCount(a), Self::ElementCount(b)) => a == b,
         }
     }
 }
@@ -155,15 +152,151 @@ impl<K: Hash> Hash for PointerMetadataKey<K> {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct KernelPointer {
-    pub(crate) address: SharedAddress,
-    pub(crate) provenance: SharedAddress,
-    pub(crate) array: KernelArrayObject,
-    pub(crate) program_type: ProgramType,
-    pub(crate) qualifiers: Option<Arc<KernelPointerQualifiers>>,
+pub struct KernelPointer {
+    pub address: SharedAddress,
+    pub provenance: SharedAddress,
+    pub array: KernelArrayObject,
+    pub program_type: ProgramType,
+    pub qualifiers: Option<Arc<KernelPointerQualifiers>>,
     /// `None` for a thin pointer. Shared so a thin pointer pays one word.
     pub(crate) metadata: Option<Arc<KernelPointerMetadata>>,
+    /// This allocation's evidence-qualified forms
+    /// ([`Pointer::derived_with_evidence`]). A copied payload starts empty.
+    pub(crate) evidence_derivations: EvidenceDerivations,
 }
+
+/// The pointers derived from one allocation by attaching evidence, one per
+/// distinct evidence. The table is bounded by the evidence variants attached
+/// to this allocation and is read by exact evidence, never scanned beyond it.
+#[derive(Default)]
+pub(crate) struct EvidenceDerivations(OnceLock<Mutex<Vec<(ObjectTypeEvidence, SharedPointer)>>>);
+
+impl EvidenceDerivations {
+    pub(super) fn table(&self) -> EvidenceTable<'_> {
+        EvidenceTable(self.0.get_or_init(Default::default))
+    }
+}
+
+/// A copy of a pointer payload is a new producer: it derives its own forms.
+impl Clone for EvidenceDerivations {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for EvidenceDerivations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EvidenceDerivations")
+    }
+}
+
+pub(super) struct EvidenceTable<'a>(&'a Mutex<Vec<(ObjectTypeEvidence, SharedPointer)>>);
+
+impl EvidenceTable<'_> {
+    pub(super) fn get(&self, evidence: &ObjectTypeEvidence) -> Option<SharedPointer> {
+        self.0
+            .lock()
+            .expect("pointer evidence table poisoned")
+            .iter()
+            .find(|(stored, _)| stored == evidence)
+            .map(|(_, derived)| derived.clone())
+    }
+
+    /// Record `derived` for `evidence`, or return the form another caller
+    /// recorded first, so every caller shares one allocation.
+    pub(super) fn insert(
+        &self,
+        evidence: ObjectTypeEvidence,
+        derived: SharedPointer,
+    ) -> SharedPointer {
+        let mut table = self.0.lock().expect("pointer evidence table poisoned");
+        if let Some((_, stored)) = table.iter().find(|(stored, _)| *stored == evidence) {
+            return stored.clone();
+        }
+        table.push((evidence, derived.clone()));
+        derived
+    }
+}
+/// The key of a theorem parameter's pointer value: every input of its
+/// construction ([`Pointer::session_theorem_parameter`]).
+type TheoremParameterPointerKey = (
+    ProgramType,
+    i64,
+    Variable,
+    Option<crate::kernel::effective_type::CAccessClass>,
+    bool,
+);
+
+thread_local! {
+    /// One value per theorem pointer parameter shape in this verification
+    /// session, so theorems with the same parameters share their pointers.
+    /// Cleared when a session starts or restores its tables.
+    static THEOREM_PARAMETER_POINTERS: std::cell::RefCell<
+        HashMap<TheoremParameterPointerKey, Pointer>,
+    > = Default::default();
+}
+
+impl Pointer {
+    /// Rename the symbolic block throughout a declaration while retaining
+    /// its type and access evidence. Only a slice's paired count follows
+    /// the block. A separately bound length keeps its own name.
+    pub(in crate::kernel) fn renamed_binding(&self, variable: Variable) -> Self {
+        let (old, replacement) = match &self.address().base {
+            AddressBase::Symbolic(name) => (*name, AddressBase::Symbolic(variable)),
+            AddressBase::FunctionSymbolic(name) => (*name, AddressBase::FunctionSymbolic(variable)),
+            _ => unreachable!("symbolic pointer declaration"),
+        };
+        self.map_pointers(
+            |address| {
+                let mut renamed = address.clone();
+                if renamed.base == self.address().base {
+                    renamed.set_base(replacement.clone());
+                }
+                renamed
+            },
+            |count| match count.node() {
+                KernelTermNode::Variable(v) if v.counted_slice() == Some(old) => {
+                    KernelTerm::variable(count.ty().clone(), variable.element_count())
+                }
+                _ => count.clone(),
+            },
+        )
+    }
+
+    /// The pointer value of a theorem parameter, built once per session for
+    /// each `(type, element width, pointer variable, object class, generic)`,
+    /// the whole input of `build`.
+    ///
+    /// Two theorems over the same parameters name the same variables, so
+    /// their pointer values are equal; built twice they would be two
+    /// allocations of one value, and a term interned while one theorem was
+    /// checked would not be the term the other lowers. The table holds one
+    /// entry per distinct parameter shape of the verified program.
+    pub fn session_theorem_parameter(
+        program_type: ProgramType,
+        element_width: i64,
+        variable: Variable,
+        class: Option<crate::kernel::effective_type::CAccessClass>,
+        generic: bool,
+        build: impl FnOnce() -> Pointer,
+    ) -> Pointer {
+        let key = (program_type, element_width, variable, class, generic);
+        if let Some(pointer) =
+            THEOREM_PARAMETER_POINTERS.with(|pointers| pointers.borrow().get(&key).cloned())
+        {
+            return pointer;
+        }
+        let pointer = build();
+        THEOREM_PARAMETER_POINTERS
+            .with(|pointers| pointers.borrow_mut().insert(key, pointer.clone()));
+        pointer
+    }
+
+    pub(crate) fn clear_session_theorem_parameters() {
+        THEOREM_PARAMETER_POINTERS.with(|pointers| pointers.borrow_mut().clear());
+    }
+}
+
 impl KernelPointer {
     fn same_metadata_payload(&self, other: &Self) -> bool {
         match (&self.metadata, &other.metadata) {
@@ -207,7 +340,7 @@ impl SharedPointer {
     pub(super) fn numbered(value: Arc<KernelPointer>) -> Self {
         Self(value, crate::kernel::creation_sequence::next())
     }
-    pub(crate) fn node(&self) -> &KernelPointer {
+    pub fn node(&self) -> &KernelPointer {
         &self.0
     }
     /// [`Pointer::supports_object_class`], read in place: a null pointer,
@@ -257,7 +390,7 @@ impl SharedPointer {
     /// This is deliberately separate from pointer equality: no address aliases,
     /// ignored qualifiers, or equivalent-but-different evidence select a name.
     /// Children use their retained identities and premises are never re-walked.
-    pub(crate) fn same_source_payload(&self, other: &Self) -> bool {
+    pub fn same_source_payload(&self, other: &Self) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         if self == other {
             return true;
@@ -297,7 +430,7 @@ impl SharedPointer {
     }
     /// A wide pointer's element count (`s.len()`), read from the value
     /// itself: no fact, state or class is consulted. `None` when thin.
-    pub(crate) fn len(&self) -> Option<&KernelTerm> {
+    pub fn len(&self) -> Option<&KernelTerm> {
         self.node()
             .metadata
             .as_deref()
@@ -307,7 +440,7 @@ impl SharedPointer {
     /// The wide pointer with this thin part and element count
     /// (`slice::from_raw_parts(p, n)` as a value).
     /// The thin part keeps its address, provenance, array object, type and qualifiers.
-    pub(crate) fn with_element_count(&self, count: KernelTerm) -> Self {
+    pub fn with_element_count(&self, count: KernelTerm) -> Self {
         assert!(
             self.node().metadata.is_none(),
             "internal error: a wide pointer is built from a thin pointer"
@@ -342,7 +475,7 @@ impl SharedPointer {
 }
 
 impl KernelTerm {
-    pub(crate) fn shared_pointer_value(value: SharedPointer) -> Self {
+    pub fn shared_pointer_value(value: SharedPointer) -> Self {
         Self::intern(
             KernelType::Program(value.node().program_type),
             KernelTermNode::Pointer(value),
@@ -356,7 +489,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn shared_pointer_arithmetic(
+    pub fn shared_pointer_arithmetic(
         operation: MachineBinaryOp,
         byte_width: u32,
         operands: [KernelTerm; 2],
@@ -373,75 +506,113 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn pointer_payload(&self) -> Option<&SharedPointer> {
+    /// An unresolved pointer has a type and two complete producers, but
+    /// no single address that can be exported to a native argument.
+    pub fn pointer_choice_type(&self) -> Option<ProgramType> {
+        match self.ty() {
+            KernelType::Program(ty)
+                if ty.is_pointer() && matches!(self.node(), KernelTermNode::If { .. }) =>
+            {
+                Some(*ty)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn pointer_payload(&self) -> Option<&SharedPointer> {
         match self.node() {
             KernelTermNode::Pointer(value)
             | KernelTermNode::PointerRead { value, .. }
             | KernelTermNode::PointerArithmetic { value, .. }
             | KernelTermNode::PointerCall { value, .. } => Some(value),
             KernelTermNode::ObservedPointer(value) => value.source().pointer_payload(),
+            // A logical variable carries exactly the symbolic value of its
+            // binder domain. Keep one payload per typed name, including the
+            // count for a slice and the function address for a callback.
+            KernelTermNode::Variable(name)
+                if let KernelType::Program(ty) = self.ty()
+                    && ty.is_pointer() =>
+            {
+                let slot = self.0.argument_leaf.get_or_init(|| {
+                    let value = ty.symbolic_binding(*name).expect("pointer domain");
+                    Box::new(PureFunctionArgument::from(value))
+                });
+                match slot.program_input()? {
+                    ProgramValue::Pointer(p) => Some(p.shared()),
+                    _ => unreachable!("pointer binding"),
+                }
+            }
             _ => None,
         }
     }
 
-    /// Explicit native compatibility view; common handoffs retain only the root.
-    pub(crate) fn old_pointer_value(&self) -> Option<&ProgramValue> {
-        let PureFunctionArgument::Value(value) = self.old_pointer_argument()? else {
+    /// Explicit native output. Ordinary handoffs retain the root.
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    pub fn old_pointer_value(&self) -> Option<&ProgramValue> {
+        let crate::kernel::program_argument!(value) = self.old_pointer_argument()? else {
             return None;
         };
         Some(value)
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn old_pointer_argument(&self) -> Option<&PureFunctionArgument> {
         if let KernelTermNode::ObservedPointer(value) = self.node() {
             return value.source().old_pointer_argument();
         }
-        if let KernelTermNode::ArrayReference {
-            point,
-            pointer,
-            element_type,
-        } = self.node()
-        {
+        if let KernelTermNode::ArrayReference { point, pointer } = self.node() {
+            let convert = crate::omt_census::deferred("old_array_reference");
             return Some(self.0.argument_leaf.get_or_init(|| {
-                let _conversion = crate::omt_census::enter("old_array_reference");
+                let _conversion = convert();
                 Box::new(PureFunctionArgument::ArrayRef {
                     point: point.clone(),
                     pointer: pointer.old_pointer_value().expect("array pointer").clone(),
-                    element_type: *element_type,
+                    element_type: self.ty().array_reference_element().expect("array argument"),
                 })
             }));
         }
         let value = self.pointer_payload()?;
+        let convert = crate::omt_census::deferred("old_pointer_value");
         Some(self.0.argument_leaf.get_or_init(|| {
-            let _conversion = crate::omt_census::enter("old_pointer_value");
-            Box::new(PureFunctionArgument::Value(ProgramValue::Pointer(
+            let _conversion = convert();
+            Box::new(PureFunctionArgument::from(ProgramValue::Pointer(
                 value.export().expect("retained pointer result"),
             )))
         }))
     }
 
-    pub(crate) fn shared_array_reference(
+    /// Form the reference from an address and the element selected at the
+    /// function boundary. Null views have no point. A typed non-null
+    /// address must already be converted to the selected cell domain.
+    pub fn shared_array_reference(
         point: Option<ProgramPoint>,
         pointer: KernelTerm,
         element_type: ProgramType,
-    ) -> Self {
+    ) -> Option<Self> {
+        let ty = KernelType::array_reference(element_type)?;
+        let KernelType::Program(source) = pointer.ty() else {
+            return None;
+        };
+        if !source.is_object_pointer() {
+            return None;
+        }
         // A null array views no memory, so the state it was formed at would
         // only tell otherwise equal arguments apart. It is formed at no state.
         // Read the retained address in place; no native copy is made.
-        let null = pointer.pointer_payload().is_some_and(|value| {
-            let address = &value.node().address;
-            matches!(address.atom(), AddressBase::Concrete(name) if name == "null")
-                && matches!(address.offset().node(), KernelAddressOffset::Constant(0))
-        });
+        let address = &pointer.pointer_payload()?.node().address;
+        let null = matches!(address.atom(), AddressBase::Concrete(name) if name == "null")
+            && matches!(address.offset().node(), KernelAddressOffset::Constant(0));
+        if !null
+            && source.pointee_type() != Some(element_type)
+            && !source.pointer_types_compatible(element_type.ptr())
+        {
+            return None;
+        }
         let point = point.filter(|_| !null);
-        Self::intern(
-            KernelType::ArrayRef(element_type),
-            KernelTermNode::ArrayReference {
-                point,
-                pointer,
-                element_type,
-            },
-        )
+        Some(Self::intern(
+            ty,
+            KernelTermNode::ArrayReference { point, pointer },
+        ))
     }
 
     /// Keep the producer structure when existing object-argument checking
@@ -450,14 +621,14 @@ impl KernelTerm {
         if let KernelTermNode::ArrayReference {
             point,
             pointer: source,
-            element_type,
         } = self.node()
         {
             return Self::shared_array_reference(
                 point.clone(),
                 source.refined_pointer_argument(pointer),
-                *element_type,
-            );
+                self.ty().array_reference_element().expect("array argument"),
+            )
+            .expect("refinement preserves an array reference");
         }
         self.with_pointer_payload(pointer.shared().clone())
     }
@@ -475,20 +646,21 @@ impl KernelTerm {
                 return Self::shared_pointer_value(value);
             }
         }
-        match self.node() {
-            KernelTermNode::PointerCall { call, .. } => {
-                Self::shared_pointer_call(call.clone(), value)
-            }
-            KernelTermNode::PointerRead { point, address, .. } => {
+        use super::structure::{Head, Payload, PointerSource as Source};
+        let Head::Input(Payload::Pointer(_, source)) = self.node().layer().head else {
+            return Self::shared_pointer_value(value);
+        };
+        match source {
+            Source::Value => Self::shared_pointer_value(value),
+            Source::Call(call) => Self::shared_pointer_call(call.clone(), value),
+            Source::Read { point, address } => {
                 Self::shared_pointer_read(value, point.clone(), address.clone())
             }
-            KernelTermNode::PointerArithmetic {
+            Source::Arithmetic {
                 operation,
                 byte_width,
                 operands,
-                ..
-            } => Self::shared_pointer_arithmetic(*operation, *byte_width, operands.clone(), value),
-            _ => Self::shared_pointer_value(value),
+            } => Self::shared_pointer_arithmetic(operation, byte_width, operands.clone(), value),
         }
     }
 }
@@ -507,7 +679,7 @@ mod tests {
                 true,
                 Some(SubobjectBounds::new(
                     Address::symbolic(Variable(1000004)),
-                    OldMachineTerm::var(Variable(1000005)),
+                    &crate::kernel::test_terms::int32_var(Variable(1000005)),
                 )),
                 Some(Address::symbolic(Variable(1000003))),
             ),
@@ -524,6 +696,85 @@ mod tests {
     pub(super) fn element_source() -> Pointer {
         complete_source().with_type(ProgramType::Int32.ptr())
     }
+    fn evidence_source(base: Variable) -> Pointer {
+        let address = Address::symbolic(base);
+        Pointer::from_parts(
+            address.clone(),
+            address.clone(),
+            ArrayObject::opaque(Some(address)),
+            ProgramType::Int32.ptr(),
+        )
+    }
+
+    /// Evidence is proof metadata beside the producer: attaching the same
+    /// evidence to one pointer twice yields one allocation and one term,
+    /// while different evidence is a different producer and the source keeps
+    /// its own payload.
+    #[test]
+    fn attaching_the_same_evidence_twice_yields_one_term() {
+        let source = evidence_source(Variable(1000020));
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        let evidence = ObjectTypeEvidence::from(class.clone());
+        let first = source
+            .clone()
+            .with_object_type_evidence(Some(evidence.clone()));
+        let second = source.clone().with_object_type_evidence(Some(evidence));
+        assert!(first.shared() == second.shared());
+        assert_eq!(
+            KernelTerm::shared_pointer_value(first.shared().clone()),
+            KernelTerm::shared_pointer_value(second.shared().clone())
+        );
+        let other = source
+            .clone()
+            .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(
+                class, 0, 1000021, false,
+            )));
+        assert!(other.shared() != first.shared());
+        assert!(source.object_type_evidence().is_none());
+        assert!(first.object_type_evidence().is_some());
+    }
+
+    /// A Click call over an evidence-qualified pointer, lowered twice in one
+    /// state, is one Integer identity, whether or not its pointer names a
+    /// binder.
+    #[test]
+    fn a_pointer_carrying_call_lowered_twice_is_one_identity() {
+        use crate::kernel::{
+            DeclaredResultType, MachineIntegerType, ProgramValue, PureFunctionArgument,
+            SharedMachineIntegerTerm,
+        };
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        for base in [
+            Variable(1000022),
+            Variable::produced(crate::kernel::Producer::AlgebraicBinder, 1),
+        ] {
+            let source = evidence_source(base);
+            let lower = || {
+                let argument = source
+                    .clone()
+                    .with_object_type_evidence(Some(ObjectTypeEvidence::from(class.clone())));
+                let root = crate::kernel::test_terms::click_call(
+                    "pointer_weight",
+                    vec![PureFunctionArgument::from(ProgramValue::Pointer(argument))],
+                    DeclaredResultType::int32(),
+                );
+                SharedMachineIntegerTerm::observe_call_root(MachineIntegerType::Int32, root)
+                    .unwrap()
+            };
+            let first = lower();
+            let second = lower();
+            assert_eq!(first.id(), second.id(), "base={base:?}");
+            let producer = first.shared_operand().expect("retained pointer call");
+            assert_eq!(producer.declared_result(), &DeclaredResultType::int32());
+            assert_eq!(producer.children().len(), 1);
+            assert_eq!(
+                first.shared_operand(),
+                second.shared_operand(),
+                "base={base:?}"
+            );
+        }
+    }
+
     /// A setter given the value the pointer already holds keeps its handle,
     /// so a rewrite that changes nothing yields the same term.
     #[test]
@@ -557,16 +808,21 @@ mod tests {
         let source = complete_source();
         let shared = source.shared().clone();
         let output = shared.export().unwrap();
+        let root = KernelTerm::shared_pointer_value(shared.clone());
+        let before = crate::omt_census::conversion_count();
+        let first = root.old_pointer_value().unwrap();
+        let filled = crate::omt_census::conversion_count();
+        assert!(filled > before);
+        assert!(std::ptr::eq(first, root.old_pointer_value().unwrap()));
+        assert_eq!(crate::omt_census::conversion_count(), filled);
+        assert_eq!(first, &ProgramValue::Pointer(source.clone()));
         assert_eq!(output.shared(), source.shared());
         assert_eq!(source, output);
         assert!(shared.node().array.owner().is_some());
         let bounds = shared.node().array.bounds().unwrap();
         assert_eq!(
             bounds.width(),
-            &KernelTerm::retained_machine_operand(
-                MachineIntegerType::Int32,
-                MachineOperandView::Old(&OldMachineTerm::var(Variable(1000005))),
-            )
+            &crate::kernel::test_terms::int32_variable(1000005)
         );
         let qualifiers = shared.node().qualifiers.as_ref().unwrap();
         assert_eq!(
@@ -576,16 +832,42 @@ mod tests {
         assert!(!qualifiers.object_type_evidence.as_ref().unwrap().checked);
         assert_eq!(shared.clone(), shared);
     }
-    /// A kernel-built handle with a kernel width exports its written width.
     #[test]
-    fn kernel_bounds_export_their_written_width() {
+    fn subobject_bounds_use_the_exact_start_and_width_for_equality_order_and_hash() {
+        use std::hash::{Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let hash = |bounds: &crate::kernel::SubobjectBounds| {
+            let mut state = std::collections::hash_map::DefaultHasher::new();
+            bounds.hash(&mut state);
+            state.finish()
+        };
+        let start = Address::symbolic(Variable(1_000_300));
+        let variable = crate::kernel::test_terms::int32_variable(1_000_301);
+        let symbolic = crate::kernel::SubobjectBounds::new(start.clone(), &variable);
+        let same = crate::kernel::SubobjectBounds::new(start.clone(), &variable);
+        let moved = crate::kernel::SubobjectBounds::new(start.offset_by_bytes(1), &variable);
+        assert_eq!(symbolic.width(), &variable);
+        assert_eq!(symbolic, same);
+        assert_eq!(symbolic.cmp(&same), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&symbolic), hash(&same));
+        assert_ne!(symbolic, moved);
+        let literal =
+            crate::kernel::SubobjectBounds::new(start.clone(), &KernelTerm::int32_literal(4));
+        let four = crate::kernel::SubobjectBounds::constant(start.clone(), 4);
+        let eight = crate::kernel::SubobjectBounds::constant(start, 8);
+        assert_eq!(literal, four);
+        assert_eq!(hash(&literal), hash(&four));
+        assert_ne!(symbolic, four);
+        assert_ne!(four, eight);
+        assert_ne!(four.cmp(&eight), std::cmp::Ordering::Equal);
+    }
+    /// Exporting the pointer keeps the width of its subobject.
+    #[test]
+    fn kernel_bounds_keep_their_width_on_pointer_export() {
         let source = complete_source();
         let value = source.shared().node();
         let start = value.array.bounds().unwrap().start.clone();
-        let width = KernelTerm::retained_machine_operand(
-            MachineIntegerType::Int32,
-            MachineOperandView::Old(&OldMachineTerm::constant(4)),
-        );
+        let width = KernelTerm::int32_literal(4);
         let built = SharedPointer::new(KernelPointer {
             array: KernelArrayObject::from_parts(
                 true,
@@ -598,7 +880,7 @@ mod tests {
         assert_eq!(written.shared(), &built);
         assert_eq!(
             written.bounds().unwrap().width(),
-            &OldMachineTerm::constant(4)
+            &KernelTerm::written_machine_literal(MachineIntegerType::Int32, 4)
         );
         assert_eq!(
             written,
@@ -666,8 +948,8 @@ mod tests {
         );
     }
 
-    fn count(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    fn count_root(id: u64) -> KernelTerm {
+        crate::kernel::test_terms::uint64_var(Variable(id))
     }
     fn hash_of(value: &impl Hash) -> u64 {
         let mut state = std::collections::hash_map::DefaultHasher::new();
@@ -710,7 +992,7 @@ mod tests {
     #[test]
     fn wide_pointer_identity_adds_the_element_count() {
         let thin = element_source();
-        let wide = |id| thin.clone().with_element_count(count(id));
+        let wide = |id| thin.clone().with_element_count(count_root(id));
         let (a, same, b) = (wide(1000102), wide(1000102), wide(1000103));
         assert_eq!(a, same);
         assert_eq!(hash_of(&a), hash_of(&same));
@@ -719,7 +1001,12 @@ mod tests {
         assert_ne!(hash_of(&a), hash_of(&thin));
         assert_ne!(hash_of(&a), hash_of(&b));
         assert_eq!(thin.cmp(&a), std::cmp::Ordering::Less);
-        assert_eq!(a.cmp(&b), count(1000102).cmp(&count(1000103)));
+        assert_eq!(
+            a.cmp(&b),
+            count_root(1000102)
+                .scalar_storage_key()
+                .cmp(&count_root(1000103).scalar_storage_key())
+        );
         // The provenance is unchanged; only the metadata tells them apart.
         assert!(a.same_provenance_as(&b) && !a.same_metadata_as(&b));
         assert!(format!("{a:?}").contains("metadata"));
@@ -732,7 +1019,9 @@ mod tests {
         let application = |id| {
             SharedPureApplication::intern(
                 "bytes_of".into(),
-                vec![PureFunctionArgument::Value(crate::kernel::int32(count(id)))],
+                vec![PureFunctionArgument::from(
+                    crate::kernel::test_terms::int32_variable_value(id),
+                )],
             )
         };
         let calls = [
@@ -744,23 +1033,58 @@ mod tests {
         let slices = calls
             .each_ref()
             .map(|call| thin.clone().with_application_count(call));
-        let words = calls.map(OldMachineTerm::PureApplicationCount);
-        let variable = count(1000104);
-        let scalar = thin.clone().with_element_count(variable.clone());
+        use crate::kernel::execution_value::storage_keys::ScalarAtom;
+        let scalar = thin.clone().with_element_count(count_root(1000104));
         let exports = KernelTermExport::machine_export_count();
-        for (slice, word) in slices.iter().zip(&words) {
+        for (slice, call) in slices.iter().zip(&calls) {
             let metadata = slice.metadata().unwrap();
-            assert_eq!(hash_of(&metadata), hash_of(word));
-            assert_eq!(format!("{metadata:?}"), format!("ElementCount({word:?})"));
-            assert_eq!(scalar.cmp(slice), variable.cmp(word));
-            for (other, written) in slices.iter().zip(&words) {
-                assert_eq!(slice.cmp(other), word.cmp(written));
-                assert_eq!(slice == other, word == written);
+            assert_eq!(
+                hash_of(&metadata),
+                hash_of(&ScalarAtom::ApplicationCount(call.identity()))
+            );
+            assert_eq!(
+                format!("{metadata:?}"),
+                format!("ElementCount(PureApplicationCount({call:?}))")
+            );
+            assert_eq!(scalar.cmp(slice), std::cmp::Ordering::Less);
+            for (other, other_call) in slices.iter().zip(&calls) {
+                assert_eq!(slice.cmp(other), call.cmp(other_call));
+                assert_eq!(slice == other, call == other_call);
                 if slice == other {
                     assert_eq!(hash_of(slice), hash_of(other));
                 }
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn count_read_identity_keeps_the_selected_spelling_out_of_logical_keys() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(1000105));
+        let thin = element_source();
+        let [exact, indexed] = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ]
+        .map(|site| {
+            let count = crate::kernel::test_terms::machine_read(
+                MachineIntegerType::UInt64,
+                site,
+                address.clone(),
+                crate::kernel::LoadKind::Bits64,
+            );
+            thin.clone().with_element_count(count)
+        });
+        let exports = KernelTermExport::machine_export_count();
+        assert_ne!(exact.element_count(), indexed.element_count());
+        assert!(!exact.same_written_slice_components(&indexed));
+        assert_eq!(exact, indexed);
+        assert_eq!(exact.cmp(&indexed), std::cmp::Ordering::Equal);
+        assert_eq!(hash_of(&exact), hash_of(&indexed));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -770,14 +1094,18 @@ mod tests {
     fn wide_pointer_components_read_in_place() {
         let _session = crate::kernel::VerificationSession::enter();
         let thin = element_source();
-        let wide = thin.clone().with_element_count(count(1000104));
+        let wide = thin.clone().with_element_count(count_root(1000104));
         assert_eq!(
-            wide.shared().element_count_operand().unwrap().variable(),
+            wide.shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap()
+                .variable(),
             Some(&Variable(1000104))
         );
         assert_eq!(
             wide.metadata(),
-            Some(PointerMetadata::ElementCount(&count(1000104)))
+            Some(PointerMetadata::ElementCount(&count_root(1000104)))
         );
         assert_eq!(wide.as_ptr(), thin);
         assert_eq!(wide.address(), thin.address());
@@ -785,10 +1113,7 @@ mod tests {
         assert_eq!(wide.array_object(), thin.array_object());
         assert!(wide.qualifiers().is_some());
         // Kernel construction from the thin handle and a usize term.
-        let n = KernelTerm::retained_machine_operand(
-            MachineIntegerType::UInt64,
-            MachineOperandView::Old(&count(1000104)),
-        );
+        let n = count_root(1000104);
         let built = thin.shared().with_element_count(n.clone());
         assert_eq!(built.len(), Some(&n));
         assert_eq!(wide.shared().len(), Some(&n));
@@ -797,41 +1122,28 @@ mod tests {
         let exported = built.export().unwrap();
         assert_eq!(exported, wide);
         assert!(built.same_source_payload(wide.shared()));
-        let other = thin
-            .shared()
-            .with_element_count(KernelTerm::retained_machine_operand(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(&count(1000105)),
-            ));
+        let other = thin.shared().with_element_count(count_root(1000105));
         assert!(!built.same_source_payload(&other));
         assert!(!built.same_source_payload(thin.shared()));
     }
 
     /// A count named by a variable is stored as that variable's kernel root:
-    /// the walkers see a shared operand, and the term is the one importing
-    /// the written variable gives.
+    /// both walkers see the same selected operand.
     #[test]
     fn a_variable_count_is_retained_as_its_kernel_root() {
         let variable = Variable(1_000_108);
         let wide = element_source().with_element_count_variable(variable);
-        let Some(MachineOperandView::Shared(root)) = wide.shared().selected_element_count_operand()
-        else {
-            panic!("a variable count is retained as a kernel root");
-        };
         assert_eq!(
-            root,
-            &KernelTerm::retained_machine_operand(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(&OldMachineTerm::var(variable)),
-            )
+            wide.element_count(),
+            Some(&crate::kernel::test_terms::uint64_var(variable))
         );
     }
 
     #[test]
     #[should_panic(expected = "a wide pointer is built from a thin pointer")]
     fn a_wide_pointer_is_not_widened_again() {
-        let wide = element_source().with_element_count(count(1000106));
-        let _ = wide.with_element_count(count(1000107));
+        let wide = element_source().with_element_count(count_root(1000106));
+        let _ = wide.with_element_count(count_root(1000107));
     }
 
     /// Substitution and variable collection reach the count term, through
@@ -840,18 +1152,20 @@ mod tests {
     fn substitution_and_collection_reach_the_element_count() {
         let _session = crate::kernel::VerificationSession::enter();
         let (from, to) = (Variable(1000110), Variable(1000111));
-        let wide = element_source().with_element_count(count(from.0));
+        let wide = element_source().with_element_count(count_root(from.0));
+        let source = count_root(from.0);
+        let replacement = count_root(to.0);
+        let mut rewrite =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, &replacement);
         let substituted = wide.map_pointers(Address::clone, |term| {
-            crate::kernel::reasoning::substitute_bitvector_variable(
-                term,
-                from,
-                &OldMachineTerm::var(to),
-            )
+            rewrite.shared_machine_operand(term).expect("a count root")
         });
+        assert_eq!(rewrite.refusal(), None);
         assert_eq!(
             substituted
                 .shared()
-                .element_count_operand()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
                 .unwrap()
                 .variable(),
             Some(&Variable(to.0))
@@ -872,15 +1186,13 @@ mod tests {
         // respelled by the caller's machine-term map, as the scalars beside
         // the value are (canonical reads, an address-equality rewrite), and
         // a thin pointer never calls it.
-        assert_eq!(
-            wide.map_addresses(Address::clone, OldMachineTerm::clone),
-            wide
-        );
-        let respelled = wide.map_addresses(Address::clone, |_| count(to.0));
+        assert_eq!(wide.map_addresses(Address::clone, KernelTerm::clone), wide);
+        let respelled = wide.map_addresses(Address::clone, |_| count_root(to.0));
         assert_eq!(
             respelled
                 .shared()
-                .element_count_operand()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
                 .unwrap()
                 .variable(),
             Some(&Variable(to.0))
@@ -910,12 +1222,7 @@ mod tests {
                 })
             }
         }
-        let kernel = |id: u64| {
-            KernelTerm::retained_machine_operand(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(&count(id)),
-            )
-        };
+        let kernel = count_root;
         let rewritten = wide
             .shared()
             .try_rewrite(&mut Numeric(kernel(from.0), kernel(to.0)))
@@ -956,18 +1263,21 @@ mod scaling_tests {
 }
 
 impl KernelTermImport {
-    pub(crate) fn pointer_call(
+    pub fn pointer_call(
         &mut self,
         application: &SharedPureApplication,
         retained: Vec<Option<KernelTerm>>,
         value: SharedPointer,
     ) -> KernelTerm {
-        let arguments = application
-            .arguments()
-            .iter()
-            .zip(retained)
+        assert_eq!(
+            application.arity(),
+            retained.len(),
+            "one producer slot per argument"
+        );
+        let arguments = retained
+            .into_iter()
             .enumerate()
-            .map(|(index, (_, retained))| {
+            .map(|(index, retained)| {
                 retained.unwrap_or_else(|| {
                     if let Some(root) = application.common_argument(index) {
                         root
@@ -977,7 +1287,7 @@ impl KernelTermImport {
                 })
             })
             .collect();
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::logical_call(
             KernelType::Program(value.node().program_type),
             application.name().into(),
             arguments,

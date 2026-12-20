@@ -55,7 +55,7 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
         deduce(separate(memory(p->next), memory(r->next)));
     }
     have at(statement(3).exit, r->next) == at(statement(3).entry, r->next) by {
-        preserve(memory(r->next), statement(3));
+        close();
     }
     have r->next == 0 by {
         rewrite(r->next, at(statement(3).entry, r->next));
@@ -68,7 +68,7 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
     apply(separation::separate_restrict(at(statement(4).entry, before) * memory(p->tag), memory(r->next),
         call(helper, 0).footprint, memory(r->next)));
     have r->next == at(statement(4).entry, r->next) by {
-        preserve(memory(r->next), call(helper, 0));
+        close();
     }
     have r->next == 0;
 }

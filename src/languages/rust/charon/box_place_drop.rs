@@ -28,14 +28,12 @@ impl Adapter<'_> {
             let u::TerminatorKind::Drop { place, .. } = &mut block.terminator.kind else {
                 unreachable!()
             };
-            let local = a::LocalId::from_usize(body.locals.locals.len());
-            body.locals.locals.push(a::Local {
-                index: local,
-                name: None,
-                span: block.terminator.span,
-                ty: place.ty.clone(),
-                drop_flag_for: None,
-            });
+            let local = push_local(
+                &mut body.locals,
+                None,
+                block.terminator.span,
+                place.ty.clone(),
+            );
             let moved = std::mem::replace(place, a::Place::new(local, place.ty.clone()));
             block.statements.push(u::Statement::new(
                 block.terminator.span,

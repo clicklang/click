@@ -1,12 +1,11 @@
 use super::*;
-use std::collections::BTreeMap;
+use crate::kernel::test_terms::{
+    click_call, int32_literal, int32_var, root_condition, uint64_literal, uint64_var,
+};
 use std::sync::Arc;
 
 pub(super) fn model_type(name: &str, field: AlgebraicValueType) -> AlgebraicType {
-    let nominal = AlgebraicValueType::Algebraic {
-        name: name.into(),
-        arguments: vec![],
-    };
+    let nominal = AlgebraicValueType::application(name.into(), vec![]);
     let variants: Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),
@@ -18,13 +17,7 @@ pub(super) fn model_type(name: &str, field: AlgebraicValueType) -> AlgebraicType
         },
     ]
     .into();
-    AlgebraicType {
-        rigid: false,
-        name: name.into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(nominal, variants)]))),
-    }
+    AlgebraicType::test_definition(nominal, variants)
 }
 pub(super) fn variable(ty: &AlgebraicType, id: u64) -> AlgebraicTerm {
     AlgebraicTerm {
@@ -129,10 +122,12 @@ fn algebraic_closure_preserves_types_constructors_payloads_and_argument_order() 
 fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let (a, b) = (variable(&ty, 20), variable(&ty, 21));
-    let call = |v| OldMachineTerm::ClickFunctionApplication {
-        name: "model_size".into(),
-        arguments: vec![PureFunctionArgument::algebraic(v)],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let call = |v| {
+        click_call(
+            "model_size",
+            vec![PureFunctionArgument::algebraic(v)],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let mut graph = EqualityGraph::default();
     assert!(!graph.are_int32_equal(&call(a.clone()), &call(b.clone())));
@@ -141,10 +136,7 @@ fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let lhs = constructor(&ty, "Node", vec![scalar(22)]);
     let rhs = constructor(&ty, "Node", vec![scalar(23)]);
     assert!(!graph.are_algebraic_equal(&lhs, &rhs));
-    graph.add_int32_equality(
-        &OldMachineTerm::var(Variable(22)),
-        &OldMachineTerm::var(Variable(23)),
-    );
+    graph.add_int32_equality(&int32_var(Variable(22)), &int32_var(Variable(23)));
     assert!(graph.are_algebraic_equal(&lhs, &rhs));
 }
 
@@ -177,23 +169,20 @@ fn algebraic_closure_keeps_branch_scope() {
 
 #[test]
 fn algebraic_closure_generic_arguments_and_constructor_field_order_remain_typed() {
-    let mut ty = model_type("Pair", AlgebraicValueType::Program(ProgramType::Int32));
-    ty.arguments = vec![AlgebraicValueType::Program(ProgramType::Int32)];
-    ty.variants = vec![AlgebraicVariantType {
-        name: "Node".into(),
-        fields: vec![AlgebraicValueType::Program(ProgramType::Int32); 2],
-    }]
-    .into();
-    ty.schemas = Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-        ty.value_type(),
-        ty.variants.clone(),
-    )])));
-    let mut other = ty.clone();
-    other.arguments = vec![AlgebraicValueType::Program(ProgramType::UInt32)];
-    other.schemas = Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-        other.value_type(),
-        other.variants.clone(),
-    )])));
+    let pair = |argument| {
+        AlgebraicType::single(
+            "Pair".into(),
+            vec![AlgebraicValueType::Program(argument)],
+            vec![AlgebraicVariantType {
+                name: "Node".into(),
+                fields: vec![AlgebraicValueType::Program(ProgramType::Int32); 2],
+            }]
+            .into(),
+        )
+        .unwrap()
+    };
+    let ty = pair(ProgramType::Int32);
+    let other = pair(ProgramType::UInt32);
     let mut graph = EqualityGraph::default();
     let a = constructor(&ty, "Node", vec![scalar(60), scalar(61)]);
     let b = constructor(&ty, "Node", vec![scalar(61), scalar(60)]);
@@ -233,20 +222,18 @@ fn algebraic_closure_pointer_payloads_require_full_value_equality() {
 }
 
 #[test]
-fn algebraic_closure_retains_each_schema_allocation_behind_a_memo_key() {
+fn algebraic_closure_uses_the_resolved_type_across_independent_declarations() {
     let first = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let second = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
-    assert!(!Arc::ptr_eq(&first.variants, &second.variants));
-    let weak = Arc::downgrade(&second.variants);
+    let other = model_type("Model", AlgebraicValueType::Program(ProgramType::UInt32));
+    assert!(Arc::ptr_eq(
+        &first.shared_variants(),
+        &second.shared_variants()
+    ));
     let graph = EqualityGraph::default();
     assert!(graph.are_algebraic_equal(&variable(&first, 70), &variable(&second, 70)));
     drop(second);
-    // Interning equal types may retain only the first allocation. The memo
-    // must independently retain the second so its address cannot be reused
-    // for a different schema while the key remains live.
-    assert!(weak.upgrade().is_some());
-    drop(graph);
-    assert!(weak.upgrade().is_none());
+    assert!(!graph.are_algebraic_equal(&variable(&first, 70), &variable(&other, 70)));
 }
 
 #[test]
@@ -257,14 +244,16 @@ fn scalar_conflicts_follow_model_congruence() {
         AlgebraicValueType::Program(ProgramType::Int32),
     );
     let (a, b) = (variable(&ty, 900), variable(&ty, 901));
-    let getter = |v| OldMachineTerm::ClickFunctionApplication {
-        name: "pending".into(),
-        arguments: vec![PureFunctionArgument::algebraic(v)],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let getter = |v| {
+        click_call(
+            "pending",
+            vec![PureFunctionArgument::algebraic(v)],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let value = |v, n| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(getter(v), OldMachineTerm::constant(n)),
+            root_condition::int32_equal(getter(v), int32_literal(n)),
             true,
         )
     };
@@ -300,14 +289,14 @@ fn scalar_conflicts_follow_model_congruence() {
 fn scalar_constant_conflicts_preserve_machine_widths() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut graph = EqualityGraph::default();
-    let x = OldMachineTerm::var(Variable(700));
-    graph.add_int32_equality(&x, &OldMachineTerm::constant(0));
-    graph.add_uint64_equality(&x, &OldMachineTerm::uint64_constant(1));
+    let (x, wide_x) = (int32_var(Variable(700)), uint64_var(Variable(700)));
+    graph.add_int32_equality(&x, &int32_literal(0));
+    graph.add_uint64_equality(&wide_x, &uint64_literal(1));
     assert!(!graph.has_scalar_constant_conflict());
-    graph.add_uint64_equality(&x, &OldMachineTerm::uint64_constant(0));
+    graph.add_uint64_equality(&wide_x, &uint64_literal(0));
     assert!(graph.has_scalar_constant_conflict());
     let mut graph = EqualityGraph::default();
-    graph.add_int32_equality(&OldMachineTerm::constant(0), &OldMachineTerm::constant(1));
+    graph.add_int32_equality(&int32_literal(0), &int32_literal(1));
     assert!(graph.has_scalar_constant_conflict());
 }
 
@@ -326,7 +315,7 @@ fn scalar_read_conflicts_require_the_same_state() {
     let memory = crate::kernel::intern_memory(before);
     let changed = crate::kernel::intern_memory(after);
     let read = |memory: crate::kernel::SharedMemory| {
-        OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+        int32_var(crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &p,
             crate::kernel::LoadKind::Int32,
@@ -335,10 +324,7 @@ fn scalar_read_conflicts_require_the_same_state() {
         ))
     };
     let value = |term, n| {
-        Proposition::condition_is(
-            StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(n)),
-            true,
-        )
+        Proposition::condition_is(root_condition::int32_equal(term, int32_literal(n)), true)
     };
     for (right_memory, conflict) in [(memory.clone(), true), (changed, false)] {
         let context = PureFactContext::new()
@@ -432,10 +418,7 @@ fn constructor_classes_join_fields_and_refute_distinct_variants() {
     let first = eq(&model, &constructor(&ty, "Node", vec![scalar(92)]));
     let second = eq(&constructor(&ty, "Node", vec![scalar(93)]), &alias);
     let fields = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(92)),
-            OldMachineTerm::var(Variable(93)),
-        ),
+        root_condition::int32_equal(int32_var(Variable(92)), int32_var(Variable(93))),
         true,
     );
     let edge = eq(&model, &alias);
@@ -531,6 +514,73 @@ fn constructor_injectivity_splits_pointer_fields() {
     assert!(joined.equality_graph.provenance_equal(&p, &q));
 }
 
+/// A full value is injective in its components, including the metadata
+/// carried by a slice. A read producing it is never injective in its cell.
+#[test]
+fn complete_pointer_projections_share_one_rule_without_identifying_the_cells() {
+    use super::wide_pointer_tests::{complete_equal, count};
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = model_type(
+        "WrappedRead",
+        AlgebraicValueType::Program(ProgramType::UInt8.slice().ptr()),
+    );
+    let wrap = |value: &Pointer| {
+        constructor(
+            &ty,
+            "Node",
+            vec![AlgebraicValue::Program(ProgramValue::Pointer(
+                value.clone(),
+            ))],
+        )
+    };
+    let point = crate::kernel::ProgramPoint::starting_at(&crate::kernel::SymbolicMemory::new())
+        .for_exact_read();
+    let [x, y] = [832_010, 832_011].map(|i| Address::symbolic(Variable(i)));
+    let read = |cell: &Address, n| {
+        Pointer::from_point_read(point.clone(), ProgramType::UInt8.ptr(), cell)
+            .with_element_count_variable(Variable(n))
+    };
+    let a = read(&x, 832_012);
+    let b = read(&y, 832_013);
+    for by_field in [false, true] {
+        for early in [false, true] {
+            let mut graph = EqualityGraph::default();
+            let check = |graph: &EqualityGraph, expected| {
+                assert_eq!(
+                    graph.knows_condition(&complete_equal(&a, &b), true),
+                    expected
+                );
+                assert_eq!(
+                    graph.provenance_equal(a.provenance(), b.provenance()),
+                    expected
+                );
+                assert_eq!(
+                    graph.bounds_owners_equal(a.bounds_owner().unwrap(), b.bounds_owner().unwrap()),
+                    expected
+                );
+                assert_eq!(
+                    graph.are_uint64_equal(&count(832_012), &count(832_013)),
+                    expected
+                );
+                assert!(!graph.are_equal(&x, &y));
+            };
+            if !early {
+                check(&graph, false);
+            }
+            let mut sibling = graph.clone();
+            if by_field {
+                graph.add_algebraic_equality(&wrap(&a), &wrap(&b));
+            } else {
+                graph.add_pointer_equality(&a, &b);
+            }
+            check(&graph, true);
+            assert!(graph.are_equal(a.address(), b.address()));
+            sibling.add_equality(a.address(), b.address());
+            check(&sibling, false);
+        }
+    }
+}
+
 /// The element count of a wide pointer field joins the same rule:
 /// `Some(s) == Some(t)` gives `s.len() == t.len()` (`design/rust-slice-values.md`).
 #[test]
@@ -546,17 +596,17 @@ fn constructor_injectivity_splits_wide_pointer_counts() {
         Address::symbolic(Variable(98)),
         Address::symbolic(Variable(99)),
     );
-    let (n, m) = (
-        OldMachineTerm::var(Variable(100)),
-        OldMachineTerm::var(Variable(101)),
-    );
-    let node = |address: &Address, count: &OldMachineTerm| {
+    let (n, m) = (uint64_var(Variable(100)), uint64_var(Variable(101)));
+    let node = |address: &Address, count: &KernelTerm| {
+        let crate::kernel::KernelTermNode::Variable(count) = count.node() else {
+            panic!("a count variable");
+        };
         constructor(
             &ty,
             "Node",
             vec![AlgebraicValue::Program(ProgramValue::Pointer(
                 Pointer::new(address.clone(), ProgramType::UInt8.ptr())
-                    .with_element_count(count.clone()),
+                    .with_element_count_variable(*count),
             ))],
         )
     };

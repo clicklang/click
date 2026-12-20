@@ -627,10 +627,7 @@ fn a_rewrite_that_leaves_two_literals_folds_as_lowering_does() {
         ),
     ] {
         let (source, programs) = crate::surface::tests::expansion_tests::mdtest_sources(mdtest);
-        let programs = programs
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let programs = crate::source::source_refs(&programs);
         let lines = crate::surface::proof::capture_raise_lower_audit(|| {
             verify_c_sources(&source, &programs).unwrap();
         });

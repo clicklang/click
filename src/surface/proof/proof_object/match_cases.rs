@@ -2,8 +2,8 @@
 //!
 //! The frontier may be a function entry, a point after checked C steps, or a
 //! loop body. Where the arms end is the caller's business: a function proof
-//! joins them at function exit, while a preservation region runs each to the
-//! loop's own boundary and never joins them.
+//! can split on a shared returned state, while maintenance arms can rejoin
+//! at the same body point or finish their iterations independently.
 
 use super::*;
 use crate::kernel::proof::CheckedProofCasePartition;
@@ -11,22 +11,47 @@ use crate::kernel::{AlgebraicTermNode, AlgebraicValue, Term};
 
 pub(in crate::surface::proof) struct ExecutionMatchPlan {
     partition: Arc<CheckedProofCasePartition>,
-    source: Arc<ProofMatch>,
     /// One shared copy of the written `match`, so every arm of this plan
     /// records the same path-aligned case identity.
-    arm_case_source: Arc<ProofMatch>,
+    source: Arc<ProofMatch>,
+    terminal_locals: std::cell::OnceCell<Box<ProofLocals>>,
     case_indices: Vec<usize>,
     matched_instance: Option<crate::kernel::ResourceInstance>,
     bindings: Vec<PersistentBinderMap<SyntaxTerm>>,
     integer_bindings: Vec<PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
     parent_locals: ProofLocals,
     deferred_base: PersistentSequence<DeferredPostExecutionTactic>,
-    excluded: Vec<Option<ProofCertificate>>,
     entry_cases: PersistentSequence<CaseAssumption>,
     trace: Option<std::cell::RefCell<crate::surface::proof_trace::TraceMatch>>,
 }
 
 impl ExecutionMatchPlan {
+    /// Final contract checking shares the same surface names across
+    /// returned paths. Build the index once, only if an arm returns.
+    fn terminal_locals(&self) -> &ProofLocals {
+        self.terminal_locals.get_or_init(|| {
+            let mut locals = self.parent_locals.clone();
+            // A binder no other arm also names stays bound on the finished
+            // paths: each such name has one value, its own arm's.
+            let mut arms_naming = BTreeMap::<&str, usize>::new();
+            for arm in &self.source.arms {
+                for name in &arm.bindings {
+                    *arms_naming.entry(name.as_str()).or_default() += 1;
+                }
+            }
+            for (arm, bindings) in self.source.arms.iter().zip(&self.bindings) {
+                for name in &arm.bindings {
+                    if arms_naming[name.as_str()] == 1
+                        && let Some(value) = bindings.get(name)
+                    {
+                        locals.set_values(locals.values.with_inserted(name.clone(), value.clone()));
+                    }
+                }
+            }
+            Box::new(locals)
+        })
+    }
+
     pub(in crate::surface::proof) fn take_trace(
         &self,
     ) -> Option<crate::surface::proof_trace::TraceMatch> {
@@ -40,56 +65,25 @@ impl ExecutionMatchPlan {
         })
     }
 
-    pub(in crate::surface::proof) fn excluded_certificate(
-        &self,
-        index: usize,
-    ) -> Option<&ProofCertificate> {
-        self.excluded[index].as_ref()
-    }
-    pub(in crate::surface::proof) fn arm_holds_false(&self, index: usize) -> bool {
-        self.partition
-            .facts_for_case(self.case_indices[index])
-            .is_some_and(|facts| facts.holds_false())
-    }
-
-    /// The arms this match still has to execute: every constructor whose arm
-    /// still has an open execution path.
-    pub(in crate::surface::proof) fn live_cases(&self) -> Vec<usize> {
-        (0..self.excluded.len())
-            .filter(|&index| self.excluded[index].is_none())
-            .collect()
-    }
-
-    /// True when exactly one constructor survives, so its arm runs directly on
-    /// the parent frontier and never passes through a terminal join.
-    pub(in crate::surface::proof) fn has_sole_live_case(&self) -> bool {
-        self.excluded.iter().filter(|case| case.is_none()).count() == 1
-    }
-
     pub(in crate::surface::proof) fn constructor_equality(
         &self,
         index: usize,
-    ) -> Result<SyntaxProposition, ClickError> {
+    ) -> SyntaxProposition {
         let arm = &self.source.arms[index];
         let Some(Proposition::Equal(_, Term::Algebraic(constructor))) =
             self.partition.case_fact(self.case_indices[index])
         else {
             unreachable!()
         };
-        Ok(SyntaxProposition::Comparison {
+        SyntaxProposition::Comparison {
             left: self.source.scrutinee.clone(),
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::AlgebraicConstructor {
                 algebraic_type: AlgebraicTypeApplication {
                     rigid: false,
-                    name: constructor.old_form().algebraic_type.name.clone(),
-                    arguments: constructor
-                        .old_form()
-                        .algebraic_type
-                        .arguments
-                        .iter()
-                        .map(super::super::pure_theorems::click_type_from_algebraic_value_type)
-                        .collect::<Result<_, _>>()?,
+                    ..super::super::surface_synthesis::surface_algebraic_type(
+                        &constructor.old_form().algebraic_type,
+                    )
                 },
                 variant: arm.variant.clone(),
                 arguments: arm
@@ -111,7 +105,7 @@ impl ExecutionMatchPlan {
                     })
                     .collect(),
             },
-        })
+        }
     }
 
     /// The surface condition that names one side of a live-arm split: a match
@@ -147,15 +141,13 @@ pub(in crate::surface::proof) fn match_arm_group_condition(
                         .map(SurfaceBinder::from)
                         .collect(),
                     body: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        crate::kernel::int32(OldMachineTerm::constant(u32::from(selected[index]))),
+                        crate::kernel::int32(u32::from(selected[index])),
                     )),
                 })
                 .collect(),
         },
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::constant(1),
-        ))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(1))),
     }
 }
 
@@ -218,6 +210,25 @@ struct OutcomeMatchArm {
 }
 
 impl OutcomeMatchCases {
+    pub(in crate::surface::proof) fn spellings(
+        &self,
+        source: &ProofMatch,
+    ) -> Vec<Option<SyntaxProposition>> {
+        let mut guards = vec![None; source.arms.len()];
+        for arm in &self.arms {
+            let equation = self
+                .partition
+                .case_fact(arm.case)
+                .expect("checked constructor");
+            guards[arm.written] = Proof::nullary_match_case_spelling(
+                &source.scrutinee,
+                &source.arms[arm.written],
+                equation,
+            );
+        }
+        guards
+    }
+
     pub(in crate::surface::proof) fn arm(
         &self,
         case: usize,
@@ -238,14 +249,11 @@ impl<'a> Proof<'a> {
     /// Establishes the one marker shared by ordinary and scoped match checking.
     pub(in crate::surface::proof) fn prepare_execution_match(
         &self,
-        ensuring: bool,
         source_index: usize,
     ) -> Result<Self, ClickError> {
-        let proof = if ensuring {
-            self.prepare_entry_interface()?
-        } else {
-            self.clone()
-        };
+        // All constructors start with the same bound arguments, including
+        // those that will take a nested logical split before the first step.
+        let proof = self.prepare_entry_interface()?;
         let proof = if crate::surface::proof_trace::enabled_for(proof.claim_label()) {
             proof.at_source_tactic(source_index)
         } else {
@@ -378,7 +386,7 @@ impl<'a> Proof<'a> {
         value: &crate::kernel::AlgebraicTerm,
         frontier_locals: &crate::kernel::LocalEnvironment,
     ) -> Result<Vec<usize>, ClickError> {
-        let variants = &value.algebraic_type.variants;
+        let variants = value.algebraic_type.variants();
         if source.arms.len() != variants.len() {
             return Err(self
                 .step_error("proof `match` must cover every constructor exactly once")
@@ -399,7 +407,7 @@ impl<'a> Proof<'a> {
                     arm.type_name, arm.variant
                 )));
             };
-            if arm.type_name != value.algebraic_type.name || !seen.insert(index) {
+            if arm.type_name != value.algebraic_type.name() || !seen.insert(index) {
                 return Err(
                     self.step_error("proof `match` has a duplicate constructor or wrong datatype")
                 );
@@ -477,11 +485,14 @@ impl<'a> Proof<'a> {
                             unreachable!()
                         };
                         SyntaxTerm::AlgebraicVariable {
-                            name: name.clone().into(), binder_index: variable.algebraic_binder_index().expect("a case binder is an algebraic binder") as usize,
-                            algebraic_type: AlgebraicTypeApplication {
-                                rigid: value.algebraic_type.rigid, name: value.algebraic_type.name.clone(),
-                                arguments: value.algebraic_type.arguments.iter().map(super::super::pure_theorems::click_type_from_algebraic_value_type).collect::<Result<_,_>>()?,
-                            },
+                            name: name.clone().into(),
+                            binder_index: variable
+                                .algebraic_binder_index()
+                                .expect("a case binder is an algebraic binder")
+                                as usize,
+                            algebraic_type: super::super::surface_synthesis::surface_algebraic_type(
+                                &value.algebraic_type,
+                            ),
                         }
                     }
                     AlgebraicValue::Integer(value) => {
@@ -557,7 +568,7 @@ impl<'a> Proof<'a> {
         )
         .map_err(|message| {
             self.step_error(format!(
-                "could not lower the scrutinee of a `match` after execution: {message}"
+                "could not lower the scrutinee of a `match`: {message}"
             ))
         })
     }
@@ -677,66 +688,123 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Check a return match whose arms make temporary resource changes.
-    /// Every live constructor is checked against its own facts. Each arm
-    /// restores the input state before the shared continuation can run.
-    pub(in crate::surface::proof) fn try_join_balanced_return_match(
+    pub(in crate::surface::proof) fn check_return_restoration(
+        &self,
+        entry: &Self,
+        split: &str,
+    ) -> Result<(), ClickError> {
+        let before = entry
+            .focused_outcome_data()
+            .ok_or_else(|| entry.step_error("return join requires an outcome"))?;
+        let after = self
+            .focused_outcome_data()
+            .ok_or_else(|| self.step_error("return arm left its outcome"))?;
+        if !after
+            .core
+            .state
+            .restores_outcome_resource_state(&before.core.state)
+        {
+            return Err(self.step_error(format!(
+                "return {split} arm must restore its resource state before rejoining"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Split only the disjunctions introduced by the written arm list.
+    /// An individual arm may itself assume a disjunction.
+    pub(in crate::surface::proof) fn case_conditions(
+        &self,
+        disjunction: &SyntaxProposition,
+        width: usize,
+    ) -> Result<Vec<SyntaxProposition>, ClickError> {
+        let mut conditions = Vec::with_capacity(width);
+        let mut remaining = disjunction;
+        while conditions.len() + 1 < width {
+            let SyntaxProposition::Or(left, right) = remaining else {
+                return Err(self.step_error("missing case assumption"));
+            };
+            conditions.push((**right).clone());
+            remaining = left;
+        }
+        conditions.push(remaining.clone());
+        conditions.reverse();
+        Ok(conditions)
+    }
+
+    /// Check coverage before granting any arm its hypothesis.
+    pub(in crate::surface::proof) fn return_split_arms(
+        &self,
+        condition: &SyntaxProposition,
+        disjunction: bool,
+        width: usize,
+    ) -> Result<Option<Vec<Self>>, ClickError> {
+        let lowered = self.lower_surface_proposition(condition, "return split")?;
+        let partition = if width > 2 {
+            crate::kernel::proof::CheckedProofCasePartition::from_disjunction(
+                self.facts(),
+                lowered,
+                width,
+            )
+        } else {
+            let [left, right] = if disjunction {
+                let Proposition::Or(left, right) = lowered else {
+                    return Err(self.step_error("expected a disjunction for cases"));
+                };
+                [*left, *right]
+            } else {
+                [
+                    crate::kernel::canonical_condition_fact(&lowered),
+                    crate::kernel::canonical_condition_fact(&Proposition::Not(Box::new(lowered))),
+                ]
+            };
+            crate::kernel::proof::CheckedProofCasePartition::check(self.facts(), left, right)
+        };
+        let Some(partition) = partition else {
+            return Ok(None);
+        };
+        self.enter_return_partition(&partition, width).map(Some)
+    }
+
+    pub(in crate::surface::proof) fn enter_return_partition(
+        &self,
+        partition: &CheckedProofCasePartition,
+        width: usize,
+    ) -> Result<Vec<Self>, ClickError> {
+        let enter = |index| {
+            let facts = partition
+                .facts_for_case(index)
+                .ok_or_else(|| self.step_error("missing return case"))?;
+            self.enter_return_case(self.state.locals().clone(), facts)
+        };
+        (0..width).map(enter).collect()
+    }
+
+    /// Reuse the checked constructor identities. Repartitioning here would
+    /// allocate new payload binders unrelated to a private exit's evidence.
+    pub(in crate::surface::proof) fn return_match_arms(
         &self,
         source: &ProofMatch,
-        mut check_arm: impl FnMut(Self, usize) -> Result<Self, ClickError>,
-    ) -> Result<Option<ProofCertificate>, ClickError> {
-        let data = self.focused_outcome_data().ok_or_else(|| {
-            self.step_error("post-execution `match` requires a focused outcome goal")
-        })?;
-        let cases = self.outcome_match_cases(
-            source,
-            OutcomeMatchInput::Focused {
-                outcome: data,
-                facts: self.facts(),
-            },
-        )?;
-        let live = cases.partition.live_cases().collect::<Vec<_>>();
-        if live.len() < 2
-            || cases
+        cases: &OutcomeMatchCases,
+    ) -> Result<Vec<Option<Self>>, ClickError> {
+        let mut arms = vec![None; source.arms.len()];
+        for arm in &cases.arms {
+            let equation = cases
                 .partition
-                .sole_case_at(self.facts(), &data.core.state)
-                .is_some()
-        {
-            return Ok(None);
+                .case_fact(arm.case)
+                .expect("checked constructor");
+            let facts = self.facts().with_kernel_checked_fact(equation.clone());
+            arms[arm.written] = Some(
+                self.enter_outcome_match_case(arm, facts)?
+                    .with_surface_local_scope(&arm.bindings),
+            );
         }
-        let marker = self.checkpoint();
-        let mut proofs =
-            vec![ProofCertificate::from_validated_steps(Vec::new()); source.arms.len()];
-        for case in live {
-            let arm = &cases.arms[case];
-            let facts = cases
-                .partition
-                .facts_for_case(case)
-                .expect("live constructor case");
-            let entered = self
-                .enter_outcome_match_case(arm, facts)?
-                .with_surface_local_scope(&arm.bindings);
-            let checked = check_arm(entered, arm.written)?;
-            let state = &checked
-                .focused_outcome_data()
-                .ok_or_else(|| checked.step_error("return match arm left its outcome"))?
-                .core
-                .state;
-            if !state.restores_outcome_resource_state(&data.core.state) {
-                return Err(checked.step_error(
-                    "return match arm must restore its resource state before rejoining",
-                ));
-            }
-            proofs[arm.written] = checked.certificate_since(&marker)?;
-        }
-        Ok(Some(ProofCertificate::from_validated_steps(vec![
-            source.certificate_step(None, proofs),
-        ])))
+        Ok(arms)
     }
 
     /// Install the facts shared by every checked arm after the resource
     /// state has been restored, keeping only their enclosing spellings.
-    pub(in crate::surface::proof) fn publish_restored_return_match_facts(
+    pub(in crate::surface::proof) fn publish_restored_return_facts(
         &self,
         common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
     ) -> Result<Self, ClickError> {
@@ -809,11 +877,19 @@ impl<'a> Proof<'a> {
         arm: &OutcomeMatchArm,
         facts: PureFactStore,
     ) -> Result<Self, ClickError> {
-        let additions = facts
-            .introduced_since(self.facts())
-            .ok_or_else(|| self.step_error("the match case has a different outcome fact root"))?;
         let mut locals = self.state.locals().clone();
         locals.set_integer_values(arm.integer_bindings.clone());
+        self.enter_return_case(locals, facts)
+    }
+
+    fn enter_return_case(
+        &self,
+        locals: ProofLocals,
+        facts: PureFactStore,
+    ) -> Result<Self, ClickError> {
+        let additions = facts
+            .introduced_since(self.facts())
+            .ok_or_else(|| self.step_error("the case has a different outcome fact root"))?;
         let transition =
             self.checked_fact_transition(locals, facts, false, additions.clone(), additions);
         Ok(self.with_kernel_state(self.publish_checked_transition(transition)?))
@@ -925,14 +1001,13 @@ impl<'a> Proof<'a> {
         let plan = ExecutionMatchPlan {
             partition,
             source: Arc::clone(source),
-            arm_case_source: Arc::clone(source),
+            terminal_locals: std::cell::OnceCell::new(),
             case_indices,
             matched_instance,
             bindings,
             integer_bindings,
             parent_locals,
             deferred_base: execution.presentation.post_execution_tactics.clone(),
-            excluded: vec![None; source.arms.len()],
             entry_cases: execution.presentation.case_assumptions.clone(),
             trace: crate::surface::proof_trace::enabled_for(self.claim_label()).then(|| {
                 std::cell::RefCell::new(crate::surface::proof_trace::TraceMatch {
@@ -948,32 +1023,6 @@ impl<'a> Proof<'a> {
         Ok(plan)
     }
 
-    /// Uses the arm's indexed falsehood to exclude this constructor.
-    pub(in crate::surface::proof) fn execution_match_arm_unreachable(
-        &self,
-        plan: &ExecutionMatchPlan,
-        index: usize,
-    ) -> Option<Arc<CheckedProofCasePartition>> {
-        plan.partition
-            .excluding_constructor_case_in(plan.case_indices[index], self.facts())
-    }
-
-    /// Publishes the retained partition and the closed arm's certificate.
-    /// `self` is the successor of the bridge and its terminal closure.
-    /// `entered` is the checkpoint taken on entry to that arm.
-    pub(in crate::surface::proof) fn finish_execution_match_arm_exclusion(
-        &self,
-        plan: &mut ExecutionMatchPlan,
-        index: usize,
-        entered: &ProofCheckpoint<'a>,
-        partition: Arc<CheckedProofCasePartition>,
-    ) -> Result<(), ClickError> {
-        plan.excluded[index] = Some(self.execution_match_arm_certificate(entered)?);
-        self.record_execution_match_arm_trace(plan, index, entered);
-        plan.partition = partition;
-        Ok(())
-    }
-
     pub(in crate::surface::proof) fn enter_execution_match_arm(
         &self,
         plan: &ExecutionMatchPlan,
@@ -987,7 +1036,7 @@ impl<'a> Proof<'a> {
         locals.set_values(plan.bindings[index].clone());
         locals.set_integer_values(plan.integer_bindings[index].clone());
         let arm = &plan.source.arms[index];
-        let surface = plan.constructor_equality(index)?;
+        let surface = plan.constructor_equality(index);
         let case = plan
             .partition
             .case_fact(plan.case_indices[index])
@@ -1010,7 +1059,7 @@ impl<'a> Proof<'a> {
         // this path's tactics it was taken. Path merging rebuilds the `match`
         // from those.
         let arm_case = ProofMatchArmCase {
-            source: plan.arm_case_source.clone(),
+            source: plan.source.clone(),
             destination: ProofMatchDestination::Constructor(index),
         };
         // This path's own steps: the proof also retains the steps of the
@@ -1046,7 +1095,7 @@ impl<'a> Proof<'a> {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
                     let numeric = value.retained().numeric_value();
                     match numeric.value().written_machine() {
-                        Some((format, word)) if format.format().bits() <= 64 => {
+                        Some((format, word)) if format.bits() <= 64 => {
                             word.written_input_view().variable().copied()
                         }
                         None if numeric.program_type() == ProgramType::Bool => {
@@ -1207,30 +1256,15 @@ impl<'a> Proof<'a> {
             Ok::<_, &'static str>(())
         })?;
         result.map_err(|message| self.step_error(message))?;
-        let mut locals = plan.parent_locals.clone();
-        if keep_binders {
-            // A binder no other arm also names stays bound on the finished
-            // paths: each such name has one value, its own arm's.
-            let mut arms_naming = BTreeMap::<&str, usize>::new();
-            for arm in &plan.source.arms {
-                for name in &arm.bindings {
-                    *arms_naming.entry(name.as_str()).or_default() += 1;
-                }
-            }
-            for (arm, bindings) in plan.source.arms.iter().zip(&plan.bindings) {
-                for name in &arm.bindings {
-                    if arms_naming[name.as_str()] == 1
-                        && let Some(value) = bindings.get(name)
-                    {
-                        locals.set_values(locals.values.with_inserted(name.clone(), value.clone()));
-                    }
-                }
-            }
-        }
+        let mut locals = if keep_binders {
+            plan.terminal_locals().clone()
+        } else {
+            plan.parent_locals.clone()
+        };
         locals.next_choice_variable = locals
             .next_choice_variable
             .max(self.state.locals().next_choice_variable);
-        let proof = if plan.has_sole_live_case() {
+        let proof = if plan.source.arms.len() == 1 {
             // A sole live arm runs on the parent frontier, so unlike any
             // joined arm it never passed through merge_terminal_execution_join.
             // Restore the same outer routing scope here: case evidence is
@@ -1270,22 +1304,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    pub(in crate::surface::proof) fn finish_refuted_execution_match(
-        &self,
-        plan: &ExecutionMatchPlan,
-    ) -> Result<Self, ClickError> {
-        let view = self.execution_view()?;
-        let state = self
-            .state
-            .finish_refuted_frontier(
-                Some(&plan.partition),
-                view.context.function,
-                view.context.arguments,
-            )
-            .map_err(|message| self.step_error(message))?;
-        Ok(self.with_kernel_state(state))
-    }
-
     pub(in crate::surface::proof) fn finish_execution_match(
         &self,
         marker: &ProofCheckpoint<'a>,
@@ -1293,38 +1311,30 @@ impl<'a> Proof<'a> {
         proofs: Vec<ProofCertificate>,
         trace: Option<crate::surface::proof_trace::TraceMatch>,
     ) -> Result<Self, ClickError> {
-        self.finish_execution_match_with_continuation(marker, source, proofs, trace, None, &[])
+        self.finish_execution_match_at((marker, marker.node.focused_branch), source, proofs, trace)
     }
 
-    pub(in crate::surface::proof) fn finish_execution_match_with_continuation(
+    /// At live dispatch entry the kernel cursor can have changed without
+    /// appending a certificate step. Capture that parent alongside the
+    /// lineage checkpoint. A pre-split match already has a parent marker.
+    pub(in crate::surface::proof) fn dispatch_checkpoint(&self) -> (ProofCheckpoint<'a>, BranchId) {
+        (self.checkpoint(), self.focused_branch_id())
+    }
+
+    pub(in crate::surface::proof) fn finish_execution_match_at(
         &self,
-        marker: &ProofCheckpoint<'a>,
+        (marker, parent): (&ProofCheckpoint<'a>, BranchId),
         source: &ProofMatch,
         proofs: Vec<ProofCertificate>,
         trace: Option<crate::surface::proof_trace::TraceMatch>,
-        continuation: Option<ProofCertificate>,
-        finished: &[usize],
     ) -> Result<Self, ClickError> {
-        if self.focused_branch_id() != marker.node.focused_branch
-            || proofs.len() != source.arms.len()
-        {
+        if self.focused_branch_id() != parent || proofs.len() != source.arms.len() {
             return Err(
                 self.step_error("match did not rejoin its exact parent and constructor family")
             );
         }
-        let mut step = source.certificate_step(source.ensuring.clone(), proofs);
-        if let ProofStep::Match {
-            arms,
-            continuation: target,
-            ..
-        } = &mut step
-        {
-            *target = continuation.map(Box::new);
-            for &index in finished {
-                arms[index].leaves_join = true;
-            }
-        }
-        let successor = self.record_checked_dispatch(marker, step)?;
+        let step = source.certificate_step(source.ensuring.clone(), proofs);
+        let successor = self.record_checked_dispatch((marker, parent), step)?;
         if let Some(trace) = trace {
             crate::surface::proof_trace::record_match(
                 crate::surface::proof_trace::trace_node_key(&successor.node),
@@ -1338,18 +1348,16 @@ impl<'a> Proof<'a> {
     /// the maintenance boundary. The routing entry adds no proof premise.
     pub(in crate::surface::proof) fn retain_preservation_match_continuation(
         mut self,
-        record: &ExecutionProofCaseSplit<'a>,
+        marker: &ProofCheckpoint<'a>,
         plan: &ExecutionMatchPlan,
         continuing: &[usize],
         certificates: Vec<Option<ProofCertificate>>,
         source_index: usize,
     ) -> Result<Self, ClickError> {
-        if self.focused_branch_id() != record.arm_branches[1]
-            || certificates.len() != plan.source.arms.len()
-        {
+        if certificates.len() != plan.source.arms.len() {
             return Err(self.step_error("match continuation lost its checked group"));
         }
-        self.node = record.marker.node.clone();
+        self.node = marker.node.clone();
         let tactic_offset = self.path_step_count()?;
         let condition = plan.condition(continuing);
         let (proof, ()) = self.edit_execution_presentation(|presentation| {
@@ -1361,7 +1369,7 @@ impl<'a> Proof<'a> {
                 value: true,
                 fact: None,
                 match_arm: Some(ProofMatchArmCase {
-                    source: plan.arm_case_source.clone(),
+                    source: plan.source.clone(),
                     destination: ProofMatchDestination::Continuation(certificates.into()),
                 }),
             });
@@ -1406,10 +1414,10 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn record_checked_dispatch(
         &self,
-        marker: &ProofCheckpoint<'a>,
+        (marker, parent): (&ProofCheckpoint<'a>, BranchId),
         step: ProofStep,
     ) -> Result<Self, ClickError> {
-        if self.focused_branch_id() != marker.node.focused_branch {
+        if self.focused_branch_id() != parent {
             return Err(self.step_error("dispatch lost its parent branch"));
         }
         Ok(Self {
@@ -1536,14 +1544,12 @@ pub(in crate::surface::proof) struct PureMatchPlan {
     site: ProofStepSite,
     induction_case: bool,
     fixed_state_frontier: bool,
-    join: Option<
-        crate::kernel::proof::PropositionMatchSplit<ProofLocals, Obligation, ExecutionProofState>,
-    >,
+    join: crate::kernel::proof::PropositionMatchSplit<ProofLocals, Obligation, ExecutionProofState>,
 }
 
 impl PureMatchPlan {
-    pub(in crate::surface::proof) fn joining_arms(&self) -> Option<&[BranchId]> {
-        self.join.as_ref().map(|record| record.branches())
+    pub(in crate::surface::proof) fn joining_arms(&self) -> &[BranchId] {
+        self.join.branches()
     }
 }
 
@@ -1551,13 +1557,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn prepare_pure_match(
         &self,
         source: &Arc<ProofMatch>,
-        joining: bool,
     ) -> Result<(Self, PureMatchPlan), ClickError> {
-        if source.ensuring.is_some() {
-            return Err(self.step_error(
-                "pure proof `match` proves the current goal and does not take `ensuring`",
-            ));
-        }
         let (value, order, induction_case) = if let Some(outcome) = self.focused_outcome_data() {
             let execution = self.execution().ok_or_else(|| {
                 self.step_error("a proposition match at return lost its execution state")
@@ -1570,8 +1570,13 @@ impl<'a> Proof<'a> {
             )?;
             let order = self.match_case_indices(source, &value, outcome.core.state.locals())?;
             (value, order, false)
-        } else if let ProofContext::FixedState(context) = self.context.as_ref() {
-            let frame = context.fixed_state;
+        } else if let Some(frame) = match self.context.as_ref() {
+            ProofContext::FixedState(context) => Some(context.fixed_state),
+            ProofContext::Execution(_) => self
+                .execution_proposition_fixed_state_view()
+                .map(|view| view.fixed_state),
+            ProofContext::Pure(_) => None,
+        } {
             let value = self.outcome_match_scrutinee(
                 source,
                 frame.state,
@@ -1585,7 +1590,7 @@ impl<'a> Proof<'a> {
                 return Err(self.step_error("this match requires a pure proposition proof"));
             };
             let value = self.capture_pure_algebraic_value(&source.scrutinee)?;
-            let variants = &value.algebraic_type.variants;
+            let variants = value.algebraic_type.variants();
             let indices: BTreeMap<_, _> = variants
                 .iter()
                 .enumerate()
@@ -1594,7 +1599,7 @@ impl<'a> Proof<'a> {
             let mut seen = BTreeSet::new();
             let mut order = Vec::new();
             for arm in &source.arms {
-                if arm.type_name != value.algebraic_type.name {
+                if arm.type_name != value.algebraic_type.name() {
                     return Err(self.step_error("proof `match` pattern has the wrong datatype"));
                 }
                 let Some(&index) = indices.get(arm.variant.as_str()) else {
@@ -1641,7 +1646,7 @@ impl<'a> Proof<'a> {
                     .is_some_and(|setup| setup.structural_root.as_ref() == Some(&value));
             (value, order, induction_case)
         };
-        let fixed_state_frontier = joining && self.is_fixed_state_frontier();
+        let fixed_state_frontier = self.is_fixed_state_frontier();
         let presentation = match self.focused_obligation() {
             Some(Obligation::Proposition(goal)) => goal.presentation.clone(),
             Some(Obligation::Frontier(_)) if fixed_state_frontier => {
@@ -1649,24 +1654,14 @@ impl<'a> Proof<'a> {
             }
             _ => return Err(self.step_error("pure match requires a proposition goal")),
         };
-        let (state, join) = if joining {
-            let (state, record) = self
-                .state
-                .split_proposition_match(
-                    &value,
-                    &order,
-                    fixed_state_frontier.then(|| presentation.clone()),
-                )
-                .map_err(|message| self.step_error(message))?;
-            (state, Some(record))
-        } else {
-            (
-                self.state
-                    .refine_proposition_algebraic_match(&value, &order)
-                    .map_err(|message| self.step_error(message))?,
-                None,
+        let (state, join) = self
+            .state
+            .split_proposition_match(
+                &value,
+                &order,
+                fixed_state_frontier.then(|| presentation.clone()),
             )
-        };
+            .map_err(|message| self.step_error(message))?;
         // The match opens the same marker as an execution match, recording
         // the branch it runs on: a checkpoint of the incoming node would name
         // the branch of its last step, which after an `if` arm is a sibling.
@@ -1690,10 +1685,7 @@ impl<'a> Proof<'a> {
         root: &Self,
         common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
     ) -> Result<Self, ClickError> {
-        let record = plan
-            .join
-            .as_ref()
-            .ok_or_else(|| self.step_error("constructor arms lost their checked split"))?;
+        let record = &plan.join;
         let common = common
             .into_iter()
             .filter(|(fact, surface)| root.join_fact_in_scope(fact, surface))
@@ -1715,24 +1707,6 @@ impl<'a> Proof<'a> {
             joined = joined.with_local_surface_fact(&surface, &fact)?;
         }
         Ok(joined)
-    }
-
-    pub(in crate::surface::proof) fn split_pure_match_group(
-        &self,
-    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
-        let (state, split, ids) = self
-            .state
-            .split_proposition_both(|parent, _| parent.clone())
-            .map_err(|message| self.step_error(message))?
-            .into_parts();
-        Ok((
-            Self {
-                node: ProofNode::marker(&self.node, self.focused_branch_id(), ids.to_vec()),
-                ..self.with_kernel_state(state)
-            },
-            split,
-            ids,
-        ))
     }
 
     pub(in crate::surface::proof) fn enter_pure_match_case(
@@ -1780,22 +1754,14 @@ impl<'a> Proof<'a> {
                     ));
                     SyntaxTerm::Binding(name.clone())
                 }
-                Sort::ProgramObjectPointer(interface_type, class) => {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        crate::kernel::symbolic_call_result(interface_type, variable)
-                            .with_pointer_object_class(Some(class)),
-                    ))
-                }
-                Sort::ProgramPointer(interface_type) => {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        crate::kernel::symbolic_call_result(interface_type, variable),
-                    ))
-                }
-                Sort::ProgramInt32 => SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::symbolic_call_result(ProgramType::Int32, variable),
+                Sort::Pointer(domain) => SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    domain.symbolic_value(variable),
                 )),
-                Sort::ProgramInt64 => SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::symbolic_call_result(ProgramType::Int64, variable),
+                Sort::ProgramInteger(
+                    format @ (crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::Int64),
+                ) => SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    crate::kernel::symbolic_call_result(format.program_type(), variable),
                 )),
                 _ => return Err(proof.step_error("unsupported match field sort")),
             };
@@ -1828,11 +1794,8 @@ impl<'a> Proof<'a> {
                 &plan.source.scrutinee,
                 &plan.source.arms[index],
             )?;
-            entered = entered.refine_structural_case_goal(
-                &plan.source.scrutinee,
-                &plan.source.arms[index],
-                false,
-            )?;
+            entered = entered
+                .refine_structural_case_goal(&plan.source.scrutinee, &plan.source.arms[index])?;
         }
         entered.node = ProofNode::marker(
             &proof.node,
@@ -1875,20 +1838,13 @@ impl<'a> Proof<'a> {
             return None;
         };
         let constructor_type = &constructor.old_form().algebraic_type;
-        let arguments = constructor_type
-            .arguments
-            .iter()
-            .map(super::super::pure_theorems::click_type_from_algebraic_value_type)
-            .collect::<Result<_, _>>()
-            .ok()?;
         Some(SyntaxProposition::Comparison {
             left: source.clone(),
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::AlgebraicConstructor {
                 algebraic_type: AlgebraicTypeApplication {
                     rigid: false,
-                    name: constructor_type.name.clone(),
-                    arguments,
+                    ..super::super::surface_synthesis::surface_algebraic_type(constructor_type)
                 },
                 variant: pattern.variant.clone(),
                 arguments: Vec::new(),
@@ -1896,58 +1852,6 @@ impl<'a> Proof<'a> {
         })
     }
 
-    pub(in crate::surface::proof) fn leave_pure_match_case(
-        &self,
-        plan: &PureMatchPlan,
-        index: usize,
-    ) -> Result<Self, ClickError> {
-        if !self.uses_structural_induction() {
-            return Ok(self.with_kernel_state(self.state.with_locals(plan.locals.clone())));
-        }
-        let proof = if plan.induction_case {
-            self.refine_structural_case_goal(
-                &plan.source.scrutinee,
-                &plan.source.arms[index],
-                true,
-            )?
-        } else {
-            self.clone()
-        };
-        let mut locals = plan.locals.clone();
-        let mut values = PersistentBinderMap::default();
-        let mut algebraic = PersistentBinderMap::default();
-        let mut integers = PersistentBinderMap::default();
-        for name in &plan.source.arms[index].bindings {
-            if let Some(value) = proof.state().locals().values.get(name) {
-                values.insert(name.clone(), value.clone());
-            }
-            if let Some(value) = proof.local_algebraic_values().get(name) {
-                algebraic.insert(name.clone(), value.clone());
-                locals
-                    .retained_match_algebraic
-                    .insert(name.clone(), value.clone());
-            }
-            if let Some(value) = proof.local_integer_values().get(name) {
-                integers.insert(name.clone(), value.clone());
-                locals
-                    .retained_match_integers
-                    .insert(name.clone(), value.clone());
-            }
-        }
-        locals
-            .value_names
-            .update_values(&PersistentBinderMap::default(), &values);
-        locals
-            .value_names
-            .update_algebraics(&PersistentBinderMap::default(), &algebraic);
-        locals
-            .value_names
-            .update_integers(&PersistentBinderMap::default(), &integers);
-        Ok(proof.with_kernel_state(proof.state.with_locals(locals)))
-    }
-}
-
-impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn new_pure_match_trace(
         &self,
         source: &ProofMatch,

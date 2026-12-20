@@ -4,8 +4,7 @@
 //! holds of every observation with no premise.
 
 use crate::kernel::{
-    IntegerTerm, MachineIntegerConstant, MachineIntegerType, OldMachineTerm, Proposition,
-    SharedIntegerTerm, SharedMachineIntegerTerm,
+    IntegerTerm, MachineIntegerType, Proposition, SharedIntegerTerm, SharedMachineIntegerTerm,
 };
 use num_bigint::BigInt;
 use std::sync::OnceLock;
@@ -28,7 +27,7 @@ pub(crate) fn format_range(ty: MachineIntegerType) -> &'static FormatRange {
     let table = TABLE.get_or_init(|| {
         crate::instrumentation::without_charging(|| {
             super::FORMATS.map(|format| {
-                let (minimum, maximum) = format.format().bounds();
+                let (minimum, maximum) = format.bounds();
                 FormatRange {
                     minimum_term: IntegerTerm::constant(minimum.clone()).into(),
                     maximum_term: IntegerTerm::constant(maximum.clone()).into(),
@@ -46,7 +45,7 @@ pub(crate) fn format_range(ty: MachineIntegerType) -> &'static FormatRange {
 }
 
 /// The inclusive range of `ty`: one table read.
-pub(crate) fn range(ty: MachineIntegerType) -> (BigInt, BigInt) {
+pub fn range(ty: MachineIntegerType) -> (BigInt, BigInt) {
     crate::instrumentation::record_deterministic_work(1);
     let range = format_range(ty);
     (range.minimum.clone(), range.maximum.clone())
@@ -74,15 +73,9 @@ pub(crate) fn range_fact(value: &SharedMachineIntegerTerm, upper: bool) -> Propo
 /// The range of an observation's value: its format's, or the format of its
 /// value reading (rule W) when it has one, which a conversion's value never
 /// leaves. One cached lookup.
-pub(crate) fn observation_range(value: &SharedMachineIntegerTerm) -> (BigInt, BigInt) {
+pub fn observation_range(value: &SharedMachineIntegerTerm) -> (BigInt, BigInt) {
     match value.value_reading() {
         Some(IntegerTerm::Machine(read)) => range(read.ty()),
         _ => range(value.ty()),
     }
-}
-
-/// The word that spells the constant `value` at `ty`, or `None` when
-/// `value` is outside `ty`'s range.
-pub(crate) fn constant_word(ty: MachineIntegerType, value: &BigInt) -> Option<OldMachineTerm> {
-    ty.constant_term(MachineIntegerConstant::from_integer(ty.format(), value)?)
 }

@@ -86,6 +86,7 @@ fn call_map_keeps_the_selected_value_parameter_producer() {
         select(ProgramType::Int32)
             .0
             .unwrap_err()
+            .kernel_summary()
             .contains("call map gives `n`")
     );
 }
@@ -648,7 +649,10 @@ fn named_contract_application_discards_template_body_and_storage() {
         ProgramExpression::Variable("p".into()),
     )));
     let body_with_variable = ProgramStatement::Return(ProgramExpression::value(
-        crate::kernel::int32(OldMachineTerm::var(body_variable)),
+        crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            body_variable,
+        )),
     ));
     let with_body_and_storage = program_function(
         ProgramType::Void,
@@ -1355,8 +1359,14 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
         .expect("a declared frame is installed at loop entry");
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].base(), &pointer);
-    assert_eq!(ranges[0].start(), &OldMachineTerm::constant(0));
-    assert_eq!(ranges[0].end(), &OldMachineTerm::constant(1));
+    assert_eq!(
+        ranges[0].start_operand().written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::Int32, 0))
+    );
+    assert_eq!(
+        ranges[0].end_operand().written_literal_bits(),
+        Some((crate::kernel::MachineIntegerType::Int32, 1))
+    );
 
     // When the kernel cannot read the spec (no definition to expand it
     // through), the frame stays uninstalled and the back edge refuses it;
@@ -1860,20 +1870,29 @@ fn empty_requirement_lowering_retains_selected_call_source() {
 
 #[test]
 fn source_load_state_collection_keeps_the_selected_read_state() {
-    use crate::kernel::{LoadKind, StoredConditionTerm, VerificationSession, intern_memory};
+    use crate::kernel::{
+        LoadKind, MachineIntegerType, ProgramPoint, VerificationSession, intern_memory,
+        test_terms as t,
+    };
     let _session = VerificationSession::enter();
     let before = intern_memory(SymbolicMemory::new().with_block("source-cell", 4));
     let address = Address::new("source-cell".into(), AddressOffset::constant(0));
     let after = intern_memory(before.memory().clone().store(address.clone(), int32(9)));
     let read = |memory| {
-        crate::kernel::eval::scalar_read_for_exact_cell(memory, &address, LoadKind::Int32, 4)
+        crate::kernel::eval::select_exact_scalar_cell(
+            &ProgramPoint::unplaced(memory),
+            &address,
+            LoadKind::Int32,
+            4,
+        )
+        .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32)
     };
     let comparison = |left, right| {
-        Proposition::condition_is(StoredConditionTerm::signed_less_than(left, right), true)
+        Proposition::condition_is(t::root_condition::signed_less_than(left, right), true)
     };
     let selected = comparison(
-        OldMachineTerm::add(read(&before), OldMachineTerm::constant(1)),
-        OldMachineTerm::constant(5),
+        t::int32_add(read(&before), t::int32_literal(1)),
+        t::int32_literal(5),
     );
     assert_eq!(
         source_load_state_for_proposition(&selected),
@@ -1881,6 +1900,19 @@ fn source_load_state_collection_keeps_the_selected_read_state() {
     );
     let mixed = comparison(read(&before), read(&after));
     assert_eq!(source_load_state_for_proposition(&mixed), Ok(None));
+
+    use crate::kernel::{KernelTerm, WrittenWordSlot};
+    let slot = WrittenWordSlot::rewritten_argument(read(&before)).unwrap();
+    let imported = KernelTerm::owned_imported_scalar(ProgramType::Int32, slot);
+    let selected = comparison(imported.clone(), t::int32_literal(5));
+    assert_eq!(
+        source_load_state_for_proposition(&selected),
+        Ok(Some(MemoryStateIdentity::of(before.memory()))),
+    );
+    let Some(WrittenWordSlot::Read(_, output)) = imported.node().written_word_slot() else {
+        panic!("expected the selected read");
+    };
+    assert!(output.get().is_none());
 }
 
 #[test]

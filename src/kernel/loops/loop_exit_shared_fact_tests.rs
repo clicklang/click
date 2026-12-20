@@ -1,16 +1,12 @@
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::test_terms as roots;
 use std::cell::Cell;
 
 fn fact(variable: u64, value: i64) -> Proposition {
     Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [
-                &OldMachineTerm::var(Variable(variable)),
-                &OldMachineTerm::constant(value as _),
-            ],
+        roots::conditions::int32_equal(
+            roots::int32_variable(variable),
+            roots::int32_literal(value as u32),
         ),
         true,
     )
@@ -110,7 +106,7 @@ fn scoped_join_ignores_the_names_of_quantified_witnesses() {
         crate::kernel::quantifiers::test_exists(
             name.to_owned(),
             Variable(variable),
-            Sort::ProgramInt32,
+            Sort::INT32,
             fact(variable, 7),
         )
     };
@@ -242,19 +238,8 @@ fn algebraic_exit_pins_drop_private_aliases_but_keep_constructors() {
             fields: Vec::new(),
         }]
         .into();
-    let value_type = crate::kernel::AlgebraicValueType::Algebraic {
-        name: "Model".into(),
-        arguments: Vec::new(),
-    };
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Model".into(),
-        arguments: Vec::new(),
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(crate::kernel::AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    };
+    let value_type = crate::kernel::AlgebraicValueType::application("Model".into(), Vec::new());
+    let ty = AlgebraicType::test_definition(value_type, variants);
     let symbol = |id| {
         AlgebraicValue::Algebraic(AlgebraicTerm {
             algebraic_type: ty.clone(),

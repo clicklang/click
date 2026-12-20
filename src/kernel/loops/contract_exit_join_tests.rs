@@ -1,19 +1,38 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use std::sync::Arc;
 
 #[test]
+fn loop_exit_abstracts_every_integer_format_and_preserves_complete_words() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
+    let mut budget = ExecutionBudget::default();
+    for format in crate::kernel::machine_integer::FORMATS {
+        let ty = format.program_type();
+        let fresh = fresh_loop_local_value(ty, &mut variables, &mut budget)
+            .unwrap()
+            .unwrap();
+        assert!(ty.accepts(&fresh), "{ty:?} produced {fresh:?}");
+        assert_eq!(fresh.program_type(), ty);
+        assert_eq!(
+            matches!(fresh, ProgramValue::PointerInteger(_)),
+            format.bits() == 64
+        );
+    }
+}
+
+#[test]
 fn exit_disjunct_restates_model_getters_without_replacing_history() {
-    let ty = crate::kernel::AlgebraicType {
-        rigid: false,
-        name: "ExitModel".into(),
-        arguments: vec![],
-        variants: vec![crate::kernel::AlgebraicVariantType {
+    let ty = crate::kernel::AlgebraicType::fixture(
+        "ExitModel".into(),
+        vec![],
+        vec![crate::kernel::AlgebraicVariantType {
             name: "Done".into(),
             fields: vec![],
         }]
         .into(),
-        schemas: Arc::new(crate::kernel::AlgebraicSchemas::new(BTreeMap::new())),
-    };
+        crate::kernel::AlgebraicSchemas::new(BTreeMap::new()),
+    );
     let model = |id| crate::kernel::AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: crate::kernel::AlgebraicTermNode::Variable(Variable(id)),
@@ -22,13 +41,13 @@ fn exit_disjunct_restates_model_getters_without_replacing_history() {
     let fresh = model(986_101);
     let fact = |model| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "pending".into(),
-                    arguments: vec![crate::kernel::PureFunctionArgument::algebraic(model)],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-                OldMachineTerm::constant(0),
+            roots::conditions::int32_equal(
+                roots::click_call(
+                    "pending",
+                    vec![crate::kernel::PureFunctionArgument::algebraic(model)],
+                    crate::kernel::DeclaredResultType::int32(),
+                ),
+                roots::int32_literal(0),
             ),
             true,
         )
@@ -249,7 +268,7 @@ fn numeric_float_equality_does_not_materialize_positive_zero_bits() {
         AddressOffset::constant(0),
     );
     let memory = SymbolicMemory::new().with_block("shared", 4);
-    let zero = crate::kernel::float32(OldMachineTerm::constant(0));
+    let zero = crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0));
     let mut states = vec![
         ExecutionState::new().with_memory(memory.clone().store(pointer.clone(), zero.clone())),
         ExecutionState::new().with_memory(memory),
@@ -296,10 +315,7 @@ fn loop_exit_constant_comparison_reads_a_stored_literal_source() {
     let source = StoredConditionTerm::written_machine_comparison_with_raw_reads(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        [
-            MachineOperandView::Old(&OldMachineTerm::constant(7)),
-            read.operand_view(),
-        ],
+        [roots::view(&roots::int32_literal(7)), read.operand_view()],
     );
     // Install only the exact-source index entry to exercise the constant
     // fallback without a corresponding whole-condition fact or graph edge.

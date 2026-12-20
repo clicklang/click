@@ -149,7 +149,7 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
                     close();
                 }
                 have at(region(18).exit, load<uint8>((output_pointer + k))) == at(region(18).entry, load<uint8>((output_pointer + k))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(18));
+                    close();
                 }
                 have at(call(memcpy, 0).entry, load<uint8>((old(std_span_data(this->m_data)) + k))) == old(load<uint8>((std_span_data(this->m_data) + k))) by {
                     close();
@@ -160,15 +160,15 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
                 }
                 have separate(region(15).footprint, memory(at(output_pointer_returned, output_pointer)[k])) by { close(); }
                 have at(region(15).exit, load<uint8>((output_pointer + k))) == at(region(15).entry, load<uint8>((output_pointer + k))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(15));
+                    close();
                 }
                 have separate(region(17).footprint, memory(at(output_pointer_returned, output_pointer)[k])) by { close(); }
                 have at(region(17).exit, load<uint8>((output_pointer + k))) == at(region(17).entry, load<uint8>((output_pointer + k))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(17));
+                    close();
                 }
                 have separate(region(19).footprint, memory(at(output_pointer_returned, output_pointer)[k])) by { close(); }
                 have at(region(19).exit, load<uint8>((output_pointer + k))) == at(region(19).entry, load<uint8>((output_pointer + k))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(19));
+                    close();
                 }
                 have contains(memory(at(copied, ((&dst) as (uint8 *)))[0..16]), memory(at(copied, ((&dst) as (uint8 *)))[0..16])) by { apply(separation::contains_refl(memory(at(copied, ((&dst) as (uint8 *)))[0..16]))); }
                 have separate(memory(at(copied, ((&dst) as (uint8 *)))[0..16]), memory(at(output_pointer_returned, output_pointer)[k])) by {
@@ -178,42 +178,42 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
                     close();
                 }
                 have at(region(20).exit, load<uint8>((output_pointer + k))) == at(region(20).entry, load<uint8>((output_pointer + k))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(20));
+                    close();
                 }
                 // Carry initialization through subspan, assignment, and local cleanup.
                 instantiate(at(copied, forall (j: uint64) { 0u64 <= j and j < copy_size implies defined(output_pointer[j]) }), k);
                 have at(region(15).entry, defined(load<uint8>((output_pointer + k)))) by { close(); }
                 have at(region(15).exit, defined(load<uint8>((output_pointer + k)))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(15));
+                    close();
                 }
                 have separate(region(16).footprint, memory(at(output_pointer_returned, output_pointer)[k])) by {
                     close();
                 }
                 have at(region(16).entry, defined(load<uint8>((output_pointer + k)))) by { close(); }
                 have at(region(16).exit, defined(load<uint8>((output_pointer + k)))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(16));
+                    close();
                 }
                 have at(region(17).entry, defined(load<uint8>((output_pointer + k)))) by { close(); }
                 have at(region(17).exit, defined(load<uint8>((output_pointer + k)))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(17));
+                    close();
                 }
                 have at(region(18).entry, defined(load<uint8>((output_pointer + k)))) by {
                     close();
                 }
                 have at(region(18).exit, defined(load<uint8>((output_pointer + k)))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(18));
+                    close();
                 }
                 have at(region(19).entry, defined(load<uint8>((output_pointer + k)))) by {
                     close();
                 }
                 have at(region(19).exit, defined(load<uint8>((output_pointer + k)))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(19));
+                    close();
                 }
                 have at(region(20).entry, defined(load<uint8>((output_pointer + k)))) by {
                     close();
                 }
                 have at(region(20).exit, defined(load<uint8>((output_pointer + k)))) by {
-                    preserve(memory(at(output_pointer_returned, output_pointer)[k]), region(20));
+                    close();
                 }
                 have old(std_span_data(dst)) == output_pointer by { close(); }
                 all {
@@ -227,7 +227,7 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
                             rewrite(old(std_span_data(dst)), output_pointer);
                             close();
                         }
-                        preserve(memory(old(std_span_data(dst))[k]), region(20));
+                        close();
                     }
                 }
             }

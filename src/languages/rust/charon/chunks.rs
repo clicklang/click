@@ -7,53 +7,28 @@ fn shared_slice(ty: &a::Ty, template: bool) -> bool {
 }
 impl Adapter<'_> {
     pub(super) fn chunk_adt(&self, ty: &a::Ty, template: bool) -> bool {
-        let a::TyKind::Adt(r) = ty.kind() else {
+        let Some((decl, element)) = self.opaque_argument(ty, 1) else {
             return false;
         };
-        let Some(decl) = self.krate.type_decls.get(r.id) else {
-            return false;
-        };
-        !decl.item_meta.is_local
-            && path(
-                &decl.item_meta.name,
-                &["core", "slice", "iter", "ChunksExact"],
-            )
-            && matches!(decl.src, a::TypeSource::Normal)
-            && matches!(decl.kind, a::TypeDeclKind::Opaque)
-            && decl.generics.regions.len() == 1
-            && r.generics.regions.len() == 1
-            && decl.generics.types.len() == 1
-            && decl.generics.const_generics.is_empty()
-            && r.generics.types.len() == 1
-            && r.generics.const_generics.is_empty()
-            && if template {
-                variable(&r.generics.types[0])
-            } else {
-                matches!(self.ty(&r.generics.types[0]), Ok(Type::U8))
-            }
+        path(
+            &decl.item_meta.name,
+            &["core", "slice", "iter", "ChunksExact"],
+        ) && if template {
+            variable(element)
+        } else {
+            matches!(self.ty(element), Ok(Type::U8))
+        }
     }
     pub(super) fn chunk_type(&self, ty: &a::Ty) -> bool {
         self.chunk_adt(ty, false)
     }
     fn option_adt(&self, ty: &a::Ty, template: bool) -> bool {
-        let a::TyKind::Adt(r) = ty.kind() else {
+        let Some((decl, payload)) = self.opaque_argument(ty, 0) else {
             return false;
         };
-        let Some(decl) = self.krate.type_decls.get(r.id) else {
-            return false;
-        };
-        !decl.item_meta.is_local
-            && decl.item_meta.lang_item == Some(LangItem::Option)
+        decl.item_meta.lang_item == Some(LangItem::Option)
             && path(&decl.item_meta.name, &["core", "option", "Option"])
-            && matches!(decl.src, a::TypeSource::Normal)
-            && matches!(decl.kind, a::TypeDeclKind::Opaque)
-            && decl.generics.regions.is_empty()
-            && decl.generics.types.len() == 1
-            && decl.generics.const_generics.is_empty()
-            && r.generics.regions.is_empty()
-            && r.generics.types.len() == 1
-            && r.generics.const_generics.is_empty()
-            && shared_slice(&r.generics.types[0], template)
+            && shared_slice(payload, template)
     }
     pub(super) fn chunk_option_type(&self, ty: &a::Ty) -> bool {
         self.option_adt(ty, false)
@@ -84,10 +59,7 @@ impl BodyAdapter<'_, '_> {
             return Ok(None);
         }
         if callee.item_meta.is_local
-            || callee.signature.is_unsafe
-            || callee.signature.is_variadic
-            || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe
+            || !protocol::safe_rust_call(callee, call)
             || callee.generics.types.len() != 1
             || !callee.generics.const_generics.is_empty()
             || ptr.generics.types.len() != 1
@@ -169,19 +141,10 @@ impl BodyAdapter<'_, '_> {
             ) => {
                 let tr = &self.adapter.krate.trait_decls[trait_ref.id];
                 let imp = &self.adapter.krate.trait_impls[impl_ref.id];
-                if tr.item_meta.is_local
-                    || imp.item_meta.is_local
+                if !protocol::iterator_method(tr, trait_ref.id, imp, *item_id, method, callee)
                     || elements[..elements.len() - 1] != imp.item_meta.name.name
-                    || imp.is_unsafe
-                    || imp.is_negative
-                    || !matches!(imp.src, a::TraitImplSource::Normal)
-                    || imp.impl_trait.id != trait_ref.id
                     || imp.impl_trait.generics.types.len() != 1
                     || !imp.impl_trait.generics.const_generics.is_empty()
-                    || tr
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|declaration| declaration.skip_binder.name.0 != method)
                     || item_id.index() != 0
                     || tr.item_meta.diagnostic_item.as_deref()
                         != Some(if method == "next" {
@@ -189,10 +152,6 @@ impl BodyAdapter<'_, '_> {
                         } else {
                             "IntoIterator"
                         })
-                    || imp
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|definition| definition.skip_binder.id != callee.def_id)
                 {
                     return Err(unsupported("chunk trait/implementation identity"));
                 }

@@ -18,7 +18,11 @@ and superseded proposals in Git.
 | [Proof-language rulings](proof-language-rulings.md) | Accepted | Syntax decisions and their rationale |
 | [Proof reuse](proof-reuse.md) | Implemented | When to consolidate case proofs and retain mutation coverage |
 | [Proof operations and search](proof-operations-and-search.md) | Accepted | Driver, obligations and remaining dependencies on search |
+| [One branching interpreter](branching-interpreter.md) | Implemented | Ownership of proof control flow and regression tests for shared continuations |
 | [Proof boundary classification](proof-boundary-classification.md) | Historical | Caller inventory at a fixed revision |
+| [Kernel types](kernel-types.md) | Accepted | Canonical type constructors, formation rules and incremental migration |
+| [Kernel terms](kernel-terms.md) | Implemented | Typed term identity, substitutive equality, scoped congruence and observation boundaries |
+| [Kernel term operations](kernel-term-operations.md) | Implemented | Typed operand order, scopes, checked reconstruction, fact keys and congruence |
 | [Kernel pure functions](kernel-pure-functions.md) | Proposed | Representation of logical functions |
 | [Typed Surface](typed-surface.md) | Proposed | Stages between parsing and kernel terms |
 | [Machine integers](machine-integers.md) | Implemented | Width-independent rules and conversions |
@@ -34,6 +38,7 @@ and superseded proposals in Git.
 | [Aggregate construction](aggregate-construction.md) | Implemented | Return destinations, copies and cleanup |
 | [Effective types](effective-types.md) | Implemented | Aliasing checks and compiler assumptions |
 | [Pointer model](pointer-model.md) | Accepted | Address and provenance design |
+| [Pointer cleanup cases](pointer-cleanup.md) | Deferred | cJSON loop exits and read identity, rbtree rewrites and packed parents |
 | [Subobject bounds](pointer-subobject-bounds.md) | Implemented | Permitted arithmetic and pointer origins |
 | [Pointers in integers](pointer-integer-representations.md) | Implemented | Packed words and designation |
 | [Typed indices](typed-indices.md) | Implemented | Index widths and offsets |

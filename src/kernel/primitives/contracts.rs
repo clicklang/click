@@ -1,9 +1,47 @@
 use super::*;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
+
+macro_rules! qualifier_methods {
+    () => {
+        pub fn is_volatile(&self) -> bool {
+            self.volatile
+        }
+
+        pub fn with_volatile(mut self, volatile: bool) -> Self {
+            self.volatile = volatile;
+            self
+        }
+
+        pub fn pointee_is_volatile(&self) -> bool {
+            self.pointee_volatile
+        }
+
+        pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
+            self.pointee_volatile = pointee_volatile;
+            self
+        }
+
+        pub fn is_constant(&self) -> bool {
+            self.constant
+        }
+
+        pub fn with_constant(mut self, constant: bool) -> Self {
+            self.constant = constant;
+            self
+        }
+
+        pub fn pointee_is_constant(&self) -> bool {
+            self.pointee_constant
+        }
+
+        pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
+            self.pointee_constant = pointee_constant;
+            self
+        }
+    };
+}
 
 impl ProgramParameter {
     pub fn new(name: impl Into<BindingName>, program_type: ProgramType) -> Self {
@@ -28,7 +66,7 @@ impl ProgramParameter {
         self.name.binding()
     }
 
-    pub(crate) fn with_fixed_reference_bounds(mut self, bytes: impl Into<LayoutSize>) -> Self {
+    pub fn with_fixed_reference_bounds(mut self, bytes: impl Into<LayoutSize>) -> Self {
         self.fixed_reference_bounds = Some(bytes.into());
         self
     }
@@ -41,41 +79,7 @@ impl ProgramParameter {
         self.aggregate_layout.as_ref()
     }
 
-    pub fn is_volatile(&self) -> bool {
-        self.volatile
-    }
-
-    pub fn pointee_is_volatile(&self) -> bool {
-        self.pointee_volatile
-    }
-
-    pub fn is_constant(&self) -> bool {
-        self.constant
-    }
-
-    pub fn pointee_is_constant(&self) -> bool {
-        self.pointee_constant
-    }
-
-    pub fn with_volatile(mut self, volatile: bool) -> Self {
-        self.volatile = volatile;
-        self
-    }
-
-    pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
-        self.pointee_volatile = pointee_volatile;
-        self
-    }
-
-    pub fn with_constant(mut self, constant: bool) -> Self {
-        self.constant = constant;
-        self
-    }
-
-    pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
-        self.pointee_constant = pointee_constant;
-        self
-    }
+    qualifier_methods!();
 
     /// The class of the object a pointer parameter designates
     /// (`design/effective-types.md`).
@@ -98,22 +102,9 @@ impl ProgramParameter {
 }
 
 impl Global {
-    pub(crate) fn supports_type(program_type: ProgramType) -> bool {
-        matches!(
-            program_type,
-            ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::Int16
-                | ProgramType::Int32
-                | ProgramType::UInt8
-                | ProgramType::UInt16
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Pointer(_)
-        )
+    pub fn supports_type(program_type: ProgramType) -> bool {
+        StaticLocal::supports_type(program_type)
+            || matches!(program_type, ProgramType::Int64 | ProgramType::UInt64)
     }
 
     pub fn new(
@@ -134,7 +125,7 @@ impl Global {
         Self::with_stored_initializer(source_name, kernel_name, program_type, initial_value.into())
     }
 
-    pub(crate) fn with_stored_initializer(
+    pub fn with_stored_initializer(
         source_name: impl Into<String>,
         kernel_name: impl Into<BindingName>,
         program_type: ProgramType,
@@ -163,7 +154,7 @@ impl Global {
         }
     }
 
-    pub(crate) fn with_linked_library_value(mut self) -> Self {
+    pub fn with_linked_library_value(mut self) -> Self {
         assert!(self.is_constant() && !self.is_volatile());
         self.linked_library_value = true;
         self
@@ -203,7 +194,7 @@ impl Global {
         self.program_type
     }
 
-    pub(crate) fn retained_initializer(&self) -> &StoredProgramValue {
+    pub fn retained_initializer(&self) -> &StoredProgramValue {
         &self.initial_value
     }
 
@@ -211,41 +202,7 @@ impl Global {
         self.retained_initializer().old_form()
     }
 
-    pub fn is_volatile(&self) -> bool {
-        self.volatile
-    }
-
-    pub fn with_volatile(mut self, volatile: bool) -> Self {
-        self.volatile = volatile;
-        self
-    }
-
-    pub fn pointee_is_volatile(&self) -> bool {
-        self.pointee_volatile
-    }
-
-    pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
-        self.pointee_volatile = pointee_volatile;
-        self
-    }
-
-    pub fn is_constant(&self) -> bool {
-        self.constant
-    }
-
-    pub fn with_constant(mut self, constant: bool) -> Self {
-        self.constant = constant;
-        self
-    }
-
-    pub fn pointee_is_constant(&self) -> bool {
-        self.pointee_constant
-    }
-
-    pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
-        self.pointee_constant = pointee_constant;
-        self
-    }
+    qualifier_methods!();
 }
 
 fn check_array_initializer(program_type: ProgramType, values: &ArrayContents) {
@@ -479,6 +436,21 @@ impl GlobalAggregateArray {
 }
 
 impl StaticLocal {
+    fn supports_type(program_type: ProgramType) -> bool {
+        matches!(
+            program_type,
+            ProgramType::Bool
+                | ProgramType::Int8
+                | ProgramType::Int16
+                | ProgramType::Int32
+                | ProgramType::UInt8
+                | ProgramType::UInt16
+                | ProgramType::UInt32
+                | ProgramType::Float32
+                | ProgramType::Float64
+        ) || program_type.is_object_pointer()
+    }
+
     pub fn new(
         source_name: impl Into<String>,
         kernel_name: impl Into<BindingName>,
@@ -488,26 +460,14 @@ impl StaticLocal {
         Self::with_stored_initializer(source_name, kernel_name, program_type, initial_value.into())
     }
 
-    pub(crate) fn with_stored_initializer(
+    pub fn with_stored_initializer(
         source_name: impl Into<String>,
         kernel_name: impl Into<BindingName>,
         program_type: ProgramType,
         initial_value: StoredProgramValue,
     ) -> Self {
         assert!(
-            matches!(
-                program_type,
-                ProgramType::Bool
-                    | ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::Float32
-                    | ProgramType::Float64
-                    | ProgramType::Pointer(_)
-            ),
+            Self::supports_type(program_type),
             "C static locals currently support scalar integer, floating-point, and pointer types"
         );
         assert_eq!(
@@ -539,7 +499,7 @@ impl StaticLocal {
         self.program_type
     }
 
-    pub(crate) fn retained_initializer(&self) -> &StoredProgramValue {
+    pub fn retained_initializer(&self) -> &StoredProgramValue {
         &self.initial_value
     }
 
@@ -547,41 +507,7 @@ impl StaticLocal {
         self.retained_initializer().old_form()
     }
 
-    pub fn is_volatile(&self) -> bool {
-        self.volatile
-    }
-
-    pub fn with_volatile(mut self, volatile: bool) -> Self {
-        self.volatile = volatile;
-        self
-    }
-
-    pub fn pointee_is_volatile(&self) -> bool {
-        self.pointee_volatile
-    }
-
-    pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
-        self.pointee_volatile = pointee_volatile;
-        self
-    }
-
-    pub fn is_constant(&self) -> bool {
-        self.constant
-    }
-
-    pub fn with_constant(mut self, constant: bool) -> Self {
-        self.constant = constant;
-        self
-    }
-
-    pub fn pointee_is_constant(&self) -> bool {
-        self.pointee_constant
-    }
-
-    pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
-        self.pointee_constant = pointee_constant;
-        self
-    }
+    qualifier_methods!();
 }
 
 impl StaticArray {
@@ -758,6 +684,11 @@ impl StringLiteral {
             Some(&0),
             "C string literals require a NUL terminator"
         );
+        Self::from_bytes(identity, bytes)
+    }
+
+    /// Exact read-only storage. The frontend supplies any terminator.
+    pub fn from_bytes(identity: StringLiteralId, bytes: Vec<u8>) -> Self {
         Self {
             identity,
             bytes,
@@ -846,7 +777,7 @@ impl FunctionContractInterface {
             crate::kernel::object_types::declared_return_class(self);
     }
 
-    pub(crate) fn object_type_requirements(&self) -> &ObjectTypeRequirements {
+    pub fn object_type_requirements(&self) -> &ObjectTypeRequirements {
         &self.object_type_requirements
     }
 
@@ -970,7 +901,7 @@ impl FunctionContractInterface {
         self
     }
 
-    pub(crate) fn value_parameters(&self) -> &[ProgramParameter] {
+    pub fn value_parameters(&self) -> &[ProgramParameter] {
         &self.value_parameters
     }
 
@@ -1004,6 +935,23 @@ impl FunctionContractInterface {
 
     pub fn resource_constructors(&self) -> &[ResourceSpec] {
         &self.resource_constructors
+    }
+
+    pub(in crate::kernel) fn contract_resource_specs(&self) -> impl Iterator<Item = &ResourceSpec> {
+        self.proof_parameters()
+            .iter()
+            .chain(self.resource_requires())
+            .chain(self.resource_ensures())
+            .chain(self.resource_constructors())
+    }
+
+    pub(in crate::kernel) fn contract_propositions(
+        &self,
+    ) -> impl Iterator<Item = &SpecProposition> {
+        self.contract_requires()
+            .iter()
+            .chain(self.contract_ensures())
+            .chain(self.exceptional_ensures())
     }
 
     pub fn contract_requires(&self) -> &[SpecProposition] {
@@ -1056,7 +1004,7 @@ impl FunctionContractInterface {
         self.contract_requirement_sources.as_slice()
     }
 
-    pub(crate) fn contract_requirement_source(&self, index: usize) -> Option<Option<usize>> {
+    pub fn contract_requirement_source(&self, index: usize) -> Option<Option<usize>> {
         self.contract_requirement_sources
             .as_slice()
             .get(index)
@@ -1233,7 +1181,7 @@ impl FunctionContractInterface {
     }
 
     /// Whether `name` is an abstract family declared without `authorized`.
-    pub(crate) fn is_ordinary_abstract_family(&self, name: &str) -> bool {
+    pub fn is_ordinary_abstract_family(&self, name: &str) -> bool {
         self.ordinary_abstract_families
             .binary_search_by(|family| family.as_str().cmp(name))
             .is_ok()
@@ -1436,7 +1384,7 @@ impl FunctionContractInterface {
 }
 
 impl ProgramFunction {
-    pub(crate) fn with_program_entry(mut self) -> Self {
+    pub fn with_program_entry(mut self) -> Self {
         self.program_entry = true;
         self
     }
@@ -1631,7 +1579,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_natural_loop_source(
+    pub fn with_natural_loop_source(
         mut self,
         source: Option<(ControlTargetId, Option<ControlTargetId>)>,
     ) -> Self {
@@ -1640,7 +1588,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_control_targets(
+    pub fn with_control_targets(
         mut self,
         control_targets: BTreeMap<ControlTargetId, ControlTarget>,
     ) -> Self {
@@ -1648,12 +1596,12 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_control_targets_from(mut self, source: &Self) -> Self {
+    pub fn with_control_targets_from(mut self, source: &Self) -> Self {
         self.control_targets = source.control_targets.clone();
         self
     }
 
-    pub(crate) fn control_target(&self, target: ControlTargetId) -> Option<&ControlTarget> {
+    pub fn control_target(&self, target: ControlTargetId) -> Option<&ControlTarget> {
         self.control_targets.get(&target)
     }
 
@@ -1661,7 +1609,7 @@ impl ProgramFunction {
         self.control_targets.len()
     }
 
-    pub(crate) fn with_body(mut self, body: ProgramStatement) -> Self {
+    pub fn with_body(mut self, body: ProgramStatement) -> Self {
         self.body = body;
         self.address_taken_locals = AddressTakenLocals::default();
         self.loop_source_index = LoopSourceIndexCache::default();
@@ -1725,14 +1673,14 @@ impl ProgramFunction {
 
     /// Internal staging hook for importers and tests. No source frontend opts
     /// into the exceptional channel yet.
-    #[cfg(test)]
-    pub(crate) fn with_int32_exceptional_outcome(mut self) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_int32_exceptional_outcome(mut self) -> Self {
         Arc::make_mut(&mut self.contract_interface).exceptional_signature =
             ExceptionalSignature::Int32;
         self
     }
 
-    pub(crate) fn with_exceptional_outcome(mut self, payload_type: ProgramType) -> Self {
+    pub fn with_exceptional_outcome(mut self, payload_type: ProgramType) -> Self {
         Arc::make_mut(&mut self.contract_interface).exceptional_signature = match payload_type {
             ProgramType::Int32 => ExceptionalSignature::Int32,
             ProgramType::Parameter(name) => ExceptionalSignature::Opaque(name),
@@ -1744,7 +1692,7 @@ impl ProgramFunction {
     /// Internal staging hook for the exceptional postcondition family. The
     /// payload is available to these propositions through the kernel's
     /// exceptional-result binding.
-    pub(crate) fn with_exceptional_ensures(mut self, ensures: Vec<SpecProposition>) -> Self {
+    pub fn with_exceptional_ensures(mut self, ensures: Vec<SpecProposition>) -> Self {
         Arc::make_mut(&mut self.contract_interface).set_exceptional_ensures(ensures);
         Arc::make_mut(&mut self.contract_interface).refresh_object_types();
         self
@@ -1810,7 +1758,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_contract_requirement_sources(mut self, sources: Vec<Option<usize>>) -> Self {
+    pub fn with_contract_requirement_sources(mut self, sources: Vec<Option<usize>>) -> Self {
         assert_eq!(
             sources.len(),
             self.contract_interface.contract_requires.len(),
@@ -1839,7 +1787,7 @@ impl ProgramFunction {
     /// segment list can disagree with it. An explicit effect segment beside
     /// a resource-derived frame is a mixed interface, refused when the
     /// projection is asked for.
-    pub(crate) fn with_resource_derived_mutable_frame(mut self) -> Self {
+    pub fn with_resource_derived_mutable_frame(mut self) -> Self {
         Arc::make_mut(&mut self.contract_interface).contract_effect_claim_required = false;
         Arc::make_mut(&mut self.contract_interface).resource_derived_frame_mixed =
             !self.contract_interface.contract_mutable.is_empty();
@@ -1871,7 +1819,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn composite_resource_definition(
+    pub fn composite_resource_definition(
         &self,
         name: &str,
     ) -> Option<&CompositeResourceDefinition> {
@@ -1964,12 +1912,12 @@ impl ProgramFunction {
         &self.name
     }
 
-    pub(crate) fn with_inline_body(mut self) -> Self {
+    pub fn with_inline_body(mut self) -> Self {
         self.inline_body = true;
         self
     }
 
-    pub(crate) fn has_inline_body(&self) -> bool {
+    pub fn has_inline_body(&self) -> bool {
         self.inline_body
     }
 
@@ -1977,10 +1925,7 @@ impl ProgramFunction {
         self.contract_interface.parameters()
     }
 
-    pub(crate) fn extend_parameters(
-        &mut self,
-        parameters: impl IntoIterator<Item = ProgramParameter>,
-    ) {
+    pub fn extend_parameters(&mut self, parameters: impl IntoIterator<Item = ProgramParameter>) {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.parameters.extend(parameters);
         interface.refresh_object_types();
@@ -1993,7 +1938,7 @@ impl ProgramFunction {
     /// This function with its last `count` parameters as contract value
     /// parameters: values its contract names that are not C arguments. A
     /// call binds them per call; the body is proved for every value.
-    pub(crate) fn with_trailing_value_parameters(mut self, count: usize) -> Option<Self> {
+    pub fn with_trailing_value_parameters(mut self, count: usize) -> Option<Self> {
         if count == 0 {
             return Some(self);
         }
@@ -2039,11 +1984,11 @@ impl ProgramFunction {
         &self.string_literals
     }
 
-    pub(crate) fn function_pointer_type(&self) -> ProgramType {
+    pub fn function_pointer_type(&self) -> ProgramType {
         self.contract_interface.function_pointer_type()
     }
 
-    pub(crate) fn exceptional_signature(&self) -> ExceptionalSignature {
+    pub fn exceptional_signature(&self) -> ExceptionalSignature {
         self.contract_interface.exceptional_signature()
     }
 
@@ -2089,11 +2034,11 @@ impl ProgramFunction {
         self.contract_interface.contract_mutable()
     }
 
-    pub(crate) fn contract_effect_claim_required(&self) -> bool {
+    pub fn contract_effect_claim_required(&self) -> bool {
         self.contract_interface.contract_effect_claim_required()
     }
 
-    pub(crate) fn resource_derived_mutable_frame(&self) -> bool {
+    pub fn resource_derived_mutable_frame(&self) -> bool {
         self.contract_interface.resource_derived_mutable_frame()
     }
 
@@ -2160,7 +2105,7 @@ impl PredicateUnfolding {
     /// and its callees before substituting the actual arguments. Scanning the
     /// instantiated body here would turn an explicit value such as the count
     /// in `one(count(ticket(p)))` into a second, implicit state argument.
-    pub(crate) fn from_lowered_contract(
+    pub fn from_lowered_contract(
         predicate: SpecProposition,
         body: SpecProposition,
         clause: PredicateClause,
@@ -2178,7 +2123,7 @@ impl PredicateUnfolding {
         self.clause.0
     }
 
-    pub(crate) fn with_requirement_source(mut self, source: usize) -> Self {
+    pub fn with_requirement_source(mut self, source: usize) -> Self {
         self.requirement_source = PredicateRequirementSource(Some(source));
         self
     }
@@ -2206,12 +2151,12 @@ impl CompositeResourceDefinition {
         &self.resource_parameters
     }
 
-    pub(crate) fn with_instance_schema(mut self, schema: Option<ResourceFieldSchema>) -> Self {
+    pub fn with_instance_schema(mut self, schema: Option<ResourceFieldSchema>) -> Self {
         self.instance_schema = schema;
         self
     }
 
-    pub(crate) fn instance_field_schema(&self) -> Option<&ResourceFieldSchema> {
+    pub fn instance_field_schema(&self) -> Option<&ResourceFieldSchema> {
         self.instance_schema.as_ref()
     }
 
@@ -2222,14 +2167,14 @@ impl CompositeResourceDefinition {
             .is_some_and(|schema| !schema.is_fieldless())
     }
 
-    pub(crate) fn with_resource_match_body(mut self, body: Option<ResourceMatchBody>) -> Self {
+    pub fn with_resource_match_body(mut self, body: Option<ResourceMatchBody>) -> Self {
         self.matched = body;
         self.thread_confined |= self.owns_population_authority();
         self
     }
 
     /// Named child instances of the unmatched body.
-    pub(crate) fn with_children(mut self, children: Vec<ResourceChildSpec>) -> Self {
+    pub fn with_children(mut self, children: Vec<ResourceChildSpec>) -> Self {
         self.children = children;
         self
     }
@@ -2278,12 +2223,12 @@ impl CompositeResourceDefinition {
         self
     }
 
-    pub(crate) fn with_fact_source_indices(mut self, indices: Vec<usize>) -> Self {
+    pub fn with_fact_source_indices(mut self, indices: Vec<usize>) -> Self {
         self.fact_source_indices = indices;
         self
     }
 
-    pub(crate) fn with_fact_source_spellings(mut self, spellings: Vec<String>) -> Self {
+    pub fn with_fact_source_spellings(mut self, spellings: Vec<String>) -> Self {
         self.fact_source_spellings = spellings;
         self
     }
@@ -2294,7 +2239,7 @@ impl CompositeResourceDefinition {
             .map(String::as_str)
     }
 
-    pub(crate) fn fact_source_index(&self, compiled_index: usize) -> Option<usize> {
+    pub fn fact_source_index(&self, compiled_index: usize) -> Option<usize> {
         self.fact_source_indices.get(compiled_index).copied()
     }
 
@@ -2515,7 +2460,7 @@ impl CompositeResourceDefinition {
         self.recursive || self.matched_recursive
     }
 
-    pub(crate) fn with_matched_recursion(mut self, matched_recursive: bool) -> Self {
+    pub fn with_matched_recursion(mut self, matched_recursive: bool) -> Self {
         self.matched_recursive = matched_recursive;
         self
     }
@@ -2675,10 +2620,7 @@ impl FunctionContractClaim {
             target: FunctionContractClaimTarget::EnsureResource(resource_index),
         }
     }
-    pub(crate) fn exceptional_ensure_proposition(
-        source_index: usize,
-        contract_index: usize,
-    ) -> Self {
+    pub fn exceptional_ensure_proposition(source_index: usize, contract_index: usize) -> Self {
         Self {
             key: FunctionContractClaimKey::ExceptionalEnsure(source_index),
             target: FunctionContractClaimTarget::ExceptionalEnsureProposition(contract_index),
@@ -2746,7 +2688,7 @@ impl LoopEffectCheck {
         }
     }
 
-    pub(crate) fn with_validated_ranges(mut self, ranges: Vec<MemoryRange>) -> Self {
+    pub fn with_validated_ranges(mut self, ranges: Vec<MemoryRange>) -> Self {
         self.validated_ranges = Some(ranges);
         self
     }
@@ -2773,7 +2715,7 @@ impl LoopEffectCheck {
 }
 
 impl MemorySegment {
-    pub(crate) fn source_expressions(
+    pub fn source_expressions(
         &self,
     ) -> (&ProgramExpression, &ProgramExpression, &ProgramExpression) {
         (&self.base, &self.start, &self.end)
@@ -2829,7 +2771,7 @@ impl MemorySegment {
 }
 
 impl RangeIndexKind {
-    pub(crate) fn machine_format(self) -> MachineIntegerType {
+    pub fn machine_format(self) -> MachineIntegerType {
         match self {
             Self::Int32 => MachineIntegerType::Int32,
             Self::UInt64 => MachineIntegerType::UInt64,
@@ -2851,7 +2793,7 @@ impl MemoryRange {
         }
     }
 
-    pub(crate) fn from_retained_bounds(
+    pub fn from_retained_bounds(
         base: &Pointer,
         start: crate::kernel::ExecutionValue,
         end: crate::kernel::ExecutionValue,
@@ -2866,7 +2808,7 @@ impl MemoryRange {
     /// Wide bounds read signed inputs by sign extension and `uint32` inputs by
     /// zero extension. Two constants that
     /// fit an int32 stay narrow unless both were written as uint64.
-    pub(crate) fn from_retained_address_bounds(
+    pub fn from_retained_address_bounds(
         base: Address,
         start: crate::kernel::ExecutionValue,
         end: crate::kernel::ExecutionValue,
@@ -2912,7 +2854,7 @@ impl MemoryRange {
         ))
     }
 
-    pub(crate) fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
+    pub fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
         (&self.start_bound, &self.end_bound)
     }
 
@@ -2942,25 +2884,22 @@ impl MemoryRange {
             })
     }
 
-    pub fn new(base: Address, start: OldMachineTerm, end: OldMachineTerm) -> Self {
+    /// A four-byte element range with signed 32-bit bounds.
+    pub(crate) fn new(base: Address, start: &KernelTerm, end: &KernelTerm) -> Self {
         Self::new_with_element_width(base, start, end, 4)
     }
 
-    /// Constructs a range with an explicit logical element width.
-    ///
-    /// `new` remains the compatibility constructor for the historical
-    /// int32-only kernel callers. New ranges produced from typed C input
-    /// should use this constructor instead.
-    pub(crate) fn new_with_element_width(
+    /// Observe both bound producers as signed 32-bit indices.
+    pub fn new_with_element_width(
         base: Address,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::from_bound_operands(
             base,
-            start.into(),
-            end.into(),
+            StoredMachineTerm::new(MachineIntegerType::Int32, start.clone()),
+            StoredMachineTerm::new(MachineIntegerType::Int32, end.clone()),
             element_width,
             RangeIndexKind::Int32,
         )
@@ -3066,24 +3005,38 @@ impl MemoryRange {
 
     /// A typed clause carries the complete pointer's origin, independently of
     /// whichever address spelling the resource algebra subsequently selects.
-    pub(crate) fn from_pointer_value(
+    pub fn from_pointer_value(
         value: &Pointer,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::new_with_element_width(value.address().clone(), start, end, element_width)
             .with_pointer_carrier(value)
     }
 
-    pub(crate) fn from_pointer_value_wide(
+    pub fn from_pointer_value_wide(
         value: &Pointer,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::new_wide(value.address().clone(), start, end, element_width)
             .with_pointer_carrier(value)
+    }
+
+    /// Would spelling the same signed bounds on this pointer reproduce the
+    /// entire range, including the origin and carrier of the pointer?
+    pub fn matches_int32_range_at(&self, pointer: &Pointer) -> bool {
+        let Some([start, end]) = self.int32_stored_bounds() else {
+            return false;
+        };
+        Self::from_pointer_value(
+            pointer,
+            start.operand_root(),
+            end.operand_root(),
+            self.element_width,
+        ) == *self
     }
 
     /// The origin and bounds ancestry retained by this admitted footprint.
@@ -3113,14 +3066,14 @@ impl MemoryRange {
         self.carrier.is_known()
     }
 
-    pub(crate) fn carrier_has_known_bounds(&self) -> bool {
+    pub fn carrier_has_known_bounds(&self) -> bool {
         self.carrier.is_allocation()
     }
 
     /// The object a member-array carrier was selected within: the range was
     /// formed through a member of that object, `p->data`, not from the
     /// object's own pointer.
-    pub(crate) fn member_carrier_within(&self) -> Option<&Address> {
+    pub fn member_carrier_within(&self) -> Option<&Address> {
         (self.carrier.is_known() && !self.carrier.is_allocation())
             .then(|| self.carrier.owner())
             .flatten()
@@ -3130,7 +3083,7 @@ impl MemoryRange {
     /// allocation by itself, as a local, static or heap object's address does.
     /// A parameter's pointee has an extent the pointer alone does not know, so
     /// only a byte view of it (C11 6.3.2.3p7) carries the allocation.
-    pub(crate) fn base_pointer_carries_allocation(&self) -> bool {
+    pub fn base_pointer_carries_allocation(&self) -> bool {
         Pointer::new(self.base.clone(), ProgramType::Void.ptr())
             .array_object()
             .is_allocation()
@@ -3169,7 +3122,7 @@ impl MemoryRange {
 
     /// Retained identity metadata for diagnostic rendering only. Reading this
     /// view performs no inference, normalization, or proof-state traversal.
-    pub(crate) fn diagnostic_pointer_metadata(&self) -> (&Address, Option<&Address>, bool) {
+    pub fn diagnostic_pointer_metadata(&self) -> (&Address, Option<&Address>, bool) {
         (
             &self.provenance,
             self.carrier.owner(),
@@ -3183,13 +3136,13 @@ impl MemoryRange {
 
     /// A bound's bit pattern when it is a signed 32-bit constant. A wide
     /// range answers as a symbolic one does: not constant.
-    pub(crate) fn constant_start(&self) -> Option<u32> {
+    pub fn constant_start(&self) -> Option<u32> {
         (self.kind == RangeIndexKind::Int32)
             .then(|| self.start_bound.as_const())
             .flatten()
     }
 
-    pub(crate) fn constant_end(&self) -> Option<u32> {
+    pub fn constant_end(&self) -> Option<u32> {
         (self.kind == RangeIndexKind::Int32)
             .then(|| self.end_bound.as_const())
             .flatten()
@@ -3212,7 +3165,7 @@ impl MemoryRange {
 
     /// Check both endpoints of a constant access even when a read spans
     /// multiple cells or starts partway through a field.
-    pub(crate) fn constant_byte_access(&self, pointer: &Address, bytes: u32) -> Option<bool> {
+    pub fn constant_byte_access(&self, pointer: &Address, bytes: u32) -> Option<bool> {
         self.covers_bytes(self.constant_byte_offset(pointer)?, bytes)
     }
 
@@ -3270,7 +3223,7 @@ impl MemoryRange {
     }
 
     /// The address of the range's first element, in its own index kind.
-    pub(crate) fn start_pointer(&self) -> Address {
+    pub fn start_pointer(&self) -> Address {
         let start = self.start_bound.operand_view().written_input_view();
         let zero = match self.kind {
             RangeIndexKind::Int32 => start.written_word32() == Some(0),
@@ -3296,19 +3249,12 @@ impl MemoryRange {
         )
     }
 
-    /// The bounds as signed 32-bit indices, or nothing for a wide range: for
-    /// a reader that answers "unknown" where it cannot read the bounds.
-    pub(crate) fn int32_bounds(&self) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-        (self.kind == RangeIndexKind::Int32)
-            .then(|| (self.start_bound.old_form(), self.end_bound.old_form()))
-    }
-
     /// That this range's memory is live in `memory`. An `Int32` range
     /// counts its bytes in 32 bits. A wide one states the wide fact: its
     /// count is the unsigned 64-bit `(end - start) * width`, written by
-    /// [`wide_loadable_byte_count`] and read back by
+    /// [`Self::loadable_byte_count`] and read back by
     /// [`wide_loadable_element_count`].
-    pub(crate) fn loadable_fact(
+    pub fn loadable_fact(
         &self,
         memory: &SymbolicMemory,
         point: super::program_point::PathLink,
@@ -3322,31 +3268,13 @@ impl MemoryRange {
         )
     }
 
-    /// Keep the existing native count spelling while retaining shared bounds.
-    pub(crate) fn loadable_byte_count(&self) -> StoredMachineTerm {
+    /// Scale the canonical endpoint difference in the range's index type.
+    /// A wide count keeps the width on the right so a loadable fact can
+    /// recover both operands. Callers establish the span guards separately.
+    pub fn loadable_byte_count(&self) -> StoredMachineTerm {
         let wide = self.kind == RangeIndexKind::UInt64;
         let format = self.kind.machine_format();
         let (start, end) = self.retained_bounds();
-        if start.root().is_none() && end.root().is_none() {
-            return StoredMachineTerm::new(
-                format,
-                if wide {
-                    wide_loadable_byte_count(
-                        OldMachineTerm::uint64_subtract(
-                            end.old_form().clone(),
-                            start.old_form().clone(),
-                        ),
-                        self.element_width,
-                    )
-                } else {
-                    memory_range_byte_count(
-                        start.old_form().clone(),
-                        end.old_form().clone(),
-                        self.element_width,
-                    )
-                },
-            );
-        }
         let root =
             |view: MachineOperandView<'_>| KernelTerm::retained_machine_operand(format, view);
         let mut left = end.operand_view();
@@ -3416,14 +3344,13 @@ impl MemoryRange {
         StoredMachineTerm::from_root(result).expect("machine count")
     }
 
-    /// The bound terms themselves, in either kind: for a traversal that
-    /// reads their structure (the variables in them, a substitution into
-    /// them) and never the numbers they denote.
-    pub(crate) fn bound_terms(&self) -> (&OldMachineTerm, &OldMachineTerm) {
-        (self.start_bound.old_form(), self.end_bound.old_form())
+    /// The signed 32-bit bounds in their stored form, or nothing for a wide
+    /// range: for a reader that reads their producer views.
+    pub(crate) fn int32_stored_bounds(&self) -> Option<[&StoredMachineTerm; 2]> {
+        (self.kind == RangeIndexKind::Int32).then(|| self.stored_bounds())
     }
 
-    pub(super) fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
+    pub fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
         [&self.start_bound, &self.end_bound]
     }
 
@@ -3437,26 +3364,18 @@ impl MemoryRange {
     }
 
     /// Read the index width without requesting either endpoint.
-    pub(crate) fn has_wide_bounds(&self) -> bool {
+    pub fn has_wide_bounds(&self) -> bool {
         self.kind() == RangeIndexKind::UInt64
     }
 
     /// Borrow both wide endpoints in their written spelling.
-    pub(crate) fn wide_bound_operands(
-        &self,
-    ) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>)> {
+    pub fn wide_bound_operands(&self) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>)> {
         self.has_wide_bounds().then(|| {
             (
                 self.start_bound.operand_view(),
                 self.end_bound.operand_view(),
             )
         })
-    }
-
-    /// The bounds of a wide range, which no signed 32-bit reader may take.
-    pub(crate) fn wide_bounds(&self) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-        self.has_wide_bounds()
-            .then(|| (self.start_bound.old_form(), self.end_bound.old_form()))
     }
 
     /// A reader of signed 32-bit bounds met a wide range. It was never
@@ -3468,22 +3387,6 @@ impl MemoryRange {
             self.kind == RangeIndexKind::Int32,
             "a signed 32-bit reader was given a wide memory range"
         );
-    }
-
-    /// Returns this element-indexed range as a physical byte footprint.
-    ///
-    /// `MemoryRange` deliberately keeps its public bounds in element units:
-    /// those are the units used by resource clauses such as `p[0..n]`.
-    /// Callers that need to compare the actual memory occupied by a range can
-    /// use this bounded, derived view without introducing a second resource
-    /// representation. The returned pointer is the first byte of the range;
-    /// the second value is its byte length.
-    #[cfg(test)]
-    pub(crate) fn byte_footprint(&self) -> (Address, OldMachineTerm) {
-        (
-            self.start_pointer(),
-            memory_range_byte_count(self.start().clone(), self.end().clone(), self.element_width),
-        )
     }
 
     /// Read the count only for a signed 32-bit byte footprint.
@@ -3510,39 +3413,9 @@ impl MemoryRange {
     }
 
     /// Rebase a range without changing the domain of either endpoint.
-    pub(crate) fn with_base(&self, base: Address) -> Self {
+    pub fn with_base(&self, base: Address) -> Self {
         Self {
             base,
-            ..self.clone()
-        }
-    }
-
-    /// Rebuilds a range with different bounds while preserving its element
-    /// coordinate system.
-    pub(crate) fn with_bounds(
-        &self,
-        base: Address,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
-    ) -> Self {
-        let format = self.kind.machine_format();
-        let bound = |term: OldMachineTerm| {
-            // A word equality can supply an unsigned literal for a signed
-            // index. The range still reads those bits as a signed index.
-            let term = if format == MachineIntegerType::Int32
-                && let Some((MachineIntegerType::UInt32, bits)) = term.written_literal_bits()
-            {
-                OldMachineTerm::constant(bits as u32)
-            } else {
-                term
-            };
-            StoredMachineTerm::new(format, term)
-        };
-        Self {
-            start_bound: bound(start),
-            end_bound: bound(end),
-            base,
-            holes: Default::default(),
             ..self.clone()
         }
     }
@@ -3552,8 +3425,8 @@ impl MemoryRange {
         self.kind.machine_format()
     }
 
-    /// [`Self::with_bounds`] for bounds already stored at
-    /// [`Self::bound_format`].
+    /// Rebase the range with bounds at [`Self::bound_format`], keeping
+    /// the original element width and discarding holes in the old range.
     pub(crate) fn with_stored_bounds(
         &self,
         base: Address,
@@ -3562,7 +3435,7 @@ impl MemoryRange {
     ) -> Self {
         let format = self.kind.machine_format();
         let bound = |term: StoredMachineTerm| {
-            // As in `with_bounds`: a signed index reads an unsigned literal's
+            // A signed index reads an unsigned literal's
             // bits as a signed index.
             if format == MachineIntegerType::Int32
                 && let Some((MachineIntegerType::UInt32, bits)) =
@@ -3602,7 +3475,7 @@ impl MemoryRange {
     /// fixed set, rather than a description that varies with the binder.
     /// Any other shape answers nothing, and the caller keeps its per-cell
     /// check. The work is proportional to the guard and the pointer.
-    pub(crate) fn guarded_quantified_cells(
+    pub fn guarded_quantified_cells(
         pointer: &Address,
         variable: Variable,
         guard: &Proposition,
@@ -3615,28 +3488,29 @@ impl MemoryRange {
             OffsetView::Add(base, scaled) => (base.clone(), scaled),
             _ => (AddressOffset::constant(0), &pointer.offset),
         };
-        let kind = match scaled.view() {
-            OffsetView::Int32Scaled { index, .. } if is_variable(&index) => RangeIndexKind::Int32,
+        let (kind, index) = match scaled.view() {
+            OffsetView::Int32Scaled { index, .. } if is_variable(&index) => {
+                (RangeIndexKind::Int32, index)
+            }
             OffsetView::Int64Scaled {
                 index,
                 unsigned: true,
                 ..
-            } if is_variable(&index) => RangeIndexKind::UInt64,
+            } if is_variable(&index) => (RangeIndexKind::UInt64, index),
             _ => return None,
         };
         let base = pointer.with_offset(base_offset);
-        let index = OldMachineTerm::var(variable);
         let reconstructed = match kind {
-            RangeIndexKind::Int32 => base.offset_by_elements(index, element_width),
+            RangeIndexKind::Int32 => base.offset_by_elements(index.operand_view(), element_width),
             RangeIndexKind::UInt64 => {
-                base.offset_by_typed_elements(index, element_width, true, true)
+                base.offset_by_typed_elements(index.operand_view(), element_width, true, true)
             }
         };
         if &reconstructed != pointer {
             return None;
         }
-        let zero = OldMachineTerm::uint64_constant(0);
-        let mut lower = (kind == RangeIndexKind::UInt64).then_some(MachineOperandView::Old(&zero));
+        let zero = KernelTerm::machine_word(MachineIntegerType::UInt64, 0);
+        let mut lower = (kind == RangeIndexKind::UInt64).then_some(&zero);
         let mut upper = None;
         let mut pending = vec![guard];
         while let Some(conjunct) = pending.pop() {
@@ -3655,15 +3529,16 @@ impl MemoryRange {
                             .and_then(KernelTerm::machine_predicate_roots)
                         && format == kind.machine_format()
                     {
-                        let operands = operands.map(MachineOperandView::Shared);
                         match (relation, operands) {
                             (CompareRelation::LessEqual, [lo, bound])
-                                if bound.variable() == Some(&variable) =>
+                                if MachineOperandView::Shared(bound).variable()
+                                    == Some(&variable) =>
                             {
                                 lower = Some(lo);
                             }
                             (CompareRelation::LessThan, [bound, hi])
-                                if bound.variable() == Some(&variable) =>
+                                if MachineOperandView::Shared(bound).variable()
+                                    == Some(&variable) =>
                             {
                                 upper = Some(hi);
                             }
@@ -3683,9 +3558,8 @@ impl MemoryRange {
             &Term::PointerOffset(StoredPointerOffset::from_written(&base.offset)),
             &mut mentioned,
         );
-        let [lower, upper] = bounds.map(|operand| {
+        let [lower, upper] = bounds.map(|root| {
             if kind == RangeIndexKind::UInt64
-                && let MachineOperandView::Shared(root) = operand
                 && let Some(read) = root.retained_uint64_read()
             {
                 let (point, address, kind) = read.written_read_parts();
@@ -3693,15 +3567,11 @@ impl MemoryRange {
                 return StoredMachineTerm::from_uint64_read(read);
             }
 
-            let word = operand.written_predicate_operand().into_owned();
-            // This query has historically inspected a written 32-bit syntax
-            // carrier even when the admitted bound is unsigned.
-            let written = StoredMachineTerm::from(word.clone());
-            collect_term_bitvector_variables(&Term::Bitvector32(written.clone()), &mut mentioned);
-            match kind {
-                RangeIndexKind::Int32 => written,
-                RangeIndexKind::UInt64 => StoredMachineTerm::new(kind.machine_format(), word),
-            }
+            crate::kernel::reasoning::collect_operand_bitvector_variables(
+                MachineOperandView::Shared(root),
+                &mut mentioned,
+            );
+            StoredMachineTerm::new(kind.machine_format(), root.clone())
         });
         (!mentioned.contains(&variable))
             .then(|| Self::from_bound_operands(base, lower, upper, element_width, kind))
@@ -3713,8 +3583,8 @@ impl MemoryRange {
         match extent {
             super::AccessExtent::Bytes(bytes) => Self::new_with_element_width(
                 pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
                 bytes,
             ),
             super::AccessExtent::Object(parameter) => {
@@ -3745,8 +3615,8 @@ impl MemoryRange {
             }
             other => Self::new_with_element_width(
                 pointer,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
                 other.byte_width(),
             ),
         }
@@ -3755,12 +3625,12 @@ impl MemoryRange {
     /// The bytes of a whole object of `size` at `pointer`: `[0, size)` bytes,
     /// or for a symbolic layout `[0, sizeof(S))`, the range a value of the
     /// struct held whole reaches.
-    pub(crate) fn object(pointer: Address, size: super::LayoutSize) -> Self {
+    pub fn object(pointer: Address, size: super::LayoutSize) -> Self {
         match size {
             super::LayoutSize::Bytes(bytes) => Self::new_with_element_width(
                 pointer,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(bytes),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(bytes),
                 1,
             ),
             super::LayoutSize::Of(layout) => {
@@ -3771,28 +3641,29 @@ impl MemoryRange {
 
     /// [`Self::access`] through the pointer value `value`, keeping its
     /// origin as a typed clause's range does.
-    pub(crate) fn access_through(value: &Pointer, program_type: ProgramType) -> Self {
+    pub fn access_through(value: &Pointer, program_type: ProgramType) -> Self {
         Self::access(value.address().clone(), program_type).with_pointer_carrier(value)
     }
 
     /// The width of the one element this range is, when it is one element
     /// of a known width at its base: not an object of abstract size.
-    pub(crate) fn single_element_width(&self) -> Option<u32> {
+    pub fn single_element_width(&self) -> Option<u32> {
         (self.constant_start() == Some(0) && self.constant_end() == Some(1))
             .then_some(self.element_width)
     }
 
     /// A range whose bounds are unsigned 64-bit element indices.
+    /// Observe both bound producers as unsigned 64-bit indices.
     pub(crate) fn new_wide(
         base: Address,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: &KernelTerm,
+        end: &KernelTerm,
         element_width: u32,
     ) -> Self {
         Self::from_bound_operands(
             base,
-            StoredMachineTerm::new(MachineIntegerType::UInt64, start),
-            StoredMachineTerm::new(MachineIntegerType::UInt64, end),
+            StoredMachineTerm::new(MachineIntegerType::UInt64, start.clone()),
+            StoredMachineTerm::new(MachineIntegerType::UInt64, end.clone()),
             element_width,
             RangeIndexKind::UInt64,
         )
@@ -3802,32 +3673,18 @@ impl MemoryRange {
         &self.base
     }
 
-    /// The signed 32-bit start bound in its stored producer form, without
-    /// requesting its old word.
+    /// Borrow the signed 32-bit start bound from the stored producer.
     #[track_caller]
-    pub(crate) fn start_operand(&self) -> MachineOperandView<'_> {
+    pub fn start_operand(&self) -> MachineOperandView<'_> {
         self.assert_int32();
         self.start_bound.operand_view()
     }
 
-    /// The signed 32-bit end bound in its stored producer form, without
-    /// requesting its old word.
+    /// Borrow the signed 32-bit end bound from the stored producer.
     #[track_caller]
-    pub(crate) fn end_operand(&self) -> MachineOperandView<'_> {
+    pub fn end_operand(&self) -> MachineOperandView<'_> {
         self.assert_int32();
         self.end_bound.operand_view()
-    }
-
-    #[track_caller]
-    pub fn start(&self) -> &OldMachineTerm {
-        self.assert_int32();
-        self.start_bound.old_form()
-    }
-
-    #[track_caller]
-    pub fn end(&self) -> &OldMachineTerm {
-        self.assert_int32();
-        self.end_bound.old_form()
     }
 
     /// The write set of memory no clause names: the largest valid span at
@@ -3852,11 +3709,9 @@ impl MemoryRange {
                 super::AddressBase::Symbolic(UNNAMED_FOOTPRINT_BLOCK),
                 super::AddressOffset::constant(0),
             ),
-            OldMachineTerm::constant(0),
-            // Endpoints are `int32` values: this is the largest span whose
-            // guards hold, so no consumer that assumes a held range's span
-            // guards can meet a false one here.
-            OldMachineTerm::constant(i32::MAX as u32),
+            &KernelTerm::int32_literal(0),
+            // The largest signed endpoint keeps every valid-span guard true.
+            &KernelTerm::int32_literal(i32::MAX as u32),
             1,
         )
     }
@@ -3877,40 +3732,6 @@ pub(crate) fn is_unnamed_footprint_base(base: &Address) -> bool {
 /// The reserved symbolic block of [`MemoryRange::unnamed_footprint`]. It is
 /// never allocated to a program value, so no fact constrains it.
 pub(crate) const UNNAMED_FOOTPRINT_BLOCK: super::Variable = super::Variable(u64::MAX - 0x666f_6f74);
-
-/// Convert a logical element range to a physical byte count in the kernel's
-/// 32-bit memory model. Callers must carry
-/// [`memory_range_byte_count_guards`] whenever the range is supplied by a
-/// contract or resource clause, since the arithmetic itself is modular.
-pub(crate) fn memory_range_byte_count(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
-    element_width: u32,
-) -> OldMachineTerm {
-    assert!(element_width > 0, "memory element width must be positive");
-    let element_count = canonical_subtract(end, start);
-    canonical_multiply(element_count, OldMachineTerm::constant(element_width))
-}
-
-fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    match (&left, &right) {
-        (left_word, right_word)
-            if let Some(left) = &left_word.written_word32_bits()
-                && let Some(right) = &right_word.written_word32_bits() =>
-        {
-            OldMachineTerm::constant(constant_u32(*left).wrapping_sub(constant_u32(*right)))
-        }
-        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => left,
-        _ if left == right => OldMachineTerm::constant(0),
-        (
-            binary_term!(Int32, Add, left_base, left_addend),
-            binary_term!(Int32, Add, right_base, right_addend),
-        ) if left_base == right_base => {
-            canonical_subtract(left_addend.as_ref().clone(), right_addend.as_ref().clone())
-        }
-        _ => binary_node!(Int32, Subtract, left, right),
-    }
-}
 
 /// The endpoint subtraction used in stated range guards. Cancel only the
 /// common left addend of two sums, as in the written range constructor.
@@ -3946,34 +3767,6 @@ fn canonical_span_difference<'a>(
     }
 }
 
-fn canonical_multiply(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    match (&left, &right) {
-        (left_word, right_word)
-            if let Some(left) = &left_word.written_word32_bits()
-                && let Some(right) = &right_word.written_word32_bits() =>
-        {
-            OldMachineTerm::constant(constant_u32(*left).wrapping_mul(constant_u32(*right)))
-        }
-        (_, literal_word) if let Some(1) = literal_word.written_word32_bits() => left,
-        (literal_word, _)
-            if let Some((crate::kernel::MachineIntegerType::Int32, 1)) =
-                literal_word.written_literal_bits() =>
-        {
-            right
-        }
-        (_, literal_word) if let Some(0) = literal_word.written_word32_bits() => {
-            OldMachineTerm::constant(0)
-        }
-        (literal_word, _)
-            if let Some((crate::kernel::MachineIntegerType::Int32, 0)) =
-                literal_word.written_literal_bits() =>
-        {
-            OldMachineTerm::constant(0)
-        }
-        _ => binary_node!(Int32, Multiply, left, right),
-    }
-}
-
 /// The largest element count a range of `element_width`-byte elements may have
 /// and still name a valid 32-bit byte span. This is the bound the `fits`
 /// guard below states, and the one definition of it: a rule that needs the
@@ -3984,9 +3777,9 @@ pub(crate) fn memory_range_element_count_limit(element_width: u32) -> u32 {
 }
 
 /// A range's element count as a term: the same difference
-/// [`memory_range_byte_count`] scales, unscaled.
-pub(crate) fn memory_range_element_count(range: &MemoryRange) -> OldMachineTerm {
-    canonical_subtract(range.end().clone(), range.start().clone())
+/// [`MemoryRange::loadable_byte_count`] scales, before multiplying by the width.
+pub(in crate::kernel) fn memory_range_element_count_view(range: &MemoryRange) -> KernelTerm {
+    canonical_span_difference(range.end_operand(), range.start_operand())
 }
 
 /// Whether that limit constrains a nonnegative `int32` element count at all.
@@ -4000,7 +3793,7 @@ pub(crate) fn element_count_limit_constrains_int32(element_width: u32) -> bool {
 /// The valid-byte-span condition written over a range's element count, in
 /// the spelling a proof can state.
 ///
-/// This is [`memory_range_byte_count_guards`] for a caller that holds the
+/// This is [`memory_range_byte_count_guard_views`] for a caller that holds the
 /// count rather than the two endpoints, and it is the same condition. Over a
 /// count the unsigned `fits` comparison becomes a signed one, because
 /// `0 <= count` already pins the count below `2^31` and the limit is itself
@@ -4011,13 +3804,6 @@ pub(crate) fn element_count_limit_constrains_int32(element_width: u32) -> bool {
 /// Click's surface has no unsigned comparison, so this is also the only form
 /// of the condition a user can write down, and the form every diagnostic about
 /// a missing span should print.
-pub(crate) fn memory_range_element_count_guards(
-    element_count: OldMachineTerm,
-    element_width: u32,
-) -> Vec<Proposition> {
-    memory_range_element_count_guard_views((&element_count).into(), element_width)
-}
-
 pub(in crate::kernel) fn memory_range_element_count_guard_views(
     count: MachineOperandView<'_>,
     element_width: u32,
@@ -4033,11 +3819,11 @@ pub(in crate::kernel) fn memory_range_element_count_guard_views(
             true,
         )
     };
-    let zero = OldMachineTerm::constant(0);
-    let limit = OldMachineTerm::constant(memory_range_element_count_limit(element_width));
-    let mut guards = vec![bound((&zero).into(), count)];
+    let zero = KernelTerm::int32_literal(0);
+    let mut guards = vec![bound(MachineOperandView::Shared(&zero), count)];
     if element_count_limit_constrains_int32(element_width) {
-        guards.push(bound(count, (&limit).into()));
+        let limit = KernelTerm::int32_literal(memory_range_element_count_limit(element_width));
+        guards.push(bound(count, MachineOperandView::Shared(&limit)));
     }
     guards
 }
@@ -4063,14 +3849,6 @@ pub(crate) enum MemoryRangeSpan {
 /// The side conditions needed before a logical element range can be used as
 /// a 32-bit physical byte span. Ranges must be forward and fit in `u32`
 /// bytes after scaling by their element width.
-pub(crate) fn memory_range_byte_count_span(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
-    element_width: u32,
-) -> MemoryRangeSpan {
-    memory_range_byte_count_span_views((&start).into(), (&end).into(), element_width)
-}
-
 pub(in crate::kernel) fn memory_range_byte_count_span_views(
     start: MachineOperandView<'_>,
     end: MachineOperandView<'_>,
@@ -4109,11 +3887,14 @@ pub(in crate::kernel) fn memory_range_byte_count_span_views(
     let element_count = canonical_span_difference(end, start);
     let unsigned = element_count
         .checking_legacy_machine_conversion(MachineIntegerType::Int32, MachineIntegerType::UInt32);
-    let limit = OldMachineTerm::constant(memory_range_element_count_limit(element_width));
+    let limit = KernelTerm::int32_literal(memory_range_element_count_limit(element_width));
     let fits = StoredConditionTerm::machine_compare_views(
         MachineIntegerType::UInt32,
         CompareRelation::LessEqual,
-        [MachineOperandView::Shared(&unsigned), (&limit).into()],
+        [
+            MachineOperandView::Shared(&unsigned),
+            MachineOperandView::Shared(&limit),
+        ],
     );
     MemoryRangeSpan::Guards(vec![
         Proposition::condition_is(forward, true),
@@ -4125,27 +3906,18 @@ pub(in crate::kernel) fn memory_range_byte_count_span_views(
 /// positive constant factor. A segment `p[x..y]` of `w`-byte elements lowers
 /// its span to `(y - x) * w`, so recovering `w` is what lets a span be
 /// read back at element granularity. The inverse of
-/// [`memory_range_byte_count`], on the term only: it neither simplifies nor
-/// consults facts.
-pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
-    let binary_term!(Int32, Multiply, left, right) = bytes else {
+/// [`MemoryRange::loadable_byte_count`]. This inspects the written product
+/// without simplifying it or consulting facts.
+pub(crate) fn scaled_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
+        bytes.binary()
+    else {
         return None;
     };
-    match (left.as_ref(), right.as_ref()) {
-        (literal_word, _)
-            if let Some(width) = &literal_word.written_word32_bits()
-                && constant_u32(*width) > 0 =>
-        {
-            Some(constant_u32(*width))
-        }
-        (_, literal_word)
-            if let Some(width) = &literal_word.written_word32_bits()
-                && constant_u32(*width) > 0 =>
-        {
-            Some(constant_u32(*width))
-        }
-        _ => None,
-    }
+    [left, right].into_iter().find_map(|literal_word| {
+        let width = constant_u32(literal_word.written_word32_bits()?);
+        (width > 0).then_some(width)
+    })
 }
 
 /// The element width a stated range's byte count was lowered with, when the
@@ -4157,8 +3929,8 @@ pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
 /// unscaled one is a byte range. A constant count is neither: a cell's width
 /// or a constant range's size is already a true count of bytes, and its
 /// validity is decided where it was lowered.
-pub(crate) fn stated_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
-    scaled_span_element_width(bytes).or_else(|| bytes.as_const().is_none().then_some(1))
+fn stated_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
+    scaled_span_element_width(bytes).or_else(|| bytes.word32_constant().is_none().then_some(1))
 }
 
 /// The byte-count guards a stated range-loadable proposition carries.
@@ -4184,7 +3956,7 @@ pub(crate) fn stated_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
 /// a fact about anything the surrounding scope can state. A byte range carries
 /// its guards like a wider one, over its unscaled count; a constant byte count
 /// carries nothing (see [`stated_span_element_width`]).
-pub(crate) fn stated_loadable_span_guards(proposition: &Proposition) -> Vec<Proposition> {
+pub fn stated_loadable_span_guards(proposition: &Proposition) -> Vec<Proposition> {
     let mut guards = Vec::new();
     collect_stated_loadable_span_guards(proposition, &mut guards, false);
     guards
@@ -4200,7 +3972,7 @@ pub(crate) fn stated_loadable_span_guards(proposition: &Proposition) -> Vec<Prop
 /// on the lowering that installed the range, not on what the range means. A
 /// consumer asking a proof to *establish* the condition asks for the count
 /// form only, since that is the one the surface can spell.
-pub(crate) fn stated_loadable_span_guard_spellings(proposition: &Proposition) -> Vec<Proposition> {
+pub fn stated_loadable_span_guard_spellings(proposition: &Proposition) -> Vec<Proposition> {
     let mut guards = Vec::new();
     collect_stated_loadable_span_guards(proposition, &mut guards, true);
     guards
@@ -4225,27 +3997,31 @@ fn collect_stated_loadable_span_guards(
             if !every_spelling {
                 return;
             }
-            let (elements, width) = match bytes.old_form() {
-                OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Multiply,
-                    left: elements,
-                    right: width,
-                } => {
-                    match width
-                        .uint64_as_const()
+            let bytes = bytes.operand_view();
+            let (elements, width) = match bytes.binary() {
+                Some((
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Multiply,
+                    [elements, width],
+                )) => {
+                    match crate::kernel::written_uint64_constant(width)
                         .and_then(|width| u32::try_from(width).ok())
                     {
-                        Some(width) if width > 1 => (elements.as_ref(), width),
+                        Some(width) if width > 1 => (elements, width),
                         _ => return,
                     }
                 }
-                _ => (bytes.old_form(), 1),
+                _ => (bytes, 1),
             };
+            let limit = KernelTerm::machine_word(
+                MachineIntegerType::UInt64,
+                (i64::MAX as u64 / u64::from(width)).into(),
+            );
             let guard = Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(
-                    elements.clone(),
-                    OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width)),
+                StoredConditionTerm::written_unsigned_word64_order_views(
+                    CompareRelation::LessEqual,
+                    elements,
+                    MachineOperandView::Shared(&limit),
                 ),
                 true,
             );
@@ -4254,24 +4030,26 @@ fn collect_stated_loadable_span_guards(
             }
         }
         Proposition::MemoryLoadable { bytes, .. } => {
-            let Some(element_width) = stated_span_element_width(bytes.old_form()) else {
+            let bytes = bytes.operand_view();
+            let Some(element_width) = stated_span_element_width(bytes) else {
                 return;
             };
             let Some(element_count) =
-                crate::kernel::reasoning::element_count_from_bytes(bytes.old_form(), element_width)
+                crate::kernel::reasoning::element_count_from_byte_operand(bytes, element_width)
             else {
                 return;
             };
+            let count = MachineOperandView::Shared(&element_count);
             let endpoints = if every_spelling {
-                memory_range_byte_count_guards(
-                    OldMachineTerm::constant(0),
-                    element_count.clone(),
+                memory_range_byte_count_guard_views(
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    count,
                     element_width,
                 )
             } else {
                 Vec::new()
             };
-            for guard in memory_range_element_count_guards(element_count, element_width)
+            for guard in memory_range_element_count_guard_views(count, element_width)
                 .into_iter()
                 .chain(endpoints)
             {
@@ -4330,7 +4108,7 @@ impl ExecutionValue {
         let input = match &self {
             Self::Native(value) => Some(value),
             Self::Shared(root) => match root.written_argument() {
-                Some(PureFunctionArgument::Value(value)) => Some(value),
+                Some(crate::kernel::program_argument!(value)) => Some(value),
                 _ => None,
             },
         };
@@ -4364,7 +4142,7 @@ impl ExecutionValue {
         }
     }
 
-    pub(crate) fn narrow_range_index(self) -> Option<Self> {
+    pub fn narrow_range_index(self) -> Option<Self> {
         if matches!(self.written_machine(), Some((MachineIntegerType::Int32, _))) {
             return Some(self);
         }
@@ -4391,11 +4169,7 @@ impl ExecutionValue {
             None if let Some(leaf) = operand.written_leaf() => {
                 KernelTerm::from_written_leaf(source, leaf)?
             }
-            None => KernelTerm::retained_machine_operand_in(
-                &mut KernelTermImport::for_exact_field_inputs(),
-                source,
-                operand,
-            ),
+            None => KernelTerm::retained_machine_operand(source, operand),
         };
         Some(KernelTerm::machine_cast_shared(encoding, source, T::UInt64, input).into())
     }
@@ -4404,23 +4178,13 @@ impl ExecutionValue {
 /// The address of element `word` of `base`, built as a range of `kind`
 /// builds its bound pointers: the base's offset plus the index scaled by
 /// the element width, a constant when the index is one.
-pub(crate) fn range_element_address(
+pub fn range_element_address(
     base: &Address,
     word: MachineOperandView<'_>,
     element_width: u32,
     kind: RangeIndexKind,
 ) -> Address {
-    let root = match word {
-        MachineOperandView::Shared(root) => root,
-        MachineOperandView::Old(input) => {
-            return match kind {
-                RangeIndexKind::Int32 => base.offset_by_elements(input.clone(), element_width),
-                RangeIndexKind::UInt64 => {
-                    base.offset_by_typed_elements(input.clone(), element_width, true, true)
-                }
-            };
-        }
-    };
+    let MachineOperandView::Shared(root) = word;
     let width = i64::from(element_width);
     let displacement = match kind {
         RangeIndexKind::Int32 => {
@@ -4457,37 +4221,21 @@ pub(crate) fn range_element_address(
     base.with_offset(AddressOffset::add(base.offset.clone(), displacement))
 }
 
-/// The byte count of a wide liveness fact over `elements` elements of
-/// `width` bytes: the count itself at width one, and otherwise the product
-/// with the width on the right, so the two parts can be read back.
-pub(crate) fn wide_loadable_byte_count(elements: OldMachineTerm, width: u32) -> OldMachineTerm {
-    if width == 1 {
-        return elements;
-    }
-    OldMachineTerm::written_binary(
-        MachineIntegerType::UInt64,
-        MachineBinaryOp::Multiply,
-        elements,
-        OldMachineTerm::uint64_constant(u64::from(width)),
-    )
-}
-
 /// The element count of a wide liveness fact's byte count, for elements of
 /// `width` bytes; nothing when the count was not written for that width.
 pub(crate) fn wide_loadable_element_count(
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     width: u32,
-) -> Option<&OldMachineTerm> {
+) -> Option<MachineOperandView<'_>> {
     if width == 1 {
         return Some(bytes);
     }
-    match bytes {
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Multiply,
-            left: elements,
-            right: by,
-        } if by.uint64_as_const() == Some(u64::from(width)) => Some(elements),
+    match bytes.binary() {
+        Some((MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [elements, by]))
+            if by.uint64_constant() == Some(u64::from(width)) =>
+        {
+            Some(elements)
+        }
         _ => None,
     }
 }
@@ -4503,7 +4251,10 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
         return None;
     }
     let (start, end) = range.retained_bounds();
-    let limit = OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(range.element_width()));
+    let limit = KernelTerm::machine_word(
+        MachineIntegerType::UInt64,
+        (i64::MAX as u64 / u64::from(range.element_width())).into(),
+    );
     Some(vec![
         Proposition::condition_is(
             StoredConditionTerm::unsigned_word64_order_views(
@@ -4517,7 +4268,7 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
             StoredConditionTerm::unsigned_word64_order_views(
                 CompareRelation::LessEqual,
                 end.operand_view(),
-                MachineOperandView::Old(&limit),
+                MachineOperandView::Shared(&limit),
             ),
             true,
         ),
@@ -4526,7 +4277,7 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
 
 /// Equivalent forms retained with an actual held range. The original endpoint
 /// form serves memory reasoning; the signed form is available to proof text.
-pub(crate) fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Proposition> {
+pub fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Proposition> {
     if let Some(guards) = wide_memory_range_span_guards(range) {
         return guards;
     }
@@ -4545,7 +4296,7 @@ pub(crate) fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Prop
 
 /// Intrinsic bounds of a resource footprint whose admission was established.
 /// A merely stated viewability/separation condition grants no domain evidence.
-pub(crate) fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Proposition> {
+pub fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Proposition> {
     let mut guards = memory_range_span_guard_spellings(range);
     guards.extend(range.formation_coverage.iter().cloned());
     if range.typed_carrier
@@ -4556,19 +4307,8 @@ pub(crate) fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Propo
     guards
 }
 
-/// [`memory_range_byte_count_span`] as a flat guard list: an invalid
-/// constant range becomes the impossible guard, which refuses wherever the
-/// caller discharges guards.
-pub(crate) fn memory_range_byte_count_guards(
-    start: OldMachineTerm,
-    end: OldMachineTerm,
-    element_width: u32,
-) -> Vec<Proposition> {
-    memory_range_byte_count_guard_views((&start).into(), (&end).into(), element_width)
-}
-
-/// [`memory_range_byte_count_guards`] over endpoints that already have a
-/// producer, so a retained range bound is read without an old-format word.
+/// Flatten the guard list from [`memory_range_byte_count_span_views`].
+/// An invalid constant range produces an impossible guard.
 pub(in crate::kernel) fn memory_range_byte_count_guard_views(
     start: MachineOperandView<'_>,
     end: MachineOperandView<'_>,
@@ -4619,7 +4359,7 @@ impl FunctionSpecification {
 impl FunctionContract {
     const PREDICATE_PREFIX: &'static str = "__click_function_contract::";
 
-    pub(crate) fn with_proof_parameters(mut self, parameters: Vec<ResourceSpec>) -> Self {
+    pub fn with_proof_parameters(mut self, parameters: Vec<ResourceSpec>) -> Self {
         self.interface = self.interface.with_proof_parameters(parameters);
         self
     }
@@ -4675,7 +4415,7 @@ impl FunctionContract {
         Some(self)
     }
 
-    pub(crate) fn for_closure(function: ProgramFunction, captures: usize) -> Option<Self> {
+    pub fn for_closure(function: ProgramFunction, captures: usize) -> Option<Self> {
         let mut contract = Self::new(function.name().to_owned(), function)?
             .with_leading_value_parameters(captures)?;
         contract.closure = true;
@@ -4730,7 +4470,7 @@ impl FunctionContract {
         format!("{}{name}", Self::PREDICATE_PREFIX)
     }
 
-    pub(crate) fn surface_name_from_predicate(name: &str) -> Option<&str> {
+    pub fn surface_name_from_predicate(name: &str) -> Option<&str> {
         name.strip_prefix(Self::PREDICATE_PREFIX)
     }
 
@@ -4790,15 +4530,15 @@ impl FunctionContract {
 }
 
 impl ExecutionEnvironment {
-    pub(crate) fn with_modeled_pthread_binding(
+    pub fn with_thread_runtime(
         mut self,
-        binding: Option<crate::languages::c::thread_runtime::ModeledPthreadBinding>,
+        binding: Option<crate::kernel::thread_runtime::ThreadRuntimeBinding>,
     ) -> Self {
-        self.modeled_pthread_binding = binding;
+        self.thread_runtime = binding;
         self
     }
 
-    pub(crate) fn with_modeled_mutex_definitions(
+    pub fn with_modeled_mutex_definitions(
         mut self,
         definitions: BTreeMap<String, CompositeResourceDefinition>,
     ) -> Self {
@@ -4831,23 +4571,20 @@ impl ExecutionEnvironment {
 
     /// Selects a call rule for one proof-local statement transition. All
     /// project tables and their variable index remain shared.
-    pub(crate) fn with_selected_call_contract(mut self, name: &str) -> Self {
+    pub fn with_selected_call_contract(mut self, name: &str) -> Self {
         self.selected_call_contract = Some(std::sync::Arc::from(name));
         self.selected_call_resource_arguments = None;
         self
     }
 
-    pub(crate) fn with_selected_call_resource_arguments(
-        mut self,
-        arguments: Vec<InstanceId>,
-    ) -> Self {
+    pub fn with_selected_call_resource_arguments(mut self, arguments: Vec<InstanceId>) -> Self {
         self.selected_call_resource_arguments = Some(arguments.into());
         self
     }
 
     /// Selects the values the proof's call map gives one ordinary C call to
     /// `function`, each for the contract value parameter it names.
-    pub(crate) fn with_selected_call_values(
+    pub fn with_selected_call_values(
         mut self,
         function: &str,
         values: Vec<(String, StoredProgramValue)>,
@@ -4859,7 +4596,7 @@ impl ExecutionEnvironment {
 
     /// Selects the binder transport for one ordinary C call to `function`.
     /// The map is the only source of bindings for that call.
-    pub(crate) fn with_selected_call_binders(
+    pub fn with_selected_call_binders(
         self,
         function: &str,
         arity: usize,
@@ -4884,7 +4621,7 @@ impl ExecutionEnvironment {
         )
     }
 
-    pub(crate) fn with_call_binder_target(
+    pub fn with_call_binder_target(
         mut self,
         target: CallBinderTarget,
         arity: usize,
@@ -4916,11 +4653,11 @@ impl ExecutionEnvironment {
         self
     }
 
-    pub(crate) fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {
+    pub fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {
         self.function_contracts.get(name)
     }
 
-    pub(crate) fn with_reference_binding_rule(
+    pub fn with_reference_binding_rule(
         mut self,
         contract: ReferenceBindingContract,
         rule: ExternalFunctionRule,
@@ -4938,7 +4675,7 @@ impl ExecutionEnvironment {
         self.reference_binding_rules.get(contract)
     }
 
-    pub(crate) fn get_reference_binding_function(
+    pub fn get_reference_binding_function(
         &self,
         binding: &ReferenceBindingContract,
     ) -> Option<&ProgramFunction> {
@@ -4946,7 +4683,7 @@ impl ExecutionEnvironment {
             .map(|rule| &rule.function)
     }
 
-    pub(crate) fn with_cpp_virtual_rule(mut self, rule: ExternalFunctionRule) -> Self {
+    pub fn with_cpp_virtual_rule(mut self, rule: ExternalFunctionRule) -> Self {
         Arc::make_mut(&mut self.cpp_virtual_rules).insert(rule.function.name().to_owned(), rule);
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
@@ -4960,7 +4697,7 @@ impl ExecutionEnvironment {
         self.cpp_virtual_rules.get(method)
     }
 
-    pub(crate) fn get_call_function(
+    pub fn get_call_function(
         &self,
         name: &str,
         dispatch: CallDispatch,
@@ -4978,7 +4715,7 @@ impl ExecutionEnvironment {
         self
     }
 
-    pub(crate) fn without_external_function_rule(mut self, name: &str) -> Self {
+    pub fn without_external_function_rule(mut self, name: &str) -> Self {
         std::sync::Arc::make_mut(&mut self.external_function_rules).remove(name);
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
@@ -5041,7 +4778,7 @@ impl ExecutionEnvironment {
 
     /// The static storage a direct call of `name` reads: its function's, as
     /// a storage-only function. A synthesized caller's entry installs it.
-    pub(crate) fn direct_callee_static_storage(&self, name: &str) -> Option<ProgramFunction> {
+    pub fn direct_callee_static_storage(&self, name: &str) -> Option<ProgramFunction> {
         self.verified_function_rules
             .get(name)
             .map(|rule| &rule.function)
@@ -5061,7 +4798,7 @@ impl ExecutionEnvironment {
         self.verified_function_termination_rules.get(name)
     }
 
-    pub(crate) fn verified_function_rules(&self) -> Vec<VerifiedFunctionRule> {
+    pub fn verified_function_rules(&self) -> Vec<VerifiedFunctionRule> {
         self.verified_function_rules.values().cloned().collect()
     }
 
@@ -5112,7 +4849,7 @@ impl ExecutionEnvironment {
     /// call boundaries. The flag is part of the environment identity so a
     /// checked artifact produced with one call policy cannot be reused under
     /// another.
-    pub(crate) fn with_conditional_resource_cases(mut self) -> Self {
+    pub fn with_conditional_resource_cases(mut self) -> Self {
         self.allow_conditional_resource_cases = true;
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
@@ -5122,7 +4859,7 @@ impl ExecutionEnvironment {
         self.allow_conditional_resource_cases
     }
 
-    pub(crate) fn has_conditional_resource_effects(&self) -> bool {
+    pub fn has_conditional_resource_effects(&self) -> bool {
         // A guarded consumed resource is a conditional effect too: the call
         // takes it exactly when its guard holds.
         let guarded = |function: &ProgramFunction| {
@@ -5315,7 +5052,7 @@ impl ExecutionEnvironment {
                                 }) || resource_context_has_symbolic_range_read(
                                     state.resources(),
                                     base,
-                                    bytes.operand_view(),
+                                    bytes.operand_root(),
                                     assumptions,
                                 ))
                             }
@@ -5347,10 +5084,7 @@ impl ExecutionEnvironment {
 }
 
 impl VerifiedLoopRule {
-    pub(crate) fn loop_invariant_correspondence(
-        &self,
-        path_index: usize,
-    ) -> &[(usize, Proposition)] {
+    pub fn loop_invariant_correspondence(&self, path_index: usize) -> &[(usize, Proposition)] {
         self.paths[path_index]
             .loop_invariant_correspondence
             .invariants
@@ -5359,7 +5093,7 @@ impl VerifiedLoopRule {
     }
 
     /// The loop head's pass count the path's facts state over.
-    pub(crate) fn loop_iterations(&self, path_index: usize) -> Option<&IntegerTerm> {
+    pub fn loop_iterations(&self, path_index: usize) -> Option<&IntegerTerm> {
         self.paths[path_index]
             .loop_invariant_correspondence
             .iterations
@@ -5367,7 +5101,7 @@ impl VerifiedLoopRule {
     }
 
     /// The loop's head state on this path, recorded as `loop(i).head`.
-    pub(crate) fn loop_head_state(&self, path_index: usize) -> Option<&ExecutionState> {
+    pub fn loop_head_state(&self, path_index: usize) -> Option<&ExecutionState> {
         self.paths[path_index]
             .loop_invariant_correspondence
             .head
@@ -5384,7 +5118,7 @@ impl VerifiedLoopRule {
 }
 
 impl TerminationError {
-    pub(crate) fn kind(&self) -> TerminationErrorKind {
+    pub fn kind(&self) -> TerminationErrorKind {
         self.kind
     }
 
@@ -5415,6 +5149,7 @@ impl std::error::Error for TerminationError {}
 #[cfg(test)]
 mod guarded_quantified_cell_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     fn index() -> Variable {
         Variable(2_000_000)
@@ -5424,42 +5159,38 @@ mod guarded_quantified_cell_tests {
         Proposition::condition_is(condition, true)
     }
 
-    fn variable(variable: Variable) -> Box<OldMachineTerm> {
-        Box::new(OldMachineTerm::var(variable))
-    }
-
-    /// `p + v` for a byte array `p`, indexed by an unsigned 64-bit `v`.
     fn wide_cell(base: &Address) -> Address {
-        base.offset_by_typed_elements(OldMachineTerm::var(index()), 1, true, true)
+        base.offset_by_typed_elements(
+            MachineOperandView::Shared(&t::uint64_var(index())),
+            1,
+            true,
+            true,
+        )
     }
 
     fn parameter() -> Address {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(7)), 1),
+            crate::kernel::test_terms::int32_var_offset(Variable(7), 1),
         )
     }
 
     #[test]
     fn an_unsigned_guard_names_the_range_from_zero() {
         let base = parameter();
-        let length = OldMachineTerm::var(Variable(8));
-        let guard = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::LessThan,
-                [&variable(index()), &length],
-            ),
-        );
+        let length = t::uint64_var(Variable(8));
+        let guard = holds(t::root_condition::uint64_less_than(
+            t::uint64_var(index()),
+            length.clone(),
+        ));
+        let result =
+            MemoryRange::guarded_quantified_cells(&wide_cell(&base), index(), &guard, 1).unwrap();
         assert_eq!(
-            MemoryRange::guarded_quantified_cells(&wide_cell(&base), index(), &guard, 1),
-            Some(MemoryRange::new_wide(
-                base,
-                OldMachineTerm::uint64_constant(0),
-                length,
-                1
-            ))
+            result,
+            t::uint64_range(base, t::uint64_literal(0), length.clone(), 1)
         );
+        assert_eq!(result.end_bound.root(), Some(&length));
+        assert!(!result.end_bound.has_written_output());
     }
 
     #[test]
@@ -5482,15 +5213,8 @@ mod guarded_quantified_cell_tests {
                     }
                 });
                 for selected in points {
-                    let word = OldMachineTerm::read_named(selected.clone(), cell.clone(), kind);
-                    let native = MemoryRange::new_wide(
-                        base.clone(),
-                        OldMachineTerm::uint64_constant(0),
-                        word.clone(),
-                        1,
-                    );
                     let read = if retain_slot {
-                        KernelTerm::owned_written_machine_operand(format, word)
+                        t::read_root(format, selected.clone(), cell.clone(), kind)
                     } else {
                         KernelTerm::scalar_read_descriptor(format, &selected, &cell, kind).unwrap()
                     };
@@ -5507,7 +5231,13 @@ mod guarded_quantified_cell_tests {
                         1,
                     )
                     .unwrap();
-                    assert!(stored == native);
+                    assert_eq!(stored.base(), &base);
+                    assert_eq!(stored.kind(), RangeIndexKind::UInt64);
+                    assert_eq!(stored.element_width(), 1);
+                    assert_eq!(
+                        stored.start_bound.operand_view().written_literal_bits(),
+                        Some((format, 0))
+                    );
                     let root = stored
                         .end_bound
                         .producer_root()
@@ -5527,7 +5257,7 @@ mod guarded_quantified_cell_tests {
             }
         }
 
-        let moving_cell = cell.offset_by_elements(OldMachineTerm::var(index()), 8);
+        let moving_cell = cell.offset_by_elements(MachineOperandView::Shared(&index_root), 8);
         let read =
             KernelTerm::scalar_read_descriptor(format, &point.for_exact_read(), &moving_cell, kind)
                 .unwrap();
@@ -5546,47 +5276,33 @@ mod guarded_quantified_cell_tests {
     fn a_guard_in_another_comparison_or_on_the_binder_names_nothing() {
         let base = parameter();
         let cell = wide_cell(&base);
-        let length = Box::new(OldMachineTerm::var(Variable(8)));
-        // A signed comparison does not bound an unsigned 64-bit index.
-        let signed = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [&variable(index()), &length],
-            ),
-        );
+        let length = Variable(8);
+        let signed = holds(t::root_condition::signed_less_than(
+            t::int32_var(index()),
+            t::int32_var(length),
+        ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &signed, 1),
             None
         );
         // An upper bound that mentions the binder is not one fixed range.
-        let circular = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::LessThan,
-                [
-                    &variable(index()),
-                    &OldMachineTerm::written_binary(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add,
-                        *(variable(index())),
-                        *(length.clone()),
-                    ),
-                ],
+        let circular = holds(t::root_condition::uint64_less_than(
+            t::uint64_var(index()),
+            t::uint64_binary(
+                MachineBinaryOp::Add,
+                t::uint64_var(index()),
+                t::uint64_var(length),
             ),
-        );
+        ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &circular, 1),
             None
         );
         // A stride other than the read's width is not that range's element.
-        let bound = holds(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::UInt64,
-                CompareRelation::LessThan,
-                [&variable(index()), &length],
-            ),
-        );
+        let bound = holds(t::root_condition::uint64_less_than(
+            t::uint64_var(index()),
+            t::uint64_var(length),
+        ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&cell, index(), &bound, 4),
             None
@@ -5594,7 +5310,7 @@ mod guarded_quantified_cell_tests {
         // A base that moves with the binder is not one fixed range.
         let moving = wide_cell(&Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(index()), 1),
+            crate::kernel::test_terms::int32_var_offset(index(), 1),
         ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&moving, index(), &bound, 1),
@@ -5671,79 +5387,49 @@ mod predicate_unfolding_clause_tests {
 #[cfg(test)]
 mod identical_bound_terms_tests {
     use super::*;
-    use crate::kernel::{ExecutionValue, KernelTerm, VerificationSession};
+    use crate::kernel::{KernelTerm, VerificationSession, test_terms as t};
 
-    /// Stored-bound identity agrees with old-form equality of the bounds, in
-    /// both index kinds, whether each bound is written or retained.
     #[test]
-    fn identical_bound_terms_match_old_form_equality() {
+    fn identical_bounds_keep_literal_formats_and_operand_order() {
         let _session = VerificationSession::enter();
-        for wide in [false, true] {
-            let format = if wide {
-                MachineIntegerType::UInt64
-            } else {
-                MachineIntegerType::Int32
-            };
-            let constant = |x| {
-                if wide {
-                    OldMachineTerm::uint64_constant(x)
-                } else {
-                    OldMachineTerm::constant(x as u32)
-                }
-            };
-            let x = OldMachineTerm::var(Variable(10993710));
-            let y = OldMachineTerm::var(Variable(10993711));
-            let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
+        for kind in [RangeIndexKind::Int32, RangeIndexKind::UInt64] {
+            let format = kind.machine_format();
+            let x = t::machine_variable(format, Variable(10993710));
+            let y = t::machine_variable(format, Variable(10993711));
+            let one = KernelTerm::machine_word(format, 1);
+            let add =
+                |a, b| KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [a, b]);
             let inputs = [
-                constant(0),
-                constant(1),
-                OldMachineTerm::uint32_constant(1),
+                KernelTerm::machine_word(format, 0),
+                one.clone(),
+                KernelTerm::machine_word(MachineIntegerType::UInt32, 1)
+                    .with_machine_observation_type(format),
                 x.clone(),
                 y.clone(),
-                add(x.clone(), constant(1)),
-                add(constant(1), x.clone()),
-                add(x.clone(), y.clone()),
+                add(x.clone(), one.clone()),
+                add(one, x.clone()),
+                add(x, y),
             ];
-            let retained = |term: &OldMachineTerm| {
-                StoredMachineTerm::from_value(ExecutionValue::Shared(
-                    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(term)),
-                ))
-                .unwrap()
-            };
-            for start in &inputs {
-                for end in &inputs {
-                    for retain_start in [false, true] {
-                        for retain_end in [false, true] {
-                            let mut range = if wide {
-                                MemoryRange::new_wide(
-                                    Address::symbolic(Variable(10993712)),
-                                    start.clone(),
-                                    end.clone(),
-                                    4,
-                                )
-                            } else {
-                                MemoryRange::new_with_element_width(
-                                    Address::symbolic(Variable(10993712)),
-                                    start.clone(),
-                                    end.clone(),
-                                    4,
-                                )
-                            };
-                            if retain_start {
-                                range.start_bound = retained(start);
-                            }
-                            if retain_end {
-                                range.end_bound = retained(end);
-                            }
-                            let (old_start, old_end) = range.bound_terms();
-                            assert_eq!(
-                                range.has_identical_bound_terms(),
-                                old_start == old_end,
-                                "wide={wide}, start={start:?}, end={end:?}, \
-                                 retain_start={retain_start}, retain_end={retain_end}"
-                            );
-                        }
-                    }
+            for (i, start) in inputs.iter().enumerate() {
+                for (j, end) in inputs.iter().enumerate() {
+                    let range = MemoryRange::from_bound_operands(
+                        Address::symbolic(Variable(10993712)),
+                        t::stored(start.clone()),
+                        t::stored(end.clone()),
+                        4,
+                        kind,
+                    );
+                    assert_eq!(
+                        range.has_identical_bound_terms(),
+                        i == j,
+                        "kind={kind:?}, start={i}, end={j}"
+                    );
+                    assert!(
+                        range
+                            .stored_bounds()
+                            .into_iter()
+                            .all(|bound| !bound.has_written_output())
+                    );
                 }
             }
         }
@@ -5753,106 +5439,120 @@ mod identical_bound_terms_tests {
 #[cfg(test)]
 mod retained_loadable_count_tests {
     use super::*;
-    use crate::kernel::{ExecutionValue, KernelTerm, VerificationSession};
+    use crate::kernel::{KernelTerm, VerificationSession, test_terms as t};
 
     #[test]
-    fn retained_loadable_counts_match_native_canonical_spelling() {
+    fn loadable_counts_preserve_the_endpoint_spelling_and_index_width() {
+        use MachineBinaryOp::{Add, Multiply, Subtract};
         let _session = VerificationSession::enter();
-        for wide in [false, true] {
-            let format = if wide {
-                MachineIntegerType::UInt64
-            } else {
-                MachineIntegerType::Int32
-            };
-            let constant = |x| {
-                if wide {
-                    OldMachineTerm::uint64_constant(x)
-                } else {
-                    OldMachineTerm::constant(x as u32)
+        let base = Address::symbolic(Variable(10993701));
+        let verify = |kind: RangeIndexKind, start, end, width, expected: KernelTerm| {
+            let range = MemoryRange::from_bound_operands(
+                base.clone(),
+                t::stored(start),
+                t::stored(end),
+                width,
+                kind,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let bytes = range.loadable_byte_count();
+            assert_eq!(bytes.root(), Some(&expected));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!bytes.has_written_output());
+            assert!(
+                range
+                    .stored_bounds()
+                    .into_iter()
+                    .all(|bound| !bound.has_written_output())
+            );
+        };
+        for kind in [RangeIndexKind::Int32, RangeIndexKind::UInt64] {
+            let ty = kind.machine_format();
+            let var = t::machine_variable(ty, Variable(10993700));
+            let number = |n| KernelTerm::machine_word(ty, n);
+            let binary = |op, a, b| KernelTerm::machine_binary_shared(ty, op, [a, b]);
+            let plus = |n| binary(Add, var.clone(), number(n));
+            verify(kind, number(0), var.clone(), 1, var.clone());
+            verify(kind, var.clone(), var.clone(), 1, number(0));
+            verify(
+                kind,
+                number(1),
+                var.clone(),
+                1,
+                binary(Subtract, var.clone(), number(1)),
+            );
+            verify(
+                kind,
+                number(0),
+                plus(7),
+                8,
+                binary(Multiply, plus(7), number(8)),
+            );
+            match kind {
+                RangeIndexKind::Int32 => {
+                    // Only a common left addend cancels from both endpoints.
+                    verify(kind, plus(1), plus(7), 4, number(24));
+                    verify(
+                        kind,
+                        number(7),
+                        number(1),
+                        4,
+                        number(u128::from((-24i32) as u32)),
+                    );
+                    verify(
+                        kind,
+                        number(0),
+                        binary(Add, number(1), number(7)),
+                        2,
+                        binary(Multiply, binary(Add, number(1), number(7)), number(2)),
+                    );
                 }
-            };
-            let x = OldMachineTerm::var(Variable(10993700));
-            let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
-            let mut inputs = vec![
-                constant(0),
-                constant(1),
-                constant(7),
-                OldMachineTerm::uint32_constant(0),
-                OldMachineTerm::uint32_constant(1),
-                OldMachineTerm::uint32_constant(7),
-                x.clone(),
-                add(x.clone(), constant(1)),
-                add(x.clone(), constant(7)),
-            ];
-            if !wide {
-                inputs.push(add(constant(1), constant(7)));
-            }
-            for width in [1, 2, 4, 8] {
-                for start in &inputs {
-                    for end in &inputs {
-                        let expected = if wide {
-                            wide_loadable_byte_count(
-                                OldMachineTerm::uint64_subtract(end.clone(), start.clone()),
-                                width,
-                            )
-                        } else {
-                            memory_range_byte_count(start.clone(), end.clone(), width)
-                        };
-                        for retain_start in [false, true] {
-                            for retain_end in [false, true] {
-                                let mut range = if wide {
-                                    MemoryRange::new_wide(
-                                        Address::symbolic(Variable(10993701)),
-                                        start.clone(),
-                                        end.clone(),
-                                        width,
-                                    )
-                                } else {
-                                    MemoryRange::new_with_element_width(
-                                        Address::symbolic(Variable(10993701)),
-                                        start.clone(),
-                                        end.clone(),
-                                        width,
-                                    )
-                                };
-                                let retained = |term: &OldMachineTerm| {
-                                    StoredMachineTerm::from_value(ExecutionValue::Shared(
-                                        KernelTerm::retained_machine_operand(
-                                            format,
-                                            MachineOperandView::Old(term),
-                                        ),
-                                    ))
-                                    .unwrap()
-                                };
-                                if retain_start {
-                                    range.start_bound = retained(start);
-                                }
-                                if retain_end {
-                                    range.end_bound = retained(end);
-                                }
-                                let actual = range.loadable_byte_count();
-                                assert_eq!(
-                                    actual.old_form(),
-                                    &expected,
-                                    "wide={wide}, width={width}, start={start:?}, end={end:?}"
-                                );
-                                let typed = range.start_bound.root().is_some()
-                                    || range.end_bound.root().is_some()
-                                    || MachineOperandView::from(&expected).written_leaf().is_some();
-                                assert_eq!(actual.root().is_some(), typed);
-                                let expected_constant =
-                                    if wide { None } else { expected.as_const() };
-                                assert_eq!(
-                                    range.constant_byte_count(),
-                                    expected_constant,
-                                    "wide={wide}, width={width}, start={start:?}, end={end:?}"
-                                );
-                            }
-                        }
-                    }
+                RangeIndexKind::UInt64 => {
+                    // A wide product retains its scale even for literal counts.
+                    verify(kind, number(1), plus(1), 1, var);
+                    verify(
+                        kind,
+                        number(7),
+                        number((1 << 35) + 7),
+                        4,
+                        binary(Multiply, number(1 << 35), number(4)),
+                    );
+                    verify(kind, number(1), number(0), 1, number(u64::MAX.into()));
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_wide_loadable_cites_the_element_limit_without_exporting_the_product() {
+        let _session = VerificationSession::enter();
+        let count = t::uint64_var(Variable(10993703));
+        let range = t::uint64_range(
+            Address::symbolic(Variable(10993704)),
+            t::uint64_literal(0),
+            count.clone(),
+            8,
+        );
+        let fact = range.loadable_fact(&SymbolicMemory::new(), Default::default());
+        let Proposition::MemoryLoadable {
+            bytes, wide: true, ..
+        } = &fact
+        else {
+            panic!("wide loadable fact");
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert!(stated_loadable_span_guards(&fact).is_empty());
+        let spellings = stated_loadable_span_guard_spellings(&fact);
+        assert!(!bytes.has_written_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let limit = t::uint64_literal(i64::MAX as u64 / 8);
+        assert_eq!(
+            spellings,
+            [Proposition::condition_is(
+                t::root_condition::uint64_less_equal(count, limit),
+                true
+            )]
+        );
     }
 
     #[test]
@@ -5872,7 +5572,7 @@ mod retained_loadable_count_tests {
         let range = MemoryRange::from_bound_operands(
             base.clone(),
             StoredMachineTerm::from_root(KernelTerm::int32_literal(0)).unwrap(),
-            StoredMachineTerm::from_root(end).unwrap(),
+            StoredMachineTerm::from_root(end.clone()).unwrap(),
             4,
             RangeIndexKind::Int32,
         );
@@ -5884,8 +5584,60 @@ mod retained_loadable_count_tests {
         assert_eq!(normalized.constant_start(), Some(0));
         let (_, bytes) = normalized.retained_bounds();
         assert!(bytes.root().is_some());
-        let (_, expected) = range.byte_footprint();
-        assert_eq!(bytes.old_form(), &expected);
+        let expected = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Multiply,
+            [end, KernelTerm::int32_literal(4)],
+        );
+        assert_eq!(bytes.root(), Some(&expected));
+        assert!(!bytes.has_written_output());
+    }
+
+    #[test]
+    fn spelling_a_range_preserves_the_selected_bound_and_exact_pointer() {
+        use crate::kernel::{ExecutionState, KernelTermExport};
+        let _session = VerificationSession::enter();
+        let start = t::int32_literal(0);
+        let address = Address::symbolic(Variable(10_993_705));
+        let pointer = Pointer::new(address.clone(), ProgramType::Int32.ptr());
+        let end = t::int32_read(
+            ExecutionState::new().program_point().for_exact_read(),
+            Address::symbolic(Variable(10_993_706)),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let range = MemoryRange::from_pointer_value(&pointer, &start, &end, 4);
+        assert_eq!(range.stored_bounds()[1].operand_root(), &end);
+        assert!(range.matches_int32_range_at(&pointer));
+        let other = Address::symbolic(Variable(10_993_707));
+        assert!(!range.matches_int32_range_at(&pointer.clone().with_address(other.clone())));
+        assert!(
+            !range
+                .clone()
+                .with_provenance(other.clone())
+                .matches_int32_range_at(&pointer)
+        );
+        assert!(
+            !range
+                .clone()
+                .with_bounds_owner(Some(other), true)
+                .matches_int32_range_at(&pointer)
+        );
+        assert!(
+            !range
+                .clone()
+                .with_holes(vec![1])
+                .matches_int32_range_at(&pointer)
+        );
+        let wide = MemoryRange::from_pointer_value_wide(
+            &pointer,
+            &t::uint64_literal(0),
+            &t::uint64_literal(4),
+            4,
+        );
+        assert!(!wide.matches_int32_range_at(&pointer));
+        assert!(!end.has_cached_machine_leaf());
+        assert!(!range.stored_bounds()[1].has_written_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -5905,10 +5657,11 @@ mod retained_loadable_count_tests {
         assert!(!start.has_written_output() && !end.has_written_output());
         assert!(range.has_wide_bounds());
         assert!(!start.has_written_output() && !end.has_written_output());
-        let (written_start, written_end) = range.wide_bounds().unwrap();
-        assert_eq!(written_start, &OldMachineTerm::uint64_constant(1));
-        assert_eq!(written_end, &OldMachineTerm::uint64_constant(7));
-        assert!(start.has_written_output() && end.has_written_output());
+        let (lower, upper) = range.wide_bound_operands().unwrap();
+        assert_eq!(lower.written_literal_bits(), Some((format, 1)));
+        assert_eq!(upper.written_literal_bits(), Some((format, 7)));
+        assert!(range.int32_stored_bounds().is_none());
+        assert!(!start.has_written_output() && !end.has_written_output());
     }
 
     mod scaling_tests {
@@ -5919,7 +5672,7 @@ mod retained_loadable_count_tests {
 
 /// The part of a contract interface where two interfaces first differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InterfacePart {
+pub enum InterfacePart {
     Return,
     Exceptions,
     Parameters,
@@ -5939,9 +5692,9 @@ pub(crate) enum InterfacePart {
 /// Where two contract interfaces first differ: the part, and for a list of
 /// clauses the zero-based position of the first clause that differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct InterfaceDifference {
-    pub(crate) part: InterfacePart,
-    pub(crate) clause: Option<usize>,
+pub struct InterfaceDifference {
+    pub part: InterfacePart,
+    pub clause: Option<usize>,
 }
 
 impl Proposition {
@@ -5949,7 +5702,7 @@ impl Proposition {
     /// producer and exact query builds the fact here, so one point quotes one
     /// memory: a verified view of the point's state is replaced by that state
     /// ([`super::program_point::PathLink::state_memory`]).
-    pub(crate) fn memory_loadable(
+    pub fn memory_loadable(
         memory: &SymbolicMemory,
         point: super::program_point::PathLink,
         base: Address,

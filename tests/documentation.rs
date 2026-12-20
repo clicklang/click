@@ -42,29 +42,39 @@ fn proof_and_program_languages_have_distinct_source_roots() {
         "Surface Click and program languages must not return to one flat `lang` namespace"
     );
     let library = fs::read_to_string(source_root.join("lib.rs")).expect("read library root");
-    assert!(library.contains("pub mod surface;"));
-    assert!(library.contains("pub mod languages;"));
-    assert!(!library.contains("pub mod lang;"));
+    let program =
+        fs::read_to_string(source_root.join("program_lib.rs")).expect("read program root");
+    let verifier =
+        fs::read_to_string(source_root.join("verifier_lib.rs")).expect("read verifier root");
+    assert!(program.contains("pub mod languages;"));
+    assert!(verifier.contains("pub mod surface;"));
+    assert!(library.contains("pub use click_program::{languages, project};"));
+    assert!(library.contains("pub use click_verifier::surface;"));
+    for module in ["lang", "languages", "surface"] {
+        assert!(!library.contains(&format!("mod {module};")));
+    }
 }
 
 #[test]
 fn language_proof_code_cannot_rebuild_the_kernel_proof_object() {
     let kernel = fs::read_to_string(root().join("src/kernel/proof/object.rs"))
         .expect("read kernel proof object");
-    assert!(
-        !kernel.contains("pub(crate) fn new(state: ProofState"),
-        "the raw proof-object constructor must remain private to its kernel module"
-    );
-    for field in [
-        "pub(crate) locals:",
-        "pub(crate) open_branches:",
-        "pub(crate) added_facts:",
-        "pub(crate) checked_facts:",
-    ] {
-        assert!(
-            !kernel.contains(field),
-            "the raw proof-state field `{field}` must remain private"
-        );
+    // Neither the rest of click-kernel nor a dependent crate may build the
+    // raw state. Public accessors do not grant access to these fields.
+    for visibility in ["pub(crate)", "pub"] {
+        for declaration in [
+            "fn new(state: ProofState",
+            "locals:",
+            "open_branches:",
+            "added_facts:",
+            "checked_facts:",
+        ] {
+            let exposed = format!("{visibility} {declaration}");
+            assert!(
+                !kernel.contains(&exposed),
+                "the raw proof object must stay private: {exposed}"
+            );
+        }
     }
 
     let directory = root().join("src/surface/proof/proof_object");
@@ -968,23 +978,64 @@ fn library_source(primitives: bool) -> String {
         .join("\n")
 }
 
-#[test]
-fn standard_library_inventory_is_bidirectional() {
-    // A module that has dropped its name prefixes lists its functions,
-    // predicates and theorems by their in-scope paths, `list::append`,
-    // since bare names repeat across modules.
-    let paths = fs::read_to_string(root().join("src/surface/names.rs"))
-        .expect("read library path resolution");
-    let qualified = paths
-        .split_once("const QUALIFIED_MODULES: &[&str] = &[")
+fn library_module_ids(file: &str, constant: &str) -> BTreeSet<String> {
+    let source = fs::read_to_string(root().join(file)).expect("read library module list");
+    source
+        .split_once(&format!("const {constant}: &[&str] = &["))
         .and_then(|(_, rest)| rest.split_once("];"))
-        .expect("QUALIFIED_MODULES is declared")
+        .unwrap_or_else(|| panic!("missing {constant} in {file}"))
         .0
         .split('"')
         .skip(1)
         .step_by(2)
         .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn library_reference_marks_exactly_the_implicit_modules() {
+    let implicit = library_module_ids(
+        "src/surface/validation/declaration_expansion.rs",
+        "IMPLICIT_LIBRARY_MODULES",
+    );
+    let expected = implicit
+        .iter()
+        .map(|id| {
+            let path = id
+                .strip_prefix("library/")
+                .unwrap()
+                .strip_suffix(".click")
+                .unwrap();
+            let module = path.strip_suffix(".interface").unwrap_or(path);
+            format!("click::{}", module.replace('/', "::"))
+        })
         .collect::<BTreeSet<_>>();
+    let reference = fs::read_to_string(root().join("docs/reference/library/index.md"))
+        .expect("read library reference");
+    let documented = reference
+        .lines()
+        .skip_while(|line| *line != "## Modules")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(table_cells)
+        .filter(|cells| cells.get(1) == Some(&"implicit"))
+        .map(|cells| {
+            let name = cells[0].split('`').nth(1).expect("implicit module name");
+            name.to_string()
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        documented, expected,
+        "implicit modules in the library reference"
+    );
+}
+
+#[test]
+fn standard_library_inventory_is_bidirectional() {
+    // A module that has dropped its name prefixes lists its functions,
+    // predicates and theorems by their in-scope paths, `list::append`,
+    // since bare names repeat across modules.
+    let qualified = library_module_ids("src/surface/names.rs", "QUALIFIED_MODULES");
     let mut files = Vec::new();
     files_with_extension(&root().join("library"), "click", &mut files);
     let mut declarations = BTreeSet::new();
@@ -1297,6 +1348,7 @@ fn every_sidecar_library_contract_has_a_cited_use() {
         );
         let method = path.rsplit("::").next().expect("contract name");
         let call = match (path, method.split('<').next().expect("contract name")) {
+            (path, _) if path.starts_with("str::index_") => "[".to_string(),
             (_, "operator[]" | "index") => "[".to_string(),
             // The importer's own `ChunksExact` operations are called by the
             // Rust call it lowers to them: the iterator's construction and

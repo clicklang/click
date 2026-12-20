@@ -81,7 +81,7 @@ mod tests {
                 let retained = pointer.shared().clone();
                 let read_root = crate::kernel::KernelTerm::retained_pointer_read(&pointer);
                 let root = crate::kernel::KernelTermImport::default().argument(
-                    &crate::kernel::PureFunctionArgument::Value(ProgramValue::Pointer(
+                    &crate::kernel::PureFunctionArgument::from(ProgramValue::Pointer(
                         pointer.clone(),
                     )),
                 );
@@ -132,13 +132,7 @@ mod tests {
                 let arithmetic_root = crate::kernel::KernelTerm::shared_pointer_arithmetic(
                     crate::kernel::MachineBinaryOp::Add,
                     1,
-                    [
-                        formed_root,
-                        crate::kernel::KernelTerm::retained_native_machine_operand(
-                            crate::kernel::MachineIntegerType::UInt64,
-                            &crate::kernel::OldMachineTerm::uint64_constant(0),
-                        ),
-                    ],
+                    [formed_root, crate::kernel::test_terms::uint64_literal(0)],
                     retained.clone(),
                 );
                 assert_eq!(
@@ -202,7 +196,7 @@ mod tests {
         );
         let right = left.clone().with_bounds(Some(SubobjectBounds::new(
             left.address().clone(),
-            crate::kernel::OldMachineTerm::uint64_constant(4),
+            &crate::kernel::test_terms::uint64_literal(4),
         )));
         let root = crate::kernel::KernelTerm::pointer_equal_raw(
             [&left, &right].map(|pointer| pointer.shared().clone()),
@@ -243,8 +237,9 @@ mod tests {
 
     #[test]
     fn numeric_pointer_observation_roots_raise_and_lower_through_existing_casts() {
+        use crate::kernel::test_terms::{machine_value, numeric_address};
         use crate::kernel::{
-            KernelTermImport, MachineIntegerType, OldMachineTerm, PureFunctionArgument,
+            AddressObjectClass, KernelTermImport, MachineIntegerType, PureFunctionArgument,
         };
         let _session = VerificationSession::enter();
         let pointer = Pointer::new(
@@ -255,14 +250,15 @@ mod tests {
         let bindings =
             ProgramValueBindings::from([("p".to_string(), ProgramValue::Pointer(pointer.clone()))]);
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
-            let value = format
-                .value_from_term(OldMachineTerm::object_pointer_address(
-                    pointer.address().clone(),
-                    pointer.object_class(),
-                ))
-                .expect("written test value");
+            let value = machine_value(
+                format,
+                numeric_address(
+                    pointer.address(),
+                    AddressObjectClass::new(pointer.object_class()),
+                ),
+            );
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
             let expression =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
                     .unwrap();
@@ -326,10 +322,9 @@ mod tests {
             Pointer::new(pointer.clone(), ProgramType::Int32.ptr()).with_bounds(Some(
                 SubobjectBounds::new(
                     pointer.clone(),
-                    OldMachineTerm::read_named(
-                        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                        Box::new(address.clone()),
-                        crate::kernel::LoadKind::Int32,
+                    &crate::kernel::test_terms::int32_read(
+                        crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(memory)),
+                        address.clone(),
                     ),
                 ),
             ))

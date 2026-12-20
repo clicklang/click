@@ -15,8 +15,8 @@ pub(super) use assumed_protocol::{
     OpaqueMutexAcquisitions, opaque_runtime_transition_with_payload,
 };
 mod direct_loop_guard;
-#[cfg(test)]
-mod direct_loop_guard_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub(super) mod direct_loop_guard_tests;
 mod invariant_interface;
 mod loop_protocol;
 pub(super) use direct_loop_guard::{
@@ -314,7 +314,7 @@ struct MutexStorageIndex {
 }
 
 fn storage_range(mutex: &Address, bytes: u32) -> super::MemoryRange {
-    super::MemoryRange::new_with_element_width(mutex.clone(), 0u32.into(), bytes.into(), 1)
+    super::MemoryRange::object(mutex.clone(), crate::kernel::LayoutSize::Bytes(bytes))
 }
 
 impl MutexStorageIndex {
@@ -441,10 +441,7 @@ pub(super) fn abstract_guard_acquisition_refusal(
             "cannot establish that the mutex is available: an input guard has an unresolved mutex address".into(),
         ));
     }
-    let requested = storage_range(
-        mutex,
-        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
-    );
+    let requested = storage_range(mutex, crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES);
     ledger_storage_write_refusal(&inputs.guard_ledger, &requested, assumptions, false).map(|_| {
         super::RuntimeError::FunctionContract(
             "cannot establish that the mutex is available: an input mutex_guard may hold it".into(),
@@ -462,7 +459,7 @@ fn ledger_storage_write_refusal(
     assumptions: &PureFactContext,
     include_consumed: bool,
 ) -> Option<super::RuntimeError> {
-    if !ledger.has_any_mutex() || write.bound_terms().0 == write.bound_terms().1 {
+    if !ledger.has_any_mutex() || write.has_identical_bound_terms() {
         return None;
     }
     let block = &write.base().base;
@@ -660,87 +657,86 @@ fn fresh_acquisition_epoch() -> Result<u64, MutexTransitionError> {
 /// initialize a mutex or make a transition executable. Hidden wrapper inputs
 /// remain under the protocol freeze until their occurrences can be bound too.
 pub(super) fn bind_assumed_guard_inputs(
-    mut state: ExecutionState,
+    state: ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, super::borrows::BorrowRefusal> {
-    use super::borrows::BorrowRefusal;
-    let inputs = state.resources.facts().iter().filter(|fact|
-        matches!(fact.resource(), Resource::MutexGuard(identity) if identity.epoch.is_none()))
-        .cloned().collect::<Vec<_>>();
-    if !inputs.is_empty() && (!state.preserves_mutex_protocols || state.mutex_ledger.is_some()) {
-        return Err(BorrowRefusal::InvalidEvidence);
-    }
-    for fact in inputs {
-        state
-            .resources
-            .unique_owned_occurrence_for_fact(&fact)
-            .ok_or(BorrowRefusal::MissingBacking)?;
-        let Resource::MutexGuard(identity) = fact.resource() else {
-            unreachable!()
-        };
-        // Reject ambiguous or non-unit ownership before allocating an identity.
-        if state.resources.mutex_guard_at(&identity.mutex) != Some(&fact) {
-            return Err(BorrowRefusal::MissingBacking);
-        }
-        let bound = ResourceFact::own(Resource::MutexGuard(super::MutexIdentity {
-            epoch: Some(fresh_acquisition_epoch().map_err(|_| BorrowRefusal::InvalidEvidence)?),
-            mutex: identity.mutex.clone(),
-        }));
-        let inputs = state
-            .mutex_input_reservations
-            .get_or_insert_with(MutexInputReservations::empty);
-        if inputs.guards.contains_key(&identity.mutex) {
-            return Err(BorrowRefusal::InvalidEvidence);
-        }
-        inputs.identity = MutexLedger::fresh_identity();
-        inputs.guards.insert(identity.mutex.clone(), bound.clone());
-        state.resources = state
-            .resources
-            .without_fact_delaying_normalization(&fact, assumptions)
-            .ok_or(BorrowRefusal::MissingBacking)?
-            .try_compose_with_facts_delaying_normalization([bound], assumptions)
-            .map_err(|_| BorrowRefusal::MissingBacking)?;
-    }
-    Ok(state)
+    bind_assumed_inputs(state, assumptions, AssumedInput::Guard)
 }
 
 /// Bind direct lifecycle inputs without initializing runtime storage.
 pub(super) fn bind_assumed_lifetime_inputs(
-    mut state: ExecutionState,
+    state: ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, super::borrows::BorrowRefusal> {
+    bind_assumed_inputs(state, assumptions, AssumedInput::Lifetime)
+}
+
+#[derive(Clone, Copy)]
+enum AssumedInput {
+    Guard,
+    Lifetime,
+}
+
+fn bind_assumed_inputs(
+    mut state: ExecutionState,
+    assumptions: &PureFactContext,
+    kind: AssumedInput,
+) -> Result<ExecutionState, super::borrows::BorrowRefusal> {
     use super::borrows::BorrowRefusal;
-    let inputs = state.resources.facts().iter().filter(|fact|
-        matches!(fact.resource(), Resource::MutexLive(identity) if identity.epoch.is_none()))
-        .cloned().collect::<Vec<_>>();
+    use AssumedInput::{Guard, Lifetime};
+    let inputs = state
+        .resources
+        .facts()
+        .iter()
+        .filter_map(|fact| {
+            let identity = match (kind, fact.resource()) {
+                (Guard, Resource::MutexGuard(identity))
+                | (Lifetime, Resource::MutexLive(identity)) => identity,
+                _ => return None,
+            };
+            identity
+                .epoch
+                .is_none()
+                .then(|| (fact.clone(), identity.mutex.clone()))
+        })
+        .collect::<Vec<_>>();
     if !inputs.is_empty() && (!state.preserves_mutex_protocols || state.mutex_ledger.is_some()) {
         return Err(BorrowRefusal::InvalidEvidence);
     }
-    for fact in inputs {
+    for (fact, mutex) in inputs {
         state
             .resources
             .unique_owned_occurrence_for_fact(&fact)
             .ok_or(BorrowRefusal::MissingBacking)?;
-        let Resource::MutexLive(identity) = fact.resource() else {
-            unreachable!()
-        };
         // Reject ambiguous or non-unit ownership before allocating an identity.
-        if state.resources.mutex_live_at(&identity.mutex) != Some(&fact) {
+        let owned = match kind {
+            Guard => state.resources.mutex_guard_at(&mutex),
+            Lifetime => state.resources.mutex_live_at(&mutex),
+        };
+        if owned != Some(&fact) {
             return Err(BorrowRefusal::MissingBacking);
         }
-        let bound = MutexInitializationId::fresh()
-            .map_err(|_| BorrowRefusal::IdentitySpaceExhausted)?
-            .description(&identity.mutex);
+        let bound = match kind {
+            Guard => ResourceFact::own(Resource::MutexGuard(super::MutexIdentity {
+                epoch: Some(fresh_acquisition_epoch().map_err(|_| BorrowRefusal::InvalidEvidence)?),
+                mutex: mutex.clone(),
+            })),
+            Lifetime => MutexInitializationId::fresh()
+                .map_err(|_| BorrowRefusal::IdentitySpaceExhausted)?
+                .description(&mutex),
+        };
         let inputs = state
             .mutex_input_reservations
             .get_or_insert_with(MutexInputReservations::empty);
-        if inputs.lifetimes.contains_key(&identity.mutex) {
+        let reservations = match kind {
+            Guard => &mut inputs.guards,
+            Lifetime => &mut inputs.lifetimes,
+        };
+        if reservations.contains_key(&mutex) {
             return Err(BorrowRefusal::InvalidEvidence);
         }
         inputs.identity = MutexLedger::fresh_identity();
-        inputs
-            .lifetimes
-            .insert(identity.mutex.clone(), bound.clone());
+        reservations.insert(mutex, bound.clone());
         state.resources = state
             .resources
             .without_fact_delaying_normalization(&fact, assumptions)
@@ -864,8 +860,8 @@ pub(super) fn acquisition_availability_refusal(
 pub(super) fn storage_write_range(pointer: &super::Pointer, bytes: u32) -> super::MemoryRange {
     super::MemoryRange::from_pointer_value(
         &pointer.clone().with_root_bounds(),
-        0u32.into(),
-        bytes.into(),
+        &crate::kernel::KernelTerm::int32_literal(0),
+        &crate::kernel::KernelTerm::int32_literal(bytes),
         1,
     )
 }
@@ -882,8 +878,7 @@ pub(super) fn initialization_storage_refusal(
     assumptions: &PureFactContext,
 ) -> Option<super::RuntimeError> {
     let resolved = assumptions.equality_graph.storage_address(mutex);
-    let range =
-        super::MemoryRange::new_with_element_width(mutex.clone(), 0u32.into(), bytes.into(), 1);
+    let range = storage_range(mutex, bytes);
     let automatic = storage_is_automatic(state, mutex, bytes, assumptions);
     if bytes == 0
         || state.memory().is_read_only_block(&resolved.base)
@@ -1287,11 +1282,7 @@ impl MutexContext {
             .clone()
             .without_fact_delaying_normalization(&live, assumptions)
             .ok_or_else(|| MutexTransitionError::MissingLive(mutex.clone()))?;
-        let ledger = self
-            .state
-            .borrow_ledger
-            .clone()
-            .unwrap_or_else(BorrowLedger::new);
+        let ledger = self.state.borrow_ledger.clone().unwrap_or_default();
         let participant = match self.state.borrow_participant {
             Some(participant) => participant,
             None => ledger.fresh_participant().map_err(|error| {
@@ -2122,12 +2113,7 @@ impl MutexLedger {
         let allocation_resource = Resource::Memory(allocation.clone());
         for (mutex, bytes) in direct.chain(possible_aliases) {
             crate::instrumentation::record_deterministic_work(1);
-            let storage = Resource::Memory(super::MemoryRange::new_with_element_width(
-                mutex.clone(),
-                0u32.into(),
-                (*bytes).into(),
-                1,
-            ));
+            let storage = Resource::Memory(storage_range(mutex, *bytes));
             // Heap byte lengths are unsigned. Do not compare them using
             // signed 32-bit element arithmetic: a large allocation or a
             // footprint crossing INT32_MAX could otherwise appear disjoint.
@@ -2166,12 +2152,7 @@ impl MutexLedger {
                 } else {
                     super::RuntimeError::MutexStorageSeparationRequired {
                         allocation: Box::new(allocation.clone()),
-                        storage: Box::new(super::MemoryRange::new_with_element_width(
-                            mutex.clone(),
-                            0u32.into(),
-                            (*bytes).into(),
-                            1,
-                        )),
+                        storage: Box::new(storage_range(mutex, *bytes)),
                     }
                 });
             }
@@ -3060,6 +3041,68 @@ mod tests {
         held.release_current(&mutex(0), &assumptions).unwrap();
     }
 
+    fn assert_exclusive_unit_ownership(
+        resources: &super::super::ResourceContext,
+        fact: ResourceFact,
+        assumptions: &PureFactContext,
+        name: &str,
+    ) {
+        assert!(fact.core().is_none());
+        assert!(fact.core_with_assumptions(assumptions).is_none());
+        assert!(fact.memory_range().is_none());
+        assert_eq!(
+            super::super::thread_confinement::confined_resource_name(&fact, &[]),
+            Some(name)
+        );
+        assert!(
+            resources
+                .clone()
+                .try_compose_with_fact(fact.clone(), assumptions)
+                .is_err()
+        );
+        assert!(
+            resources
+                .clone()
+                .unchecked_with_fact(fact.clone())
+                .normalized(assumptions)
+                .validity_error(assumptions)
+                .is_some()
+        );
+        for invalid in [
+            ResourceFact::View(fact.resource().clone()),
+            ResourceFact::own_quantity(
+                fact.resource().clone(),
+                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(0)),
+            ),
+            ResourceFact::own_quantity(
+                fact.resource().clone(),
+                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(2)),
+            ),
+        ] {
+            assert!(!resources.satisfies_fact(&invalid, assumptions));
+            assert!(
+                super::super::ResourceContext::new()
+                    .try_compose_with_fact(invalid.clone(), assumptions)
+                    .is_err()
+            );
+            assert!(
+                resources
+                    .clone()
+                    .without_fact(&invalid, assumptions)
+                    .is_none()
+            );
+        }
+        let empty = resources.clone().without_fact(&fact, assumptions).unwrap();
+        assert!(!empty.satisfies_fact(&fact, assumptions));
+        assert!(empty.clone().without_fact(&fact, assumptions).is_none());
+        assert!(
+            empty
+                .try_compose_with_fact(fact, assumptions)
+                .unwrap()
+                .is_valid(assumptions)
+        );
+    }
+
     #[test]
     fn guard_algebra_is_exclusive_unit_ownership_without_views_or_memory() {
         let assumptions = PureFactContext::new();
@@ -3070,60 +3113,7 @@ mod tests {
             .unwrap();
         let fact = guard.resource_fact();
         let resources = &holding.state.resources;
-        assert!(fact.core().is_none());
-        assert!(fact.core_with_assumptions(&assumptions).is_none());
-        assert!(fact.memory_range().is_none());
-        assert_eq!(
-            super::super::thread_confinement::confined_resource_name(&fact, &[]),
-            Some("mutex guard")
-        );
-        assert!(
-            resources
-                .clone()
-                .try_compose_with_fact(fact.clone(), &assumptions)
-                .is_err()
-        );
-        assert!(
-            resources
-                .clone()
-                .unchecked_with_fact(fact.clone())
-                .normalized(&assumptions)
-                .validity_error(&assumptions)
-                .is_some()
-        );
-        for invalid in [
-            ResourceFact::View(fact.resource().clone()),
-            ResourceFact::own_quantity(
-                fact.resource().clone(),
-                super::super::OldMachineTerm::constant(0),
-            ),
-            ResourceFact::own_quantity(
-                fact.resource().clone(),
-                super::super::OldMachineTerm::constant(2),
-            ),
-        ] {
-            assert!(!resources.satisfies_fact(&invalid, &assumptions));
-            assert!(
-                super::super::ResourceContext::new()
-                    .try_compose_with_fact(invalid.clone(), &assumptions)
-                    .is_err()
-            );
-            assert!(
-                resources
-                    .clone()
-                    .without_fact(&invalid, &assumptions)
-                    .is_none()
-            );
-        }
-        let empty = resources.clone().without_fact(&fact, &assumptions).unwrap();
-        assert!(!empty.satisfies_fact(&fact, &assumptions));
-        assert!(empty.clone().without_fact(&fact, &assumptions).is_none());
-        assert!(
-            empty
-                .try_compose_with_fact(fact, &assumptions)
-                .unwrap()
-                .is_valid(&assumptions)
-        );
+        assert_exclusive_unit_ownership(resources, fact, &assumptions, "mutex guard");
     }
 
     #[test]
@@ -3136,60 +3126,7 @@ mod tests {
             .unwrap();
         let fact = lent.owned_use_resource(borrow.usage).unwrap();
         let resources = &lent.state.resources;
-        assert!(fact.core().is_none());
-        assert!(fact.core_with_assumptions(&assumptions).is_none());
-        assert!(fact.memory_range().is_none());
-        assert_eq!(
-            super::super::thread_confinement::confined_resource_name(&fact, &[]),
-            Some("mutex use")
-        );
-        assert!(
-            resources
-                .clone()
-                .try_compose_with_fact(fact.clone(), &assumptions)
-                .is_err()
-        );
-        assert!(
-            resources
-                .clone()
-                .unchecked_with_fact(fact.clone())
-                .normalized(&assumptions)
-                .validity_error(&assumptions)
-                .is_some()
-        );
-        for invalid in [
-            ResourceFact::View(fact.resource().clone()),
-            ResourceFact::own_quantity(
-                fact.resource().clone(),
-                super::super::OldMachineTerm::constant(0),
-            ),
-            ResourceFact::own_quantity(
-                fact.resource().clone(),
-                super::super::OldMachineTerm::constant(2),
-            ),
-        ] {
-            assert!(!resources.satisfies_fact(&invalid, &assumptions));
-            assert!(
-                super::super::ResourceContext::new()
-                    .try_compose_with_fact(invalid.clone(), &assumptions)
-                    .is_err()
-            );
-            assert!(
-                resources
-                    .clone()
-                    .without_fact(&invalid, &assumptions)
-                    .is_none()
-            );
-        }
-        let empty = resources.clone().without_fact(&fact, &assumptions).unwrap();
-        assert!(!empty.satisfies_fact(&fact, &assumptions));
-        assert!(empty.clone().without_fact(&fact, &assumptions).is_none());
-        assert!(
-            empty
-                .try_compose_with_fact(fact, &assumptions)
-                .unwrap()
-                .is_valid(&assumptions)
-        );
+        assert_exclusive_unit_ownership(resources, fact, &assumptions, "mutex use");
     }
 
     #[test]
@@ -3310,8 +3247,8 @@ mod tests {
         );
         for invalid in [
             ResourceFact::View(live.resource().clone()),
-            ResourceFact::own_quantity(live.resource().clone(), 0u32.into()),
-            ResourceFact::own_quantity(live.resource().clone(), 2u32.into()),
+            ResourceFact::own_quantity(live.resource().clone(), 0u32),
+            ResourceFact::own_quantity(live.resource().clone(), 2u32),
         ] {
             assert!(!resources.satisfies_fact(&invalid, &assumptions));
             assert!(
@@ -3556,8 +3493,7 @@ mod tests {
             }
             // Element indices are not byte offsets: this eight-byte write
             // covers byte 47 even though its index is outside 0..40.
-            let mixed =
-                MemoryRange::new_with_element_width(base.clone(), 5u32.into(), 6u32.into(), 8);
+            let mixed = crate::kernel::test_terms::int32_width_range(base.clone(), 5, 6, 8);
             assert!(storage_write_refusal(state, &mixed, &assumptions).is_some());
         }
         let destroyed = unlocked.destroy(&address, &assumptions).unwrap();
@@ -3639,9 +3575,8 @@ mod tests {
                     .clone()
                     .store(address.clone(), int8(17)),
             );
-            let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-            ));
+            let environment = ExecutionEnvironment::new()
+                .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
             let statement = ProgramStatement::Call {
                 dispatch: crate::kernel::CallDispatch::Direct,
                 reference_binding: None,
@@ -3912,9 +3847,8 @@ mod tests {
                 .store(pointer.clone(), int8(17))
                 .store(prefix.clone(), int32(23)),
         );
-        let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-        ));
+        let environment = ExecutionEnvironment::new()
+            .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
         let statement = ProgramStatement::Call {
             dispatch: crate::kernel::CallDispatch::Direct,
             reference_binding: None,
@@ -4006,9 +3940,8 @@ mod tests {
             if name == "pthread_mutex_unlock" {
                 context = context.acquire_current(&pointer, &assumptions).unwrap();
             }
-            let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-            ));
+            let environment = ExecutionEnvironment::new()
+                .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
             let paths = eval::execute_execution_statement_paths(
                 context.state(),
                 &ProgramStatement::Call {
@@ -4054,17 +3987,15 @@ mod tests {
         assert!(resources.owns_storage_access(&pointer, 40, &assumptions));
         let resources = resources.without_fact(&fact, &assumptions).unwrap();
         assert!(!resources.owns_storage_access(&pointer, 40, &assumptions));
-        let zero = resources.unchecked_with_fact(ResourceFact::own_quantity(
-            Resource::Memory(range),
-            0u32.into(),
-        ));
+        let zero = resources
+            .unchecked_with_fact(ResourceFact::own_quantity(Resource::Memory(range), 0u32));
         assert!(!zero.owns_storage_access(&pointer, 40, &assumptions));
         let overlapping_zero = zero.unchecked_with_fact(fact);
         assert!(overlapping_zero.owns_storage_access(&pointer, 40, &assumptions));
     }
 
     fn allocation_range(base: Address, bytes: u32) -> super::super::MemoryRange {
-        super::super::MemoryRange::new_with_element_width(base, 0u32.into(), bytes.into(), 1)
+        super::super::MemoryRange::object(base, crate::kernel::LayoutSize::Bytes(bytes))
     }
 
     #[test]
@@ -4613,9 +4544,8 @@ mod tests {
         name: &str,
     ) -> Result<ExecutionState, super::super::RuntimeError> {
         use super::super::*;
-        let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-        ));
+        let environment = ExecutionEnvironment::new()
+            .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
         let statement = ProgramStatement::Call {
             dispatch: crate::kernel::CallDispatch::Direct,
             reference_binding: None,
@@ -5461,10 +5391,10 @@ mod wide_range_reader_tests {
                 interface: None,
             },
         );
-        let wide = MemoryRange::new_wide(
+        let wide = crate::kernel::test_terms::wide_range(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(1 << 33),
             1,
         );
         assert!(

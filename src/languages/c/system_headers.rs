@@ -9,7 +9,8 @@
 //! Click's standard-library contract by the function's name, whichever
 //! declaration GCC selects.
 
-use sha2::{Digest, Sha256};
+use crate::languages::inputs::hex_digest;
+use std::collections::BTreeMap;
 
 use super::source::{LIMITS_MACROS, char_limits_macros};
 use super::target::CTarget;
@@ -149,48 +150,61 @@ const HOSTED_UNMODELED: &[&str] = &[
 /// Where a refusal points the reader.
 pub(crate) const COVERAGE_REFERENCE: &str = "docs/reference/language/c.md#system-headers";
 
-/// The header files a compiler import searches for `target`: Click's
-/// modeled headers with the text the direct preprocessor uses, and, for the
-/// hosted target, refusing stand-ins for the rest of C11 and POSIX.
-pub(crate) fn compiler_import_headers(target: CTarget) -> Vec<SystemHeader> {
-    let mut headers = Vec::new();
+/// Catalog order is part of the lock identity. Only materialization needs
+/// the contents of refused headers.
+fn catalog(target: CTarget) -> BTreeMap<&'static str, HeaderKind> {
+    let mut headers = BTreeMap::new();
     for &name in modeled_header_names(target) {
-        if RUNTIME_ONLY.contains(&name) {
-            headers.push(SystemHeader {
-                name,
-                kind: HeaderKind::Refused,
-                text: refusal(
-                    name,
-                    &format!(
-                        "Click's <{name}> belongs to the modeled-pthread runtime, which does not accept compiler-imported sources"
-                    ),
-                ),
-            });
-            continue;
-        }
-        headers.push(SystemHeader {
+        headers.insert(
             name,
-            kind: HeaderKind::Modeled,
-            text: modeled_text(name, target),
-        });
+            if RUNTIME_ONLY.contains(&name) {
+                HeaderKind::Refused
+            } else {
+                HeaderKind::Modeled
+            },
+        );
     }
     if target == CTarget::X86_64LinuxUserspace {
-        for &name in HOSTED_UNMODELED {
-            headers.push(SystemHeader {
-                name,
-                kind: HeaderKind::Refused,
-                text: refusal(
-                    name,
-                    &format!(
-                        "<{name}> is not one of Click's modeled system headers for {}; see {COVERAGE_REFERENCE}",
-                        target.name()
-                    ),
-                ),
-            });
-        }
+        headers.extend(
+            HOSTED_UNMODELED
+                .iter()
+                .map(|&name| (name, HeaderKind::Refused)),
+        );
     }
-    headers.sort_by_key(|header| header.name);
     headers
+}
+
+pub(crate) fn compiler_import_headers(target: CTarget) -> Vec<SystemHeader> {
+    let catalog = catalog(target);
+    let mut headers = Vec::with_capacity(catalog.len());
+    for (name, kind) in catalog {
+        let text = match kind {
+            HeaderKind::Modeled => modeled_text(name, target),
+            HeaderKind::Refused if RUNTIME_ONLY.contains(&name) => refusal(
+                name,
+                &format!(
+                    "Click's <{name}> belongs to the modeled-pthread runtime, which does not accept compiler-imported sources"
+                ),
+            ),
+            HeaderKind::Refused => refusal(
+                name,
+                &format!(
+                    "<{name}> is not one of Click's modeled system headers for {}; see {COVERAGE_REFERENCE}",
+                    target.name()
+                ),
+            ),
+        };
+        headers.push(SystemHeader { name, kind, text });
+    }
+    headers
+}
+
+pub(crate) fn modeled_header_digests(target: CTarget) -> BTreeMap<&'static str, String> {
+    catalog(target)
+        .into_iter()
+        .filter(|(_, kind)| *kind == HeaderKind::Modeled)
+        .map(|(name, _)| (name, hex_digest(modeled_text(name, target).as_bytes())))
+        .collect()
 }
 
 /// The identity of the header set a compiler import searches for `target`:
@@ -200,22 +214,13 @@ pub(crate) fn compiler_import_headers(target: CTarget) -> Vec<SystemHeader> {
 pub(crate) fn catalog_digest(target: CTarget) -> String {
     let mut data = String::from("click-c-system-header-catalog-v1\0");
     data.push_str(target.name());
-    for header in compiler_import_headers(target) {
+    for (name, kind) in catalog(target) {
         data.push('\0');
-        data.push_str(header.name);
+        data.push_str(name);
         data.push('\0');
-        data.push_str(header.kind.name());
+        data.push_str(kind.name());
     }
-    hex(&Sha256::digest(data.as_bytes()))
-}
-
-/// The SHA-256 of a modeled header's text, as a lock records it.
-pub(crate) fn text_digest(text: &str) -> String {
-    hex(&Sha256::digest(text.as_bytes()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    hex_digest(data.as_bytes())
 }
 
 fn refusal(name: &str, reason: &str) -> String {

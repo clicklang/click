@@ -6,23 +6,20 @@ use super::*;
 
 #[test]
 fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
+    use crate::kernel::test_terms as t;
     for size in [16u64, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::symbolic(Variable(9_897_001));
         let data = Address::symbolic(Variable(9_897_002));
-        let count = OldMachineTerm::var(Variable(9_897_003));
-        let backing = MemoryRange::new_with_element_width(data, 0u32.into(), count.clone(), 4);
-        let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 2);
+        let count = t::int32_variable(9_897_003);
+        let backing = t::int32_width_range(data, 0, &count, 4);
+        let descriptor = t::int32_literal_range(field.clone(), 0, 2);
         let mut partition = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(backing.clone()))
             .unchecked_with_fact(ResourceFact::view_memory(descriptor.clone()));
         for index in 0..size {
             partition = partition.unchecked_with_fact(ResourceFact::own_memory(
-                crate::kernel::test_terms::int32_literal_range(
-                    Address::symbolic(Variable(9_898_000 + index)),
-                    0,
-                    4,
-                ),
+                t::int32_literal_range(Address::symbolic(Variable(9_898_000 + index)), 0, 4),
             ));
         }
         let bare = partition.clone();
@@ -51,15 +48,34 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
                 hold: None,
             },
         );
+        // The automatic store path must use the same borrow authority.
+        // Choose a fixed-size owner beside the borrowed two-word descriptor.
+        let write = Address::symbolic(Variable(9_898_000));
+        let keeps = |resources: &ResourceContext, read: &Address, bytes: u32| {
+            let facts = PureFactContext::new().with_store_owner(Some(resources.clone()));
+            let footprint = facts.owned_store_footprint(&write, 4);
+            facts.access_owned_apart_from_store(&footprint, &write, read, bytes)
+        };
+        assert!(!keeps(&bare, &field, 8));
+        assert!(!keeps(&partition, &field, 12));
+        assert!(!keeps(&partition, &write, 4));
+        let facts = PureFactContext::new().with_store_owner(Some(partition.clone()));
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let footprint = facts.owned_store_footprint(&write, 4);
+            facts.access_owned_apart_from_store(&footprint, &write, &field, 8)
+        });
+        assert!(kept);
+        assert!(work < 200, "borrowed store read: size={size}, work={work}");
+
         let authority = Proposition::ResourceComposition(partition);
         let context = PureFactContext::new()
             .assume_proposition(authority.clone())
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), count.clone()),
+                t::root_condition::signed_less_equal(t::int32_literal(0), count.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(count.clone(), 536870911u32.into()),
+                t::root_condition::signed_less_equal(count.clone(), t::int32_literal(536870911)),
                 true,
             );
         let bare =
@@ -74,10 +90,10 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         );
         eprintln!("borrowed range frame: owners={size}, work={work}");
         assert!(work < 200, "size={size}, work={work}");
-        let wider_range = MemoryRange::new_with_element_width(
+        let wider_range = t::int32_width_range(
             backing.base().clone(),
-            0u32.into(),
-            OldMachineTerm::add(count.clone(), 1u32.into()),
+            0,
+            t::int32_sum(count.clone(), t::int32_literal(1)),
             4,
         );
         assert!(

@@ -4,6 +4,7 @@
 //! and a count, owing nothing.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::{int32_variable_value, uint64_var, uint64_variable_value};
 
 fn bytes() -> ProgramType {
     ProgramType::UInt8.slice().ptr()
@@ -15,10 +16,6 @@ fn value(value: ProgramValue) -> Box<SpecExpression> {
 
 fn thin(id: u64) -> ProgramValue {
     crate::kernel::symbolic_call_result(ProgramType::UInt8.ptr(), Variable(id))
-}
-
-fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
 }
 
 fn named_slice(id: u64) -> ProgramValue {
@@ -65,25 +62,18 @@ fn evaluated_value(expression: &SpecExpression) -> Result<SpecValue, RuntimeErro
 #[test]
 fn a_constructed_slice_has_its_parts_as_components() {
     let _session = VerificationSession::enter();
-    let built = from_raw_parts(
-        thin(968_000),
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-            968_001,
-        ))),
-    );
+    let built = from_raw_parts(thin(968_000), uint64_variable_value(968_001));
     let Ok(ProgramValue::Pointer(slice)) = evaluated(&built) else {
         panic!("a construction is a pointer value");
     };
     assert!(slice.is_wide());
     assert_eq!(slice.program_type(), bytes());
-    assert_eq!(slice.written_element_count(), Some(&count(968_001)));
+    assert_eq!(slice.element_count(), Some(&uint64_var(Variable(968_001))));
     assert_eq!(ProgramValue::Pointer(slice.as_ptr()), thin(968_000));
 
     assert_eq!(
         evaluated(&SpecExpression::SliceLength(Box::new(built.clone()))),
-        Ok(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(count(968_001))
-        ))
+        Ok(uint64_variable_value(968_001))
     );
     assert_eq!(
         evaluated(&SpecExpression::SliceData(Box::new(built))),
@@ -115,7 +105,7 @@ fn constructed_slice_length_keeps_the_written_conditional_count() {
     };
     assert_eq!(pointer.as_ptr().export().unwrap(), data);
     assert!(matches!(
-        pointer.element_count_operand(), Some(MachineOperandView::Shared(root)) if root == &count
+        pointer.element_count_root().map(crate::kernel::MachineOperandView::Shared), Some(MachineOperandView::Shared(root)) if root == &count
     ));
 
     let project = || Box::new(SpecExpression::value(slice.clone()));
@@ -141,7 +131,7 @@ fn constructed_slice_length_keeps_the_written_conditional_count() {
     let length = evaluated_value(&SpecExpression::SliceLength(Box::new(built))).unwrap();
     let root = length.shared().expect("shared length");
     assert_eq!(root, &count);
-    let KernelTermNode::MachineIf { arguments } = root.node() else {
+    let KernelTermNode::If { arguments } = root.node() else {
         panic!("a machine conditional");
     };
     assert_eq!(arguments, &[guard, yes, no]);
@@ -167,18 +157,10 @@ fn a_named_slice_rebuilds_from_its_components() {
         panic!("a slice is a pointer value");
     };
     let length = evaluated(&SpecExpression::SliceLength(value(named.clone()))).unwrap();
-    assert_eq!(
-        length,
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            slice
-                .written_element_count()
-                .expect("a wide pointer")
-                .clone()
-        ))
-    );
     let ProgramValue::UInt64(variable) = &length else {
         panic!("a named slice's count is a variable: {length:?}");
     };
+    assert_eq!(slice.element_count(), Some(variable.operand_root()));
     assert_eq!(
         crate::kernel::MachineOperandView::Shared(variable.operand_root())
             .variable()
@@ -234,8 +216,11 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     .unwrap() else {
         panic!("captured bounded slice")
     };
-    let Some(crate::kernel::MachineOperandView::Shared(actual_count)) =
-        bounded.pointer_payload().unwrap().element_count_operand()
+    let Some(crate::kernel::MachineOperandView::Shared(actual_count)) = bounded
+        .pointer_payload()
+        .unwrap()
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)
     else {
         panic!("captured count")
     };
@@ -248,17 +233,15 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
         Err(RuntimeError::TypeMismatch)
     );
     assert_eq!(
-        evaluated(&SpecExpression::SliceData(value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(count(968_021))
+        evaluated(&SpecExpression::SliceData(value(uint64_variable_value(
+            968_021
         )))),
         Err(RuntimeError::TypeMismatch)
     );
     assert_eq!(
         evaluated(&from_raw_parts(
             named_slice(968_022),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-                968_023
-            )))
+            uint64_variable_value(968_023)
         )),
         Err(RuntimeError::ThinPointerRequired {
             operation: "`slice::from_raw_parts`",
@@ -267,16 +250,14 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&from_raw_parts(
             crate::kernel::symbolic_call_result(ProgramType::Void.ptr(), Variable(968_024)),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-                968_025
-            )))
+            uint64_variable_value(968_025)
         )),
         Err(RuntimeError::TypeMismatch)
     );
     assert_eq!(
         evaluated(&from_raw_parts(
             thin(968_026),
-            crate::kernel::int32(count(968_027))
+            int32_variable_value(968_027)
         )),
         Err(RuntimeError::TypeMismatch)
     );
@@ -288,19 +269,19 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
 fn a_slice_application_has_its_components() {
     let _session = VerificationSession::enter();
     let call = SpecExpression::PureFunctionApplication {
-        name: "bytes_of".into(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            crate::kernel::int32(count(968_030)),
-        ))],
-        result_type: bytes(),
+        call: crate::kernel::SpecPureCall::fixture(
+            "bytes_of".into(),
+            crate::kernel::KernelType::Program(bytes()),
+            vec![SpecPureFunctionArgument::Value(SpecExpression::value(
+                int32_variable_value(968_030),
+            ))],
+        ),
         pointer_result: None,
         result_object_class: None,
     };
     let application = SharedPureApplication::intern_fixture(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(count(
-            968_030,
-        )))],
+        vec![PureFunctionArgument::from(int32_variable_value(968_030))],
     );
     let length = evaluated_value(&SpecExpression::SliceLength(Box::new(call.clone()))).unwrap();
     let Some(KernelTermNode::ApplicationCount(count)) = length.shared().map(KernelTerm::node)

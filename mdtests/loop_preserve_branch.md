@@ -37,9 +37,11 @@ int32 loop_preserve_branch(int32 n) {
         decreases n - i;
         maintain by {
             if i < 0 {
+                finish();
                 step();
                 step();
             } else {
+                finish();
                 have to_integer(i + 1) >= 0;
                 step();
                 step();

@@ -3,21 +3,25 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::MachineCastSpelling;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn preparing_a_selected_machine_slot_ignores_other_arguments() {
     let mut samples = Vec::new();
     for size in [8, 64, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let arguments = (0..size)
+        let slots: Vec<_> = (0..size)
             .map(|i| {
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(
+                ApplicationSlot::scalar_fixture(crate::kernel::test_terms::int32_variable_value(
                     998900 + i,
                 ))
             })
             .collect();
-        let application = SharedPureApplication::intern("selected_word".into(), arguments);
+        let application = SharedPureApplication::retained_slot_fixture(
+            "selected_word".into(),
+            &slots,
+            crate::kernel::DeclaredResultType::none(),
+        );
         let index = application.arity() - 1;
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let root = application.common_argument(index).unwrap();
@@ -26,10 +30,11 @@ fn preparing_a_selected_machine_slot_ignores_other_arguments() {
             );
             assert_eq!(application.common_argument(index), Some(root));
         });
-        assert!(application.0.native_output.get().is_none());
-        let ApplicationArguments::Slots { slots, .. } = &application.0.arguments else {
+        assert!(!application.has_native_call_output());
+        let ApplicationArguments::Slots { slots, written, .. } = &application.0.arguments else {
             panic!("retained machine slots");
         };
+        assert!(written.get().is_none());
         assert!(slots[..index].iter().all(
             |slot| matches!(slot, ApplicationSlot::Scalar { output, .. } if output.get().is_none())
         ));
@@ -151,21 +156,25 @@ fn widened_and_read_sums(n: u32) -> (SharedIntegerTerm, SharedIntegerTerm) {
     let mut widened: Option<SharedIntegerTerm> = None;
     let mut read: Option<SharedIntegerTerm> = None;
     for k in 0..n {
-        let byte = OldMachineTerm::var(Variable(940_000 + u64::from(k)));
-        let widening = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(byte.clone()),
-            from: MachineIntegerType::UInt8,
-            to: MachineIntegerType::Int32,
-        };
-        let observed: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::Int32, widening)
-                .expect("a widening has an observation")
-                .into();
-        let original: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::UInt8, byte)
-                .expect("a byte has an observation")
-                .into();
+        let byte =
+            roots::machine_variable(MachineIntegerType::UInt8, Variable(940_000 + u64::from(k)));
+        let widening = roots::machine_cast(
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int32,
+            byte.clone(),
+        );
+        let observed: SharedIntegerTerm = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Shared(&widening),
+        )
+        .expect("a widening has an observation")
+        .into();
+        let original: SharedIntegerTerm = IntegerTerm::from_machine(
+            MachineIntegerType::UInt8,
+            crate::kernel::MachineOperandView::Shared(&byte),
+        )
+        .expect("a byte has an observation")
+        .into();
         assert_ne!(observed, original, "the observation keeps its widening");
         widened = Some(match widened {
             Some(sum) => IntegerTerm::Add(sum, observed).into(),
@@ -264,20 +273,29 @@ fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
     ] {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut native = OldMachineTerm::var(Variable(993281));
+            use crate::kernel::test_terms::{binary, machine_variable};
+            let mut root = machine_variable(signed, Variable(993281));
             for index in 0..size {
-                native = OldMachineTerm::written_binary(
+                root = binary(
                     signed,
                     MachineBinaryOp::Multiply,
-                    native,
-                    OldMachineTerm::var(Variable(993282 + index)),
+                    root,
+                    machine_variable(signed, Variable(993282 + index)),
                 );
             }
-            let original = SharedMachineIntegerTerm::intern(unsigned, native.clone());
+            let original = SharedMachineIntegerTerm::from_shared(
+                unsigned,
+                root.with_machine_observation_type(unsigned),
+            )
+            .unwrap();
+            let operand = original.shared_operand().unwrap();
             let exports = crate::kernel::KernelTermExport::machine_export_count();
+            // Checked scalar keys observe the retained root at the requested
+            // signedness without walking the operand or writing a second tree.
             let (reinterpreted, work) = crate::instrumentation::measure_deterministic_work(|| {
-                SharedMachineIntegerTerm::import_arithmetic(signed, &native).unwrap()
+                SharedMachineIntegerTerm::observe_shared_same_width(signed, operand).unwrap()
             });
+            assert_eq!(reinterpreted.ty(), signed);
             assert!(work <= 3, "{signed:?} depth {size}: {work}");
             assert_eq!(
                 reinterpreted.shared_operand().unwrap().node(),
@@ -289,6 +307,48 @@ fn importing_an_opposite_numeric_reading_reuses_the_retained_word_dag() {
                 exports
             );
         }
+    }
+}
+
+#[test]
+fn admitted_nested_word_call_probes_have_constant_work() {
+    let format = MachineIntegerType::Int32;
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = |name: &str, depth: usize| {
+            let mut argument = WrittenWordSlot::untyped_call("leaf".into(), []);
+            for _ in 0..depth {
+                argument = WrittenWordSlot::untyped_call("inner".into(), [argument]);
+            }
+            KernelTerm::written_word_call(format, name.into(), [argument])
+        };
+        let others = (0..size)
+            .map(|i| {
+                let root = call(&format!("unrelated_{i}"), 1);
+                SharedMachineIntegerTerm::from_selected_word_call(format, &root)
+                    .expect("unrelated call")
+            })
+            .collect::<Vec<_>>();
+        let hit = call("hit", size);
+        let miss = call("miss", size);
+        let lookup = |root: &KernelTerm| {
+            SharedMachineIntegerTerm::existing_int32_nested_word_call(root)
+                .expect("nested word call")
+        };
+        let witness =
+            SharedMachineIntegerTerm::from_selected_word_call(format, &hit).expect("selected call");
+        // Prepare the miss's own syntax outside the query as for the hit.
+        assert!(lookup(&miss).is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let ((found, absent), work) =
+            crate::instrumentation::measure_deterministic_work(|| (lookup(&hit), lookup(&miss)));
+        assert_eq!(found, Some(witness));
+        assert!(absent.is_none());
+        assert_eq!(work, 0, "depth and surrounding calls {size}");
+        assert_eq!(exports, KernelTermExport::machine_export_count());
+        assert!(!hit.node().written_call_has_native_output());
+        assert!(!miss.node().written_call_has_native_output());
+        assert_eq!(others.len(), size);
     }
 }
 
@@ -310,7 +370,7 @@ fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
         }
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let argument = PureFunctionArgument::SharedMachine(
+            let argument = PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
             );
             let application =
@@ -321,17 +381,23 @@ fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
                 panic!("common call");
             };
             assert_eq!(arguments[0], root);
-            let source = OldMachineTerm::var(variable);
-            let target = OldMachineTerm::var(replacement_variable);
-            let mut rewrite =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &target);
+            let source_root = crate::kernel::proof::term_rewrite::machine_variable_root(variable);
+            let target_replacement =
+                crate::kernel::proof::term_rewrite::machine_variable_root(replacement_variable);
+            let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+                &source_root,
+                &target_replacement,
+            );
             let result = rewrite.term(&Term::Integer(original.into()));
             assert!(rewrite.refusal().is_none());
             let Term::Integer(result) = result else {
                 panic!("Integer call");
             };
             let mut variables = BTreeSet::new();
-            crate::kernel::prelude::collect_integer_variables(result.old_form(), &mut variables);
+            crate::kernel::reasoning::collect_shared_integer_term_variables(
+                &result.into_shared(),
+                &mut variables,
+            );
             assert!(variables.contains(&replacement_variable));
             assert!(!variables.contains(&variable));
         });
@@ -356,10 +422,10 @@ fn repeated_call_payloads_share_identity_without_accumulating_versions() {
             next_id: 0,
         };
         let variable = Variable(998_730);
-        let native = PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+        let native = PureFunctionArgument::from(crate::kernel::test_terms::uint32_value(
+            crate::kernel::test_terms::uint32_var(variable),
         ));
-        let shared = PureFunctionArgument::SharedMachine(
+        let shared = PureFunctionArgument::from(
             SharedMachineIntegerTerm::from_shared(
                 MachineIntegerType::UInt32,
                 KernelTerm::variable(KernelType::Program(ProgramType::UInt32), variable),

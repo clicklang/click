@@ -111,11 +111,12 @@ pub(super) fn execute(
                 ));
                 continue;
             }
-            let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            let required = ResourceFact::own_memory(MemoryRange::from_bound_operands(
                 target.clone(),
                 0u32.into(),
                 count.into(),
                 element_type.byte_width(),
+                crate::kernel::RangeIndexKind::Int32,
             ));
             if bytes != 0
                 && !state.resources().owns_designated_storage_access(
@@ -145,8 +146,8 @@ pub(super) fn execute(
             } else {
                 let destination = MemoryRange::from_pointer_value(
                     target_pointer,
-                    0u32.into(),
-                    count.into(),
+                    &crate::kernel::KernelTerm::int32_literal(0),
+                    &crate::kernel::KernelTerm::int32_literal(count),
                     element_type.byte_width(),
                 );
                 memory_region_write_obligation_outcome(
@@ -194,11 +195,12 @@ pub(super) fn execute(
                         &selected,
                     )
                 }) {
-                    let resource = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                    let resource = ResourceFact::view_memory(MemoryRange::from_bound_operands(
                         source.address().clone(),
                         0u32.into(),
                         count.into(),
                         element_type.byte_width(),
+                        crate::kernel::RangeIndexKind::Int32,
                     ));
                     paths.push(path(
                         StatementOutcome::RuntimeError(RuntimeError::MissingResource {
@@ -279,7 +281,7 @@ fn scalar_array_checks_pointer_operands_without_exporting_match_arms() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(
@@ -332,7 +334,9 @@ fn scalar_array_checks_pointer_operands_without_exporting_match_arms() {
         state
             .clone()
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(base, 0u32.into(), 2u32.into())),
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    base, 0, 2,
+                )),
             ));
     for (state, has_authority) in [(state, false), (with_authority, true)] {
         let paths = execute(
@@ -396,8 +400,8 @@ pub(super) fn construct_const(
     };
     if declared
         .memory()
-        .block_size(&slot.base)
-        .and_then(OldMachineTerm::as_const)
+        .block_allocation_size(&slot.base)
+        .and_then(crate::kernel::AllocationSize::constant_bytes)
         != Some(bytes)
         || element_type.byte_width() != fill.stride
         || cell.offset != 0

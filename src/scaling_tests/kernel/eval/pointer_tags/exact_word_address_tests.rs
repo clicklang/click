@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
+use crate::kernel::MachineCastSpelling;
 
 #[test]
 fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
@@ -11,27 +11,31 @@ fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(960010));
     let class = CAccessClass::Scalar(CScalarClass::Int);
-    let word = OldMachineTerm::var(Variable(960011));
-    let premise = StoredConditionTerm::uint64_equal(
+    let word = t::uint64_var(Variable(960011));
+    let premise = t::root_condition::uint64_equal(
         word.clone(),
-        OldMachineTerm::object_pointer_address(pointer.clone(), Some(class.clone())),
+        KernelTerm::rewritten_integer_address(
+            MachineIntegerType::UInt64,
+            &pointer,
+            Some(class.clone()),
+        ),
     );
     let mut costs = Vec::new();
     for size in [4, 16, 64, 256] {
         let mut context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(Variable(970000 + index)),
-                    OldMachineTerm::uint64_constant(index),
+                t::root_condition::uint64_equal(
+                    t::uint64_var(Variable(970000 + index)),
+                    t::uint64_literal(index),
                 ),
                 true,
             );
         }
         let mut obligations = Vec::new();
         let (decoded, work) = crate::instrumentation::measure_deterministic_work(|| {
-            cast_tagged_address_to_pointer(
-                &word,
+            cast_tagged_address_to_pointer_view(
+                MachineOperandView::Shared(&word),
                 &context,
                 &mut obligations,
                 ProgramType::Float64.ptr(),
@@ -57,20 +61,22 @@ fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
 fn compound_word_address_lookup_skips_unrelated_equalities() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(960001));
-    let word = OldMachineTerm::var(Variable(960002));
+    let word = t::uint64_var(Variable(960002));
     let expressions = [
-        OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3)),
-        OldMachineTerm::uint64_bitwise_or(word, OldMachineTerm::var(Variable(960003))),
+        t::uint64_binary(
+            MachineBinaryOp::BitwiseAnd,
+            word.clone(),
+            t::uint64_literal(!3),
+        ),
+        t::uint64_binary(
+            MachineBinaryOp::BitwiseOr,
+            word,
+            t::uint64_var(Variable(960003)),
+        ),
     ];
     for expression in expressions {
         let fact = Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
-                expression.clone(),
-                OldMachineTerm::IntegerAddress(
-                    Box::new(pointer.clone()),
-                    crate::kernel::AddressObjectClass::NONE,
-                ),
-            ),
+            t::root_condition::uint64_equal(expression.clone(), t::integer_address(&pointer)),
             true,
         );
         let mut costs = Vec::new();
@@ -78,16 +84,20 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
             let mut assumptions = PureFactContext::new().assume_proposition(fact.clone());
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::var(Variable(970000 + index)),
-                        OldMachineTerm::uint64_constant(index),
+                    t::root_condition::uint64_equal(
+                        t::uint64_var(Variable(970000 + index)),
+                        t::uint64_literal(index),
                     ),
                     true,
                 );
             }
             let mut used = UsedFacts::new();
             let (form, work) = crate::instrumentation::measure_deterministic_work(|| {
-                tagged_address_form(&expression, &assumptions, &mut used)
+                tagged_address_form_view(
+                    MachineOperandView::Shared(&expression),
+                    &assumptions,
+                    &mut used,
+                )
             });
             let form = form.expect("the exact address equation names the original pointer");
             assert_eq!(form.pointer, pointer);
@@ -96,8 +106,8 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
             assert_eq!(used.premises, vec![fact.clone()]);
             let mut obligations = Vec::new();
             assert_eq!(
-                cast_tagged_address_to_pointer(
-                    &expression,
+                cast_tagged_address_to_pointer_view(
+                    MachineOperandView::Shared(&expression),
                     &assumptions,
                     &mut obligations,
                     ProgramType::Int32.ptr()
@@ -120,15 +130,15 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
 fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let tag = OldMachineTerm::var(Variable(980_021));
+        let tag = t::int32_variable(980_021);
         let pointer = Address::symbolic(Variable(980_022));
         let mut context = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone()),
+                t::root_condition::signed_less_equal(t::int32_literal(0), tag.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
+                t::root_condition::signed_less_equal(tag.clone(), t::int32_literal(1)),
                 true,
             )
             .assume_condition_field(
@@ -137,22 +147,28 @@ fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
             );
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(Variable(990_000 + index)),
-                    OldMachineTerm::uint64_constant(index),
+                t::root_condition::uint64_equal(
+                    t::uint64_var(Variable(990_000 + index)),
+                    t::uint64_literal(index),
                 ),
                 true,
             );
         }
-        let cleared = OldMachineTerm::uint64_bitwise_and(
-            OldMachineTerm::uint64_bitwise_or(
-                OldMachineTerm::integer_address(pointer.clone()),
-                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, Box::new(tag)),
+        let cleared = t::uint64_binary(
+            MachineBinaryOp::BitwiseAnd,
+            t::uint64_binary(
+                MachineBinaryOp::BitwiseOr,
+                t::integer_address(&pointer),
+                t::legacy_cast(MachineCastSpelling::UInt64FromInt32, tag),
             ),
-            OldMachineTerm::uint64_constant(!3),
+            t::uint64_literal(!3),
         );
         let (form, work) = crate::instrumentation::measure_deterministic_work(|| {
-            tagged_address_form(&cleared, &context, &mut UsedFacts::new())
+            tagged_address_form_view(
+                MachineOperandView::Shared(&cleared),
+                &context,
+                &mut UsedFacts::new(),
+            )
         });
         assert_eq!(form.unwrap().pointer, pointer);
         work
@@ -165,20 +181,16 @@ fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
 
 #[test]
 fn shared_tag_bounds_reuse_growing_dags_across_contexts() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport};
+    use crate::kernel::{KernelTerm, KernelTermExport};
     let mut samples = Vec::new();
     for size in [32, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let mut root = KernelTermImport::default()
-            .machine_arithmetic(
-                ty,
-                &OldMachineTerm::uint64_bitwise_and(
-                    OldMachineTerm::var(Variable(985311)),
-                    OldMachineTerm::uint64_constant(3),
-                ),
-            )
-            .unwrap();
+        let mut root = t::uint64_binary(
+            MachineBinaryOp::BitwiseAnd,
+            t::uint64_var(Variable(985311)),
+            t::uint64_literal(3),
+        );
         let mut context = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -209,17 +221,13 @@ fn shared_tag_bounds_reuse_growing_dags_across_contexts() {
 
 #[test]
 fn unknown_left_tag_bound_does_not_visit_the_right_dag() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport};
+    use crate::kernel::{KernelTerm, KernelTermExport};
     let mut samples = Vec::new();
     for size in [8, 64, 512] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let unknown = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::var(Variable(985312)))
-            .unwrap();
-        let mut right = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::uint64_constant(3))
-            .unwrap();
+        let unknown = t::uint64_var(Variable(985312));
+        let mut right = t::uint64_literal(3);
         for _ in 0..size {
             right = KernelTerm::machine_binary_shared(
                 ty,
@@ -236,26 +244,19 @@ fn unknown_left_tag_bound_does_not_visit_the_right_dag() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
 fn cited_shared_tag_bounds_retain_growing_prefixes_and_selected_sources() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport};
+    use crate::kernel::{KernelTerm, KernelTermExport};
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt32;
-        let mut root = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::var(Variable(985331)))
-            .unwrap();
-        let one = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::constant(1))
-            .unwrap();
+        let mut root = t::uint32_var(Variable(985331));
+        let one = t::uint32_literal(1);
         let mut context = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -284,7 +285,7 @@ fn cited_shared_tag_bounds_retain_growing_prefixes_and_selected_sources() {
                     CompareRelation::LessEqual,
                     [
                         MachineOperandView::Shared(&root),
-                        MachineOperandView::Old(&OldMachineTerm::constant(3)),
+                        MachineOperandView::Shared(&t::int32_literal(3)),
                     ],
                 );
                 context = context.clone().assume_condition_field(upper.clone(), true);
@@ -311,24 +312,19 @@ fn cited_shared_tag_bounds_retain_growing_prefixes_and_selected_sources() {
 
 #[test]
 fn retained_tag_forms_visit_shared_nodes_once_and_reuse_prefixes() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport};
+    use crate::kernel::{KernelTerm, KernelTermExport};
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let x = OldMachineTerm::var(Variable(986020));
-        // Keep a pointer source present, but unrelated: a missing root must
-        // traverse its DAG once, not once per occurrence of a shared child.
         let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::var(Variable(986021)),
-                OldMachineTerm::integer_address(Address::symbolic(Variable(986022))),
+            t::root_condition::uint64_equal(
+                t::uint64_var(Variable(986021)),
+                t::integer_address(&Address::symbolic(Variable(986022))),
             ),
             true,
         );
-        let mut root = KernelTermImport::default()
-            .machine_arithmetic(ty, &x)
-            .unwrap();
+        let mut root = t::uint64_var(Variable(986020));
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -363,16 +359,12 @@ fn mixed_tag_syntax_comparison_reuses_growing_shared_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let opaque = OldMachineTerm::integer_address(Address::symbolic(Variable(986050)));
-        let mut left = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&opaque));
-        let mut right = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&opaque));
-        // Retaining one address twice is one written-machine leaf: its
-        // identity comes from its content, not from a per-retention counter.
+        let opaque = Address::symbolic(Variable(986050));
+        let mut left = t::integer_address(&opaque);
+        let mut right = t::integer_address(&opaque);
+        // Independently retaining the same address gives one producer.
         assert_eq!(left, right);
-        let one = KernelTerm::retained_machine_operand(
-            ty,
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
-        );
+        let one = t::uint64_literal(1);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {

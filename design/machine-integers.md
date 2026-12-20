@@ -124,8 +124,9 @@ normalization: `definedness_of_integer_bound` did not, and broke
 ### One format, one meaning
 
 A machine integer *format* is a width (8, 16, 32, 64, 128) and a signedness.
-`MachineIntegerFormat` becomes the one descriptor. `MachineIntegerType`
-becomes a name for a format, and `LoadKind` names a format plus a byte count
+[Kernel types](kernel-types.md) implements the one descriptor as
+`MachineIntegerType`. The old `MachineIntegerFormat` record has the same
+ten cases and has been retired. `LoadKind` names a format plus a byte count
 (floats get their own kind). `CarrierWidth` and `SignedDefinedWidth` are
 derived from the format. `IntegerRangeFoldIndex` takes any format.
 
@@ -612,9 +613,8 @@ Progress:
   its operand as `uint64` bits, the kernel's convention (maintainer
   direction, 2026-11-04: it reads the 64-bit operand's bits, so a fixed
   source is principled, and no source signedness is recorded). The
-  builders keep their names (`machine_integer_cast`, `int64_from_32`,
-  `uint32_from_64`, ...) beside the bare `OldMachineTerm::legacy_cast`
-  and `cast_node`; patterns use `cast_term!(Spelling, value)` and
+  typed builder is `KernelTerm::machine_cast_shared`. The compatibility
+  patterns use `cast_term!(Spelling, value)` and
   `cast_op!(Spelling)`. `spelling` precedes the formats, so the derived
   order of conversions is the old one. Discriminant-based comparisons and
   hashes read the spelling (`machine_operator()` returns it, and the
@@ -1015,7 +1015,7 @@ Progress:
   values. Four value forms that are not comparisons join it, after every
   other variant so the derived order of the existing conditions is
   unchanged (`src/kernel/primitives/bool_sort.rs`): `BoolApplication`, a
-  `-> Bool` function's application; `BoolIf`; `BoolEqual`, logical
+  `-> Bool` function's application; `If` with a `Bool` result; `BoolEqual`, logical
   equality; and `BoolLoad`, a `bool` cell's read. Every traversal reads
   them (substitution, rewriting, variable, memory and read collection,
   keys, the havoc identity, the width check, canonicalization, which keeps

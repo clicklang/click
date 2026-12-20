@@ -7,7 +7,7 @@ fn ownership_footprint_does_not_walk_pointer_aliases() {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = |i| Address::symbolic(Variable(991_000 + i));
             let owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new(pointer(0), 0u32.into(), 2u32.into()),
+                crate::kernel::test_terms::int32_literal_range(pointer(0), 0, 2),
             ));
             let mut facts = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(owner.clone()))
@@ -55,16 +55,16 @@ fn mixed_width_store_owners_use_the_access_offset() {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
                     record.clone(),
-                    start.into(),
-                    (start + 1).into(),
+                    &crate::kernel::test_terms::int32_literal(start),
+                    &crate::kernel::test_terms::int32_literal(start + 1),
                     width,
                 ),
             ));
         }
         resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
             target.clone(),
-            0u32.into(),
-            1u32.into(),
+            &crate::kernel::test_terms::int32_literal(0u32),
+            &crate::kernel::test_terms::int32_literal(1u32),
         )));
         let facts = PureFactContext::new()
             .assume_proposition(Proposition::ResourceComposition(resources.clone()))

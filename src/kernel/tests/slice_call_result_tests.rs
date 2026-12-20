@@ -5,6 +5,7 @@
 //! count, [`Variable::element_count`].
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::*;
 
 fn bytes() -> ProgramType {
     ProgramType::UInt8.slice().ptr()
@@ -65,7 +66,12 @@ fn a_slice_named_by_a_variable_names_its_count() {
     assert_eq!(thin.address(), &Address::symbolic(variable));
     assert_eq!(thin.program_type(), ProgramType::UInt8.ptr());
     assert_eq!(
-        slice.shared().element_count_operand().unwrap().variable(),
+        slice
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&variable.element_count())
     );
 
@@ -73,7 +79,12 @@ fn a_slice_named_by_a_variable_names_its_count() {
     let string = named_slice(text, Variable(964_011));
     assert_eq!(string.program_type(), text);
     assert_eq!(
-        string.shared().element_count_operand().unwrap().variable(),
+        string
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&Variable(964_011).element_count())
     );
 
@@ -97,25 +108,15 @@ fn slice_returning_calls_name_their_counts() {
                 Address::symbolic(Variable(964_020)),
                 ProgramType::UInt8.ptr(),
             )
-            .with_element_count(OldMachineTerm::var(Variable(964_021))),
+            .with_element_count(uint64_var(Variable(964_021))),
         ))),
     )
     .with_contract(Vec::new(), Vec::new(), Vec::new(), Vec::new(), true);
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let initial = |id: u64| {
         ProgramValue::Pointer(
             Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8.ptr())
-                .with_element_count(OldMachineTerm::var(Variable(id + 1))),
+                .with_element_count(uint64_var(Variable(id + 1))),
         )
     };
     let statement = program_seq(
@@ -161,7 +162,12 @@ fn slice_returning_calls_name_their_counts() {
             panic!("a call result is named by its variable: {result:?}");
         };
         assert_eq!(
-            result.shared().element_count_operand().unwrap().variable(),
+            result
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap()
+                .variable(),
             Some(&variable.element_count())
         );
     }

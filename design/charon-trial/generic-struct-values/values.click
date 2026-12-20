@@ -57,7 +57,7 @@ fn generic_struct_values::copy_first(dst: &mut generic_struct_values::Pair, src:
         deduce(separate(memory(dst.x), memory(src.x)));
     }
     have at(region(8).exit, src.x) == at(region(8).entry, src.x) by {
-        preserve(memory(src.x), region(8));
+        close();
     }
     close();
 }

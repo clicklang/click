@@ -5,17 +5,15 @@
 //! recorded GCC the lock is reproduced. The gate pins the projection and
 //! nightly verifies the sidecar contracts against the imported bodies.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[cfg(not(feature = "fast-gate"))]
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-use sha2::{Digest, Sha256};
 
 use super::compiler_import::PreparedCImport;
+use super::linux_rbtree_fixture::*;
 use super::{source_map::CSourceMap, syntax};
 use crate::project;
 #[cfg(not(feature = "fast-gate"))]
@@ -78,14 +76,6 @@ const REQUIRE_TOOLCHAIN: &str = "CLICK_LINUX_RBTREE_REQUIRE_TOOLCHAIN";
 /// Set to an output path to write the per-declaration rejection inventory.
 const INVENTORY: &str = "CLICK_LINUX_RBTREE_INVENTORY";
 
-/// The unit's prepared artifact and the sidecar, relative to the project.
-const ARTIFACT: &str = ".click/captures/linux/lib/rbtree.c.i";
-const SIDECAR: &str = "rbtree.click";
-
-fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/linux-rbtree")
-}
-
 /// The committed project file's `linux` unit.
 fn unit(root: &Path) -> serde_json::Value {
     let project: serde_json::Value =
@@ -100,150 +90,12 @@ fn unit_lock(root: &Path) -> serde_json::Value {
 
 /// The prepared `lib/rbtree.c` the sidecar selects from the project's lock.
 fn load(root: &Path) -> Result<Vec<PreparedCImport>, String> {
-    let sidecar = root.join(SIDECAR);
-    let source = fs::read_to_string(&sidecar).unwrap();
-    match crate::cli::read_verification_inputs(&sidecar, &source)? {
-        crate::cli::VerificationInput::Prepared(imports) => Ok(imports),
+    let path = "inputs/lib/rbtree.c";
+    let project = project::Project::load(&root.join(project::FILE_NAME))?;
+    match project.prepared_sources(&[(path.to_owned(), fs::canonicalize(root.join(path)).ok())])? {
+        Some(project::UnitSelection::C(imports)) => Ok(imports),
         _ => Err("expected the project's prepared C unit".into()),
     }
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-fn manifest() -> serde_json::Value {
-    serde_json::from_slice(&fs::read(fixture().join("manifest.json")).unwrap()).unwrap()
-}
-
-fn text<'a>(value: &'a serde_json::Value, path: &[&str]) -> &'a str {
-    path.iter()
-        .fold(value, |value, key| &value[*key])
-        .as_str()
-        .unwrap_or_else(|| panic!("manifest has no string at {path:?}"))
-}
-
-/// The closure extracted into a fresh directory, removed on drop.
-struct Closure(PathBuf);
-
-impl Drop for Closure {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Extracts the checked-in archive after checking it, member by member,
-/// against the manifest.
-fn extract_closure(manifest: &serde_json::Value) -> Closure {
-    let archive = fs::read(fixture().join("input-closure.tar.gz")).unwrap();
-    extract_archive(manifest, &archive, true)
-}
-
-/// `check_archive_hash` is false only for the tamper regressions, which
-/// reach the per-member checks behind the whole-archive hash.
-fn extract_archive(
-    manifest: &serde_json::Value,
-    archive: &[u8],
-    check_archive_hash: bool,
-) -> Closure {
-    if check_archive_hash {
-        assert_eq!(
-            sha256(archive),
-            text(manifest, &["closure", "archive_sha256"]),
-            "input-closure.tar.gz differs from manifest.json"
-        );
-    }
-    let mut expected = manifest["closure"]["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|file| {
-            (
-                file["path"].as_str().unwrap().to_string(),
-                (
-                    file["sha256"].as_str().unwrap().to_string(),
-                    file["bytes"].as_u64().unwrap(),
-                ),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    let notices = manifest["closure"]["notices"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|notice| notice.as_str().unwrap())
-        .collect::<Vec<_>>();
-
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "click-linux-rbtree-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&root).expect("create isolated closure directory");
-    let closure = Closure(root);
-    let mut entries = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-    for entry in entries.entries().unwrap() {
-        let mut entry = entry.unwrap();
-        assert!(
-            entry.header().entry_type().is_file(),
-            "the closure holds only regular files"
-        );
-        let path = entry.path().unwrap().to_str().unwrap().to_string();
-        let mut bytes = Vec::new();
-        entry.read_to_end(&mut bytes).unwrap();
-        match expected.remove(&path) {
-            Some((digest, size)) => {
-                assert_eq!(bytes.len() as u64, size, "{path}: size differs");
-                assert_eq!(sha256(&bytes), digest, "{path}: content differs");
-            }
-            None => assert!(
-                notices.contains(&path.as_str()),
-                "{path}: not a recorded input"
-            ),
-        }
-        assert!(
-            Path::new(&path)
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_))),
-            "{path}: not a plain relative path"
-        );
-        let target = closure.0.join(&path);
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::write(target, bytes).unwrap();
-    }
-    assert!(
-        expected.is_empty(),
-        "recorded inputs missing from the closure: {:?}",
-        expected.keys().collect::<Vec<_>>()
-    );
-    closure
-}
-
-/// A project laid out as the committed import expects: the checked closure
-/// extracted into `inputs/`, beside the named fixture files.
-fn import_layout(manifest: &serde_json::Value, files: &[&str]) -> Closure {
-    let extracted = extract_closure(manifest);
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = fs::canonicalize(std::env::temp_dir())
-        .unwrap()
-        .join(format!(
-            "click-linux-rbtree-import-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    fs::create_dir(&root).expect("create isolated import directory");
-    let layout = Closure(root);
-    fs::rename(&extracted.0, layout.0.join("inputs")).expect("move the closure into inputs/");
-    for name in files {
-        let destination = layout.0.join(name);
-        fs::create_dir_all(destination.parent().unwrap()).unwrap();
-        fs::copy(fixture().join(name), destination).unwrap();
-    }
-    layout
 }
 
 fn read_lock(path: &Path) -> serde_json::Value {
@@ -601,84 +453,6 @@ fn linux_rbtree_locked_import_loads_offline() {
     assert!(error.contains("differs from its import lock"), "{error}");
     fs::write(&header, original).unwrap();
     load(&layout.0).unwrap();
-}
-
-/// The committed contracts against the pinned Linux `lib/rbtree.c` translation
-/// unit verify offline from the locked artifact without invoking GCC.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: verifies pinned lib/rbtree.c contracts offline"]
-fn linux_rbtree_locked_contracts_verify_offline() {
-    let manifest = manifest();
-    let sidecars = [
-        ("rbtree_link.click", 1usize),
-        ("rbtree_helpers.click", 12usize),
-        ("rbtree_postorder.click", 19usize),
-        ("rbtree_replace.click", 5usize),
-        ("rbtree_rotate.click", 2usize),
-        ("rbtree_traversal.click", 13usize),
-        ("rbtree_insert_helpers.click", 7usize),
-        ("rbtree_insert.click", 28usize),
-        ("rbtree_erase_callbacks.click", 7usize),
-        ("rbtree_change_child.click", 1usize),
-        ("rbtree_erase_augmented.click", 4usize),
-        ("rbtree_erase_color.click", 48usize),
-        ("rbtree_erase.click", 3usize),
-    ];
-    let layout = import_layout(
-        &manifest,
-        &[
-            SIDECAR,
-            "rbtree_base.click",
-            "rbtree_model.click",
-            "rbtree_context_depth.click",
-            "rbtree_erase_splice.click",
-            "rbtree_erase_root.click",
-            "rbtree_erase_child.click",
-            "rbtree_erase_one_child.click",
-            "rbtree_spine_model.click",
-            "rbtree_spine_resources.click",
-            "rbtree_refold_to_root.click",
-            "rbtree_link.click",
-            "rbtree_helpers.click",
-            "rbtree_postorder.click",
-            "rbtree_replace.click",
-            "rbtree_rotate.click",
-            "rbtree_traversal.click",
-            "rbtree_insert_helpers.click",
-            "rbtree_insert.click",
-            "rbtree_erase_callbacks.click",
-            "rbtree_change_child.click",
-            "rbtree_erase_augmented.click",
-            "rbtree_erase_color.click",
-            "rbtree_erase.click",
-            project::FILE_NAME,
-            project::LOCK_NAME,
-            ARTIFACT,
-        ],
-    );
-    let root = layout.0.clone();
-    std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .spawn(move || {
-            for (name, expected_proofs) in sidecars {
-                let sidecar = root.join(name);
-                let (_, project, inputs) =
-                    crate::cli::load_sidecar_inputs_for_verify(&sidecar, None, true)
-                        .unwrap_or_else(|error| panic!("load `{name}` offline: {error}"));
-                let (summary, verified) =
-                    crate::surface::verify_project_with_summary(&project, &inputs.program_inputs())
-                        .unwrap_or_else(|error| panic!("prepare `{name}`: {}", error.report()));
-                verified.unwrap_or_else(|error| panic!("verify `{name}`: {}", error.report()));
-                assert_eq!(
-                    summary.selected_proof_count, expected_proofs,
-                    "unexpected selected proof count in `{name}`"
-                );
-            }
-        })
-        .expect("spawn offline pinned rbtree verification")
-        .join()
-        .expect("offline pinned rbtree verification finishes");
 }
 
 /// The locked artifact's frontier: the whole unit stops at its first

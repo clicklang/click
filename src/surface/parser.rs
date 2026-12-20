@@ -1,9 +1,13 @@
+use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
+use crate::languages::c::thread_runtime::PthreadName;
+use crate::languages::interface::row_major_index_path;
 mod cpp_class_objects;
 mod cpp_generic_templates;
 mod cpp_model;
 mod cpp_syntax;
 mod float_bits;
 mod name_table;
+mod object_model;
 mod rust_generic_functions;
 mod rust_generic_resources;
 mod rust_generic_traits;
@@ -104,6 +108,94 @@ pub(in crate::surface) fn source_tokens_in_container(
             start,
         })
         .collect())
+}
+
+// Compiler layouts aren't available yet. Read just the top-level item
+// headers as hints. Verification requires a resolved interface for every
+// skipped body, even if the prepared import came from another sidecar.
+impl ClickProject {
+    pub fn interface_candidates(&self) -> BTreeSet<String> {
+        fn headers(source: &str, mut visit: impl FnMut(&[Token])) {
+            let Ok((tokens, _)) = tokenizer::tokenize(source, None) else {
+                return;
+            };
+            let mut depth = 0usize;
+            let mut start = 0;
+            for (i, token) in tokens.iter().enumerate() {
+                match token {
+                    Token::LBrace => {
+                        if depth == 0 {
+                            visit(&tokens[start..i]);
+                        }
+                        depth += 1;
+                    }
+                    Token::RBrace => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            start = i + 1;
+                        }
+                    }
+                    Token::Semicolon if depth == 0 => {
+                        visit(&tokens[start..i]);
+                        start = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        fn path(tokens: &[Token]) -> Option<String> {
+            let [Token::Ident(first), rest @ ..] = tokens else {
+                return None;
+            };
+            let mut name = first.clone();
+            let mut rest = rest;
+            while let [Token::ColonColon, Token::Ident(part), tail @ ..] = rest {
+                name.push_str("::");
+                name.push_str(part);
+                rest = tail;
+            }
+            rest.is_empty().then_some(name)
+        }
+        let mut names = BTreeSet::new();
+        for module in self
+            .modules()
+            .iter()
+            .filter(|m| m.identity().ends_with(".interface.click"))
+        {
+            headers(module.source(), |head| {
+                let Some(end) = head.iter().position(|t| *t == Token::LParen) else {
+                    return;
+                };
+                if matches!(head.first(), Some(Token::Ident(word)) if matches!(word.as_str(),
+                    "function" | "predicate" | "theorem" | "contract" | "resource" | "tactic" | "abstract" | "spec"))
+                {
+                    return;
+                }
+                let mut start = end.saturating_sub(1);
+                while start >= 2 && head[start - 1] == Token::ColonColon {
+                    start -= 2;
+                }
+                if start > 0
+                    && let Some(name) = path(&head[start..end])
+                {
+                    names.insert(name);
+                }
+            });
+        }
+        if !names.is_empty()
+            && let Some(source) = self.entry_source()
+        {
+            headers(source, |head| {
+                if let [Token::Ident(word), rest @ ..] = head
+                    && word == "verify"
+                    && let Some(name) = path(rest)
+                {
+                    names.remove(&name);
+                }
+            });
+        }
+        names
+    }
 }
 
 /// Smart search may synthesize kernel values that diagnostics can print but
@@ -272,6 +364,13 @@ impl SourceBindingInfo {
     }
 }
 
+/// A definition keeps its own signature even when the unqualified name is ambiguous.
+#[derive(Clone)]
+pub(in crate::surface) struct QualifiedFunction {
+    pub(in crate::surface) execution: String,
+    pub(in crate::surface) signature: Option<crate::kernel::CallbackSignature>,
+}
+
 /// The program facts a sidecar is parsed against: its struct and union
 /// layouts, and by function, the objects a contract may name and the locals
 /// that are memory-backed.
@@ -289,7 +388,7 @@ pub(in crate::surface) struct ProgramLayouts {
     pub(in crate::surface) string_literal_owners:
         std::sync::Arc<BTreeMap<String, BTreeSet<Option<String>>>>,
     /// A C definition's execution name, indexed by translation unit and source spelling.
-    pub(in crate::surface) qualified_functions: BTreeMap<(String, String), String>,
+    pub(in crate::surface) qualified_functions: BTreeMap<(String, String), QualifiedFunction>,
     /// By C source spelling, the function a contract's `&name` addresses:
     /// its execution name and declared signature. `None` where translation
     /// units declare the spelling differently, so `&name` names no one function.
@@ -541,10 +640,18 @@ impl ProgramLayouts {
 /// C layouts. Anything this scan does not recognize (including a source that
 /// does not tokenize) counts as an entry, so a module is never skipped by
 /// mistake for a file that owns a proof.
-pub(super) fn declares_only_definitions(source: &str) -> bool {
+pub(super) fn declares_only_definitions(source: &str, interface: bool) -> bool {
     let Ok((tokens, _)) = tokenizer::tokenize(source, None) else {
         return false;
     };
+    if interface {
+        // A theorem with a proof still owns a claim. Keep invalid body
+        // selections visible to the parser even without an importer.
+        return !tokens.iter().any(|token| {
+            matches!(token, Token::Ident(word)
+            if matches!(word.as_str(), "by" | "verify" | "verifying" | "termination" | "tactic"))
+        });
+    }
     let mut depth = 0_usize;
     let mut item_start = true;
     for token in &tokens {
@@ -625,8 +732,8 @@ pub(in crate::surface) enum ImportedCallee<'a> {
 /// source scope used to parse references when inherited by an implementation.
 #[derive(Default)]
 pub(super) struct ObjectModels {
-    cpp: BTreeMap<String, cpp_class_objects::ObjectClass>,
-    rust: BTreeMap<String, rust_trait_objects::ObjectTrait>,
+    cpp: BTreeMap<String, object_model::ObjectModel>,
+    rust: BTreeMap<String, object_model::ObjectModel>,
     scopes: BTreeMap<String, std::sync::Arc<names::ReferenceScope>>,
 }
 
@@ -636,13 +743,9 @@ impl ObjectModels {
             .cpp
             .values()
             .chain(imported.cpp.values())
-            .filter_map(cpp_class_objects::ObjectClass::resource_instance)
-            .chain(
-                self.rust
-                    .values()
-                    .chain(imported.rust.values())
-                    .filter_map(rust_trait_objects::ObjectTrait::resource_instance),
-            );
+            .chain(self.rust.values())
+            .chain(imported.rust.values())
+            .filter_map(object_model::ObjectModel::resource_instance);
         let mut families = BTreeMap::<String, BTreeSet<Vec<String>>>::new();
         for (family, arguments) in instances {
             families
@@ -813,19 +916,14 @@ pub(super) fn parse_file_items_for_module(
     Ok((file, models))
 }
 
-/// Whether `name` is the leading word of a built-in tactic or proof form, which
+/// Whether `name` names a built-in tactic or proof form that
 /// a user-defined tactic may not shadow.
 fn is_builtin_tactic_spelling(name: &str) -> bool {
-    matches!(name, "let" | "by" | "sorry")
+    matches!(name, "by" | "sorry")
         || removed_tactic_refusal(name).is_some()
-        || crate::surface::PUBLIC_TACTIC_FORMS.iter().any(|form| {
-            form.id != "user-tactic"
-                && form
-                    .syntax
-                    .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-                    .next()
-                    == Some(name)
-        })
+        || crate::surface::PUBLIC_TACTIC_FORMS
+            .iter()
+            .any(|form| form.builtin_name == Some(name))
 }
 
 /// Turn the default `have P;` simplification into the same one-step script
@@ -934,6 +1032,31 @@ impl std::fmt::Display for Token {
 }
 
 impl Token {
+    fn continues_expression(&self) -> bool {
+        matches!(
+            self,
+            Self::EqualEqual
+                | Self::BangEqual
+                | Self::LessThan
+                | Self::LessEqual
+                | Self::GreaterThan
+                | Self::GreaterEqual
+                | Self::Plus
+                | Self::Minus
+                | Self::Star
+                | Self::Slash
+                | Self::Percent
+                | Self::ShiftLeft
+                | Self::ShiftRight
+                | Self::Amp
+                | Self::Pipe
+                | Self::Caret
+                | Self::LBracket
+                | Self::Arrow
+                | Self::Dot
+        )
+    }
+
     /// A human-readable rendering for diagnostics, such as `` identifier `x` ``
     /// or `` `;` ``.
     fn describe(&self) -> String {
@@ -1047,30 +1170,43 @@ fn byte_list_expression(bytes: &[u8]) -> SyntaxTerm {
     )
 }
 
-type ContractBinaryConstructor = fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm;
+type BinaryConstructor<T> = fn(Box<T>, Box<T>) -> T;
 
-fn contract_binary_operator(token: &Token) -> Option<(usize, ContractBinaryConstructor)> {
-    let (precedence, constructor): (usize, ContractBinaryConstructor) = match token {
-        Token::PlusPlus => (0, SyntaxTerm::SequenceConcat),
-        Token::Pipe => (1, SyntaxTerm::BitwiseOr),
-        Token::Caret => (2, SyntaxTerm::BitwiseXor),
-        Token::Amp => (3, SyntaxTerm::BitwiseAnd),
-        Token::ShiftLeft => (4, SyntaxTerm::ShiftLeft),
-        Token::ShiftRight => (4, SyntaxTerm::ShiftRight),
-        Token::Plus => (5, SyntaxTerm::Add),
-        Token::Minus => (5, SyntaxTerm::Subtract),
-        Token::Star => (6, SyntaxTerm::Multiply),
-        Token::Slash => (6, SyntaxTerm::Divide),
-        Token::Percent => (6, SyntaxTerm::Remainder),
+type BinaryOperator = (
+    usize,
+    BinaryConstructor<SyntaxTerm>,
+    BinaryConstructor<CExpression>,
+);
+
+fn binary_operator(token: &Token) -> Option<BinaryOperator> {
+    Some(match token {
+        Token::Pipe => (1, SyntaxTerm::BitwiseOr, CExpression::BitwiseOr),
+        Token::Caret => (2, SyntaxTerm::BitwiseXor, CExpression::BitwiseXor),
+        Token::Amp => (3, SyntaxTerm::BitwiseAnd, CExpression::BitwiseAnd),
+        Token::ShiftLeft => (4, SyntaxTerm::ShiftLeft, CExpression::ShiftLeft),
+        Token::ShiftRight => (4, SyntaxTerm::ShiftRight, CExpression::ShiftRight),
+        Token::Plus => (5, SyntaxTerm::Add, CExpression::Add),
+        Token::Minus => (5, SyntaxTerm::Subtract, CExpression::Subtract),
+        Token::Star => (6, SyntaxTerm::Multiply, CExpression::Multiply),
+        Token::Slash => (6, SyntaxTerm::Divide, CExpression::Divide),
+        Token::Percent => (6, SyntaxTerm::Remainder, CExpression::Remainder),
         _ => return None,
-    };
-    Some((precedence, constructor))
+    })
 }
 
-fn reduce_contract_binary_expression(
-    values: &mut Vec<SyntaxTerm>,
-    constructor: ContractBinaryConstructor,
-) {
+fn contract_binary_operator(
+    token: &Token,
+    rust: bool,
+) -> Option<(usize, BinaryConstructor<SyntaxTerm>)> {
+    match token {
+        Token::PlusPlus => Some((0, SyntaxTerm::SequenceConcat)),
+        Token::ShiftLeft if rust => Some((4, SyntaxTerm::RustShiftLeft)),
+        Token::ShiftRight if rust => Some((4, SyntaxTerm::RustShiftRight)),
+        _ => binary_operator(token).map(|(level, term, _)| (level, term)),
+    }
+}
+
+fn reduce_binary_expression<T>(values: &mut Vec<T>, constructor: BinaryConstructor<T>) {
     let right = values
         .pop()
         .expect("a parsed binary operator has a right operand");
@@ -1166,7 +1302,7 @@ struct Parser {
     symbols: names::SymbolTable,
     source_aliases: BTreeMap<String, String>,
     ambiguous_default_source_aliases: BTreeMap<String, BTreeSet<String>>,
-    qualified_functions: BTreeMap<(String, String), String>,
+    qualified_functions: BTreeMap<(String, String), QualifiedFunction>,
     /// By C source spelling, the function a contract's `&name` addresses:
     /// its execution name and declared signature. `None` where translation
     /// units declare the spelling differently, so `&name` names no one function.
@@ -1476,57 +1612,19 @@ pub(super) const SLICE_MODULE: &str = "library/rust/slice.click";
 /// Rust sidecar's `&str` methods mean.
 pub(super) const STR_MODULE: &str = "library/rust/str.click";
 
+/// The name of Click's untyped pointer type, `Pointer(Opaque)`.
+const UNTYPED_POINTER_TYPE: &str = "Pointer";
+
 pub(super) fn is_c_type_keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "void"
-            | "_Bool"
-            | "bool"
-            | "Bool"
-            | "Pointer"
-            | "struct"
-            | "union"
-            | "int32"
-            | "int"
-            | "int32_t"
-            | "int8"
-            | "int16"
-            | "int64"
-            | "int128"
-            | "uint128"
-            | "uint8"
-            | "uint8_t"
-            | "uint32"
-            | "uint32_t"
-            | "uint16"
-            | "uint64"
-            | "unsigned"
-            | "signed"
-            | "char"
-            | "short"
-            | "long"
-            | "size_t"
-            | "uintptr_t"
-            | "ssize_t"
-            | "int8_t"
-            | "int16_t"
-            | "int64_t"
-            | "uint16_t"
-            | "uint64_t"
-            | "float"
-            | "double"
-            | "const"
-            | "volatile"
-    )
+    syntax::shared_type_keyword(name)
+        || matches!(
+            name,
+            "Bool" | UNTYPED_POINTER_TYPE | "int128" | "uint128" | "const"
+        )
 }
 
 pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: InterfaceType) -> bool {
-    !matches!(
-        interface_type,
-        InterfaceType::Void
-            | InterfaceType::Pointer(interned!(InterfaceType::Function(_)))
-            | InterfaceType::Array(..)
-    )
+    interface_type.to_kernel_type().is_model_value()
 }
 
 struct ParsedParameterType {
@@ -1560,6 +1658,35 @@ struct ParsedParameters {
     parameters: Vec<FunctionParameter>,
     reference_params: BTreeSet<String>,
     declared_loadable_bytes: Vec<(String, u32)>,
+}
+
+/// Parameter names visible while parsing one definition body.
+struct ParameterScope {
+    types: BinderMap<InterfaceType>,
+    references: BTreeSet<String>,
+    algebraic: BTreeMap<String, (AlgebraicTypeApplication, usize)>,
+}
+
+impl NameTable {
+    fn install_parameters(
+        &mut self,
+        parsed: ParsedParameters,
+    ) -> (Vec<FunctionParameter>, ParameterScope) {
+        let scope = ParameterScope {
+            types: spec_parameter_types(&parsed.parameters),
+            references: parsed.reference_params,
+            algebraic: algebraic_parameter_types(&parsed.parameters),
+        };
+        (parsed.parameters, self.replace_parameters(scope))
+    }
+
+    fn replace_parameters(&mut self, scope: ParameterScope) -> ParameterScope {
+        ParameterScope {
+            types: std::mem::replace(&mut self.spec_types, scope.types),
+            references: self.replace(NameKind::ReferenceParameter, scope.references),
+            algebraic: std::mem::replace(&mut self.algebraic_params, scope.algebraic),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1698,19 +1825,21 @@ impl ProgramLayouts {
         literals: &[crate::languages::c::syntax::CStringLiteral],
     ) {
         for literal in literals {
-            let literal = literal.to_kernel();
-            let id = literal.identity().clone();
-            std::sync::Arc::make_mut(&mut self.string_literal_owners)
-                .entry(id.function().to_owned())
-                .or_default()
-                .insert(id.source().map(str::to_owned));
-            let pointer =
-                crate::kernel::SymbolicMemory::string_literal_pointer(&id, literal.bytes());
-            std::sync::Arc::make_mut(&mut self.string_literal_values).insert(
-                id,
-                ProgramValue::typed_pointer(pointer, literal.element_type().ptr()),
-            );
+            self.register_literal(&literal.to_kernel());
         }
+    }
+
+    pub(in crate::surface) fn register_literal(&mut self, literal: &crate::kernel::StringLiteral) {
+        let id = literal.identity().clone();
+        std::sync::Arc::make_mut(&mut self.string_literal_owners)
+            .entry(id.function().to_owned())
+            .or_default()
+            .insert(id.source().map(str::to_owned));
+        let pointer = crate::kernel::SymbolicMemory::string_literal_pointer(&id, literal.bytes());
+        std::sync::Arc::make_mut(&mut self.string_literal_values).insert(
+            id,
+            ProgramValue::typed_pointer(pointer, literal.element_type().ptr()),
+        );
     }
 }
 
@@ -1755,6 +1884,12 @@ fn algebraic_parameter_types(
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldUse {
+    Load,
+    Resource,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ResolvedField {
     interface_type: InterfaceType,
@@ -1762,8 +1897,8 @@ struct ResolvedField {
     /// A number, or in a symbolic layout the field's `offsetof` term.
     offset: crate::kernel::LayoutOffset,
     byte_width: u32,
-    /// The end of the field's resource slot; unused for a symbolic layout's
-    /// field, whose slot is exactly its extent.
+    /// Only concrete resource slots need a padded end. Loads and fields
+    /// at symbolic offsets leave this zero.
     slot_end_bytes: u32,
 }
 
@@ -2484,9 +2619,7 @@ impl Parser {
                 self.error("a C library value declaration requires a const-qualified object")
             );
         }
-        if (ty.interface_type.struct_name().is_some())
-            || ty.reference
-            || !crate::kernel::Global::supports_type(ty.interface_type.to_kernel_type())
+        if ty.reference || !crate::kernel::Global::supports_type(ty.interface_type.to_kernel_type())
         {
             return Err(self.error("a C library value must use a supported scalar or pointer type"));
         }
@@ -2514,6 +2647,7 @@ impl Parser {
         self.index_algebraic_variant_fields();
         let mut imports = Vec::new();
         let mut verifying_sources = Vec::new();
+        let mut verify_interfaces = BTreeSet::new();
         let mut c_library_values = BTreeMap::new();
         let mut c_target_name = None;
         let mut c_mode = None;
@@ -2547,7 +2681,10 @@ impl Parser {
             // no name here at all.
             self.names.ended_instance_names.clear();
             if self.in_interface_file()
-                && matches!(self.peek_ident(), Some("verifying" | "termination"))
+                && matches!(
+                    self.peek_ident(),
+                    Some("verifying" | "verify" | "termination")
+                )
             {
                 return Err(self.error(
                     "an interface file cannot select a program body or prove its termination",
@@ -2573,6 +2710,24 @@ impl Parser {
                 termination_span = Some((start, self.positions[self.position - 1].clone()));
             } else if self.peek_ident() == Some("verifying") {
                 verifying_sources.push(self.parse_verifying_source()?);
+            } else if self.peek_ident() == Some("verify") {
+                self.position += 1;
+                let name = if self.verifies_rust() {
+                    self.expect_rust_path_name("imported function name")?
+                } else if self.verifies_cpp() {
+                    let mut path = vec![self.expect_ident("imported function name")?];
+                    while self.peek() == Some(&Token::ColonColon) {
+                        self.position += 1;
+                        path.push(self.expect_ident("function path component")?);
+                    }
+                    crate::languages::cpp::names::path_name(&path)
+                } else {
+                    self.expect_c_declaration_ident("imported function name")?
+                };
+                self.expect(Token::Semicolon)?;
+                if !verify_interfaces.insert(name.clone()) {
+                    return Err(self.error(format!("duplicate `verify {name};`")));
+                }
             } else if let Some(directive @ ("target" | "mode")) =
                 self.peek_ident().map(str::to_owned).as_deref()
                 && matches!(self.peek_next(), Some(Token::String(_)))
@@ -2965,7 +3120,8 @@ impl Parser {
                     .qualified_functions
                     .get(&(source.clone(), name.to_string()))
                 {
-                    program_function_names.insert(signature.name().to_string(), target.clone());
+                    program_function_names
+                        .insert(signature.name().to_string(), target.execution.clone());
                 }
             }
         }
@@ -2995,6 +3151,7 @@ impl Parser {
                 imports,
                 library_imports,
                 verifying_sources,
+                verify_interfaces,
                 c_library_values,
                 c_target,
                 thread_runtime: thread_runtime.unwrap_or_default(),
@@ -3674,15 +3831,20 @@ impl Parser {
             && self.peek_ident().is_some_and(is_source_alias)
     }
 
-    fn parse_qualified_program_name(&mut self) -> Result<(String, ProgramExpression), ClickError> {
+    fn parse_c_source_member(&mut self) -> Result<(String, String), ClickError> {
         let written = self.expect_c_declaration_ident("C source alias")?;
-        let (alias, mut name) = match written.split_once("::") {
+        let (alias, name) = match written.split_once("::") {
             Some((alias, name)) => (alias.to_string(), name.to_string()),
             None => {
                 self.expect(Token::ColonColon)?;
                 (written, self.expect_ident("C declaration name")?)
             }
         };
+        Ok((alias, name))
+    }
+
+    fn parse_qualified_program_name(&mut self) -> Result<(String, ProgramExpression), ClickError> {
+        let (alias, mut name) = self.parse_c_source_member()?;
         if self.peek() == Some(&Token::ColonColon) {
             self.expect(Token::ColonColon)?;
             let local = self.expect_ident("function-local static name")?;
@@ -3722,7 +3884,7 @@ impl Parser {
     }
 
     fn parse_segment_primary(&mut self) -> Result<(SyntaxTerm, ProgramExpression), ClickError> {
-        if let Some(expression) = self.take_local_binding_reference()? {
+        if let Some(expression) = self.take_binding_reference(false)? {
             let lowered = contract_expression_as_program_expression(&expression)
                 .ok_or_else(|| self.error("a C declaration reference must denote a C place"))?;
             return Ok((expression, lowered));
@@ -3766,30 +3928,16 @@ impl Parser {
         let parsed_parameters = self.parse_click_parameters()?;
         self.expect(Token::RParen)?;
         self.expect(Token::LBrace)?;
-        let previous_spec_types = std::mem::replace(
-            &mut self.names.spec_types,
-            spec_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_reference_params = self.names.replace(
-            NameKind::ReferenceParameter,
-            parsed_parameters.reference_params,
-        );
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let body = self.parse_proposition()?;
-        self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
+        self.names.replace_parameters(previous_parameters);
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
         Ok(PredicateDefinition {
             name,
             type_parameters,
-            parameters: parsed_parameters.parameters,
+            parameters,
             body,
         })
     }
@@ -3859,20 +4007,8 @@ impl Parser {
             });
         }
         self.expect(Token::LBrace)?;
-        let previous_spec_types = std::mem::replace(
-            &mut self.names.spec_types,
-            spec_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_reference_params = self.names.replace(
-            NameKind::ReferenceParameter,
-            parsed_parameters.reference_params,
-        );
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
-        let shadowed_callbacks = parsed_parameters
-            .parameters
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
+        let shadowed_callbacks = parameters
             .iter()
             .filter(|parameter| matches!(parameter.click_type(), ClickType::Function { .. }))
             .map(|parameter| {
@@ -3893,17 +4029,14 @@ impl Parser {
         } else {
             body
         };
-        self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
+        self.names.replace_parameters(previous_parameters);
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
         Ok(ClickFunctionDefinition {
             name,
             type_parameters,
-            parameters: parsed_parameters.parameters,
+            parameters,
             return_type,
             return_object_class,
             decreases,
@@ -3972,18 +4105,7 @@ impl Parser {
                 return Err(self.error(format!("duplicate resource parameter `{}`", binding.name)));
             }
         }
-        let previous_spec_types = std::mem::replace(
-            &mut self.names.spec_types,
-            spec_parameter_types(&parsed_parameters.parameters),
-        );
-        let previous_reference_params = self.names.replace(
-            NameKind::ReferenceParameter,
-            parsed_parameters.reference_params,
-        );
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let previous_contract_bindings = self.names.take(NameKind::ContractBinding);
         let previous_definition = std::mem::replace(&mut self.in_resource_definition, true);
         let previous_hidden = std::mem::take(&mut self.names.hidden_child_fields);
@@ -4030,17 +4152,14 @@ impl Parser {
                 .insert(name.clone(), body.fields.clone());
             self.record_resource_outputs(&name, body);
         }
-        self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
+        self.names.replace_parameters(previous_parameters);
         self.names.resource_bindings = previous_resource_bindings;
         self.names.resource_targets = previous_resource_targets;
         self.names
             .replace(NameKind::ContractBinding, previous_contract_bindings);
         Ok(ResourceDefinition {
             name,
-            parameters: parsed_parameters.parameters,
+            parameters,
             resource_parameters,
             sealed: is_abstract && composite_body.is_some(),
             composite_body,
@@ -4745,7 +4864,8 @@ impl Parser {
             type_parameters.iter().cloned().collect(),
         );
         self.expect(Token::LParen)?;
-        let parsed_parameters = self.parse_click_parameters()?;
+        let (mut parsed_parameters, _) =
+            self.parse_parameters_with_resources_and_functions(false, true)?;
         self.expect(Token::RParen)?;
         let previous_resource_parameters = std::mem::replace(
             &mut self.resource_parameters,
@@ -4774,7 +4894,26 @@ impl Parser {
         let mut executed_reference_params = BTreeSet::new();
         let executes = if self.peek_ident() == Some("executes") {
             self.position += 1;
-            let callback = self.expect_ident("callback parameter")?;
+            let callback = if self.is_qualified_program_name() {
+                let (alias, name) = self.parse_c_source_member()?;
+                let source = self
+                    .lookup_source_alias(&alias)?
+                    .expect("known source alias");
+                let written = format!("{alias}::{name}");
+                if self.qualified_objects.is_none() {
+                    written
+                } else {
+                    self.qualified_functions
+                        .get(&(source.clone(), name))
+                        .ok_or_else(|| {
+                            self.error(format!("no C definition for `{written}` in `{source}`"))
+                        })?
+                        .execution
+                        .clone()
+                }
+            } else {
+                self.expect_ident("callback parameter")?
+            };
             self.expect(Token::LParen)?;
             let call_parameters = self.parse_parameters()?;
             self.expect(Token::RParen)?;
@@ -4811,19 +4950,20 @@ impl Parser {
         let previous_theorem_param_names = self
             .names
             .replace(NameKind::TheoremParameter, parameter_names.clone());
-        let previous_spec_types = std::mem::replace(
-            &mut self.names.spec_types,
-            spec_parameter_types(&parsed_parameters.parameters),
-        );
-        let mut theorem_reference_params = parsed_parameters.reference_params;
-        theorem_reference_params.extend(executed_reference_params);
-        let previous_reference_params = self
-            .names
-            .replace(NameKind::ReferenceParameter, theorem_reference_params);
-        let previous_algebraic_params = std::mem::replace(
-            &mut self.names.algebraic_params,
-            algebraic_parameter_types(&parsed_parameters.parameters),
-        );
+        parsed_parameters
+            .reference_params
+            .extend(executed_reference_params);
+        let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
+        for parameter in &parameters {
+            if matches!(parameter.click_type(), ClickType::Function { .. }) {
+                if executes.is_some() {
+                    return Err(ClickError::new(
+                        "function parameters require a pure theorem",
+                    ));
+                }
+                self.bind_let_operand(parameter.name(), Some(parameter.click_type()), None);
+            }
+        }
         let mut contract_lets = Vec::new();
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
@@ -4848,41 +4988,12 @@ impl Parser {
                         )));
                     }
                     self.bind_contract_let_operand(&binding);
-                    // A let's value keeps the earlier lets it names as
-                    // bindings; each is lowered once where it is bound.
-                    let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => {
-                            ContractLetBindingKind::Value(value)
-                        }
-                        ContractLetBindingKind::Where(condition) => {
-                            ContractLetBindingKind::Where(condition)
-                        }
-                        ContractLetBindingKind::Parameter => {
-                            return Err(self.error(
+                    if binding.kind == ContractLetBindingKind::Parameter {
+                        return Err(self.error(
                                 "`let name: type;` declares a value parameter of a function contract; a theorem takes its values as parameters",
                             ));
-                        }
-                    };
-                    contract_lets.push(ContractLetBinding { kind, ..binding });
-                    if matches!(
-                        contract_lets
-                            .last()
-                            .and_then(|binding| binding.click_type.as_ref()),
-                        Some(ClickType::Integer)
-                    ) {
-                        // The let is substituted into later clauses, so keep
-                        // its literal context active while those clauses are
-                        // parsed instead of losing the annotation first.
-                        self.integer_literal_context = true;
-                        self.names.insert(
-                            NameKind::IntegerLet,
-                            contract_lets
-                                .last()
-                                .expect("just pushed let binding")
-                                .name
-                                .clone(),
-                        );
                     }
+                    self.push_contract_let(&mut contract_lets, binding);
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
@@ -4895,32 +5006,13 @@ impl Parser {
                     self.position += 1;
                     let resource = self.parse_owned_resource_target()?;
                     let proof = self.parse_proof_clause_or_default()?;
-                    requires.push(
-                        apply_contract_lets_to_requirement(
-                            Requirement::Resource(resource.clone()),
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    let (resource, ensure) =
+                        borrowed_resource_clauses(resource, proof, &contract_lets)
+                            .map_err(|message| self.error(message))?;
+                    requires.push(Requirement::Resource(resource));
                     ensure_kinds.push(ClaimClauseKind::Owns);
                     clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: true,
-                                view_source: None,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    ensures.push(ensure);
                 }
                 Some("views") => {
                     self.position += 1;
@@ -5011,10 +5103,7 @@ impl Parser {
         self.in_pure_theorem = previous_pure_theorem;
         let body_close = self.here();
         self.expect(Token::RBrace)?;
-        self.names.spec_types = previous_spec_types;
-        self.names
-            .replace(NameKind::ReferenceParameter, previous_reference_params);
-        self.names.algebraic_params = previous_algebraic_params;
+        self.names.replace_parameters(previous_parameters);
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.names
@@ -5078,8 +5167,7 @@ impl Parser {
         };
         Ok(TheoremDefinition {
             kind,
-            generic_pointer_parameters: parsed_parameters
-                .parameters
+            generic_pointer_parameters: parameters
                 .iter()
                 .filter(|parameter| {
                     matches!(
@@ -5104,7 +5192,7 @@ impl Parser {
             },
             name,
             type_parameters,
-            parameters: parsed_parameters.parameters,
+            parameters,
             executes: executes.map(|execution| TheoremExecution {
                 target_instances,
                 ..execution
@@ -5247,7 +5335,7 @@ impl Parser {
                     self.qualified_functions
                         .get(&(path.clone(), name.to_string()))
                 })
-                .map(String::as_str)
+                .map(|target| target.execution.as_str())
                 .unwrap_or_else(|| signature.name())
                 .to_string()
         });
@@ -5462,38 +5550,7 @@ impl Parser {
                         }
                         continue;
                     }
-                    // A let's value keeps the earlier lets it names as
-                    // bindings; each is lowered once where it is bound.
-                    let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => {
-                            ContractLetBindingKind::Value(value)
-                        }
-                        ContractLetBindingKind::Where(condition) => {
-                            ContractLetBindingKind::Where(condition)
-                        }
-                        ContractLetBindingKind::Parameter => {
-                            return Err(self.error(
-                                "`let name: type;` declares a value parameter only in a named contract",
-                            ));
-                        }
-                    };
-                    contract_lets.push(ContractLetBinding { kind, ..binding });
-                    if matches!(
-                        contract_lets
-                            .last()
-                            .and_then(|binding| binding.click_type.as_ref()),
-                        Some(ClickType::Integer)
-                    ) {
-                        self.integer_literal_context = true;
-                        self.names.insert(
-                            NameKind::IntegerLet,
-                            contract_lets
-                                .last()
-                                .expect("just pushed let binding")
-                                .name
-                                .clone(),
-                        );
-                    }
+                    self.push_contract_let(&mut contract_lets, binding);
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
@@ -5668,42 +5725,20 @@ impl Parser {
                     let resource = self.parse_function_contract_memory_binding()?;
                     self.record_entry_resource_target(&resource);
                     let proof = self.parse_proof_clause_or_default()?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
+                    let (resource, ensure) =
+                        borrowed_resource_clauses(resource, proof, &contract_lets)
                             .map_err(|message| self.error(message))?;
                     self.record_callee_resource_binder(
                         signature.name(),
-                        &binder_resource,
+                        &resource,
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
                     requirement_positions.push(clause_start.clone());
-                    requires.push(
-                        apply_contract_lets_to_requirement(
-                            Requirement::Resource(resource.clone()),
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    requires.push(Requirement::Resource(resource));
                     ensure_kinds.push(ClaimClauseKind::Owns);
                     clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: true,
-                                view_source: None,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    ensures.push(ensure);
                 }
                 Some("forall") => {
                     if !external {
@@ -5800,163 +5835,122 @@ impl Parser {
                         }
                     }
                     self.expect(Token::Semicolon)?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
-                            .map_err(|message| self.error(message))?;
+                    let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)
+                        .map_err(|message| self.error(message))?;
                     self.record_callee_resource_binder(
                         signature.name(),
-                        &binder_resource,
+                        &resource,
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
                     requirement_positions.push(clause_start.clone());
-                    requires.push(
-                        apply_contract_lets_to_requirement(
-                            Requirement::Resource(resource),
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    requires.push(Requirement::Resource(resource));
                 }
-                // `allocates(result, n)` is `produces allocation(result, n)`
-                // of an allocation the call creates: no pointer that existed
-                // before the call reaches it, as none reaches `malloc`'s.
-                Some("allocates") if self.peek_next() == Some(&Token::LParen) => {
-                    let at = self.position;
-                    if !matches!(self.tokens.get(at + 2), Some(Token::Ident(word)) if word == "result")
-                        || self.tokens.get(at + 3) != Some(&Token::Comma)
-                    {
-                        return Err(self.error(
-                            "`allocates` names the allocation the function returns: `allocates(result, n)`",
-                        ));
-                    }
-                    if allocates_result {
-                        return Err(self.error("a function states `allocates` once"));
-                    }
-                    allocates_result = true;
-                    self.tokens[at] = Token::Ident("allocation".to_string());
-                    let resource = self.parse_function_contract_memory_binding();
-                    self.tokens[at] = Token::Ident("allocates".to_string());
-                    let resource = resource?;
-                    let proof = self.parse_proof_clause_or_default()?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
-                            .map_err(|message| self.error(message))?;
-                    self.record_callee_resource_binder(
-                        signature.name(),
-                        &binder_resource,
-                        &parameter_names_in_order,
-                        CalleeResourceBinderKind::Produced,
-                    );
-                    ensure_kinds.push(ClaimClauseKind::Produces);
-                    clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: false,
-                                view_source: None,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
-                }
-                Some("produces") => {
-                    self.position += 1;
-                    if self.peek_ident() == Some("view") && self.peek_next() == Some(&Token::LParen)
-                    {
-                        let explicit_source = self.matching_parentheses[self.position + 1]
-                            .is_some_and(|close| matches!(self.tokens.get(close + 1), Some(Token::Ident(keyword)) if keyword == "from"));
-                        let declared_resource = self
-                            .symbols
-                            .declares(names::DeclarationKind::Resource, "view")
-                            || self.declared_resource_fields.contains_key("view");
-                        if explicit_source || !declared_resource {
-                            self.position += 2;
-                            let resource = self.parse_resource_target(ResourceAccessMode::View)?;
-                            if !matches!(resource, ResourceClause::ViewMemory(_)) {
-                                return Err(
-                                    self.error("a produced view must name one memory range")
-                                );
-                            }
-                            self.expect(Token::RParen)?;
-                            let source = if explicit_source {
-                                self.expect_ident_spelling("from")?;
-                                Some(self.parse_view_source(&view_inputs, shared_object_view)?)
-                            } else {
-                                None
-                            };
-                            let proof = self.parse_proof_clause_or_default()?;
-                            ensure_kinds.push(ClaimClauseKind::Produces);
-                            clause_positions.push(clause_start.clone());
-                            ensures.push(
-                                apply_contract_lets_to_ensure_clause(
-                                    EnsureClause {
-                                        refinement: None,
-                                        proof_bindings: Vec::new(),
-                                        proof_goal: None,
-                                        name: None,
-                                        ensure: Ensure::Resource(resource),
-                                        proof,
-                                        borrowed: false,
-                                        view_source: source,
-                                        condition: None,
-                                    },
-                                    &contract_lets,
-                                )
-                                .map_err(|message| self.error(message))?,
-                            );
-                            continue;
-                        }
-                    }
-                    let resource = self.parse_function_contract_memory_binding()?;
-                    let view_source = if self.peek_ident() == Some("from") {
-                        if !matches!(resource, ResourceClause::Declared { .. }) {
+                Some(keyword @ ("allocates" | "produces"))
+                    if keyword == "produces" || self.peek_next() == Some(&Token::LParen) =>
+                {
+                    let (resource, view_source) = if keyword == "allocates" {
+                        // `allocates(result, n)` is `produces allocation(result, n)`
+                        // of an allocation the call creates: no pointer that existed
+                        // before the call reaches it, as none reaches `malloc`'s.
+                        let at = self.position;
+                        if !matches!(self.tokens.get(at + 2), Some(Token::Ident(word)) if word == "result")
+                            || self.tokens.get(at + 3) != Some(&Token::Comma)
+                        {
                             return Err(self.error(
-                                "`from` requires a produced view or an unnamed composite resource",
+                                "`allocates` names the allocation the function returns: `allocates(result, n)`",
                             ));
                         }
-                        self.position += 1;
-                        Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                        if allocates_result {
+                            return Err(self.error("a function states `allocates` once"));
+                        }
+                        allocates_result = true;
+                        self.tokens[at] = Token::Ident("allocation".to_string());
+                        let resource = self.parse_function_contract_memory_binding();
+                        self.tokens[at] = Token::Ident("allocates".to_string());
+                        (resource?, None)
                     } else {
-                        None
+                        self.position += 1;
+                        if self.peek_ident() == Some("view")
+                            && self.peek_next() == Some(&Token::LParen)
+                        {
+                            let explicit_source = self.matching_parentheses[self.position + 1]
+                                .is_some_and(|close| matches!(self.tokens.get(close + 1), Some(Token::Ident(keyword)) if keyword == "from"));
+                            let declared_resource = self
+                                .symbols
+                                .declares(names::DeclarationKind::Resource, "view")
+                                || self.declared_resource_fields.contains_key("view");
+                            if explicit_source || !declared_resource {
+                                self.position += 2;
+                                let resource =
+                                    self.parse_resource_target(ResourceAccessMode::View)?;
+                                if !matches!(resource, ResourceClause::ViewMemory(_)) {
+                                    return Err(
+                                        self.error("a produced view must name one memory range")
+                                    );
+                                }
+                                self.expect(Token::RParen)?;
+                                let source = if explicit_source {
+                                    self.expect_ident_spelling("from")?;
+                                    Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                                } else {
+                                    None
+                                };
+                                let proof = self.parse_proof_clause_or_default()?;
+                                ensure_kinds.push(ClaimClauseKind::Produces);
+                                clause_positions.push(clause_start.clone());
+                                ensures.push(
+                                    apply_contract_lets_to_ensure_clause(
+                                        EnsureClause {
+                                            refinement: None,
+                                            proof_bindings: Vec::new(),
+                                            proof_goal: None,
+                                            name: None,
+                                            ensure: Ensure::Resource(resource),
+                                            proof,
+                                            borrowed: false,
+                                            view_source: source,
+                                            condition: None,
+                                        },
+                                        &contract_lets,
+                                    )
+                                    .map_err(|message| self.error(message))?,
+                                );
+                                continue;
+                            }
+                        }
+                        let resource = self.parse_function_contract_memory_binding()?;
+                        let view_source = if self.peek_ident() == Some("from") {
+                            if !matches!(resource, ResourceClause::Declared { .. }) {
+                                return Err(self.error(
+                                    "`from` requires a produced view or an unnamed composite resource",
+                                ));
+                            }
+                            self.position += 1;
+                            Some(self.parse_view_source(&view_inputs, shared_object_view)?)
+                        } else {
+                            None
+                        };
+                        (resource, view_source)
                     };
                     let proof = self.parse_proof_clause_or_default()?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
-                            .map_err(|message| self.error(message))?;
+                    let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)
+                        .map_err(|message| self.error(message))?;
                     self.record_callee_resource_binder(
                         signature.name(),
-                        &binder_resource,
+                        &resource,
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Produced,
                     );
                     ensure_kinds.push(ClaimClauseKind::Produces);
                     clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: false,
-                                view_source,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    ensures.push(resource_ensure(
+                        resource,
+                        proof,
+                        &contract_lets,
+                        false,
+                        view_source,
+                    ));
                 }
                 Some("constructs") => {
                     self.position += 1;
@@ -6322,6 +6316,20 @@ impl Parser {
             witness_count,
             allocates_result,
         })
+    }
+
+    fn push_contract_let(
+        &mut self,
+        bindings: &mut Vec<ContractLetBinding>,
+        binding: ContractLetBinding,
+    ) {
+        // Keep the integer literal context active for clauses that use this binding.
+        if matches!(binding.click_type, Some(ClickType::Integer)) {
+            self.integer_literal_context = true;
+            self.names
+                .insert(NameKind::IntegerLet, binding.name.clone());
+        }
+        bindings.push(binding);
     }
 
     fn parse_contract_let_binding(&mut self) -> Result<ContractLetBinding, ClickError> {
@@ -7056,7 +7064,7 @@ impl Parser {
                 // Click's untyped pointer, an address and a provenance with
                 // no pointee type. A function head writes its language's
                 // type, so there the name is left to a C typedef.
-                "Pointer" if !self.exact_long_rank => InterfaceType::Opaque.ptr(),
+                UNTYPED_POINTER_TYPE if !self.exact_long_rank => InterfaceType::Opaque.ptr(),
                 "int8" | "int8_t" => InterfaceType::Int8,
                 "int16" | "int16_t" => InterfaceType::Int16,
                 "int32" | "int32_t" => InterfaceType::Int32,
@@ -7866,7 +7874,7 @@ impl Parser {
             return Ok(ResourceSubject::Emp);
         }
         if let Some((receiver, width)) = self.object_resource_selector() {
-            let name = rust_trait_objects::object_resource_spelling(receiver);
+            let name = object_model::object_resource_spelling(receiver);
             if let Some(identity) = self
                 .names
                 .resource_bindings
@@ -8423,9 +8431,10 @@ impl Parser {
         // An unbound named-contract step uses the ordinary contract checker,
         // which can give a combined input-map and output-pattern hint.
         let plain_contract_step = named_contract && output.is_none() && bound.is_empty();
-        // A direct named step with an omitted or empty input map can use
+        // Direct named steps and tactic calls with no input entries use
         // the same unique-instance binding as a bare step.
-        let infer_inputs = named_function && binding_contract.is_none() && bound.is_empty();
+        let infer_inputs =
+            (tactic || named_function) && binding_contract.is_none() && bound.is_empty();
         if !plain_contract_step
             && let Some((missing, _)) = declared.iter().find(|(name, entry)| {
                 (entry.kind == CalleeResourceBinderKind::Type
@@ -8995,8 +9004,18 @@ impl Parser {
             }
             None => self.fresh_resource_identity(Some(resource_name)),
         };
+        Ok(self.bind_named_resource(name, resource_name.clone(), identity, resource))
+    }
+
+    fn bind_named_resource(
+        &mut self,
+        name: String,
+        resource_name: String,
+        identity: crate::kernel::ResourceBinder,
+        resource: ResourceClause,
+    ) -> ResourceClause {
         self.names
-            .bind_instance(name.clone(), (identity, resource_name.clone()));
+            .bind_instance(name.clone(), (identity, resource_name));
         let target = ResourceClause::Named {
             binding: ResourceInstanceBinding {
                 unnamed: false,
@@ -9012,7 +9031,7 @@ impl Parser {
             resource: Box::new(resource),
         };
         self.names.set_instance_target(name, target.clone());
-        Ok(target)
+        target
     }
 
     /// Whether every field of `resource` is hidden: it declares none and
@@ -9155,8 +9174,10 @@ impl Parser {
     fn parse_apply_target(&mut self) -> Result<ProofTactic, ClickError> {
         // A whole call names a proof callable. A call inside a larger expression
         // belongs to the proposition, as in `apply(p(x) implies q(x))`.
+        // A whole `exact(x)` can name a theorem. The memory expression
+        // `exact(x)` alone cannot be an implication fact.
         if let Some(name) = self.peek_ident()
-            && !matches!(name, "at" | "old" | "exact" | "forall" | "exists")
+            && !matches!(name, "at" | "old" | "forall" | "exists")
             && self.peek_next() == Some(&Token::LParen)
             && self.matching_parentheses[self.position + 1]
                 .is_some_and(|end| self.tokens.get(end + 1) == Some(&Token::RParen))
@@ -9179,10 +9200,21 @@ impl Parser {
     }
 
     fn parse_reveal_target(&mut self) -> Result<SyntaxProposition, ClickError> {
-        if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
+        if matches!(self.peek_ident(), Some("old" | "at"))
+            && self.peek_next() == Some(&Token::LParen)
+        {
+            let old = self.peek_ident() == Some("old");
             self.position += 2;
-            let selector = self.parse_program_point_selector()?;
-            self.expect(Token::Comma)?;
+            let selector = if old {
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                })
+            } else {
+                let selector = self.parse_program_point_selector()?;
+                self.expect(Token::Comma)?;
+                selector
+            };
             let proposition = self.parse_grouped_argument(Self::parse_reveal_application)?;
             self.expect(Token::RParen)?;
             return Ok(SyntaxProposition::At {
@@ -9607,37 +9639,30 @@ impl Parser {
     }
 
     fn parse_proposition_or(&mut self) -> Result<PropositionOrCall, ClickError> {
-        let mut proposition = self.parse_proposition_and()?;
-        let mut operands = 1;
-        while self.peek_ident() == Some("or") {
-            if operands >= EXPRESSION_CHAIN_LIMIT {
-                return Err(self.error(format!(
-                    "proposition operator nesting exceeds Click's supported depth of {EXPRESSION_CHAIN_LIMIT}"
-                )));
-            }
-            self.position += 1;
-            let right = self.parse_proposition_and()?;
-            proposition = PropositionOrCall::Proposition(SyntaxProposition::Or(
-                Box::new(proposition.into_proposition(self)),
-                Box::new(right.into_proposition(self)),
-            ));
-            operands += 1;
-        }
-        Ok(proposition)
+        self.parse_proposition_chain("or", Self::parse_proposition_and, SyntaxProposition::Or)
     }
 
     fn parse_proposition_and(&mut self) -> Result<PropositionOrCall, ClickError> {
-        let mut proposition = self.parse_proposition_not()?;
+        self.parse_proposition_chain("and", Self::parse_proposition_not, SyntaxProposition::And)
+    }
+
+    fn parse_proposition_chain(
+        &mut self,
+        operator: &str,
+        operand: fn(&mut Self) -> Result<PropositionOrCall, ClickError>,
+        combine: fn(Box<SyntaxProposition>, Box<SyntaxProposition>) -> SyntaxProposition,
+    ) -> Result<PropositionOrCall, ClickError> {
+        let mut proposition = operand(self)?;
         let mut operands = 1;
-        while self.peek_ident() == Some("and") {
+        while self.peek_ident() == Some(operator) {
             if operands >= EXPRESSION_CHAIN_LIMIT {
                 return Err(self.error(format!(
                     "proposition operator nesting exceeds Click's supported depth of {EXPRESSION_CHAIN_LIMIT}"
                 )));
             }
             self.position += 1;
-            let right = self.parse_proposition_not()?;
-            proposition = PropositionOrCall::Proposition(SyntaxProposition::And(
+            let right = operand(self)?;
+            proposition = PropositionOrCall::Proposition(combine(
                 Box::new(proposition.into_proposition(self)),
                 Box::new(right.into_proposition(self)),
             ));
@@ -9677,10 +9702,17 @@ impl Parser {
         };
         let standalone = matches!(
             self.peek_next(),
-            None | Some(Token::Semicolon | Token::RParen | Token::RBrace | Token::Comma)
+            None | Some(
+                Token::Semicolon
+                    | Token::RParen
+                    | Token::RBrace
+                    | Token::Comma
+                    | Token::LBrace
+                    | Token::FatArrow
+            )
         ) || matches!(
             self.tokens.get(self.position + 1),
-            Some(Token::Ident(next)) if matches!(next.as_str(), "and" | "or" | "implies" | "by")
+            Some(Token::Ident(next)) if matches!(next.as_str(), "and" | "or" | "implies" | "by" | "ensuring")
         );
         standalone.then_some(name.as_str())
     }
@@ -9689,8 +9721,8 @@ impl Parser {
         if let Some(name) = self.standalone_proposition_name()
             && !self.quantifier_binders.iter().any(|binder| binder == name)
         {
-            if let Some(proposition) = self.names.fact_names.get(name) {
-                let proposition = proposition.clone();
+            if self.names.fact_names.contains_key(name) {
+                let proposition = SyntaxProposition::Value(SyntaxTerm::Binding(name.to_owned()));
                 self.position += 1;
                 return Ok(PropositionOrCall::Proposition(proposition));
             }
@@ -9768,31 +9800,9 @@ impl Parser {
                     })
                 });
             if proposition_at_program_point.is_ok()
-                && !matches!(
-                    self.peek(),
-                    Some(
-                        Token::EqualEqual
-                            | Token::BangEqual
-                            | Token::LessThan
-                            | Token::LessEqual
-                            | Token::GreaterThan
-                            | Token::GreaterEqual
-                            | Token::Plus
-                            | Token::Minus
-                            | Token::Star
-                            | Token::Slash
-                            | Token::Percent
-                            | Token::ShiftLeft
-                            | Token::ShiftRight
-                            | Token::Amp
-                            | Token::Pipe
-                            | Token::Caret
-                            | Token::LBracket
-                            | Token::Arrow
-                            | Token::Dot
-                            | Token::DotDot
-                    )
-                )
+                && !self.peek().is_some_and(|token| {
+                    token.continues_expression() || matches!(token, Token::DotDot)
+                })
                 && !matches!(self.peek_ident(), Some("as" | "in"))
             {
                 // Refuse only once the proposition reading is chosen, so the
@@ -9964,7 +9974,7 @@ impl Parser {
             }
             let start = self.position;
             let (name, arguments) = self.parse_call_arguments("predicate or function name")?;
-            if let Some(classification) = float_classification_from_name(&name) {
+            if let Some(classification) = syntax::CFloatClassification::from_name(&name) {
                 let [expression] = arguments.as_slice() else {
                     return Err(self.error(format!(
                         "floating-point classification `{name}` expects one argument"
@@ -11074,16 +11084,14 @@ impl Parser {
         }
         let output = self.parse_let_output_pattern()?;
         self.expect(Token::Equal)?;
-        if self.peek_ident() == Some("obtain") && !self.tactic_names.contains("obtain") {
+        if self.peek_ident() == Some("obtain") {
             self.position += 1;
             let CallOutputPattern::Single(name) = output else {
                 return Err(self.error("use positional witness names on the left of `obtain`"));
             };
             return self.parse_obtain(vec![name]);
         }
-        if matches!(self.peek_ident(), Some("intro" | "induct"))
-            && !self.tactic_names.contains(self.peek_ident().unwrap())
-        {
+        if matches!(self.peek_ident(), Some("intro" | "induct")) {
             let tactic = self.expect_ident("binding-producing tactic")?;
             let CallOutputPattern::Single(name) = output else {
                 return Err(self.error(format!(
@@ -11509,6 +11517,15 @@ impl Parser {
         }
     }
 
+    fn fact_shape<'a>(&'a self, proposition: &'a SyntaxProposition) -> &'a SyntaxProposition {
+        if let SyntaxProposition::Value(SyntaxTerm::Binding(name)) = proposition
+            && let Some(shape) = self.names.fact_names.get(name)
+        {
+            return shape;
+        }
+        proposition
+    }
+
     /// Parse the source before adding any of the output names to scope.
     #[inline(never)]
     fn parse_obtain(&mut self, names: Vec<String>) -> Result<ProofTactic, ClickError> {
@@ -11516,21 +11533,19 @@ impl Parser {
         let proposition = self.parse_proposition()?;
         self.expect(Token::RParen)?;
         self.expect(Token::Semicolon)?;
-        let mut source = match &proposition {
+        let shape = self.fact_shape(&proposition).clone();
+        let mut source = match &shape {
             SyntaxProposition::At { proposition, .. } => proposition.as_ref(),
             proposition => proposition,
         };
         let mut bindings = Vec::with_capacity(names.len());
         let previous_integer_context = self.integer_literal_context;
-        let binding_count = names.len();
-        for (index, name) in names.into_iter().enumerate() {
+        for name in names {
             let (click_type, body) = match source {
                 SyntaxProposition::Exists {
                     click_type, body, ..
                 } => (Some(click_type.clone()), body.as_ref()),
-                SyntaxProposition::RangeAny { body, .. } if index + 1 == binding_count => {
-                    (None, body.as_ref())
-                }
+                SyntaxProposition::RangeAny { body, .. } => (None, body.as_ref()),
                 _ => return Err(self.error(
                     "`obtain` needs an existential proposition with at least one binder per output",
                 )),
@@ -11654,13 +11669,12 @@ impl Parser {
         if let Some(name) = &name {
             self.names.fact_names_being_proved.remove(name);
         }
-        let have = have?;
-        if let (Some(name), ProofTactic::Have(have)) = (name, &have) {
+        let mut have = have?;
+        if let (Some(name), ProofTactic::Have(have)) = (name, &mut have) {
+            have.name = Some(name.clone());
             self.names.ended_fact_names.remove(&name);
-            let previous = self
-                .names
-                .fact_names
-                .insert(name.clone(), have.proposition.clone());
+            let shape = self.fact_shape(&have.proposition).clone();
+            let previous = self.names.fact_names.insert(name.clone(), shape);
             self.names.undo.push(ShadowRestore::Fact { name, previous });
         }
         Ok(have)
@@ -11690,6 +11704,7 @@ impl Parser {
         if self.peek() == Some(&Token::Semicolon) {
             self.position += 1;
             return Ok(ProofTactic::Have(ProofHave {
+                name: None,
                 proposition,
                 proof: have_proof_as_written_in_full(SourceProof::Tactic(SmartTactic::Solve)),
             }));
@@ -11706,6 +11721,7 @@ impl Parser {
         // one proof step. They are one syntax tree too, so every
         // consumer proves and reports them the same way.
         Ok(ProofTactic::Have(ProofHave {
+            name: None,
             proposition,
             proof: have_proof_as_written_in_full(proof),
         }))
@@ -12310,19 +12326,11 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 let target = self.parse_grouped_argument(Self::parse_apply_target)?;
                 self.expect(Token::RParen)?;
-                if let ProofTactic::ApplyFact(_) = target {
-                    if self.peek_ident() == Some("using") {
-                        return Err(self.error(
-                            "implication application takes no `using` list; write `apply(fact)`",
-                        ));
-                    }
-                    self.skip_redundant_semicolon();
-                    return Ok(target);
-                }
                 if self.peek_ident() == Some("using") {
-                    return Err(self.error(
-                        "application takes no `using` list; write `apply(name(args))`",
-                    ));
+                    return Err(self.error(match target {
+                        ProofTactic::ApplyFact(_) => "implication application takes no `using` list; write `apply(fact)`",
+                        _ => "application takes no `using` list; write `apply(name(args))`",
+                    }));
                 }
                 target
             }
@@ -12413,18 +12421,6 @@ impl Parser {
                 return Err(self.error(
                     "`normalize()` was removed. Use `close()` or `deduce(...)`",
                 ));
-            }
-            "preserve" => {
-                self.expect(Token::LParen)?;
-                let resource = self.parse_resource_subject()?;
-                self.expect(Token::Comma)?;
-                let region = self.parse_grouped_argument(Self::parse_code_region_ref)?;
-                self.expect(Token::RParen)?;
-                let separation = SyntaxProposition::Separate {
-                    left: ResourceSubject::Footprint(region),
-                    right: resource,
-                };
-                ProofTactic::Preserve(separation)
             }
             "intro" => return self.parse_intro_tactic(),
             "split" | "left" | "right" => {
@@ -12578,24 +12574,7 @@ impl Parser {
             }
             None => self.fresh_resource_identity(Some(resource_name)),
         };
-        self.names
-            .bind_instance(name.clone(), (identity, resource_name.clone()));
-        let target = ResourceClause::Named {
-            binding: ResourceInstanceBinding {
-                unnamed: false,
-                name: name.clone(),
-                identity,
-                children: vec![],
-                schema: None,
-                fields: None,
-                fold_fields: None,
-                child_bindings: None,
-                from_call: false,
-            },
-            resource: Box::new(resource),
-        };
-        self.names.set_instance_target(name, target.clone());
-        Ok(target)
+        Ok(self.bind_named_resource(name, resource_name.clone(), identity, resource))
     }
 
     /// An else spine represents successive cases, including sequential C
@@ -12732,6 +12711,7 @@ impl Parser {
                 entries.push(StepRequirement {
                     label,
                     have: ProofHave {
+                        name: None,
                         proposition,
                         proof: have_proof_as_written_in_full(proof),
                     },
@@ -13268,7 +13248,13 @@ impl Parser {
     }
 
     fn parse_ensure_expression(&mut self) -> Result<CExpression, ClickError> {
-        self.parse_ensure_bitwise_or()
+        let first = self.parse_ensure_unary()?;
+        self.parse_binary_suffix(
+            first,
+            |token| binary_operator(token).map(|(level, _, program)| (level, program)),
+            Self::parse_ensure_unary,
+            |_, _, _| Ok(()),
+        )
     }
 
     fn resource_expression_follows(&mut self) -> bool {
@@ -13292,7 +13278,10 @@ impl Parser {
             self.resource_parameters.contains_key(name)
                 || self.empty_resource_token_len(self.position).is_some()
                 || (name == "memory" && self.peek_next() == Some(&Token::LParen))
+                // A lexical value (such as a match arm's parameter) can
+                // shadow a resource instance in an expanded expression.
                 || (self.names.resource_bindings.contains_key(name)
+                    && !self.names.contains(NameKind::ContractBinding, name)
                     && !matches!(self.peek_next(), Some(Token::Dot | Token::LParen)))
         });
         self.position = saved;
@@ -13305,26 +13294,40 @@ impl Parser {
                 .parse_resource_subject()
                 .map(|r| SyntaxTerm::Resource(Box::new(r)));
         }
-        let first = self.parse_contract_unary()?;
-        self.parse_contract_binary_suffix(first)
+        let first = self.parse_binary_operand()?;
+        let rust = self.verifies_rust();
+        self.parse_binary_suffix(
+            first,
+            |token| contract_binary_operator(token, rust),
+            Self::parse_binary_operand,
+            |parser, left, right| {
+                // Rust slice arithmetic must name the data pointer explicitly.
+                parser.refuse_rust_slice_arithmetic(left)?;
+                parser.refuse_rust_slice_arithmetic(right)
+            },
+        )
     }
 
-    // Keep the operator stacks out of the recursive primary-expression
-    // parser frame. A nested conditional retains only the small dispatcher
-    // above while its child expression is parsed.
+    // Keep the operator stacks out of the recursive primary-expression frame.
     #[inline(never)]
-    fn parse_contract_binary_suffix(
+    fn parse_binary_suffix<T>(
         &mut self,
-        first: SyntaxTerm,
-    ) -> Result<SyntaxTerm, ClickError> {
-        let mut values = vec![self.parse_casts(first)?];
-        let mut operators: Vec<(usize, ContractBinaryConstructor)> = Vec::new();
+        first: T,
+        operator: impl Fn(&Token) -> Option<(usize, BinaryConstructor<T>)>,
+        operand: impl Fn(&mut Self) -> Result<T, ClickError>,
+        check_additive: impl Fn(&Self, &T, &T) -> Result<(), ClickError>,
+    ) -> Result<T, ClickError> {
+        if self.peek().and_then(&operator).is_none() {
+            return Ok(first);
+        }
+        let mut values = vec![first];
+        let mut operators: Vec<(usize, BinaryConstructor<T>)> = Vec::new();
         // Each precedence level has the same independently enforced chain
         // limit as the former recursive-descent level. A lower-precedence
         // operator starts a new higher-precedence segment.
         let mut operands_by_precedence = [0usize; 7];
 
-        while let Some((precedence, constructor)) = self.peek().and_then(contract_binary_operator) {
+        while let Some((precedence, constructor)) = self.peek().and_then(&operator) {
             let operands = &mut operands_by_precedence[precedence];
             if *operands == 0 {
                 *operands = 1;
@@ -13338,39 +13341,19 @@ impl Parser {
                 .is_some_and(|(pending_precedence, _)| *pending_precedence >= precedence)
             {
                 let (_, pending) = operators.pop().expect("the operator stack is nonempty");
-                reduce_contract_binary_expression(&mut values, pending);
+                reduce_binary_expression(&mut values, pending);
             }
+            let additive = matches!(self.peek(), Some(Token::Plus | Token::Minus));
             self.position += 1;
-            let constructor = if self.verifies_rust() {
-                match self.tokens.get(self.position - 1) {
-                    Some(Token::ShiftLeft) => {
-                        SyntaxTerm::RustShiftLeft as ContractBinaryConstructor
-                    }
-                    Some(Token::ShiftRight) => {
-                        SyntaxTerm::RustShiftRight as ContractBinaryConstructor
-                    }
-                    _ => constructor,
-                }
-            } else {
-                constructor
-            };
-            let additive = matches!(
-                self.tokens.get(self.position - 1),
-                Some(Token::Plus | Token::Minus)
-            );
             operators.push((precedence, constructor));
-            values.push(self.parse_binary_operand()?);
-            // A Rust slice is one value, not its data pointer, so pointer
-            // arithmetic is written on `s.as_ptr()` (`design/rust-slice-values.md`,
-            // step 3b).
+            values.push(operand(self)?);
             if additive && let [.., left, right] = values.as_slice() {
-                self.refuse_rust_slice_arithmetic(left)?;
-                self.refuse_rust_slice_arithmetic(right)?;
+                check_additive(self, left, right)?;
             }
         }
 
         while let Some((_, constructor)) = operators.pop() {
-            reduce_contract_binary_expression(&mut values, constructor);
+            reduce_binary_expression(&mut values, constructor);
         }
         Ok(values
             .pop()
@@ -13833,8 +13816,11 @@ impl Parser {
                 if let Some(base_struct_name) = struct_name
                     && self.struct_layouts.contains_key(base_struct_name)
                 {
-                    let field =
-                        self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
+                    let field = self.resolve_struct_field_metadata(
+                        base_struct_name,
+                        &field_name,
+                        FieldUse::Resource,
+                    )?;
                     if field
                         .interface_type
                         .without_array_bounds()
@@ -13907,7 +13893,11 @@ impl Parser {
             } else if let Some(base_struct_name) = struct_name
                 && self.struct_layouts.contains_key(base_struct_name)
             {
-                let field = self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
+                let field = self.resolve_struct_field_metadata(
+                    base_struct_name,
+                    &field_name,
+                    FieldUse::Resource,
+                )?;
                 dereferences_pointer = field.interface_type.is_thin_pointer();
                 field_type = field.value_type();
                 let pointer = self.member_field_pointer(base, &field);
@@ -14475,10 +14465,9 @@ impl Parser {
                 "unknown embedded struct declaration `{struct_name}`"
             ))
         })?;
-        let mut fields = layout.fields().iter().collect::<Vec<_>>();
-        fields.sort_by_key(|(name, field)| (field.offset_bytes(), (*name).clone()));
-        for (field_name, _field) in fields {
-            let resolved = self.resolve_struct_field_metadata(struct_name, field_name)?;
+        for (field_name, _) in layout.fields_in_order() {
+            let resolved =
+                self.resolve_struct_field_metadata(struct_name, field_name, FieldUse::Resource)?;
             let full_name = format!("{name_prefix}.{field_name}");
             if let Some(nested_name) = resolved.interface_type.without_array_bounds().struct_name()
             {
@@ -14585,7 +14574,8 @@ impl Parser {
         surface_base: Option<SyntaxTerm>,
         field_name: &str,
     ) -> Result<ContractSegment, ClickError> {
-        let Some(field) = self.resolve_field_metadata(&base, field_name)? else {
+        let Some(field) = self.resolve_field_metadata(&base, field_name, FieldUse::Resource)?
+        else {
             // A base whose layout this parse cannot name, such as a loaded
             // pointer, keeps its field name for later lowering to resolve.
             return Ok(ContractSegment {
@@ -14710,7 +14700,7 @@ impl Parser {
         self.refuse_trait_receiver_field(
             named_place_base(&base).and_then(crate::kernel::BindingName::named),
         )?;
-        let Some(field) = self.resolve_field_metadata(&base, field_name)? else {
+        let Some(field) = self.resolve_field_metadata(&base, field_name, FieldUse::Load)? else {
             return Ok(ProgramExpression::Load(Box::new(base)));
         };
         Ok(ProgramExpression::TypedLoad {
@@ -14754,8 +14744,9 @@ impl Parser {
             _ => None,
         };
         if let Some(struct_name) = struct_name {
-            let field = self.resolve_struct_field_metadata(struct_name, field_name)?;
-            let pointer = self.offset_c_field_pointer(base.clone(), field.offset.concrete());
+            let field =
+                self.resolve_struct_field_metadata(struct_name, field_name, FieldUse::Load)?;
+            let pointer = offset_c_field_pointer(base.clone(), field.offset.concrete());
             return Ok(Some(
                 if let Some(union_name) = field.interface_type.union_name() {
                     CExpression::UnionAddress {
@@ -14780,7 +14771,8 @@ impl Parser {
         }
         if let CExpression::UnionAddress { union_name, .. } = &base {
             let field = self.resolve_union_field_metadata(union_name, field_name)?;
-            let pointer = self.offset_c_field_pointer(base.clone(), field.offset.concrete());
+            let union_name = union_name.clone();
+            let pointer = offset_c_field_pointer(base, field.offset.concrete());
             let pointer = if field.is_flat_array() {
                 CExpression::Subobject {
                     pointer: Box::new(pointer),
@@ -14792,7 +14784,7 @@ impl Parser {
             return Ok(Some(CExpression::UnionField {
                 pointer: Box::new(pointer),
                 field_type: field.interface_type,
-                union_name: union_name.clone(),
+                union_name,
                 pointee_constant: field.pointee_constant,
             }));
         }
@@ -14803,6 +14795,7 @@ impl Parser {
         &self,
         base: &ProgramExpression,
         field_name: &str,
+        usage: FieldUse,
     ) -> Result<Option<ResolvedField>, ClickError> {
         let Some(base_name) = named_place_base(base) else {
             return Ok(None);
@@ -14816,7 +14809,7 @@ impl Parser {
         if !self.struct_layouts.contains_key(struct_name) {
             return Ok(None);
         }
-        self.resolve_struct_field_metadata(struct_name, field_name)
+        self.resolve_struct_field_metadata(struct_name, field_name, usage)
             .map(Some)
     }
 
@@ -14868,6 +14861,12 @@ impl Parser {
     /// `struct_name`: its fields are the struct's, each the value its field
     /// holds, an embedded struct's its own struct value. A struct with an
     /// array, union or bit field has no value here.
+    fn cached_struct_value(&self, name: &str) -> &super::struct_values::StructValue {
+        self.struct_value_types[name]
+            .struct_value()
+            .expect("struct value type records its fields")
+    }
+
     fn struct_value_type(&mut self, struct_name: &str) -> Result<String, ClickError> {
         if let Some(definition) = self.struct_value_types.get(struct_name) {
             return Ok(definition.name.clone());
@@ -15072,13 +15071,8 @@ impl Parser {
             }
         }
         self.expect(Token::RBrace)?;
-        let layout = self
-            .struct_layouts
-            .get(&struct_name)
-            .cloned()
-            .expect("the struct's value type was formed from its layout");
         let mut arguments = Vec::new();
-        for (field, _) in layout.fields_in_order() {
+        for field in self.cached_struct_value(&struct_name).fields() {
             let Some(value) = values.remove(field) else {
                 return Err(self.error(format!("the struct value has no field `{field}`")));
             };
@@ -15146,12 +15140,7 @@ impl Parser {
         struct_name: &str,
     ) -> Result<SyntaxTerm, ClickError> {
         let type_name = self.struct_value_type(struct_name)?;
-        let layout = self
-            .struct_layouts
-            .get(struct_name)
-            .cloned()
-            .expect("the struct's value type was formed from its layout");
-        let surface_base = place.clone();
+        let value = self.cached_struct_value(struct_name).clone();
         let base = match &place {
             SyntaxTerm::Old(inner)
             | SyntaxTerm::Exact(inner)
@@ -15162,13 +15151,13 @@ impl Parser {
         }
         .ok_or_else(|| self.error("a struct value requires a C pointer expression"))?;
         let mut arguments = Vec::new();
-        for (field_name, _) in layout.fields_in_order() {
-            let field_name = field_name.to_string();
-            let field = self.resolve_struct_field_metadata(struct_name, &field_name)?;
+        for field_name in value.fields() {
+            let field =
+                self.resolve_struct_field_metadata(struct_name, field_name, FieldUse::Load)?;
             let pointer = self.member_field_pointer(base.clone(), &field);
             let access = SyntaxTerm::Field {
-                base: Box::new(surface_base.clone()),
-                field: field_name,
+                base: Box::new(place.clone()),
+                field: field_name.clone(),
                 field_type: field.value_type(),
                 lowered: lowered_field_expression(pointer, &field),
                 offset_bytes: field.offset,
@@ -15317,6 +15306,7 @@ impl Parser {
         &self,
         struct_name: &str,
         field_name: &str,
+        usage: FieldUse,
     ) -> Result<ResolvedField, ClickError> {
         let Some(layout) = self.struct_layouts.get(struct_name) else {
             return Err(self.error(format!("unknown struct declaration `{struct_name}`")));
@@ -15334,11 +15324,11 @@ impl Parser {
         // A field's resource slot runs to the next field's offset (or the
         // struct's end), so ownership covers trailing alignment padding:
         // padding belongs to the object and no one else can own it.
-        let slot_end_bytes = match field.offset().bytes() {
+        let slot_end_bytes = match (usage, field.offset().bytes()) {
             // A fixed-prefix field of a symbolic layout ends its slot at the
             // next field at a number, else at its own bytes: the fields
             // after it are at terms.
-            Some(offset) => layout
+            (FieldUse::Resource, Some(offset)) => layout
                 .fields()
                 .values()
                 .filter_map(|other| other.offset().bytes())
@@ -15350,8 +15340,7 @@ impl Parser {
                         .bytes()
                         .unwrap_or_else(|| offset + field.extent().bytes().unwrap_or(0))
                 }),
-            // A symbolic layout's field slot is exactly its extent.
-            None => 0,
+            _ => 0,
         };
         Ok(ResolvedField {
             interface_type: field.interface_type(),
@@ -15441,7 +15430,7 @@ impl Parser {
         base: ProgramExpression,
         field: &ResolvedField,
     ) -> ProgramExpression {
-        let pointer = self.offset_field_pointer(base, field.offset);
+        let pointer = crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
         if field.byte_width == 0 {
             return pointer;
         }
@@ -15459,26 +15448,7 @@ impl Parser {
         if field.is_flat_array() {
             self.member_field_pointer(base, field)
         } else {
-            self.offset_field_pointer(base, field.offset)
-        }
-    }
-
-    fn offset_field_pointer(
-        &self,
-        base: ProgramExpression,
-        offset: crate::kernel::LayoutOffset,
-    ) -> ProgramExpression {
-        crate::kernel::program_expression::pointer_offset_bytes(base, offset)
-    }
-
-    fn offset_c_field_pointer(&self, base: CExpression, offset_bytes: u32) -> CExpression {
-        if offset_bytes == 0 {
-            base
-        } else {
-            CExpression::PointerOffsetBytes {
-                pointer: Box::new(base),
-                bytes: offset_bytes,
-            }
+            crate::kernel::program_expression::pointer_offset_bytes(base, field.offset)
         }
     }
 
@@ -15621,7 +15591,7 @@ impl Parser {
     /// `verifying "f.c" as uint32` would otherwise read as a cast.
     fn refuse_cast_type_binder(&self, name: &str) -> Result<(), ClickError> {
         if rust_syntax::click_numeric_cast_type(name).is_some()
-            || name == rust_syntax::UNTYPED_POINTER_TYPE
+            || name == UNTYPED_POINTER_TYPE
             || (self.verifies_rust() && rust_syntax::rust_scalar_type(name).is_some())
         {
             return Err(self.error(format!(
@@ -15645,7 +15615,7 @@ impl Parser {
     }
 
     /// Whether a typed load `load<T>(p)` starts here. A type word, a
-    /// qualifier, or `struct` after `load <` makes it one, so a comparison
+    /// qualifier, or tag keyword after `load <` makes it one, so a comparison
     /// `load < x` of a value named `load` keeps its meaning.
     fn at_typed_load(&self) -> bool {
         self.peek_ident() == Some("load")
@@ -15741,6 +15711,19 @@ impl Parser {
         cast: StructPointerCast,
         source_operand: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
+        // A load written at `Pointer` carries the object's address and
+        // provenance. Its cast restores the declared pointee. Keep the
+        // Surface load, including `exact`, at its point of observation.
+        if !cast_operand_reads_another_point(&source_operand)
+            && self.contract_place_type(&source_operand) == Some(InterfaceType::Opaque.ptr())
+        {
+            return self.lower_qualified_click_cast(
+                ProgramType::struct_type(&cast.struct_name).ptr(),
+                cast.pointee_constant,
+                false,
+                source_operand,
+            );
+        }
         let Some(operand) = contract_expression_as_program_expression(&source_operand) else {
             return Err(self.error(
                 "struct pointer cast expects a current C `void *` expression; put old(...) around the whole cast for an entry-state value",
@@ -15943,6 +15926,11 @@ impl Parser {
         {
             return Err(self.error("a capturing C++ lambda cannot convert to a function pointer"));
         }
+        if self.peek() == Some(&Token::Amp)
+            && let Some(address) = self.try_qualified_function_address()?
+        {
+            return Ok(address);
+        }
         if self.peek() == Some(&Token::Amp) && self.at_reference_parameter_address() {
             return self.parse_reference_parameter_address();
         }
@@ -16048,6 +16036,39 @@ impl Parser {
         self.parse_contract_postfix_suffix(expression)
     }
 
+    /// Leave qualified objects and function-local statics to the lvalue parser.
+    fn try_qualified_function_address(&mut self) -> Result<Option<SyntaxTerm>, ClickError> {
+        let start = self.position;
+        self.position += 1;
+        if self.is_qualified_program_name() {
+            let (alias, name) = self.parse_c_source_member()?;
+            let source = self
+                .lookup_source_alias(&alias)?
+                .expect("known source alias");
+            let written = format!("{alias}::{name}");
+            if !matches!(
+                self.peek(),
+                Some(
+                    Token::ColonColon | Token::LParen | Token::LBracket | Token::Dot | Token::Arrow
+                )
+            ) && let Some(target) = self.qualified_functions.get(&(source.clone(), name))
+            {
+                let signature = target.signature.ok_or_else(|| {
+                    self.error(format!("unsupported function address `&{written}`"))
+                })?;
+                return Ok(Some(SyntaxTerm::CUnary {
+                    operand: Box::new(SyntaxTerm::Binding(written)),
+                    op: CUnaryOp::FunctionAddress {
+                        key: target.execution.clone(),
+                        signature,
+                    },
+                }));
+            }
+        }
+        self.position = start;
+        Ok(None)
+    }
+
     /// The function `&name` addresses at `&`, with its declared signature:
     /// `name` is a C function no value in scope shadows, and no postfix
     /// operator follows it.
@@ -16058,7 +16079,9 @@ impl Parser {
         if self.names.contains_any(NameKind::VALUES, name)
             || matches!(
                 self.tokens.get(self.position + 2),
-                Some(Token::LParen | Token::LBracket | Token::Dot | Token::Arrow)
+                Some(
+                    Token::ColonColon | Token::LParen | Token::LBracket | Token::Dot | Token::Arrow
+                )
             )
         {
             return None;
@@ -16616,8 +16639,11 @@ impl Parser {
                     } else if let Some(base_struct_name) = struct_name
                         && self.struct_layouts.contains_key(base_struct_name)
                     {
-                        let field =
-                            self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
+                        let field = self.resolve_struct_field_metadata(
+                            base_struct_name,
+                            &field_name,
+                            FieldUse::Load,
+                        )?;
                         let pointer = self.member_field_pointer(base, &field);
                         place_type = Some(field.interface_type);
                         struct_array_element_width = field.array_element_width();
@@ -16800,57 +16826,11 @@ impl Parser {
         found
     }
 
-    /// A source literal object: `f.string_literal(i)` or `"file.c"::f.string_literal(i)`.
-    fn take_string_literal_reference(&mut self) -> Result<Option<SyntaxTerm>, ClickError> {
-        let start = self.position;
-        let first = match self.peek() {
-            Some(Token::Ident(name)) => (false, name.clone()),
-            Some(Token::String(name)) => (true, name.clone()),
-            _ => return Ok(None),
-        };
-        self.position += 1;
-        let (source, function) = if self.peek() == Some(&Token::ColonColon) {
-            self.position += 1;
-            let Some(Token::Ident(function)) = self.peek() else {
-                self.position = start;
-                return Ok(None);
-            };
-            let function = function.clone();
-            self.position += 1;
-            let source = if first.0 {
-                first.1.clone()
-            } else {
-                // Source aliases use the same qualification as C objects.
-                match self.lookup_source_alias(&first.1)? {
-                    Some(source) => source.clone(),
-                    None => {
-                        self.position = start;
-                        return Ok(None);
-                    }
-                }
-            };
-            (Some(source), function)
-        } else {
-            if first.0 {
-                self.position = start;
-                return Ok(None);
-            }
-            if let Some((alias, name)) = first.1.split_once("::") {
-                let Some(source) = self.lookup_source_alias(alias)?.cloned() else {
-                    self.position = start;
-                    return Ok(None);
-                };
-                (Some(source), name.to_string())
-            } else {
-                (None, first.1.clone())
-            }
-        };
-        if self.peek() != Some(&Token::Dot)
-            || self.peek_next() != Some(&Token::Ident("string_literal".into()))
-        {
-            self.position = start;
-            return Ok(None);
-        }
+    fn finish_string_literal_reference(
+        &mut self,
+        source: Option<String>,
+        function: String,
+    ) -> Result<SyntaxTerm, ClickError> {
         self.position += 2;
         self.expect(Token::LParen)?;
         let ordinal = self.expect_index("string literal ordinal")?;
@@ -16879,8 +16859,8 @@ impl Parser {
             .string_literal_values
             .get(&id)
             .ok_or_else(|| self.error(format!("unknown string literal `{id}`")))?;
-        Ok(Some(SyntaxTerm::ProgramExpression(
-            ProgramExpression::value(value.clone()),
+        Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            value.clone(),
         )))
     }
 
@@ -16917,7 +16897,10 @@ impl Parser {
         )))
     }
 
-    fn take_local_binding_reference(&mut self) -> Result<Option<SyntaxTerm>, ClickError> {
+    fn take_binding_reference(
+        &mut self,
+        allow_string_literal: bool,
+    ) -> Result<Option<SyntaxTerm>, ClickError> {
         let start = self.position;
         let first = match self.peek() {
             Some(Token::Ident(name)) => (false, name.clone()),
@@ -16961,6 +16944,14 @@ impl Parser {
                 (None, first.1.clone())
             }
         };
+        if allow_string_literal
+            && self.peek() == Some(&Token::Dot)
+            && self.peek_next() == Some(&Token::Ident("string_literal".into()))
+        {
+            return self
+                .finish_string_literal_reference(source, function)
+                .map(Some);
+        }
         // A file owns its static declarations directly; a function's statics
         // use the same tree selector as its parameters and automatic locals.
         if function == "static" && self.peek() == Some(&Token::LParen) {
@@ -17165,11 +17156,8 @@ impl Parser {
         if let Some(literal) = self.parse_struct_value_literal()? {
             return Ok(literal);
         }
-        if let Some(binding) = self.take_local_binding_reference()? {
+        if let Some(binding) = self.take_binding_reference(true)? {
             return Ok(binding);
-        }
-        if let Some(literal) = self.take_string_literal_reference()? {
-            return Ok(literal);
         }
         let start = self.position;
         if let Ok(region) = self.parse_code_region_ref()
@@ -17251,6 +17239,22 @@ impl Parser {
                 let name = self.expect_ident("parameter name")?;
                 self.expect(Token::RParen)?;
                 return Ok(SyntaxTerm::RegionParameter { region, name });
+            }
+            // A generated Rust proof may refer to the slice returned by a
+            // call directly, without binding its result to a local first.
+            if !allocation
+                && self.verifies_rust()
+                && let Some(length) = self.take_slice_projection()
+            {
+                return Ok(SyntaxTerm::Call {
+                    name: if length {
+                        RUST_SLICE_LEN
+                    } else {
+                        RUST_SLICE_AS_PTR
+                    }
+                    .into(),
+                    arguments: vec![SyntaxTerm::RegionResult(region)],
+                });
             }
             return Ok(if allocation {
                 SyntaxTerm::RegionAllocation(region)
@@ -17699,7 +17703,7 @@ impl Parser {
         }
 
         if let Some((receiver, width)) = self.object_resource_field_selector() {
-            let owner = rust_trait_objects::object_resource_spelling(receiver);
+            let owner = object_model::object_resource_spelling(receiver);
             if let Some((identity, resource_name)) =
                 self.names.resource_bindings.get(&owner).cloned()
             {
@@ -18553,112 +18557,6 @@ impl Parser {
         })
     }
 
-    fn parse_ensure_bitwise_or(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_bitwise_xor()?;
-        let mut operands = 1;
-        while self.peek() == Some(&Token::Pipe) {
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_bitwise_xor()?;
-            expression = CExpression::BitwiseOr(Box::new(expression), Box::new(right));
-            operands += 1;
-        }
-        Ok(expression)
-    }
-
-    fn parse_ensure_bitwise_xor(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_bitwise_and()?;
-        let mut operands = 1;
-        while self.peek() == Some(&Token::Caret) {
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_bitwise_and()?;
-            expression = CExpression::BitwiseXor(Box::new(expression), Box::new(right));
-            operands += 1;
-        }
-        Ok(expression)
-    }
-
-    fn parse_ensure_bitwise_and(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_shift()?;
-        let mut operands = 1;
-        while self.peek() == Some(&Token::Amp) {
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_shift()?;
-            expression = CExpression::BitwiseAnd(Box::new(expression), Box::new(right));
-            operands += 1;
-        }
-        Ok(expression)
-    }
-
-    fn parse_ensure_shift(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_add()?;
-        let mut operands = 1;
-        loop {
-            expression = match self.peek() {
-                Some(Token::ShiftLeft) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_add()?;
-                    operands += 1;
-                    CExpression::ShiftLeft(Box::new(expression), Box::new(right))
-                }
-                Some(Token::ShiftRight) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_add()?;
-                    operands += 1;
-                    CExpression::ShiftRight(Box::new(expression), Box::new(right))
-                }
-                _ => return Ok(expression),
-            };
-        }
-    }
-
-    fn parse_ensure_add(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_multiply()?;
-        let mut operands = 1;
-        loop {
-            expression = match self.peek() {
-                Some(Token::Plus) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_multiply()?;
-                    operands += 1;
-                    CExpression::Add(Box::new(expression), Box::new(right))
-                }
-                Some(Token::Minus) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_multiply()?;
-                    operands += 1;
-                    CExpression::Subtract(Box::new(expression), Box::new(right))
-                }
-                _ => return Ok(expression),
-            };
-        }
-    }
-
-    fn parse_ensure_multiply(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_unary()?;
-        let mut operands = 1;
-        while let Some(operator) = self.peek() {
-            let constructor = match operator {
-                Token::Star => CExpression::Multiply,
-                Token::Slash => CExpression::Divide,
-                Token::Percent => CExpression::Remainder,
-                _ => break,
-            };
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_unary()?;
-            operands += 1;
-            expression = constructor(Box::new(expression), Box::new(right));
-        }
-        Ok(expression)
-    }
-
     fn parse_ensure_unary(&mut self) -> Result<CExpression, ClickError> {
         self.parse_ensure_unary_at_depth(0)
     }
@@ -18971,7 +18869,7 @@ impl Parser {
     /// A receiver's modeled resource, or the distinguished resource slot in
     /// the contract of a pack or unpack call.
     fn object_resource_selector(&self) -> Option<(Option<&str>, usize)> {
-        if self.peek_ident() != Some(rust_trait_objects::OBJECT_RESOURCE)
+        if self.peek_ident() != Some(object_model::OBJECT_RESOURCE)
             || self.peek_next() != Some(&Token::LParen)
         {
             return None;
@@ -18993,7 +18891,7 @@ impl Parser {
 
     fn expect_resource_binder(&mut self, expected: &str) -> Result<String, ClickError> {
         if let Some((receiver, width)) = self.object_resource_selector() {
-            let spelling = rust_trait_objects::object_resource_spelling(receiver);
+            let spelling = object_model::object_resource_spelling(receiver);
             self.position += width;
             Ok(spelling)
         } else {
@@ -19195,31 +19093,10 @@ impl Parser {
         else {
             return false;
         };
-        matches!(
-            self.tokens.get(close + 1),
-            Some(
-                Token::LParen
-                    | Token::EqualEqual
-                    | Token::BangEqual
-                    | Token::LessThan
-                    | Token::LessEqual
-                    | Token::GreaterThan
-                    | Token::GreaterEqual
-                    | Token::Plus
-                    | Token::Minus
-                    | Token::Star
-                    | Token::Slash
-                    | Token::Percent
-                    | Token::ShiftLeft
-                    | Token::ShiftRight
-                    | Token::Amp
-                    | Token::Pipe
-                    | Token::Caret
-                    | Token::LBracket
-                    | Token::Arrow
-                    | Token::Dot
-            )
-        ) || self.starts_cast_at(close + 1)
+        let next = self.tokens.get(close + 1);
+        matches!(next, Some(Token::LParen))
+            || next.is_some_and(Token::continues_expression)
+            || self.starts_cast_at(close + 1)
     }
 
     /// Whether `as` at `index` begins a cast: `as` and a numeric type name,
@@ -19235,7 +19112,7 @@ impl Parser {
         match self.tokens.get(index + 1) {
             Some(Token::Ident(name)) => {
                 rust_syntax::click_numeric_cast_type(name).is_some()
-                    || name == rust_syntax::UNTYPED_POINTER_TYPE
+                    || name == UNTYPED_POINTER_TYPE
                     || (self.verifies_rust() && rust_syntax::rust_scalar_type(name).is_some())
             }
             Some(Token::LParen) => matches!(
@@ -19295,9 +19172,7 @@ impl Parser {
             Some(syntax::PlainChar::Unsigned) => {
                 Ok(crate::kernel::uint8(u32::from(byte)))
             }
-            Some(plain @ syntax::PlainChar::Signed) => Ok(crate::kernel::int32(OldMachineTerm::constant(
-                plain.character_value(byte) as i32 as u32,
-            ))),
+            Some(plain @ syntax::PlainChar::Signed) => Ok(crate::kernel::int32(plain.character_value(byte) as i32 as u32,)),
             None => Err(self.error(format!(
                 "character constant `'{}'` has a target-dependent value, and no C target is selected here",
                 (byte as char).escape_default()
@@ -19316,17 +19191,6 @@ fn loop_clause_description(label: Option<&str>) -> String {
     match label {
         Some(label) => format!("the loop `{label}`"),
         None => "the loop".to_string(),
-    }
-}
-
-fn float_classification_from_name(name: &str) -> Option<syntax::CFloatClassification> {
-    match name {
-        "isfinite" => Some(syntax::CFloatClassification::Finite),
-        "isinf" => Some(syntax::CFloatClassification::Infinite),
-        "iszero" => Some(syntax::CFloatClassification::Zero),
-        "issubnormal" => Some(syntax::CFloatClassification::Subnormal),
-        "isnan" => Some(syntax::CFloatClassification::Nan),
-        _ => None,
     }
 }
 
@@ -19479,19 +19343,6 @@ pub(in crate::surface) fn flatten_array_indices(
         offset = ProgramExpression::Add(Box::new(offset), Box::new(term));
     }
     offset
-}
-
-fn row_major_index_path(flat_index: u32, shape: &[u32]) -> String {
-    let mut remaining = flat_index;
-    let mut indexes = vec![0; shape.len()];
-    for (dimension, length) in shape.iter().enumerate().rev() {
-        indexes[dimension] = remaining % *length;
-        remaining /= *length;
-    }
-    indexes
-        .into_iter()
-        .map(|index| format!("[{index}]"))
-        .collect()
 }
 
 /// A scalar member load whose place is narrowed to the member, for a
@@ -19856,6 +19707,26 @@ mod scaling_tests {
     include!("../scaling_tests/surface/parser.rs");
 }
 
+#[test]
+fn program_expression_precedence_and_chain_limits() {
+    let parse = |source: &str| {
+        let mut parser = Parser::new(source).unwrap();
+        let expression = parser.parse_ensure_expression()?;
+        assert!(parser.peek().is_none());
+        Ok::<_, ClickError>(expression)
+    };
+    assert_eq!(
+        parse("1 | 2 ^ 3 & 4 << 5 - 6 + 7 * 8 / 9 % 10").unwrap(),
+        parse("1 | (2 ^ (3 & (4 << ((5 - 6) + (((7 * 8) / 9) % 10)))))").unwrap()
+    );
+    let chain = vec!["1"; EXPRESSION_CHAIN_LIMIT].join("+");
+    assert!(parse(&format!("{chain} | {chain}")).is_ok());
+    assert!(parse(&format!("{chain} + 1")).is_err());
+    let mut parser = Parser::new("1 ++ 2").unwrap();
+    parser.parse_ensure_expression().unwrap();
+    assert_eq!(parser.peek(), Some(&Token::PlusPlus));
+}
+
 #[cfg(test)]
 mod authority_resource_parser_tests {
     use super::*;
@@ -19950,6 +19821,30 @@ mod integer_quantifier_parser_tests {
         ));
         assert!(parser.names.is_empty(NameKind::IntegerParameter));
         assert!(!parser.integer_literal_context);
+    }
+
+    #[test]
+    fn match_argument_shadows_a_resource_only_inside_its_arm() {
+        let mut parser = Parser::new(
+            "match value { Wrap::Node(path) => inspect(path), Wrap::Empty => inspect(path) }",
+        )
+        .unwrap();
+        let identity = parser.fresh_resource_identity(Some("tree"));
+        parser
+            .names
+            .bind_instance("path".into(), (identity, "tree".into()));
+        let SyntaxTerm::AlgebraicMatch { arms, .. } = parser.parse_contract_expression().unwrap()
+        else {
+            panic!("expected match");
+        };
+        let argument = |index: usize| {
+            let SyntaxTerm::Call { arguments, .. } = &arms[index].body else {
+                panic!("expected inspect");
+            };
+            &arguments[0]
+        };
+        assert!(matches!(argument(0), SyntaxTerm::Binding(name) if name == "path"));
+        assert!(matches!(argument(1), SyntaxTerm::Resource(_)));
     }
 
     #[test]
@@ -20285,7 +20180,6 @@ mod tactic_classification_tests {
         ("witness", "witness(1);"),
         ("obtain", "let x = obtain(exists (k: Integer) { k == k });"),
         ("close", "close();"),
-        ("preserve", "preserve(memory(*p), statement(0));"),
         ("intro", "intro() { rewrite(x, 1); }"),
         ("intro-as", "intro(name) { rewrite(x, 1); }"),
         ("enumerate", "enumerate();"),
@@ -20379,7 +20273,6 @@ mod tactic_classification_tests {
             ("step(@);", "callee"),
             ("step(@, {});", "callee"),
             ("step_until(@);", "loop(0).entry"),
-            ("preserve(memory(*p), @);", "statement(0)"),
             ("let ih = induct(@);", "n"),
             ("intro(@) { close(); }", "x"),
         ] {
@@ -20426,6 +20319,20 @@ mod tactic_classification_tests {
                 .message()
                 .contains("application takes no `using` list")
         );
+    }
+
+    #[test]
+    fn binding_tactics_reserve_their_own_names() {
+        for name in ["induct", "obtain"] {
+            let source = format!("tactic {name}() {{}} by {{}}");
+            let error = crate::surface::parse(&source).unwrap_err();
+            assert!(
+                error
+                    .message()
+                    .contains(&format!("tactic `{name}` would shadow")),
+                "{error:?}"
+            );
+        }
     }
 
     /// Catches a tactic whose class is stored inconsistently: the registry
@@ -20659,7 +20566,7 @@ mod preserve_syntax_tests {
 
     #[test]
     fn whole_hidden_resource_calls_require_one_instance() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("nested_resource_selector_requires_one_instance.md"),
             include_str!("../../mdtests/nested_resource_selector_requires_one_instance.md"),
         )
@@ -20676,66 +20583,6 @@ mod preserve_syntax_tests {
                     .message()
                     .contains("resource selector `pair(p)` is ambiguous"),
                 "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn preserve_arguments_retain_exact_separation_and_snapshot_scopes() {
-        for (source, evidence) in [
-            ("preserve(r, call(0));", "separate(call(0).footprint, r)"),
-            (
-                "preserve(at(saved.entry, r), call(0));",
-                "separate(call(0).footprint, at(saved.entry, r))",
-            ),
-            (
-                "preserve((at(saved.entry, r)), call(0));",
-                "separate(call(0).footprint, at(saved.entry, r))",
-            ),
-            (
-                "preserve(memory(*p), statement(0));",
-                "separate(statement(0).footprint, memory(*p))",
-            ),
-            (
-                "preserve(memory(p[i]), loop(1).statement(2));",
-                "separate(loop(1).statement(2).footprint, memory(p[i]))",
-            ),
-            (
-                "preserve(at(saved.entry, memory(*p)), region(3));",
-                "separate(region(3).footprint, at(saved.entry, memory(*p)))",
-            ),
-            (
-                "preserve(at(outer.entry, at(inner.entry, memory(*p))), region(3));",
-                "separate(region(3).footprint, at(outer.entry, at(inner.entry, memory(*p))))",
-            ),
-            (
-                "preserve(memory(at(saved.entry, p)[0]), region(3));",
-                "separate(region(3).footprint, memory(at(saved.entry, p)[0]))",
-            ),
-        ] {
-            let tactic = parser(source).parse_proof_tactic().unwrap();
-            let expected = parser(evidence).parse_proposition().unwrap();
-            assert_eq!(tactic, ProofTactic::Preserve(expected));
-            let printed =
-                crate::surface::printing::format_proof_tactics(std::slice::from_ref(&tactic))
-                    .unwrap();
-            assert!(!printed.contains("preserve(separate("), "{printed}");
-            let reparsed = parser(&printed).parse_proof_clause_or_default().unwrap();
-            let SourceProof::Script(reparsed) = reparsed else {
-                panic!("expected a script")
-            };
-            // Resource printing canonicalizes cell sugar to a range. Check
-            // the canonical evidence, rather than incidental source metadata.
-            let ProofTactic::Preserve(actual) = &reparsed[0] else {
-                panic!("expected preserve")
-            };
-            let ProofTactic::Preserve(expected) = &tactic else {
-                unreachable!()
-            };
-            assert_eq!(
-                printing::source_click_proposition(actual),
-                printing::source_click_proposition(expected),
-                "{source} -> {printed}"
             );
         }
     }
@@ -20763,14 +20610,6 @@ mod preserve_syntax_tests {
                     expected,
                     "{resource}"
                 );
-                let ProofTactic::Preserve(SyntaxProposition::Separate { right, .. }) =
-                    parser(&format!("preserve({resource}, statement(0));"))
-                        .parse_proof_tactic()
-                        .unwrap()
-                else {
-                    panic!("expected preserve")
-                };
-                assert_eq!(right, expected, "{resource}");
                 let SyntaxProposition::Separate { right, .. } =
                     parser(&format!("separate(statement(0).footprint, {resource})"))
                         .parse_proposition()
@@ -20804,23 +20643,6 @@ mod preserve_syntax_tests {
                     SyntaxTerm::At { .. }
                 ),
                 "{value}"
-            );
-        }
-    }
-
-    #[test]
-    fn preserve_refuses_the_old_proposition_argument_and_wrong_arity() {
-        for source in [
-            "preserve(separate(statement(0).footprint, memory(*p)));",
-            "preserve();",
-            "preserve(memory(*p));",
-            "preserve(memory(*p), statement(0).footprint);",
-            "preserve(memory(*p), statement(0), statement(1));",
-            "preserve(at(saved.entry, separate(statement(0).footprint, memory(*p))));",
-        ] {
-            assert!(
-                Parser::new(source).unwrap().parse_proof_tactic().is_err(),
-                "{source}"
             );
         }
     }
@@ -21012,21 +20834,28 @@ mod exact_syntax_tests {
     /// its printed spelling parses back to the same term.
     #[test]
     fn an_exact_read_parses_and_prints_back() {
+        let parse = |source: &str| {
+            let mut parser = Parser::new(source).unwrap();
+            let layout = crate::languages::interface::RecordLayout::from_explicit_fields(
+                vec![("key".into(), InterfaceType::Int32, 0, 4)],
+                4,
+                4,
+            )
+            .unwrap()
+            .named("node");
+            parser.struct_layouts.insert("node".into(), layout);
+            parser.parse_contract_expression().unwrap()
+        };
         for source in [
             "exact(p[0])",
             "exact(exact(p[i])[j])",
             "at(saved.entry, exact(p[0]))",
+            "at(saved.entry, (exact(load<Pointer>(p)) as (struct node *)))",
         ] {
-            let parsed = Parser::new(source)
-                .unwrap()
-                .parse_contract_expression()
-                .unwrap();
+            let parsed = parse(source);
             let printed = crate::surface::diagnostics::describe_contract_expression(&parsed);
             assert_eq!(printed, source);
-            let reparsed = Parser::new(&printed)
-                .unwrap()
-                .parse_contract_expression()
-                .unwrap();
+            let reparsed = parse(&printed);
             assert_eq!(reparsed, parsed, "{source}");
         }
         let SyntaxTerm::Exact(place) = Parser::new("exact(p[0])")
@@ -21057,7 +20886,7 @@ mod layout_query_syntax_tests {
     #[test]
     fn generic_member_offset_round_trips_through_the_selected_layout() {
         let name = "ExpansionNode<T>";
-        let layout = RecordLayout::symbolic(
+        let layout = RecordLayout::symbolic_for_test(
             name,
             vec![
                 (

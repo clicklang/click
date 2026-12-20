@@ -1,12 +1,10 @@
 //! A written word-only call's flat key, in the same field order as its legacy
 //! spelling. Only the existing selected slots supply children.
-use super::exact_key::{
-    ExactWrittenKey, owned_atom_from_native, owned_atom_from_root, owned_atom_from_slot,
-};
+use super::exact_key::{ExactWrittenKey, owned_atom_from_root, owned_atom_from_slot};
 use super::*;
 use std::cmp::Ordering;
 
-const CALL_RANK: isize = 6;
+pub(super) const CALL_RANK: isize = 6;
 
 #[derive(Clone, Debug)]
 pub(in crate::kernel::primitives) struct ExactCallKey(Box<[Field]>);
@@ -49,39 +47,47 @@ impl Field {
 }
 
 enum Children<'a> {
+    Roots(std::slice::Iter<'a, KernelTerm>),
     Slots(std::slice::Iter<'a, WrittenWordSlot>),
-    Native(std::slice::Iter<'a, OldMachineTerm>),
+    Imported(std::slice::Iter<'a, WrittenWordSlot>),
 }
 
 impl<'a> Children<'a> {
     fn len(&self) -> usize {
         match self {
-            Self::Slots(slots) => slots.len(),
-            Self::Native(words) => words.len(),
+            Self::Roots(roots) => roots.len(),
+            Self::Slots(slots) | Self::Imported(slots) => slots.len(),
         }
     }
 
     fn next(&mut self) -> Option<Input<'a>> {
         match self {
+            Self::Roots(roots) => roots.next().map(Input::Root),
             Self::Slots(slots) => slots.next().map(Input::Slot),
-            Self::Native(words) => words.next().map(Input::Native),
+            Self::Imported(slots) => slots.next().map(Input::Imported),
         }
     }
 }
 
 enum Input<'a> {
+    Root(&'a KernelTerm),
     Slot(&'a WrittenWordSlot),
-    Native(&'a OldMachineTerm),
+    Imported(&'a WrittenWordSlot),
 }
 
 impl ExactCallKey {
+    pub(super) fn from_conversion(root: &KernelTerm) -> Option<Self> {
+        let (name, operand) = root.numeric_conversion_parts()?;
+        Self::collect(&name, Children::Roots(std::slice::from_ref(operand).iter()))
+    }
+
+    pub(super) fn from_roots(name: &str, words: &[KernelTerm]) -> Option<Self> {
+        Self::collect(name, Children::Roots(words.iter()))
+    }
+
     pub(super) fn from_call(call: &WrittenWordCall) -> Option<Self> {
         let (name, slots) = call.parts();
         Self::collect(name, Children::Slots(slots.iter()))
-    }
-
-    pub(super) fn from_native(name: &str, words: &[OldMachineTerm]) -> Option<Self> {
-        Self::collect(name, Children::Native(words.iter()))
     }
 
     fn collect<'a>(name: &'a str, children: Children<'a>) -> Option<Self> {
@@ -98,17 +104,63 @@ impl ExactCallKey {
                 continue;
             };
             crate::instrumentation::record_deterministic_work(1);
+            let input = if let Input::Root(mut root) = input {
+                while matches!(
+                    root.node(),
+                    KernelTermNode::CallArgument(_)
+                        | KernelTermNode::ObservedArgument(_)
+                        | KernelTermNode::NativeDescriptor(_)
+                ) && FloatOperandView::from_shared(root).is_some()
+                {
+                    root = FloatOperandView::argument_root(root)?;
+                }
+                match root.node() {
+                    KernelTermNode::ImportedScalar(_) => match root.node().written_word_input()? {
+                        WrittenWordInput::Word(slot) => Input::Imported(slot),
+                        WrittenWordInput::Call(call) => {
+                            let (name, slots) = call.parts();
+                            fields.push(header(name, slots.len()));
+                            pending.push(Children::Imported(slots.iter()));
+                            continue;
+                        }
+                    },
+                    _ => Input::Root(root),
+                }
+            } else {
+                input
+            };
             match input {
+                Input::Root(root) => {
+                    if let Some((name, operand)) = root.numeric_conversion_parts() {
+                        fields.push(header(&name, 1));
+                        pending.push(Children::Roots(std::slice::from_ref(operand).iter()));
+                    } else if let KernelTermNode::MachineWordCall { name, arguments } = root.node()
+                    {
+                        fields.push(header(name, arguments.len()));
+                        pending.push(Children::Roots(arguments.iter()));
+                    } else if FloatOperandView::from_shared(root).is_some() {
+                        fields.push(Field::Atom(super::exact_key::float_argument_key(root)?));
+                    } else {
+                        fields.push(Field::Atom(owned_atom_from_root(root)?));
+                    }
+                }
+                Input::Imported(WrittenWordSlot::Call(call)) => {
+                    let (name, slots) = call.parts();
+                    fields.push(header(name, slots.len()));
+                    pending.push(Children::Imported(slots.iter()));
+                }
+                // Imported calls use the native atom domain. Bare addresses and
+                // integer conversions have keys only in a typed slot or below a cast.
+                Input::Imported(
+                    WrittenWordSlot::Address(..) | WrittenWordSlot::IntegerConversion(..),
+                ) => return None,
                 Input::Slot(WrittenWordSlot::Call(call)) => {
                     let (name, slots) = call.parts();
                     fields.push(header(name, slots.len()));
                     pending.push(Children::Slots(slots.iter()));
                 }
-                Input::Native(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
-                    fields.push(header(name, arguments.len()));
-                    pending.push(Children::Native(arguments.iter()));
-                }
-                Input::Slot(WrittenWordSlot::Produced(producer)) => {
+                Input::Slot(WrittenWordSlot::Produced(producer))
+                | Input::Imported(WrittenWordSlot::Produced(producer)) => {
                     let key = if let Some(read) = producer.owned_written_read_key() {
                         read
                     } else {
@@ -116,8 +168,9 @@ impl ExactCallKey {
                     };
                     fields.push(Field::Atom(key));
                 }
-                Input::Slot(slot) => fields.push(Field::Atom(owned_atom_from_slot(slot)?)),
-                Input::Native(word) => fields.push(Field::Atom(owned_atom_from_native(word)?)),
+                Input::Slot(slot) | Input::Imported(slot) => {
+                    fields.push(Field::Atom(owned_atom_from_slot(slot)?))
+                }
             }
         }
         Some(Self(fields.into_boxed_slice()))

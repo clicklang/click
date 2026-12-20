@@ -6,10 +6,10 @@ fn viewability_preservation_checks_only_the_selected_transition_and_facts() {
         let costs = [4, 16, 64, 256].map(|size| {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::symbolic(Variable(8_530_000));
-            let range = MemoryRange::new_wide(
+            let range = crate::kernel::test_terms::wide_range(
                 pointer.clone(),
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::var(Variable(8_530_001)),
+                crate::kernel::test_terms::uint64_literal(0),
+                crate::kernel::test_terms::int32_var(Variable(8_530_001)),
                 1,
             );
             let mut memory = SymbolicMemory::new();
@@ -19,7 +19,7 @@ fn viewability_preservation_checks_only_the_selected_transition_and_facts() {
                 ambient.push(range.loadable_fact(&memory, Default::default()));
                 let other = Address::symbolic(Variable(8_531_000 + i));
                 ambient.push(
-                    MemoryRange::new(other, 0u32.into(), 1u32.into())
+                    crate::kernel::test_terms::int32_literal_range(other, 0, 1)
                         .loadable_fact(&memory, Default::default()),
                 );
                 memory = memory.store(pointer.clone(), crate::kernel::int32(i as u32));
@@ -76,7 +76,6 @@ fn preservation_does_not_walk_prior_memory_history() {
     for cached in [false, true] {
         let costs = [4, 16, 64, 256].map(|history| {
             let _session = crate::kernel::VerificationSession::enter();
-            let _reads = typed_reads::ReadScope::enter();
             let (mut preservation, goal) = tests::fixture(history, cached);
             let reversed = mirrored_equality_leaf(&goal).expect("pointer equality");
             let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
@@ -98,7 +97,6 @@ fn preservation_does_not_walk_prior_memory_history() {
 fn preservation_work_is_linear_in_explicit_steps() {
     let costs = [1u64, 4, 16, 64].map(|length| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (preservation, goal) = tests::fixture(4, false);
         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..length {
@@ -111,12 +109,38 @@ fn preservation_work_is_linear_in_explicit_steps() {
     assert!(costs.windows(2).all(|p| p[1].1 == p[0].1 * 4), "{costs:?}");
 }
 
+fn observed_word_goal(
+    after: &ProgramPoint,
+    before: &ProgramPoint,
+    address: &Address,
+    value_type: ProgramType,
+) -> Proposition {
+    let words = [after, before].map(|point| {
+        let value = tests::observe_point(point, address, value_type);
+        let (format, root) = value.written_integer_root().unwrap();
+        if value_type == ProgramType::UInt8 {
+            assert_eq!(format, MachineIntegerType::UInt8);
+            crate::kernel::test_terms::machine_cast(format, MachineIntegerType::Int32, root.clone())
+        } else {
+            assert_eq!(format, MachineIntegerType::Int32);
+            root.clone()
+        }
+    });
+    Proposition::condition_is(
+        StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::Equal,
+            words.each_ref().map(MachineOperandView::Shared),
+        ),
+        true,
+    )
+}
+
 #[test]
 fn preservation_scalar_names_do_not_walk_prior_memory_history() {
     for value_type in [ProgramType::Int32, ProgramType::UInt8] {
         let costs = [4, 16, 64, 256].map(|history| {
             let _session = crate::kernel::VerificationSession::enter();
-            let _reads = typed_reads::ReadScope::enter();
             let (mut preservation, _) = tests::fixture(history, false);
             let (before, after) = preservation.points();
             let (before, after) = (before.clone(), after.clone());
@@ -127,35 +151,16 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
             let Resource::Memory(range) = right.as_ref() else {
                 unreachable!()
             };
-            let (address, _) = range.byte_footprint();
-            **right = Resource::Memory(MemoryRange::new_with_element_width(
+            let address = range.start_pointer();
+            **right = Resource::Memory(crate::kernel::test_terms::int32_width_range(
                 address.clone(),
-                0u32.into(),
-                1u32.into(),
+                0,
+                1,
                 value_type.byte_width(),
             ));
             // A byte read is compared through its `int32` widening, as C
             // promotes it.
-            let read = |point: &ProgramPoint| {
-                let bits = integer_bits(tests::observe_point(point, &address, value_type)).unwrap();
-                Box::new(if value_type == ProgramType::UInt8 {
-                    OldMachineTerm::machine_integer_cast(
-                        MachineIntegerType::UInt8,
-                        MachineIntegerType::Int32,
-                        bits,
-                    )
-                } else {
-                    bits
-                })
-            };
-            let goal = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    [&read(&after), &read(&before)],
-                ),
-                true,
-            );
+            let goal = observed_word_goal(&after, &before, &address, value_type);
             preservation.result = goal.clone();
             let (result, cost) =
                 crate::instrumentation::measure_deterministic_work(|| preservation.apply(|_| true));
@@ -163,15 +168,7 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
             if value_type == ProgramType::UInt8 {
                 // A one-byte separation must not preserve a four-byte read,
                 // even when both read types are present at the same address.
-                let wider = Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        integer_bits(tests::observe_point(&after, &address, ProgramType::Int32))
-                            .unwrap(),
-                        integer_bits(tests::observe_point(&before, &address, ProgramType::Int32))
-                            .unwrap(),
-                    ),
-                    true,
-                );
+                let wider = observed_word_goal(&after, &before, &address, ProgramType::Int32);
                 preservation.result = wider;
                 assert!(
                     preservation
@@ -190,7 +187,6 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
 fn preservation_uses_selected_observations_without_scanning_the_registry() {
     let costs = [4, 16, 64, 256].map(|unrelated| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (preservation, goal) = tests::fixture(2, false);
         let memory = SymbolicMemory::new();
         for index in 0..unrelated {
@@ -214,26 +210,18 @@ fn interior_preservation_work_ignores_range_size_and_memory_history() {
     for inside in [true, false] {
         let costs = [4, 16, 64, 256].map(|size| {
             let _session = crate::kernel::VerificationSession::enter();
-            let _reads = typed_reads::ReadScope::enter();
             let (mut preservation, _) = tests::fixture(size, false);
             let base = Address::symbolic(Variable(8_310_000));
             let address = base.offset_by_bytes(4 * (size as u32 - u32::from(inside)));
             let (before, after) = preservation.points();
-            let read = |point: &ProgramPoint| {
-                integer_bits(tests::observe_point(point, &address, ProgramType::Int32)).unwrap()
-            };
-            let goal = Proposition::condition_is(
-                StoredConditionTerm::int32_equal(read(after), read(before)),
-                true,
-            );
+            let goal = observed_word_goal(after, before, &address, ProgramType::Int32);
             let Proposition::ResourceSeparate { right, .. } = &mut preservation.separation else {
                 unreachable!()
             };
-            **right = Resource::Memory(MemoryRange::new_with_element_width(
+            **right = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
                 base,
-                0u32.into(),
-                (size as u32).into(),
-                4,
+                0,
+                size as u32,
             ));
             preservation.result = goal.clone();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -294,7 +282,6 @@ fn footprint_records_ownership_exchanges_but_ignores_cached_expansions() {
 fn region_footprint_preservation_does_not_walk_prior_memory_history() {
     let costs = [4, 16, 64, 256].map(|history| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (original, goal) = tests::fixture(history, false);
         let (before, after) = original.points();
         let entry = ExecutionState::at_point(before);
@@ -397,11 +384,10 @@ fn simple_footprint_separation_does_not_walk_a_region_sequence() {
             members,
             true,
         ));
-        let kept = Resource::Memory(MemoryRange::new_with_element_width(
+        let kept = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(8_390_100)),
-            0u32.into(),
-            1u32.into(),
-            4,
+            0,
+            1,
         ));
         let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::region_footprint::separate_using(&region, &kept, &PureFactContext::new())
@@ -421,13 +407,13 @@ fn selected_footprint_separations_are_linear_with_one_shared_address_bucket() {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
         let range = |index: u64| {
-            MemoryRange::new_with_element_width(
+            crate::kernel::test_terms::int32_width_range(
                 Address::new(
                     AddressBase::ExternalArgument,
                     AddressOffset::variable(Variable(8_391_000 + index)),
                 ),
-                0u32.into(),
-                4u32.into(),
+                0,
+                4,
                 1,
             )
         };
@@ -536,7 +522,6 @@ fn selected_resource_field_preservation_does_not_walk_instance_history() {
 fn abstract_memory_preservation_does_not_walk_read_history() {
     let costs = [4, 16, 64, 256].map(|history| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (preservation, goal) = tests::abstract_fixture(history);
         let (result, work) =
             crate::instrumentation::measure_deterministic_work(|| preservation.apply(|_| true));
@@ -571,9 +556,7 @@ fn definedness_preservation_ignores_history_and_ambient_facts() {
                 at: None,
                 memory: memory.clone().store(
                     pointer.clone(),
-                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                        (i as u32).into(),
-                    )),
+                    crate::kernel::test_terms::int32_literal_value(i as u32),
                 ),
                 pointer: pointer.clone(),
                 value_type: *value_type,
@@ -602,18 +585,16 @@ fn preservation_separation_orientations_use_exact_indexes() {
         for present in [false, true] {
             let costs = [1, 4, 16].map(|size| {
                 let _session = crate::kernel::VerificationSession::enter();
-                let _reads = typed_reads::ReadScope::enter();
                 let (preservation, goal) = tests::fixture(4, false);
                 let Proposition::ResourceSeparate { left, right } = &preservation.separation else {
                     unreachable!()
                 };
                 let mut ambient = Vec::new();
                 for index in 0..size {
-                    let other = Resource::Memory(MemoryRange::new_with_element_width(
+                    let other = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
                         Address::symbolic(Variable(8_900_000 + index)),
-                        0u32.into(),
-                        1u32.into(),
-                        4,
+                        0,
+                        1,
                     ));
                     // Grow both separations of this same footprint and
                     // unrelated separations. Neither may be scanned on a miss.
@@ -665,7 +646,7 @@ fn wide_resource_field_preservation_scales_with_explicit_steps_not_ambient_insta
         let mut baseline = None;
         for instances in [4, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let value = OldMachineTerm::var(Variable(8_390_901));
+            let value = format.symbolic_value(Variable(8_390_901));
             let (preservation, goal) =
                 tests::resource_fixture_with_values(instances, format, value.clone(), value);
             for steps in [1, 4, 16, 64] {
@@ -690,4 +671,39 @@ fn wide_resource_field_preservation_scales_with_explicit_steps_not_ambient_insta
             }
         }
     }
+}
+
+#[test]
+fn separated_access_index_keeps_the_widest_span_and_does_not_search_for_interior_cells() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
+        "region(0).footprint".into(),
+        &state,
+        &state,
+    ));
+    let base = Address::symbolic(Variable(8_390_901));
+    let span = |n: u32| {
+        Resource::Memory(crate::kernel::test_terms::int32_literal_range(
+            base.clone(),
+            0,
+            n,
+        ))
+    };
+    let mut facts = PureFactContext::new();
+    for n in (1..=128).rev() {
+        facts = facts.assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(span(n)),
+            right: Box::new(footprint.clone()),
+        });
+    }
+    assert_eq!(
+        facts.separated_access(&footprint, base.clone()),
+        Some(&span(128))
+    );
+    assert!(
+        facts
+            .separated_access(&footprint, base.offset_by_bytes(4))
+            .is_none()
+    );
 }

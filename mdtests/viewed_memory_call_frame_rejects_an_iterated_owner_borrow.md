@@ -45,7 +45,7 @@ void touch(int32* flags, int32* data, int32 n) {
         close();
     }
     have flags[0] == old(flags[0]) by {
-        preserve(memory(flags[0]), statement(0));
+        close();
     }
     have flags[0] == 0 by { close(); }
     fold(cells(flags, data, n)[0]);
@@ -62,12 +62,10 @@ int32 keep(int32* flags, int32* data, int32 n, int32* b) {
     ensures result == old(*b);
 } by {
     step() {
-        requires separate(memory(flags[0..n]), memory(*b)) by close();
-        requires separate(memory(data[0..n]), memory(*b)) by close();
+        requires separate(cells(flags, data, n), memory(*b)) by close();
     }
     step() {
-        requires separate(memory(flags[0..n]), memory(*b)) by close();
-        requires separate(memory(data[0..n]), memory(*b)) by close();
+        requires separate(cells(flags, data, n), memory(*b)) by close();
     }
     have *b == old(*b) by { close(); }
 }

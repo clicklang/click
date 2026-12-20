@@ -8,28 +8,29 @@ impl KernelTermImport {
     ) -> KernelTerm {
         condition.kernel_operand()
     }
-
-    /// Logical truth of a C Bool carrier. Only an unsigned byte literal
-    /// folds here. Every other plain word keeps the written byte test.
-    pub(crate) fn truth_of_bool_word(&mut self, word: &OldMachineTerm) -> KernelTerm {
-        let byte = MachineIntegerType::UInt8;
-        if let Some(condition) = word.bool_cast_operand() {
-            return self.stored_condition(condition);
-        }
-        if let Some(value) = byte.constant_from_term(word) {
-            return KernelTerm::boolean_literal(value.bits() != 0);
-        }
-        KernelTerm::nonzero_byte(self.machine(byte, word))
-    }
 }
 
 impl KernelTerm {
+    /// Read a program byte as a logical condition. A cast keeps its source
+    /// condition, while a raw byte is true for every nonzero pattern.
+    pub(in crate::kernel) fn bool_word_truth(&self) -> Self {
+        if let KernelTermNode::BoolCast { operand, .. } = self.node() {
+            return operand.clone();
+        }
+        let byte = MachineIntegerType::UInt8;
+        if let Some(value) = self
+            .machine_literal()
+            .and_then(|literal| literal.constant_at(byte))
+        {
+            return Self::boolean_literal(value.bits() != 0);
+        }
+        Self::nonzero_byte(self.with_machine_observation_type(byte))
+    }
+
     pub(in crate::kernel) fn nonzero_byte(word: Self) -> Self {
         let byte = MachineIntegerType::UInt8;
-        let zero = KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
-            byte.format(),
-            0,
-        ));
+        let zero =
+            KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(byte, 0));
         let equal = KernelTerm::boolean_comparison_raw(byte, CompareRelation::Equal, [word, zero]);
         KernelTerm::boolean_if_raw([
             equal,
@@ -38,7 +39,7 @@ impl KernelTerm {
         ])
     }
 
-    pub(crate) fn boolean_literal(value: bool) -> Self {
+    pub fn boolean_literal(value: bool) -> Self {
         // These two closed roots contain no declaration or session data.
         static LITERALS: [OnceLock<KernelTerm>; 2] = [const { OnceLock::new() }; 2];
         LITERALS[usize::from(value)]
@@ -46,28 +47,26 @@ impl KernelTerm {
             .clone()
     }
 
-    pub(crate) fn boolean_if(arguments: [Self; 3]) -> Self {
-        Self::boolean_if_in(arguments, false)
+    pub fn boolean_if(arguments: [Self; 3]) -> Self {
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::conditional_preserving(arguments, false).expect("Boolean conditional operands")
     }
 
     pub(in crate::kernel) fn boolean_if_preserving_equal_arms(arguments: [Self; 3]) -> Self {
-        Self::boolean_if_in(arguments, true)
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::conditional_preserving(arguments, true).expect("Boolean conditional operands")
     }
 
-    fn boolean_if_in([guard, yes, no]: [Self; 3], preserve_equal_arms: bool) -> Self {
+    pub(in crate::kernel::primitives::kernel_term) fn boolean_choice(
+        [guard, yes, no]: [Self; 3],
+    ) -> Self {
         let view = BooleanOperandView::Shared;
-        match view(&guard).constant() {
-            Some(true) => yes,
-            Some(false) => no,
-            None if !preserve_equal_arms && view(&yes).syntax_equal(view(&no)) => yes,
-            None if view(&yes).constant() == Some(true) && view(&no).constant() == Some(false) => {
-                guard
-            }
+        match (view(&yes).constant(), view(&no).constant()) {
+            (Some(true), Some(false)) => guard,
             // The complements of IEEE equality and inequality preserve
             // their NaN behavior. Order comparisons must keep the negation.
-            None if view(&yes).constant() == Some(false)
-                && view(&no).constant() == Some(true)
-                && let KernelTermNode::FloatCompare {
+            (Some(false), Some(true))
+                if let KernelTermNode::FloatCompare {
                     format,
                     operator: operator @ (ComparisonOperator::Equal | ComparisonOperator::NotEqual),
                     arguments,
@@ -80,20 +79,43 @@ impl KernelTerm {
                 Self::float_compare(*format, opposite, arguments.clone())
                     .expect("existing floating-point operands")
             }
-            None => Self::boolean_if_raw([guard, yes, no]),
+            _ => Self::intern(
+                KernelType::Bool,
+                KernelTermNode::If {
+                    arguments: [guard, yes, no],
+                },
+            ),
         }
     }
-    pub(crate) fn boolean_equal([left, right]: [Self; 2]) -> Self {
-        if BooleanOperandView::Shared(&left).syntax_equal(BooleanOperandView::Shared(&right)) {
-            Self::boolean_literal(true)
-        } else {
-            Self::boolean_equal_raw([left, right])
+
+    fn form_boolean_equality(arguments: [Self; 2], reduce: bool) -> Result<Self, &'static str> {
+        let [left, right] = &arguments;
+        if left.ty() != &KernelType::Bool || right.ty() != &KernelType::Bool {
+            return Err("Boolean equality requires two logical Bool operands");
         }
+        if reduce
+            && BooleanOperandView::Shared(left).syntax_equal(BooleanOperandView::Shared(right))
+        {
+            return Ok(Self::boolean_literal(true));
+        }
+        Ok(Self::intern(
+            KernelType::Bool,
+            KernelTermNode::BoolEqual { arguments },
+        ))
     }
-    pub(crate) fn boolean_cast(destination: MachineIntegerType, operand: Self) -> Self {
+
+    pub fn boolean_equal(arguments: [Self; 2]) -> Self {
+        Self::form_boolean_equality(arguments, true).expect("Boolean equality operands")
+    }
+
+    pub fn boolean_equal_raw(arguments: [Self; 2]) -> Self {
+        Self::form_boolean_equality(arguments, false).expect("Boolean equality operands")
+    }
+
+    pub fn boolean_cast(destination: MachineIntegerType, operand: Self) -> Self {
         if let Some(value) = BooleanOperandView::Shared(&operand).constant() {
             KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
-                destination.format(),
+                destination,
                 u128::from(value),
             ))
         } else {
@@ -105,24 +127,43 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn bool_word_truth_preserves_the_written_byte_test() {
+    fn boolean_equality_checks_both_operands_before_reflexivity() {
         let _session = crate::kernel::VerificationSession::enter();
-        for word in [
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 255),
-            OldMachineTerm::constant(1),
-            OldMachineTerm::var(Variable(999421)),
-            OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::Int64,
-                crate::kernel::StoredConditionTerm::variable(Variable(999421)),
-            ),
+        let word = KernelTerm::machine_word(MachineIntegerType::UInt8, 1);
+        let yes = KernelTerm::boolean_literal(true);
+        for pair in [
+            [word.clone(), word.clone()],
+            [word.clone(), yes.clone()],
+            [yes, word],
         ] {
-            let root = KernelTermImport::default().truth_of_bool_word(&word);
-            let stored = StoredConditionTerm::truth_of_bool_word(&word);
-            assert_eq!(root, stored.kernel_operand(), "{word:?}");
+            assert!(KernelTerm::form_boolean_equality(pair.clone(), false).is_err());
+            assert!(KernelTerm::form_boolean_equality(pair, true).is_err());
         }
+    }
+
+    #[test]
+    fn bool_word_truth_folds_byte_literals_and_preserves_symbolic_carriers() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let byte = MachineIntegerType::UInt8;
+        let exports = KernelTermExport::machine_export_count();
+        for bits in [0, 1, 255] {
+            let root = KernelTerm::machine_word(byte, bits);
+            assert_eq!(
+                root.bool_word_truth(),
+                KernelTerm::boolean_literal(bits != 0)
+            );
+        }
+        let variable = Variable(999421);
+        let word = crate::kernel::test_terms::machine_variable(byte, variable);
+        let test = word.bool_word_truth();
+        assert_eq!(test, KernelTerm::nonzero_byte(word.clone()));
+        let guard = StoredConditionTerm::variable(variable).kernel_operand();
+        let cast = KernelTerm::boolean_cast(MachineIntegerType::Int64, guard.clone());
+        assert_eq!(cast.bool_word_truth(), guard);
+        assert!(!word.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -138,7 +179,7 @@ mod tests {
         let roots = [pointer(), pointer()].map(|pointer| {
             let application = SharedPureApplication::intern(
                 "cast_bool_identity".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             );
             KernelTerm::boolean_cast(
                 MachineIntegerType::Int32,
@@ -157,7 +198,7 @@ mod tests {
         let no = KernelTerm::boolean_literal(false);
         let yes = KernelTerm::boolean_literal(true);
         let variable = KernelTerm::variable(KernelType::Bool, Variable(999420));
-        let call = KernelTerm::checked_call(KernelType::Bool, "bool_composed".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "bool_composed".into(), vec![]);
         let roots = [no.clone(), yes.clone(), variable, call.clone()];
         for guard in &roots {
             for left in &roots {
@@ -185,33 +226,32 @@ mod tests {
                 }
             }
         }
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-            MachineIntegerType::UInt128,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS {
             let cast = KernelTerm::boolean_cast(format, call.clone());
             assert!(
                 matches!(cast.node(), KernelTermNode::BoolCast { operand, .. } if operand == &call)
             );
-            for value in &roots[..3] {
+            let exports = KernelTermExport::machine_export_count();
+            for (index, value) in roots[..3].iter().enumerate() {
                 let root = KernelTerm::boolean_cast(format, value.clone());
                 assert!(root.is_shared_machine_operand());
-                assert_eq!(
-                    KernelTermExport::machine(&root).unwrap(),
-                    OldMachineTerm::bool_cast_stored(
-                        format,
-                        StoredConditionTerm::from_root(value.clone()).unwrap()
-                    )
-                );
+                let view = MachineOperandView::Shared(&root);
+                if index < 2 {
+                    assert_eq!(view.written_literal_bits(), Some((format, index as u128)));
+                    assert!(view.boolean_conversion().is_none());
+                } else {
+                    assert_eq!(
+                        view.boolean_conversion(),
+                        Some((
+                            format,
+                            StoredConditionTerm::from_root(value.clone()).unwrap()
+                        ))
+                    );
+                    assert!(view.written_literal_bits().is_none());
+                }
+                assert!(!root.has_exported_machine_leaf());
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 }

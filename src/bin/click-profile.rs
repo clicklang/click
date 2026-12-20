@@ -554,27 +554,20 @@ fn profile_target(
         .unwrap_or_else(|| project.as_os_str().to_str().unwrap_or("example"))
         .to_string();
     let mut sources = ProfiledSources::new(target.project_root());
-    let owners = profiled_claim_owners(&events, &mut sources)?;
+    let events = ProfileEvents::new(&events);
+    let owners = profiled_claim_owners(&events.paths, &mut sources)?;
     let mut profile = profile_from_events(
         &project_name,
         &events,
         &owners,
         thresholds,
-        wall_elapsed >= time_limit
-            || work_exhausted
-            || events.iter().any(|event| {
-                matches!(
-                    event,
-                    VerificationEvent::DeadlineExceeded(_)
-                        | VerificationEvent::TacticWorkBudgetExceeded { .. }
-                )
-            }),
+        wall_elapsed >= time_limit || work_exhausted,
     )
     .map_err(|message| format!("while profiling `{}`: {message}", project.display()))?;
-    profile.runtime_assumptions = runtime_assumptions(&events, &mut sources)?;
+    profile.runtime_assumptions = runtime_assumptions(&events.paths, &mut sources)?;
     finish_time_accounting(&mut profile, wall_elapsed);
     profile.verification_failure = verification.err();
-    profile.work.smart_source_sites = count_smart_source_sites(&events, &mut sources)?;
+    profile.work.smart_source_sites = count_smart_source_sites(&events.paths, &mut sources)?;
     resolve_source_positions(&mut profile, &mut sources)?;
     profile.report_preparation = Some(verification_finished.elapsed());
     Ok(profile)
@@ -584,11 +577,11 @@ fn profile_target(
 /// source whose claims cannot be read leaves its steps attributed to their
 /// claims.
 fn profiled_claim_owners(
-    events: &[VerificationEvent],
+    paths: &BTreeSet<&Path>,
     sources: &mut ProfiledSources,
 ) -> Result<ClaimOwners, String> {
     let mut owners = ClaimOwners::new();
-    for path in observed_sources(events) {
+    for &path in paths {
         let source = sources.get(path)?;
         let Ok(claims) = source
             .source_index()
@@ -605,25 +598,42 @@ fn profiled_claim_owners(
     Ok(owners)
 }
 
-/// The distinct Click sources whose verification a profile observed.
-fn observed_sources(events: &[VerificationEvent]) -> BTreeSet<&Path> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            VerificationEvent::Source(path) => Some(path.as_path()),
-            _ => None,
-        })
-        .collect()
+struct ProfileEvents<'a> {
+    events: &'a [VerificationEvent],
+    paths: BTreeSet<&'a Path>,
+    interrupted: bool,
+}
+
+impl<'a> ProfileEvents<'a> {
+    fn new(events: &'a [VerificationEvent]) -> Self {
+        let mut paths = BTreeSet::new();
+        let mut interrupted = false;
+        for event in events {
+            match event {
+                VerificationEvent::Source(path) => {
+                    paths.insert(path.as_path());
+                }
+                VerificationEvent::DeadlineExceeded(_)
+                | VerificationEvent::TacticWorkBudgetExceeded { .. } => interrupted = true,
+                _ => {}
+            }
+        }
+        Self {
+            events,
+            paths,
+            interrupted,
+        }
+    }
 }
 
 /// Every distinct thread-runtime assumption among the sources a profile
 /// verified; a project directory may hold sidecars with different runtimes.
 fn runtime_assumptions(
-    events: &[VerificationEvent],
+    paths: &BTreeSet<&Path>,
     sources: &mut ProfiledSources,
 ) -> Result<Vec<String>, String> {
     let mut assumptions = BTreeSet::new();
-    for path in observed_sources(events) {
+    for &path in paths {
         let source = sources.get(path)?;
         let runtime = match &source.project {
             Some(project) => click::surface::selected_project_thread_runtime(project),
@@ -654,16 +664,14 @@ pub(crate) fn verify_target_for_test(path: &Path) -> Result<(), String> {
 }
 
 fn count_smart_source_sites(
-    events: &[VerificationEvent],
+    paths: &BTreeSet<&Path>,
     sources: &mut ProfiledSources,
 ) -> Result<usize, String> {
-    observed_sources(events)
-        .into_iter()
-        .try_fold(0usize, |total, path| {
-            let source = sources.get(path)?;
-            let sites = source.smart_sites()?;
-            Ok(total + sites.count)
-        })
+    paths.iter().copied().try_fold(0usize, |total, path| {
+        let source = sources.get(path)?;
+        let sites = source.smart_sites()?;
+        Ok(total + sites.count)
+    })
 }
 
 fn finish_time_accounting(profile: &mut ProjectProfile, wall_elapsed: Duration) {
@@ -812,6 +820,7 @@ impl TimeAccounting {
 #[derive(Clone, Debug)]
 enum TimingEvent {
     /// The sidecar whose steps follow.
+    #[cfg(test)]
     Source(PathBuf),
     /// A tactic began; it stays active until its finish line arrives.
     Started(StepKey),
@@ -959,29 +968,28 @@ fn finish_attribution(
 
 fn profile_from_events(
     project: &str,
-    events: &[VerificationEvent],
+    events: &ProfileEvents<'_>,
     owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
-    let mut classified = Vec::new();
-    let mut source_path = PathBuf::new();
-    for event in events {
-        let event = match event {
+    let mut source_path = Path::new("");
+    let classified = events.events.iter().map(|event| {
+        Ok(match event {
             VerificationEvent::Source(path) => {
-                source_path = path.clone();
-                TimingEvent::Source(path.clone())
+                source_path = path;
+                TimingEvent::Ignored
             }
             VerificationEvent::TacticStarted(tactic) => {
-                TimingEvent::Started(structured_step(tactic, &source_path)?)
+                TimingEvent::Started(structured_step(tactic, source_path)?)
             }
             VerificationEvent::TacticFinished {
                 tactic,
                 elapsed,
                 work,
-            } => TimingEvent::Finished(structured_step(tactic, &source_path)?, *elapsed, *work),
+            } => TimingEvent::Finished(structured_step(tactic, source_path)?, *elapsed, *work),
             VerificationEvent::TacticFailed(tactic) => {
-                TimingEvent::Failed(structured_step(tactic, &source_path)?)
+                TimingEvent::Failed(structured_step(tactic, source_path)?)
             }
             VerificationEvent::LoopCloserProof => TimingEvent::LoopCloserProof,
             VerificationEvent::FunctionFinished { name, elapsed } => {
@@ -1037,26 +1045,33 @@ fn profile_from_events(
             }),
             VerificationEvent::DeadlineExceeded(active) => TimingEvent::Interrupted(match active {
                 ActiveVerificationWork::Tactic(tactic) => {
-                    InterruptedWork::Tactic(structured_step(tactic, &source_path)?)
+                    InterruptedWork::Tactic(structured_step(tactic, source_path)?)
                 }
                 ActiveVerificationWork::Phase(name) => InterruptedWork::Phase(name),
                 ActiveVerificationWork::Driver => InterruptedWork::Driver,
             }),
             VerificationEvent::TacticWorkBudgetExceeded { tactic, .. } => TimingEvent::Interrupted(
-                InterruptedWork::Tactic(structured_step(tactic, &source_path)?),
+                InterruptedWork::Tactic(structured_step(tactic, source_path)?),
             ),
             VerificationEvent::PhaseStarted(_) | VerificationEvent::Diagnostic(_) => {
                 TimingEvent::Ignored
             }
-        };
-        classified.push(event);
-    }
-    build_profile(project, classified, owners, thresholds, timed_out)
+        })
+    });
+    let mut profile = build_profile(
+        project,
+        classified,
+        owners,
+        thresholds,
+        timed_out || events.interrupted,
+    )?;
+    profile.work.source_files = events.paths.len();
+    Ok(profile)
 }
 
 fn build_profile(
     project: &str,
-    events: impl IntoIterator<Item = TimingEvent>,
+    events: impl IntoIterator<Item = Result<TimingEvent, String>>,
     owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
@@ -1068,14 +1083,10 @@ fn build_profile(
     let mut attribution: BTreeMap<String, FunctionAttribution> = BTreeMap::new();
     let mut function_totals: BTreeMap<String, Duration> = BTreeMap::new();
     let mut function_certification: BTreeMap<String, Duration> = BTreeMap::new();
-    let mut source_files = BTreeSet::new();
     let mut interrupted = None;
     let mut operations = Vec::new();
     for event in events {
-        match event {
-            TimingEvent::Source(path) => {
-                source_files.insert(path);
-            }
+        match event? {
             TimingEvent::Started(key) => open.push(OpenTactic {
                 key,
                 nested: Duration::ZERO,
@@ -1172,11 +1183,10 @@ fn build_profile(
             TimingEvent::Interrupted(work) => interrupted = Some(work),
             TimingEvent::Ignored => {}
             #[cfg(test)]
-            TimingEvent::Unknown => {}
+            TimingEvent::Unknown | TimingEvent::Source(_) => {}
         }
     }
     finish_attribution(&mut attribution, &function_totals, &function_certification);
-    work.source_files = source_files.len();
     let active = open.into_iter().map(|site| site.key).collect::<Vec<_>>();
     if timed_out && interrupted.is_none() {
         interrupted = active
@@ -1211,154 +1221,38 @@ fn parse_profile(
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
-    let mut slow_steps = Vec::new();
-    // Open tactics, innermost last, each carrying the time already spent in
-    // the nested steps it started. Popping one turns its reported elapsed
-    // time into exclusive time.
-    let mut open: Vec<(StepKey, Duration)> = Vec::new();
-    let mut accounting = TimeAccounting::default();
-    let mut work = WorkMetrics::default();
-    let mut attribution: BTreeMap<String, FunctionAttribution> = BTreeMap::new();
-    let mut function_totals: BTreeMap<String, Duration> = BTreeMap::new();
-    let mut function_certification: BTreeMap<String, Duration> = BTreeMap::new();
     let mut source_files = BTreeSet::new();
-    let mut interrupted = None;
-    let mut operations = Vec::new();
     let mut unknown_timing: BTreeMap<String, UnknownTiming> = BTreeMap::new();
     let mut source_path = PathBuf::new();
-    for line in output.lines() {
-        let line = line.trim_end();
-        if !line.starts_with(TIMING_PREFIX) {
-            continue;
-        }
-        match classify_timing_line(line, &source_path)? {
-            TimingEvent::Source(path) => {
-                source_files.insert(path.clone());
-                source_path = path;
-            }
-            TimingEvent::Started(key) => open.push((key, Duration::ZERO)),
-            TimingEvent::Finished(key, elapsed, tactic_work) => {
-                let nested = match open.iter().rposition(|(candidate, _)| candidate == &key) {
-                    Some(index) => {
-                        let (_, nested) = open.remove(index);
-                        // Anything opened inside it that never reported a
-                        // finish cannot nest in a later step either.
-                        open.truncate(index);
-                        nested
-                    }
-                    None => Duration::ZERO,
-                };
-                let exclusive = elapsed.saturating_sub(nested);
-                accounting.add_tactic(key.category, exclusive);
-                work.add_tactic(&key, exclusive);
-                add_attributed_tactic(&mut attribution, owners, &key, exclusive);
-                if let Some((_, parent_nested)) = open.last_mut() {
-                    *parent_nested += elapsed;
+    let events = output
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| line.starts_with(TIMING_PREFIX))
+        .map(|line| {
+            let event = classify_timing_line(line, &source_path)?;
+            match event {
+                TimingEvent::Source(ref path) => {
+                    source_path = path.clone();
+                    source_files.insert(path.clone());
                 }
-                if exclusive >= thresholds.for_category(key.category) {
-                    slow_steps.push(SlowStep {
-                        key,
-                        elapsed: exclusive,
-                        work: tactic_work,
-                        failed: false,
-                        loop_closer_has_proof: false,
-                    });
+                TimingEvent::Unknown => {
+                    let kind = unknown_timing_kind(line);
+                    unknown_timing
+                        .entry(kind)
+                        .and_modify(|seen| seen.count += 1)
+                        .or_insert_with(|| UnknownTiming {
+                            count: 1,
+                            example: line.to_string(),
+                        });
                 }
+                _ => {}
             }
-            TimingEvent::Failed(key) => {
-                if let Some(step) = slow_steps.iter_mut().rev().find(|step| step.key == key) {
-                    step.failed = true;
-                }
-                work.failed_tactics.push(key);
-            }
-            TimingEvent::FunctionTotal(function, elapsed) => {
-                accounting.total += elapsed;
-                work.functions += 1;
-                *function_totals.entry(function.clone()).or_default() += elapsed;
-                attribution.entry(function).or_default();
-            }
-            TimingEvent::Certification(function, elapsed) => {
-                accounting.certification += elapsed;
-                *function_certification.entry(function.clone()).or_default() += elapsed;
-                attribution.entry(function).or_default();
-            }
-            TimingEvent::Frontend(elapsed) => accounting.frontend += elapsed,
-            TimingEvent::Environment(elapsed) => accounting.environment += elapsed,
-            TimingEvent::CertificationPaths { function, count } => {
-                work.certification_paths += count;
-                attribution.entry(function).or_default();
-            }
-            TimingEvent::ClaimCompleted {
-                function,
-                key,
-                elapsed,
-            } => {
-                work.claims += 1;
-                attribution
-                    .entry(function.clone())
-                    .or_default()
-                    .claims
-                    .entry(format!("{function}::{key}"))
-                    .or_default()
-                    .buckets
-                    .certification += elapsed;
-            }
-            TimingEvent::ProofClaimCompleted {
-                function,
-                claim,
-                elapsed,
-            } => {
-                work.claims += 1;
-                let row = attribution
-                    .entry(function)
-                    .or_default()
-                    .claims
-                    .entry(claim)
-                    .or_default();
-                row.buckets.verifier_core += elapsed
-                    .saturating_sub(row.buckets.simple + row.buckets.smart + row.buckets.control);
-            }
-            TimingEvent::Operation(operation) => operations.push(operation),
-            TimingEvent::Interrupted(work) => interrupted = Some(work),
-            TimingEvent::Ignored | TimingEvent::LoopCloserProof => {}
-            TimingEvent::Unknown => {
-                let kind = unknown_timing_kind(line);
-                unknown_timing
-                    .entry(kind)
-                    .and_modify(|seen| seen.count += 1)
-                    .or_insert_with(|| UnknownTiming {
-                        count: 1,
-                        example: line.to_string(),
-                    });
-            }
-        }
-    }
-    finish_attribution(&mut attribution, &function_totals, &function_certification);
-    work.source_files = source_files.len();
-    let active = open.into_iter().map(|(key, _)| key).collect::<Vec<_>>();
-    if timed_out && interrupted.is_none() {
-        interrupted = active
-            .last()
-            .cloned()
-            .map(InterruptedWork::Tactic)
-            .or(Some(InterruptedWork::Driver));
-    }
-    Ok(ProjectProfile {
-        project: project.to_string(),
-        runtime_assumptions: Vec::new(),
-        slow_steps,
-        active,
-        interrupted,
-        timed_out,
-        verification_failure: None,
-        unknown_timing,
-        accounting,
-        report_preparation: None,
-        work,
-        attribution,
-        operations,
-        unresolved_positions: BTreeMap::new(),
-    })
+            Ok(event)
+        });
+    let mut profile = build_profile(project, events, owners, thresholds, timed_out)?;
+    profile.work.source_files = source_files.len();
+    profile.unknown_timing = unknown_timing;
+    Ok(profile)
 }
 
 /// Classifies one line that already begins with [`TIMING_PREFIX`].

@@ -1,6 +1,17 @@
+use crate::kernel::test_terms as roots;
 // Scaling tests of `src/kernel/eval/statements/unsigned_switch_tests.rs`:
 // dispatch costs explicit cases, independently of unrelated and alias facts.
 // Preparing a case guard leaves the selector and its match arms unexported at every depth.
+
+fn returns_int32(value: &crate::kernel::StoredExecutionValue, expected: u32) -> bool {
+    use crate::kernel::WrittenMachineLeaf;
+    value.program_type() == ProgramType::Int32
+        && matches!(
+            value.written_machine_leaf(),
+            Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, bits))
+                if bits == u128::from(expected)
+        )
+}
 
 #[test]
 fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
@@ -9,22 +20,22 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
             let mut costs = Vec::new();
             for size in [0, 32, 128] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let selector = OldMachineTerm::var(Variable(996_001));
+                let selector = roots::uint32_var(Variable(996_001));
                 let mut facts = PureFactContext::new().assume_condition_field(
-                    StoredConditionTerm::uint32_equal(
+                    roots::conditions::uint32_equal(
                         selector.clone(),
-                        OldMachineTerm::uint32_constant(selected),
+                        roots::uint32_literal(selected),
                     ),
                     true,
                 );
                 for index in 0..size {
                     facts = facts.assume_condition_field(
-                        StoredConditionTerm::uint32_equal(
-                            OldMachineTerm::var(Variable(997_000 + index)),
+                        roots::conditions::uint32_equal(
+                            roots::uint32_var(Variable(997_000 + index)),
                             if aliases {
                                 selector.clone()
                             } else {
-                                OldMachineTerm::uint32_constant(index as u32)
+                                roots::uint32_literal(index as u32)
                             },
                         ),
                         true,
@@ -32,17 +43,11 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
                 }
                 let cases = vec![returning_case(Some(0), 1), returning_case(None, 2)];
                 let (outcome, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    dispatch(
-                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                            selector,
-                        )),
-                        cases,
-                        &facts,
-                    )
+                    dispatch(roots::uint32_value(selector), cases, &facts)
                 });
                 assert!(matches!(outcome,
                     StatementOutcome::Return { value, .. }
-                        if value.matches_native(&int32(if selected == 0 { 1 } else { 2 }))));
+                        if returns_int32(&value, if selected == 0 { 1 } else { 2 })));
                 costs.push(work);
             }
             assert!(
@@ -65,8 +70,8 @@ fn unsigned_switch_dispatch_work_tracks_explicit_cases() {
         let facts = PureFactContext::new();
         let (outcome, work) = crate::instrumentation::measure_deterministic_work(|| {
             dispatch(
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(u32::MAX),
+                crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(
+                    u32::MAX,
                 )),
                 cases,
                 &facts,
@@ -74,7 +79,7 @@ fn unsigned_switch_dispatch_work_tracks_explicit_cases() {
         });
         assert!(matches!(outcome,
             StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(777))));
+                if returns_int32(&value, 777)));
         costs.push((count, work));
     }
     let (_, base) = costs[0];
@@ -103,7 +108,7 @@ fn switch_match_reaches_case_comparison_without_export() {
             for _ in 0..depth {
                 body = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, body);
             }
-            let selector = KernelMatch::new(
+            let selector = KernelMatch::fixture(
                 ty,
                 scrutinee,
                 vec![(
@@ -150,25 +155,26 @@ fn switch_match_reaches_case_comparison_without_export() {
             // case without ever asking the query to build its written operands.
             let label = 7u32;
             let query = selected.case_condition(label);
-            let mut written_body = OldMachineTerm::var(Variable(996_015));
+            let mut written_body = roots::machine_variable(format, Variable(996_015));
             for _ in 0..depth {
-                written_body =
-                    OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, written_body);
+                written_body = KernelTerm::machine_unary_shared(
+                    format,
+                    MachineUnaryOp::BitwiseNot,
+                    written_body,
+                );
             }
-            let native = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-                arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![],
-                    binding_names: BindingNames::default(),
-                    body: written_body,
-                }],
-            };
+            let slot = crate::kernel::WrittenWordSlot::fixture_match_arm(
+                KernelMatch::test_scrutinee(vec![]),
+                "Arm",
+                vec![],
+                BindingNames::default(),
+                written_body,
+            );
             let written = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
                 format,
                 CompareRelation::Equal,
                 [
-                    KernelTerm::written_machine_operand(format, &native),
+                    KernelTerm::from_written_word_slot(format, slot),
                     KernelTerm::written_machine_literal(format, u128::from(label)),
                 ],
             ))
@@ -181,7 +187,7 @@ fn switch_match_reaches_case_comparison_without_export() {
             assert_eq!(hashes.hash_one(&query), written_hash);
             assert!(query.matches_written_field(&written));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert!(query.root().unwrap().cached_predicate_operands().is_none());
+            assert!(!query.root().unwrap().has_cached_machine_leaf());
             let written_key = crate::kernel::assumptions::condition_match_key(&written).unwrap();
             let before = KernelMatch::scalar_output_count();
             assert!(crate::kernel::assumptions::condition_match_key(&query) == Some(written_key));
@@ -197,7 +203,7 @@ fn switch_match_reaches_case_comparison_without_export() {
                 );
                 assert_eq!(KernelMatch::scalar_output_count(), before);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert!(query.root().unwrap().cached_predicate_operands().is_none());
+                assert!(!query.root().unwrap().has_cached_machine_leaf());
             }
             assert_eq!(
                 assumptions.decide_boolean_operand(written.producer_view()),
@@ -209,7 +215,7 @@ fn switch_match_reaches_case_comparison_without_export() {
                 None
             );
             assert_eq!(KernelMatch::scalar_output_count(), before);
-            assert!(query.root().unwrap().cached_predicate_operands().is_none());
+            assert!(!query.root().unwrap().has_cached_machine_leaf());
 
             let cold_guard = selected.case_condition(8);
             let exports = KernelTermExport::machine_export_count();
@@ -220,13 +226,7 @@ fn switch_match_reaches_case_comparison_without_export() {
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
-            assert!(
-                cold_guard
-                    .root()
-                    .unwrap()
-                    .cached_predicate_operands()
-                    .is_none()
-            );
+            assert!(!cold_guard.root().unwrap().has_cached_machine_leaf());
 
             let statement = crate::kernel::program_switch(
                 expression,
@@ -244,7 +244,7 @@ fn switch_match_reaches_case_comparison_without_export() {
             .unwrap();
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
-            assert!(guard.root().unwrap().cached_predicate_operands().is_none());
+            assert!(!guard.root().unwrap().has_cached_machine_leaf());
             assert_eq!(paths.len(), 2);
             let mut outcomes = Vec::new();
             for path in paths {
@@ -260,7 +260,7 @@ fn switch_match_reaches_case_comparison_without_export() {
                     .expect("the case guard on both paths");
                 assert!(
                     matches!(path.outcome, StatementOutcome::Return { value, .. }
-                    if value.matches_native(&int32(u32::from(truth))))
+                    if returns_int32(&value, u32::from(truth)))
                 );
                 outcomes.push(truth);
             }
@@ -320,7 +320,7 @@ fn a_switch_match_on_a_known_constructor_selects_its_written_payload() {
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     stored.node = AlgebraicTermNode::Constructor {
         variant: "Arm".into(),
-        fields: vec![AlgebraicValue::Program(int32(7))],
+        fields: vec![AlgebraicValue::Program(roots::int32_literal_value(7))],
     };
     let cell = Address::symbolic(Variable(996_037));
     let state = ExecutionState::new().begin_function_entry_memory();
@@ -337,7 +337,7 @@ fn a_switch_match_on_a_known_constructor_selects_its_written_payload() {
     };
     for (state, scrutinee) in [(state, scrutinee), (ExecutionState::new(), stored)] {
         let binding = KernelTerm::variable(ty.clone(), Variable(996_038));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             ty.clone(),
             KernelTermImport::default().algebraic(&scrutinee),
             vec![(
@@ -367,7 +367,7 @@ fn a_switch_match_on_a_known_constructor_selects_its_written_payload() {
         .unwrap();
         assert!(matches!(&paths[..], [path] if
             matches!(&path.outcome, StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(1)))));
+                if returns_int32(value, 1))));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
     }
@@ -436,7 +436,7 @@ fn assert_unresolved_switch_match_at_format(
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(format.program_type());
     let scrutinee = KernelTermImport::default().algebraic(&scrutinee());
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(
@@ -455,9 +455,9 @@ fn assert_unresolved_switch_match_at_format(
         vec![returning_case(Some(label), 1), returning_case(None, 0)],
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(996_029)),
-            OldMachineTerm::constant(17),
+        crate::kernel::test_terms::root_condition::int32_equal(
+            crate::kernel::test_terms::int32_var(Variable(996_029)),
+            crate::kernel::test_terms::int32_literal(17),
         ),
         true,
     );
@@ -475,7 +475,7 @@ fn assert_unresolved_switch_match_at_format(
     for expected in [0, 1] {
         assert!(paths.iter().any(|path| {
             matches!(&path.outcome, StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(expected)))
+                if returns_int32(value, expected))
         }));
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -503,7 +503,7 @@ fn assert_unresolved_switch_match_at_format(
         .unwrap();
         assert!(matches!(&paths[..], [path] if
             matches!(&path.outcome, StatementOutcome::Return { value, .. }
-                if value.matches_native(&int32(0)))));
+                if returns_int32(value, 0))));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
     }

@@ -1,4 +1,21 @@
 use super::*;
+use crate::kernel::test_terms::root_condition::{
+    int32_equal, signed_greater_equal, signed_less_equal, signed_less_than,
+};
+use crate::kernel::test_terms::{
+    int32_literal, int32_var, int64_literal, machine_binary, machine_cast, uint64_literal, view,
+};
+
+/// The integer observation of a machine root at `format`.
+fn observe(
+    format: crate::kernel::MachineIntegerType,
+    root: crate::kernel::KernelTerm,
+) -> crate::kernel::IntegerTerm {
+    crate::kernel::IntegerTerm::Machine(
+        crate::kernel::SharedMachineIntegerTerm::from_shared(format, root)
+            .expect("machine observation"),
+    )
+}
 
 fn atom(name: &str) -> Proposition {
     Proposition::Predicate {
@@ -29,7 +46,7 @@ fn watched_boolean_call_fires_without_materializing_its_condition() {
     use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
     let _session = VerificationSession::enter();
     for truth in [false, true] {
-        let root = KernelTerm::checked_call(KernelType::Bool, "watched_call".into(), vec![]);
+        let root = KernelTerm::fixture_call(KernelType::Bool, "watched_call".into(), vec![]);
         let fact =
             Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), truth);
         let consequence = atom("consequence");
@@ -178,13 +195,12 @@ fn exact_propagation_does_not_match_different_memory_states_or_types() {
     );
     let read = |memory| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::read_named(
+            int32_equal(
+                crate::kernel::test_terms::int32_read(
                     ProgramPoint::at(&intern_memory(memory)),
-                    Box::new(pointer.clone()),
-                    LoadKind::Int32,
+                    pointer.clone(),
                 ),
-                OldMachineTerm::constant(0),
+                int32_literal(0),
             ),
             true,
         )
@@ -330,16 +346,14 @@ fn exact_propagation_records_conflicts_without_contaminating_siblings() {
 #[test]
 fn exact_propagation_does_not_use_equality_derived_guards() {
     use crate::kernel::*;
-    let a = OldMachineTerm::var(Variable(782_000));
-    let b = OldMachineTerm::var(Variable(782_001));
-    let guard = StoredConditionTerm::int32_equal(b.clone(), OldMachineTerm::constant(0));
+    let _session = VerificationSession::enter();
+    let a = int32_var(Variable(782_000));
+    let b = int32_var(Variable(782_001));
+    let guard = int32_equal(b.clone(), int32_literal(0));
     let result = atom("result");
     let ctx = PureFactContext::new()
-        .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), b), true)
-        .assume_condition_field(
-            StoredConditionTerm::int32_equal(a, OldMachineTerm::constant(0)),
-            true,
-        )
+        .assume_condition_field(int32_equal(a.clone(), b), true)
+        .assume_condition_field(int32_equal(a, int32_literal(0)), true)
         .assume_proposition(implies(
             Proposition::condition_is(guard.clone(), true),
             result.clone(),
@@ -358,14 +372,12 @@ fn exact_propagation_does_not_use_equality_derived_guards() {
 #[test]
 fn exact_propagation_uses_only_intrinsic_literal_and_reflexive_truths() {
     use crate::kernel::*;
-    let x = OldMachineTerm::var(Variable(782_010));
+    let _session = VerificationSession::enter();
+    let x = int32_var(Variable(782_010));
     let result = atom("result");
     for guard in [
-        StoredConditionTerm::int32_equal(x.clone(), x.clone()),
-        StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(7),
-        ),
+        int32_equal(x.clone(), x.clone()),
+        signed_less_equal(int32_literal(0), int32_literal(7)),
         crate::kernel::IntegerComparisonOperator::LessEqual
             .condition(IntegerTerm::constant_i64(0), IntegerTerm::constant_i64(7)),
     ] {
@@ -389,18 +401,19 @@ fn exact_propagation_uses_only_intrinsic_literal_and_reflexive_truths() {
 #[test]
 fn exact_propagation_matches_native_observation_guards_at_both_polarities() {
     use crate::kernel::*;
-    let x = OldMachineTerm::var(Variable(782_020));
-    let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, x.clone()).unwrap();
+    let _session = VerificationSession::enter();
+    let x = int32_var(Variable(782_020));
+    let observed = observe(MachineIntegerType::Int32, x.clone());
     let integer = crate::kernel::IntegerComparisonOperator::LessEqual
         .condition(IntegerTerm::constant_i64(0), observed.clone());
-    let native = StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), x.clone());
+    let native = signed_less_equal(int32_literal(0), x.clone());
     let result = atom("result");
     for (integer, native) in [
         (integer, native),
         (
             crate::kernel::IntegerComparisonOperator::GreaterEqual
                 .condition(observed, IntegerTerm::constant_i64(0)),
-            StoredConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
+            signed_greater_equal(x, int32_literal(0)),
         ),
     ] {
         for truth in [true, false] {
@@ -431,28 +444,22 @@ fn exact_propagation_matches_native_observation_guards_at_both_polarities() {
 fn exact_propagation_matches_value_preserving_observation_conversions() {
     use crate::kernel::*;
     use MachineIntegerType as M;
-    let x = OldMachineTerm::var(Variable(782_030));
-    let y = OldMachineTerm::var(Variable(782_031));
-    let widened = OldMachineTerm::machine_integer_cast(M::Int32, M::Int64, x.clone());
+    let _session = VerificationSession::enter();
+    let x = int32_var(Variable(782_030));
+    let y = int32_var(Variable(782_031));
+    let widened = machine_cast(M::Int32, M::Int64, x.clone());
     let guard = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::LessThan.condition(
-            IntegerTerm::from_machine(M::Int64, widened).unwrap(),
-            IntegerTerm::from_machine(M::Int32, y.clone()).unwrap(),
-        ),
+        crate::kernel::IntegerComparisonOperator::LessThan
+            .condition(observe(M::Int64, widened), observe(M::Int32, y.clone())),
         true,
     );
-    let fact = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
-        true,
-    );
+    let fact = Proposition::condition_is(signed_less_than(x.clone(), y.clone()), true);
     let result = atom("converted_result");
     assert!(context(vec![implies(guard, result.clone()), fact.clone()]).contains_known(&result));
-    let wrapping = OldMachineTerm::machine_integer_cast(M::Int32, M::UInt64, x);
+    let wrapping = machine_cast(M::Int32, M::UInt64, x);
     let different = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::LessThan.condition(
-            IntegerTerm::from_machine(M::UInt64, wrapping).unwrap(),
-            IntegerTerm::from_machine(M::Int32, y).unwrap(),
-        ),
+        crate::kernel::IntegerComparisonOperator::LessThan
+            .condition(observe(M::UInt64, wrapping), observe(M::Int32, y)),
         true,
     );
     assert!(!context(vec![implies(different, result.clone()), fact]).contains_known(&result));
@@ -463,8 +470,7 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
     use crate::kernel::*;
     use MachineIntegerType as M;
     let _session = VerificationSession::enter();
-    let variable = |id| OldMachineTerm::var(Variable(id));
-    let root = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+    let root = |id| int32_var(Variable(id));
     let subtract = KernelTerm::machine_binary_shared(
         M::Int32,
         MachineBinaryOp::Subtract,
@@ -473,20 +479,18 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
     let retained =
         IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(M::Int32, subtract).unwrap());
     let guard = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::LessThan.condition(
-            IntegerTerm::from_machine(M::Int32, variable(782040)).unwrap(),
-            retained,
-        ),
+        crate::kernel::IntegerComparisonOperator::LessThan
+            .condition(observe(M::Int32, root(782040)), retained),
         true,
     );
     let native = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(
-            variable(782040),
-            OldMachineTerm::machine_binary(
+        signed_less_than(
+            root(782040),
+            machine_binary(
                 M::Int32,
                 MachineBinaryOp::Subtract,
-                variable(782041),
-                variable(782042),
+                root(782041),
+                root(782042),
             ),
         ),
         true,
@@ -502,14 +506,9 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
         assert!(ctx.contains_assumed_exact(&native));
     }
     let different = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(
-            variable(782040),
-            OldMachineTerm::machine_binary(
-                M::Int32,
-                MachineBinaryOp::Add,
-                variable(782041),
-                variable(782042),
-            ),
+        signed_less_than(
+            root(782040),
+            machine_binary(M::Int32, MachineBinaryOp::Add, root(782041), root(782042)),
         ),
         true,
     );
@@ -519,16 +518,17 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
 #[test]
 fn exact_propagation_computes_substituted_word_equality_guards() {
     use crate::kernel::*;
-    let result = atom("result");
-    for (right, equal) in [(0, false), (1, true), (2, false)] {
-        let comparison = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+    let _session = VerificationSession::enter();
+    let unfolded = |left: KernelTerm, right: KernelTerm| {
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::uint64_constant(1),
-                &OldMachineTerm::int64_constant(right),
-            ],
-        );
+            [view(&left), view(&right)],
+        )
+    };
+    let result = atom("result");
+    for (right, equal) in [(0, false), (1, true), (2, false)] {
+        let comparison = unfolded(uint64_literal(1), int64_literal(right));
         for truth in [true, false] {
             let guard = Proposition::condition_is(comparison.clone(), truth);
             let facts = context(vec![implies(guard, result.clone())]);
@@ -536,16 +536,33 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
         }
     }
     // A width mismatch is not an intrinsic equality, even for equal bits.
-    let mismatched = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int64,
-        CompareRelation::Equal,
-        [
-            &OldMachineTerm::constant(1),
-            &OldMachineTerm::int64_constant(1),
-        ],
-    );
+    let mismatched = unfolded(int32_literal(1), int64_literal(1));
     assert_eq!(
         crate::kernel::proof::fact_reasoning::trivial_condition_value(&mismatched),
         None
     );
+}
+
+#[test]
+fn conditional_truth_follows_only_the_selected_arm_in_either_order() {
+    use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
+    let _session = VerificationSession::enter();
+    let atom = |name: &str| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]);
+    let claim = |root: &KernelTerm, value| {
+        Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), value)
+    };
+    let [guard, yes, no] = ["guard", "yes", "no"].map(atom);
+    let choice = KernelTerm::boolean_if([guard.clone(), yes.clone(), no.clone()]);
+    for value in [false, true] {
+        for selected in [false, true] {
+            let chosen = claim(if selected { &yes } else { &no }, value);
+            let result = claim(&choice, value);
+            let test = claim(&guard, selected);
+            for (first, second) in [(&result, &test), (&test, &result)] {
+                let mut index = Index::default();
+                assert!(index.admit(first).is_empty());
+                assert_eq!(index.admit(second), vec![chosen.clone()]);
+            }
+        }
+    }
 }

@@ -1,18 +1,17 @@
 #[test]
 fn balanced_unit_sum_domain_requires_all_three_original_domains() {
-    use crate::kernel::StoredConditionTerm;
-    let a = OldMachineTerm::var(Variable(100));
-    let b = OldMachineTerm::var(Variable(101));
-    let one = OldMachineTerm::constant(1);
+    let a = int32_var(Variable(100));
+    let b = int32_var(Variable(101));
+    let one = int32_literal(1);
     let guards = [
-        StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
-        StoredConditionTerm::signed_add_overflows(a.clone(), one.clone()),
-        StoredConditionTerm::signed_subtract_overflows(b.clone(), one.clone()),
+        root_condition::signed_add_overflows(a.clone(), b.clone()),
+        root_condition::signed_add_overflows(a.clone(), one.clone()),
+        root_condition::signed_subtract_overflows(b.clone(), one.clone()),
     ];
     let goal = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::add(a.clone(), one.clone()),
-            OldMachineTerm::subtract(b.clone(), one.clone()),
+        root_condition::signed_add_overflows(
+            int32_sum(a.clone(), one.clone()),
+            int32_difference(b.clone(), one.clone()),
         ),
         false,
     );
@@ -29,7 +28,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
     // Return reverses the two original summands. Commutativity must
     // preserve the check without dropping either child-domain premise.
     let reversed_guards = [
-        StoredConditionTerm::signed_add_overflows(b.clone(), a.clone()),
+        root_condition::signed_add_overflows(b.clone(), a.clone()),
         guards[1].clone(),
         guards[2].clone(),
     ];
@@ -56,13 +55,68 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
 }
 
 use super::*;
+use crate::kernel::test_terms::*;
+
+#[test]
+fn checked_path_extension_preserves_facts_and_uses_the_destination_policy() {
+    let base = PureFactContext::new();
+    let prepared = base.clone().retaining_required_obligations();
+    let exact = base
+        .clone()
+        .defer_non_exact_loadability_obligations()
+        .defer_non_exact_condition_reasoning()
+        .prefer_symbolic_external_loads();
+    let condition =
+        |id| root_condition::signed_add_overflows(int32_var(Variable(id)), int32_literal(1));
+    for (previous, next) in [(&prepared, &exact), (&exact, &prepared)] {
+        let built = previous
+            .clone()
+            .assume_condition_field(condition(40), false);
+        let next = next.clone().assume_condition_field(condition(41), false);
+        let extended = path_context_extended_by(&built, previous, &next, 1).unwrap();
+        assert_eq!(extended.reasoning_policy, next.reasoning_policy);
+        for id in [40, 41] {
+            assert!(
+                extended.contains_assumed_exact(&Proposition::condition_is(condition(id), false))
+            );
+        }
+        assert!(path_context_extended_by(&extended, &next, previous, 1).is_none());
+    }
+    let written = prepared.clone().retaining_written_statement_domains();
+    for (previous, next) in [(&prepared, &written), (&written, &prepared)] {
+        let extended = path_context_extended_by(previous, previous, next, 0).unwrap();
+        assert_eq!(extended.reasoning_policy, next.reasoning_policy);
+    }
+    let owned = prepared.clone().require_owned_expression_loads();
+    assert!(path_context_extended_by(&prepared, &prepared, &owned, 0).is_none());
+}
+
+#[test]
+fn checked_path_extension_accounts_for_compositions_outside_the_projection() {
+    let base = PureFactContext::new();
+    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        crate::kernel::test_terms::int32_literal_range(
+            crate::kernel::Address::symbolic(Variable(42)),
+            0,
+            1,
+        ),
+    ));
+    let next = base
+        .clone()
+        .assume_proposition(Proposition::ResourceComposition(resources.clone()));
+    assert!(path_context_extended_by(&base, &base, &next, 0).is_none());
+    let built = path_context_extended_by(&base, &base, &next, 1).unwrap();
+    assert!(built.resource_compositions.contains(&resources));
+    assert!(path_context_extended_by(&built, &next, &base, 1).is_none());
+}
+
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 // These operation tests also exercise kernel proposition search explicitly.
 use crate::kernel::{
     Address, AddressBase, AddressOffset, ComparisonOperator, CompositeResourceDefinition,
-    OldMachineTerm, ProgramType, ProgramValue, ResourceAccessMode, ResourceFact, ResourceSpec,
-    SpecExpression, SymbolicMemory, int32, program_function,
+    ProgramType, ProgramValue, ResourceAccessMode, ResourceFact, ResourceSpec, SpecExpression,
+    SymbolicMemory, int32, program_function,
 };
 
 /// One arm state holding a checked view rooted in a fresh borrow.
@@ -114,7 +168,7 @@ fn frame_exchange_retains_the_exits_exact_stable_view_dependency() {
     assert!(restored.contains_exact_representation(&outside));
     assert_eq!(restored.borrow_dependency(final_occurrence), Some(&binding));
     assert!(restored.borrow_dependency(original).is_none());
-    assert!(restored.view_fact_at_occurrence(original).is_none());
+    assert!(restored.view_fact_for_occurrence(original).is_none());
 }
 
 fn successor_carrying(binding: &crate::kernel::borrows::BorrowBinding) -> ExecutionState {
@@ -219,8 +273,7 @@ fn constructor_partition_fixture_with_type(
     payload_type: ProgramType,
 ) -> (ExecutionProofCore, crate::kernel::AlgebraicTerm) {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
-        AlgebraicVariantType,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
     let variants: Arc<[AlgebraicVariantType]> = (0..width)
         .map(|index| AlgebraicVariantType {
@@ -229,18 +282,9 @@ fn constructor_partition_fixture_with_type(
         })
         .collect::<Vec<_>>()
         .into();
-    let key = AlgebraicValueType::Algebraic {
-        name: "Cases".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Cases".into(), vec![]);
     let value = AlgebraicTerm {
-        algebraic_type: AlgebraicType {
-            rigid: false,
-            name: "Cases".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-        },
+        algebraic_type: AlgebraicType::test_definition(key, variants),
         node: AlgebraicTermNode::Variable(Variable(8)),
     };
     let state = ExecutionState::new();
@@ -248,8 +292,11 @@ fn constructor_partition_fixture_with_type(
         ProgramType::Int32,
         "entry",
         vec![],
-        ProgramStatement::Return(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(algebraic_binder(0)),
+        ProgramStatement::Return(ProgramExpression::value(int32_value(
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                algebraic_binder(0),
+            ),
         ))),
     );
     let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
@@ -302,7 +349,9 @@ fn constructor_partition_checks_complete_coverage_and_exact_scopes() {
             arguments: vec![],
         });
         assert!(!wrong.record_proof_case_arm(partition.clone(), 0, extra));
-        wrong.state = ExecutionState::new().with_local("changed", int32(1)).into();
+        wrong.state = ExecutionState::new()
+            .with_local("changed", int32_value(1))
+            .into();
         // A witness belongs to the exact state its partition was issued
         // against, so the moved frontier cannot take an arm of the old one.
         assert!(!wrong.record_proof_case_arm(partition.clone(), 0, facts));
@@ -327,7 +376,7 @@ fn constructor_partition_exclusion_requires_false_in_that_arm() {
     let (core, mut value) = constructor_partition_fixture(2);
     value.node = crate::kernel::AlgebraicTermNode::Constructor {
         variant: "C0".into(),
-        fields: vec![crate::kernel::AlgebraicValue::Program(int32(11))],
+        fields: vec![crate::kernel::AlgebraicValue::Program(int32_value(11))],
     };
     let root = PureFactStore::default();
     let (partition, _) = core
@@ -394,8 +443,13 @@ fn case_binders_are_never_reissued_across_regions_of_a_session() {
         .algebraic_case_partition(&root, &value, &[], None, &binders)
         .unwrap();
     let escaped = issued_binders(&in_body)[0];
-    let exit_state = ExecutionState::new()
-        .with_local("model", crate::kernel::int32(OldMachineTerm::var(escaped)));
+    let exit_state = ExecutionState::new().with_local(
+        "model",
+        int32_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            escaped,
+        )),
+    );
     let after_loop = ExecutionProofCore::at_entry(exit_state, ExecutionFrontier::default());
     let (_, after) = after_loop
         .algebraic_case_partition(&root, &value, &[], None, &binders)
@@ -418,9 +472,13 @@ fn case_binders_stay_above_every_written_binder_index() {
     value.node = crate::kernel::AlgebraicTermNode::Variable(algebraic_binder(1));
     let root = PureFactStore::from_ordered(&[Proposition::Equal(
         crate::kernel::Term::ProgramValue(
-            crate::kernel::int32(OldMachineTerm::var(algebraic_binder(0))).into(),
+            int32_value(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                algebraic_binder(0),
+            ))
+            .into(),
         ),
-        crate::kernel::Term::ProgramValue(int32(0).into()),
+        crate::kernel::Term::ProgramValue(int32_value(0).into()),
     )]);
     let (_, fields) = core
         .algebraic_case_partition(
@@ -496,7 +554,7 @@ fn cached_body_loadability_preserves_exact_range_and_state_barriers() {
             } else {
                 crate::kernel::MachineIntegerType::Int32
             },
-            OldMachineTerm::constant(width),
+            int32_literal(width),
         ),
         wide,
     };
@@ -509,7 +567,7 @@ fn cached_body_loadability_preserves_exact_range_and_state_barriers() {
     assert!(!check(view(cached.clone(), at("other"), 8, false)));
     assert!(!check(view(cached.clone(), at("body"), 8, true)));
     assert!(!check(view(
-        cached.clone().store(at("body"), int32(7)),
+        cached.clone().store(at("body"), int32_value(7)),
         at("body"),
         8,
         false
@@ -541,7 +599,7 @@ fn instance_rewrite_refusal_retains_rejected_and_allowed_facts() {
         "cell".into(),
         vec![].into(),
         schema.clone(),
-        vec![int32(7).into()].into(),
+        vec![int32_value(7).into()].into(),
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
@@ -551,9 +609,9 @@ fn instance_rewrite_refusal_retains_rejected_and_allowed_facts() {
         false,
         vec![],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::value(int32(7)),
+            left: SpecExpression::value(int32_value(7)),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(int32(7)),
+            right: SpecExpression::value(int32_value(7)),
         }],
     )
     .with_instance_schema(Some(schema));
@@ -565,7 +623,7 @@ fn instance_rewrite_refusal_retains_rejected_and_allowed_facts() {
         crate::kernel::ProgramType::Int32,
         "refusal",
         vec![],
-        ProgramStatement::Return(ProgramExpression::value(int32(0))),
+        ProgramStatement::Return(ProgramExpression::value(int32_value(0))),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let (after, allowed) = crate::kernel::rewrite_resource_instance(
@@ -630,14 +688,14 @@ fn returned_proposition_trace(
     state: &ExecutionState,
     facts: &PureFactStore,
 ) -> (ProgramFunction, Vec<CheckedExecutionEvent>) {
-    let statement = ProgramStatement::Return(ProgramExpression::value(int32(0)));
+    let statement = ProgramStatement::Return(ProgramExpression::value(int32_value(0)));
     let function = program_function(ProgramType::Int32, "test", vec![], statement.clone());
     let events = vec![
         CheckedExecutionEvent::Statement(Theorem::new(Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(state.clone()),
             },
         })),
@@ -647,14 +705,49 @@ fn returned_proposition_trace(
 }
 
 #[test]
+fn pending_arm_keeps_the_exact_candidate_and_outcome_kind() {
+    let state = ExecutionState::new();
+    let candidate = crate::kernel::FunctionExecutionCandidate {
+        data: Arc::new(crate::kernel::FunctionExecutionCandidateData {
+            completion_delta: None,
+            outcome: Arc::new(FunctionOutcome::Throw {
+                value: int32_value(0).into(),
+                state: Box::new(state.clone()),
+            }),
+            facts: ExecutionFacts::new(),
+            effect_facts: ExecutionFacts::new(),
+            effects_public_first: true,
+            obligations: Arc::new(vec![]),
+            borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
+        }),
+    };
+    let outcome = super::super::OutcomeProofCore::continuing(2, &candidate).unwrap();
+    let facts = PureFactStore::default();
+    assert!(outcome.matches_program_state(candidate.outcome(), facts.assumptions()));
+    assert!(!outcome.matches_program_state(
+        &FunctionOutcome::Return {
+            value: int32_value(0).into(),
+            state: Box::new(state)
+        },
+        facts.assumptions()
+    ));
+    assert!(outcome.selects(2, &candidate.clone()));
+    assert!(!outcome.selects(1, &candidate));
+    let other = crate::kernel::FunctionExecutionCandidate {
+        data: Arc::new((*candidate.data).clone()),
+    };
+    assert!(!outcome.selects(2, &other));
+}
+
+#[test]
 fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
     for size in [4, 64, 1024] {
         let facts: ExecutionFacts = (0..size)
             .map(|index| {
                 ExecutionPureFact::new(Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::int32_equal(
-                        crate::kernel::OldMachineTerm::var(crate::kernel::Variable(index)),
-                        crate::kernel::OldMachineTerm::constant(0),
+                    root_condition::int32_equal(
+                        int32_var(crate::kernel::Variable(index)),
+                        int32_literal(0),
                     ),
                     false,
                 ))
@@ -662,9 +755,9 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
             .collect();
         let state = ExecutionState::new();
         let effects: ExecutionFacts = [ExecutionPureFact::certified(Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::int32_equal(
-                crate::kernel::OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
-                crate::kernel::OldMachineTerm::constant(0),
+            root_condition::int32_equal(
+                int32_var(crate::kernel::Variable(1_000_000)),
+                int32_literal(0),
             ),
             true,
         ))]
@@ -673,7 +766,7 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
             data: Arc::new(crate::kernel::FunctionExecutionCandidateData {
                 completion_delta: None,
                 outcome: Arc::new(FunctionOutcome::Return {
-                    value: int32(0).into(),
+                    value: int32_value(0).into(),
                     state: Box::new(state.clone()),
                 }),
                 facts: facts.clone(),
@@ -685,7 +778,7 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
         };
         let context = CheckedReturnContext::from_candidate(
             StatementOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(state),
             },
             &candidate,
@@ -706,11 +799,11 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
 fn returned_proposition_context(state: &ExecutionState) -> Arc<CheckedReturnContext> {
     Arc::new(CheckedReturnContext {
         origin: StatementOutcome::Return {
-            value: int32(0).into(),
+            value: int32_value(0).into(),
             state: Box::new(state.clone()),
         },
         published: FunctionOutcome::Return {
-            value: int32(0).into(),
+            value: int32_value(0).into(),
             state: Box::new(state.clone()),
         },
         facts: ExecutionFacts::new(),
@@ -725,6 +818,7 @@ fn returned_proposition_event(
     proposition: Proposition,
 ) -> CheckedExecutionEvent {
     CheckedExecutionEvent::ReturnProposition(Box::new(CheckedReturnProposition {
+        openings: Default::default(),
         base: base.clone(),
         context: context.clone(),
         proof: super::super::CheckedProposition::new(
@@ -733,7 +827,7 @@ fn returned_proposition_event(
             Some(super::super::OutcomeProofCore {
                 publication: None,
                 identity: super::super::OutcomeIdentity::fresh(),
-                result: int32(0).into(),
+                result: int32_value(0).into(),
                 state: state.clone().into(),
                 store_consequences_available: false,
                 is_exceptional: false,
@@ -748,10 +842,7 @@ fn returned_proposition_event(
 #[test]
 fn return_proposition_rejects_sibling_assumptions_and_other_memory() {
     let fact = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(42)),
-            OldMachineTerm::constant(0),
-        ),
+        root_condition::int32_equal(int32_var(Variable(42)), int32_literal(0)),
         true,
     );
     let state = ExecutionState::new();
@@ -817,10 +908,14 @@ fn return_proposition_checks_resource_compositions_without_granting_ownership() 
                 0,
                 1,
             )),
-            ResourceFact::own_memory(crate::kernel::MemoryRange::new(
+            ResourceFact::own_memory(int32_range(
                 pointer,
-                if overlaps { 0.into() } else { 1.into() },
-                2.into(),
+                if overlaps {
+                    int32_literal(0)
+                } else {
+                    int32_literal(1)
+                },
+                int32_literal(2),
             )),
         ]));
         let roots = base.clone().with_fact(fact.clone());
@@ -846,53 +941,49 @@ fn return_proposition_checks_resource_compositions_without_granting_ownership() 
 #[test]
 fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts() {
     let pointer = Address::symbolic(Variable(42));
-    let memory = SymbolicMemory::new().store(pointer.clone(), int32(7));
+    let memory = SymbolicMemory::new().store(pointer.clone(), int32_value(7));
     let state = ExecutionState::new().with_memory(memory.clone());
     let empty = PureFactStore::default();
     let (function, original) = returned_proposition_trace(&state, &empty);
     let context = returned_proposition_context(&state);
-    let read = |memory, base, bytes: OldMachineTerm| Proposition::MemoryLoadable {
+    let read = |memory, base, bytes: crate::kernel::KernelTerm| Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
         base,
-        bytes: (bytes).into(),
+        bytes: crate::kernel::StoredMachineTerm::new(
+            crate::kernel::MachineIntegerType::Int32,
+            bytes,
+        ),
         wide: false,
     };
-    let valid = read(memory.clone(), pointer.clone(), OldMachineTerm::constant(4));
+    let valid = read(memory.clone(), pointer.clone(), int32_literal(4));
     let bad_value = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(43)),
-            OldMachineTerm::constant(7),
-        ),
+        root_condition::int32_equal(int32_var(Variable(43)), int32_literal(7)),
         true,
     );
     let cases = [
         (valid, true),
         (
-            read(memory.clone(), pointer.clone(), OldMachineTerm::constant(8)),
+            read(memory.clone(), pointer.clone(), int32_literal(8)),
             false,
         ),
         (
             read(
                 memory.clone(),
                 Address::symbolic(Variable(44)),
-                OldMachineTerm::constant(4),
+                int32_literal(4),
             ),
             false,
         ),
         (
-            read(
-                SymbolicMemory::new(),
-                pointer.clone(),
-                OldMachineTerm::constant(4),
-            ),
+            read(SymbolicMemory::new(), pointer.clone(), int32_literal(4)),
             false,
         ),
         (
             read(
                 memory.without_local_block(&pointer.base),
                 pointer,
-                OldMachineTerm::constant(4),
+                int32_literal(4),
             ),
             false,
         ),
@@ -948,7 +1039,7 @@ fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
     use crate::kernel::{ComparisonOperator, SpecExpression, SpecProposition, program_parameter};
     let value = crate::kernel::test_terms::int32_variable_value(42);
     let fact = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(1.into(), OldMachineTerm::var(Variable(42))),
+        root_condition::signed_less_equal(int32_literal(1), int32_var(Variable(42))),
         true,
     );
     let definition = CompositeResourceDefinition::new(
@@ -958,7 +1049,7 @@ fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
         false,
         vec![],
         vec![SpecProposition::Comparison {
-            left: SpecExpression::value(int32(1)),
+            left: SpecExpression::value(int32_value(1)),
             operator: ComparisonOperator::LessEqual,
             right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
                 "n",
@@ -1032,7 +1123,7 @@ fn return_argument_facts_do_not_project_mutable_memory_invariants() {
                 crate::kernel::program_expression::int32_literal(0),
             )),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(int32(7)),
+            right: SpecExpression::value(int32_value(7)),
         }],
     );
     assert!(
@@ -1045,11 +1136,11 @@ fn return_argument_facts_do_not_project_mutable_memory_invariants() {
         .is_none()
     );
     let state = ExecutionState::new()
-        .with_memory(SymbolicMemory::new().store(pointer, int32(9)))
+        .with_memory(SymbolicMemory::new().store(pointer, int32_value(9)))
         .with_resource_context(ResourceContext::new().unchecked_with_fact(held));
     let empty = PureFactStore::default();
     let false_fact = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::int32_equal(9.into(), 7.into()),
+        root_condition::int32_equal(int32_literal(9), int32_literal(7)),
         true,
     );
     let roots = empty.with_fact(false_fact.clone());
@@ -1127,7 +1218,7 @@ pub(super) fn bound_return_producer() -> (ExecutionProofCore, ProgramFunction, P
         vec![],
         vec![(
             FunctionOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(state),
             },
             vec![],
@@ -1180,7 +1271,7 @@ fn return_resource_observations_construct_successors_and_reject_other_paths() {
         "cell".into(),
         vec![].into(),
         schema.clone(),
-        vec![int32(7).into()].into(),
+        vec![int32_value(7).into()].into(),
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new("cell", vec![], None, false, vec![], vec![])
@@ -1212,7 +1303,7 @@ fn return_resource_observations_construct_successors_and_reject_other_paths() {
         vec![],
         vec![(
             FunctionOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(before.clone()),
             },
             vec![],
@@ -1325,7 +1416,7 @@ fn return_exchange_keeps_the_published_body_state() {
         "observed".into(),
         vec![].into(),
         schema.clone(),
-        vec![int32(7).into()].into(),
+        vec![int32_value(7).into()].into(),
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(
@@ -1345,7 +1436,7 @@ fn return_exchange_keeps_the_published_body_state() {
                 exact: false,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(int32(7)),
+            right: SpecExpression::value(int32_value(7)),
         }],
     )
     .with_instance_schema(Some(schema));
@@ -1354,7 +1445,7 @@ fn return_exchange_keeps_the_published_body_state() {
     // retained execution state. The exchange belongs to that publication.
     let published = physical
         .clone()
-        .with_memory(physical.memory().clone().store(pointer, int32(7)));
+        .with_memory(physical.memory().clone().store(pointer, int32_value(7)));
     let facts = PureFactStore::default();
     assert!(
         crate::kernel::rewrite_resource_instance(
@@ -1377,7 +1468,7 @@ fn return_exchange_keeps_the_published_body_state() {
     core.evidence_completed = true;
     let mut context = returned_proposition_context(&physical);
     Arc::make_mut(&mut context).published = FunctionOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(published.clone()),
     };
     core.return_proof_contexts = core.return_proof_contexts.with_inserted(0, context);
@@ -1398,9 +1489,9 @@ fn return_exchange_keeps_the_published_body_state() {
 #[test]
 fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, ResourceFieldSchema, ResourceFieldType,
-        ResourceInstance, ResourceMatchArm, ResourceMatchBody, Term, Variable,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType, ResourceFieldSchema, ResourceFieldType, ResourceInstance,
+        ResourceMatchArm, ResourceMatchBody, Term, Variable,
     };
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
@@ -1413,19 +1504,10 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
         },
     ]
     .into();
-    let ty = AlgebraicType {
-        name: "Case".into(),
-        arguments: vec![],
-        rigid: false,
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Case".into(),
-                arguments: vec![],
-            },
-            variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Case".into(), vec![]),
+        variants,
+    );
     let model = AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Variable(Variable(43)),
@@ -1443,15 +1525,19 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
         "cell".into(),
         vec![].into(),
         schema.clone(),
-        vec![int32(7).into(), AlgebraicValue::Algebraic(model.clone())].into(),
+        vec![
+            int32_value(7).into(),
+            AlgebraicValue::Algebraic(model.clone()),
+        ]
+        .into(),
     )
     .unwrap();
-    let word = OldMachineTerm::var(Variable(42));
-    let guard = StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0));
+    let word = int32_var(Variable(42));
+    let guard = root_condition::int32_equal(word.clone(), int32_literal(0));
     let condition = SpecProposition::Comparison {
-        left: SpecExpression::value(crate::kernel::int32(word)),
+        left: SpecExpression::value(int32_value(word)),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(int32(0)),
+        right: SpecExpression::value(int32_value(0)),
     };
     for mode in 0..3 {
         let guarded = mode == 0;
@@ -1523,7 +1609,7 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
             true,
         )
         .unwrap();
-        let statement = ProgramStatement::Return(ProgramExpression::value(int32(0)));
+        let statement = ProgramStatement::Return(ProgramExpression::value(int32_value(0)));
         let function = program_function(ProgramType::Int32, "test", vec![], statement.clone())
             .with_composite_resource_definitions(vec![definition]);
         let mut core = ExecutionProofCore::at_entry(before, ExecutionFrontier::default());
@@ -1533,7 +1619,7 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
                 state: Box::new(open.clone()),
                 statement: Box::new(statement),
                 outcome: StatementOutcome::Return {
-                    value: int32(0).into(),
+                    value: int32_value(0).into(),
                     state: Box::new(open),
                 },
             },
@@ -1708,7 +1794,7 @@ fn interface_pointer_congruence_preserves_scope_and_read_obligations() {
             point: Default::default(),
             memory: SymbolicMemory::new(),
             base: a,
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(8),
             wide: false,
         }
     ));
@@ -1723,7 +1809,7 @@ fn entry_interface_materialization_retains_source_and_does_not_rebind() {
         vec![crate::kernel::program_parameter("n", ProgramType::Int32)],
         ProgramStatement::Return(crate::kernel::program_expression::variable("n")),
     );
-    let arguments = [ProgramExpression::value(int32(7))];
+    let arguments = [ProgramExpression::value(int32_value(7))];
     let bound =
         crate::kernel::program_function_entry_state(&caller, &function, &arguments).unwrap();
     let mut core = ExecutionProofCore::at_entry(caller.clone(), ExecutionFrontier::default());
@@ -1731,7 +1817,7 @@ fn entry_interface_materialization_retains_source_and_does_not_rebind() {
     core.record_checked_function_entry(&function, &arguments, &bound, PureFactContext::new())
         .unwrap();
     let mut unrelated = core.clone();
-    unrelated.evidence_state = Some(ExecutionState::new().with_local("different", int32(1)));
+    unrelated.evidence_state = Some(ExecutionState::new().with_local("different", int32_value(1)));
     assert!(unrelated.materialize_function_entry().is_err());
     core.materialize_function_entry().unwrap();
     assert_eq!(&*core.state, &bound);
@@ -1748,7 +1834,7 @@ fn entry_interface_materialization_retains_source_and_does_not_rebind() {
 #[test]
 fn checked_entry_accepts_only_body_annotations_with_identical_entry_metadata() {
     let returned = ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void));
-    let condition = ProgramExpression::value(int32(1));
+    let condition = ProgramExpression::value(int32_value(1));
     let function = program_function(
         ProgramType::Void,
         "entry_annotations",
@@ -1785,7 +1871,7 @@ fn checked_entry_accepts_only_body_annotations_with_identical_entry_metadata() {
         annotated.with_global_variables(vec![crate::kernel::Global::new(
             "g",
             ProgramType::Int32,
-            int32(7),
+            int32_value(7),
         )]),
     ] {
         assert!(entry.trace_entry_state(&changed, &[]).is_none());
@@ -1932,13 +2018,13 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         &CheckedCallEvents::default(),
     )
     .expect("the exact folded-to-body representation change should check");
-    let variable = OldMachineTerm::var(Variable(400));
+    let variable = int32_var(Variable(400));
     let strong = Proposition::condition_is(
-        StoredConditionTerm::signed_greater_than(variable.clone(), OldMachineTerm::constant(0)),
+        root_condition::signed_greater_than(variable.clone(), int32_literal(0)),
         true,
     );
     let weak = Proposition::condition_is(
-        StoredConditionTerm::signed_greater_equal(variable, OldMachineTerm::constant(0)),
+        root_condition::signed_greater_equal(variable, int32_literal(0)),
         true,
     );
     let premise = facts.with_fact(strong);
@@ -1989,52 +2075,183 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
 }
 
 #[test]
-fn checked_condition_evidence_preserves_the_tail_for_empty_if_arms() {
-    let state = ExecutionState::new();
+fn condition_recording_advances_empty_arms_and_rejects_the_wrong_test() {
     let condition = ProgramExpression::Variable(("x".to_string()).into());
     let branch = ProgramStatement::If {
         condition: condition.clone(),
         then_branch: Box::new(ProgramStatement::Skip),
         else_branch: Box::new(ProgramStatement::Skip),
     };
-    let tail = ProgramStatement::Return(ProgramExpression::Variable(("x".to_string()).into()));
-    let source = prepend_checked_evidence_statement(branch, Some(tail.clone()));
-
+    let tail = ProgramStatement::Return(condition.clone());
+    let function = program_function(
+        ProgramType::Int32,
+        "choose",
+        Vec::new(),
+        crate::kernel::program_seq(branch, tail.clone()),
+    );
+    let state = ExecutionState::new();
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
+        remaining: Arc::new(function.body().clone()),
+    };
+    let record = |arm: &mut ExecutionProofCore, test: &ProgramExpression, value| {
+        let CheckedExecutionEvent::Condition(theorem) = condition_event(&state, test, value) else {
+            unreachable!()
+        };
+        arm.record_condition_transition(&function, &[], theorem, PureFactContext::new(), &[], &[])
+    };
+    let other = ProgramExpression::Variable(("y".to_string()).into());
+    assert!(record(&mut parent, &other, true).is_err());
+    assert!(parent.execution_evidence[0].is_empty());
     for value in [true, false] {
-        let progress = check_evidence_events(
-            &[condition_event(&state, &condition, value)],
-            state.clone(),
-            Some(source.clone()),
-        )
-        .expect("a checked empty arm should advance directly to the shared tail");
-        assert_eq!(progress.state, state);
-        assert_eq!(progress.remaining, Some(tail.clone()));
-        assert!(progress.completed.is_none());
+        let mut arm = parent.clone();
+        record(&mut arm, &condition, value).expect("the selected empty arm falls through");
+        assert_eq!(arm.reached_state(), &state);
+        assert_eq!(
+            arm.join_position(&function).unwrap().source.as_deref(),
+            Some(&tail)
+        );
     }
 }
 
 #[test]
-fn checked_condition_evidence_rejects_a_different_source_condition() {
-    let state = ExecutionState::new();
-    let source_condition = ProgramExpression::Variable(("x".to_string()).into());
-    let theorem_condition = ProgramExpression::Variable(("y".to_string()).into());
-    let source = ProgramStatement::If {
-        condition: source_condition,
-        then_branch: Box::new(ProgramStatement::Skip),
-        else_branch: Box::new(ProgramStatement::Skip),
-    };
-    assert!(
-        check_evidence_events(
-            &[condition_event(&state, &theorem_condition, true)],
-            state,
-            Some(source),
+fn nested_case_joins_share_inner_arm_histories() {
+    let root = PureFactStore::default();
+    let cases = ["a", "b", "c"].map(|name| Proposition::Predicate {
+        name: name.into(),
+        arguments: Vec::new(),
+    });
+    let partition = CheckedProofCasePartition::from_cases(&root, cases.to_vec());
+    let function = program_function(
+        ProgramType::Int32,
+        "nested",
+        Vec::new(),
+        ProgramStatement::Return(crate::kernel::program_expression::int32_literal(0)),
+    );
+    let parent = ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
+    let arms = [0, 1, 2].map(|index| {
+        let mut arm = parent.clone();
+        let facts = root.with_fact(cases[index].clone());
+        assert!(arm.record_proof_case_arm(partition.clone(), index, facts.clone()));
+        (arm, facts)
+    });
+    let mut inner = parent.clone();
+    inner
+        .record_proof_case_join(
+            &parent,
+            &[(&arms[0].0, &arms[0].1), (&arms[1].0, &arms[1].1)],
+            &function,
+            &[],
+            &root,
         )
-        .is_none()
+        .unwrap();
+    let mut outer = parent.clone();
+    outer
+        .record_proof_case_join(
+            &parent,
+            &[(&inner, &root), (&arms[2].0, &arms[2].1)],
+            &function,
+            &[],
+            &root,
+        )
+        .unwrap();
+    let last_join = |core: &ExecutionProofCore| {
+        let Some(CheckedExecutionEvent::ProofCaseJoin(join)) = core.execution_evidence[0].last()
+        else {
+            panic!("expected join")
+        };
+        join.clone()
+    };
+    let inner_join = last_join(&inner);
+    let outer_join = last_join(&outer);
+    assert_eq!(outer_join.covered_cases(), [0, 1, 2]);
+    let CheckedExecutionEvent::ProofCaseJoin(retained) = &outer_join.arms[0].events[0] else {
+        panic!("expected nested join")
+    };
+    for (original, nested) in inner_join.arms.iter().zip(&retained.arms) {
+        assert!(Arc::ptr_eq(&original.events, &nested.events));
+    }
+}
+
+#[test]
+fn a_single_statement_try_resumes_only_its_normal_edge() {
+    let call = crate::kernel::program_call("helper", vec![]);
+    let tail = crate::kernel::program_return(crate::kernel::program_expression::int32_literal(0));
+    let handler =
+        crate::kernel::program_return(crate::kernel::program_expression::int32_literal(1));
+    let run = |body, normal| {
+        let region = crate::kernel::program_try_catch_int32(body, "caught", handler.clone());
+        let function = program_function(
+            ProgramType::Int32,
+            "resume",
+            Vec::new(),
+            crate::kernel::program_seq(region, tail.clone()),
+        );
+        let mut core =
+            ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
+        let source = core
+            .try_evidence_source_after(&function, &call, normal)
+            .expect("enters try");
+        (source, core.evidence_try_stack.len())
+    };
+    assert_eq!(run(call.clone(), true), (Some(Arc::new(tail.clone())), 0));
+    assert_eq!(run(call.clone(), false), (None, 1));
+    let rest = crate::kernel::program_call("more", vec![]);
+    assert_eq!(
+        run(crate::kernel::program_seq(call.clone(), rest.clone()), true),
+        (Some(Arc::new(rest)), 1)
     );
 }
 
 #[test]
-fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
+fn case_joins_use_the_live_continuation_including_loop_and_try_context() {
+    let tail = Arc::new(ProgramStatement::Return(
+        crate::kernel::program_expression::int32_literal(0),
+    ));
+    let function = program_function(ProgramType::Int32, "resume", Vec::new(), (*tail).clone());
+    let mut left =
+        ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
+    left.frontier.position = FrontierPosition::StatementEntry {
+        remaining: tail.clone(),
+    };
+    let mut right = left.clone();
+    let facts = PureFactStore::default();
+    let join = |other: &ExecutionProofCore| {
+        let arms = [(&left, &facts), (other, &facts)];
+        ExecutionProofCore::common_join_position(&arms, &function).map(|position| {
+            let mut joined = left.clone();
+            position.install(&mut joined, left.reached_state().clone());
+            joined
+        })
+    };
+    right.evidence_state = Some(ExecutionState::new());
+    assert!(
+        join(&right).is_err(),
+        "an exhausted arm cannot skip the tail"
+    );
+    right.evidence_try_stack.push(EvidenceTryFrame {
+        entry: ExceptionalEntry::Unwind(tail.clone()),
+        handler: tail.clone(),
+        tail_after_try: Some(tail.clone()),
+    });
+    let joined = join(&right).expect("normal try exit resumes its saved tail");
+    assert_eq!(joined.evidence_source.as_ref(), Some(&tail));
+    assert!(joined.evidence_try_stack.is_empty());
+    right.evidence_source = Some(tail.clone());
+    assert!(join(&right).is_err(), "the handler is still pending");
+    right.evidence_try_stack.clear();
+    right.frontier.loop_control = LoopControlExit::Continue;
+    assert!(
+        join(&right).is_err(),
+        "a pending loop update is distinct from fallthrough"
+    );
+    right.frontier.loop_control = LoopControlExit::BodyEnd;
+    right.evidence_completed = true;
+    assert!(join(&right).is_err(), "a completed arm has no successor");
+}
+
+#[test]
+fn loop_source_identity_preserves_the_test_body_and_phase() {
     fn loop_statement(invariant: Vec<Proposition>, body: ProgramStatement) -> ProgramStatement {
         ProgramStatement::Loop {
             test: crate::kernel::LoopTestRegion::expression(
@@ -2054,10 +2271,10 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
         }
     }
     let clause = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             crate::kernel::MachineIntegerType::Int32,
             crate::kernel::CompareRelation::GreaterEqual,
-            [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)],
+            [view(&int32_literal(0)), view(&int32_literal(0))],
         ),
         true,
     );
@@ -2065,16 +2282,12 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
     let bare = loop_statement(Vec::new(), body.clone());
     let annotated = loop_statement(vec![clause], body.clone());
 
-    // The `loop { ... }` tactic's own clauses may be added to a source
-    // loop that carries none: the C program is the same and the theorem
-    // discharged more.
-    assert!(checked_source_statement_matches(&annotated, &bare));
-    assert!(checked_source_statement_matches(&bare, &bare));
-    assert!(checked_source_statement_matches(&annotated, &annotated));
-    // The reverse would drop an obligation the source asked for.
-    assert!(!checked_source_statement_matches(&bare, &annotated));
+    // Loop clauses belong to the loop rule. Both directions identify
+    // the same C source as the frontier gains proof annotations.
+    assert!(statements_have_same_source(&annotated, &bare));
+    assert!(statements_have_same_source(&bare, &annotated));
     // The C itself is still exact.
-    assert!(!checked_source_statement_matches(
+    assert!(!statements_have_same_source(
         &loop_statement(Vec::new(), ProgramStatement::Break),
         &bare
     ));
@@ -2088,7 +2301,7 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
             loop_test.position,
         );
     }
-    assert!(!checked_source_statement_matches(&other_condition, &bare));
+    assert!(!statements_have_same_source(&other_condition, &bare));
     let mut do_while = bare.clone();
     if let ProgramStatement::Loop {
         test: loop_test, ..
@@ -2096,9 +2309,9 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
     {
         loop_test.position = crate::kernel::LoopTestPosition::AfterBody;
     }
-    assert!(!checked_source_statement_matches(&do_while, &bare));
+    assert!(!statements_have_same_source(&do_while, &bare));
     // Only loops have proof clauses; nothing else relaxes.
-    assert!(!checked_source_statement_matches(
+    assert!(!statements_have_same_source(
         &ProgramStatement::Skip,
         &ProgramStatement::Break
     ));
@@ -2152,15 +2365,14 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
             },
         ],
     };
-    let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
-    let at_branch = FrontierPosition::StatementEntry {
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
         remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
     };
     let mut then_arm = parent.clone();
-    then_arm.frontier.position = at_branch.clone();
     then_arm
         .record_condition_transition(
             &function,
@@ -2174,7 +2386,6 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     then_arm.frontier.region = ExecutionRegionKind::BranchArm;
     then_arm.frontier.position = FrontierPosition::RegionBoundary;
     let mut else_arm = parent.clone();
-    else_arm.frontier.position = at_branch;
     else_arm
         .record_condition_transition(
             &function,
@@ -2206,6 +2417,29 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     assert_eq!(checked.arm_events(0).len(), 2);
     assert_eq!(checked.arm_events(1).len(), 2);
 
+    // The surface boundary alone cannot authorize a join. Even a
+    // matching condition and state must have a live, exact successor.
+    let mut exited = then_arm.clone();
+    exited.evidence_completed = true;
+    let mut wrong_tail = then_arm.clone();
+    wrong_tail.evidence_source = None;
+    for invalid in [&exited, &wrong_tail] {
+        assert!(
+            CheckedExecutionBranch::check(
+                split.clone(),
+                &root_facts,
+                [&then_theorem, &else_theorem],
+                [&root_facts, &root_facts],
+                &parent,
+                [invalid, &else_arm],
+                &function,
+                &[],
+                [&[], &[]],
+            )
+            .is_err()
+        );
+    }
+
     assert!(
         CheckedExecutionBranch::check(
             split,
@@ -2227,14 +2461,14 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
 fn branch_split_obligations_require_evidence_on_each_named_arm() {
     use crate::kernel::ProofObligation;
     let state = ExecutionState::new();
-    let condition = ProgramExpression::value(int32(1));
-    let x = OldMachineTerm::var(Variable(930_000));
+    let condition = ProgramExpression::value(int32_value(1));
+    let x = int32_var(Variable(930_000));
     let strong = Proposition::condition_is(
-        StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
+        root_condition::signed_greater_than(x.clone(), int32_literal(0)),
         true,
     );
     let required = Proposition::condition_is(
-        StoredConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
+        root_condition::signed_greater_equal(x, int32_literal(0)),
         true,
     );
     let root = PureFactStore::default().with_fact(strong);
@@ -2371,19 +2605,19 @@ fn interface_logical_read_does_not_establish_validity() {
 
 #[test]
 fn interface_assertion_requires_an_available_proof_not_derivability() {
-    let term = OldMachineTerm::var(Variable(949_000));
-    let state = ExecutionState::new().with_local("x", crate::kernel::int32(term.clone()));
+    let term = int32_var(Variable(949_000));
+    let state = ExecutionState::new().with_local("x", int32_value(term.clone()));
     let spec = SpecProposition::Comparison {
         left: SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into())),
         operator: ComparisonOperator::GreaterEqual,
-        right: SpecExpression::value(int32(0)),
+        right: SpecExpression::value(int32_value(0)),
     };
     let goal = Proposition::condition_is(
-        StoredConditionTerm::signed_greater_equal(term.clone(), OldMachineTerm::constant(0)),
+        root_condition::signed_greater_equal(term.clone(), int32_literal(0)),
         true,
     );
     let facts = PureFactStore::default().with_fact(Proposition::condition_is(
-        StoredConditionTerm::signed_greater_than(term, OldMachineTerm::constant(0)),
+        root_condition::signed_greater_than(term, int32_literal(0)),
         true,
     ));
     assert!(
@@ -2506,8 +2740,8 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
         ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     );
     let state = ExecutionState::new()
-        .with_local("x", int32(7))
-        .with_local("flag", int32(0));
+        .with_local("x", int32_value(7))
+        .with_local("flag", int32_value(0));
     let condition = ProgramExpression::Variable(("flag".to_string()).into());
     let branch_statement = ProgramStatement::If {
         condition: condition.clone(),
@@ -2547,15 +2781,14 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
             },
         ],
     };
-    let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
-    let at_branch = FrontierPosition::StatementEntry {
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
         remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
     };
     let mut then_arm = parent.clone();
-    then_arm.frontier.position = at_branch.clone();
     then_arm
         .record_condition_transition(
             &function,
@@ -2569,7 +2802,6 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     then_arm.frontier.region = ExecutionRegionKind::BranchArm;
     then_arm.frontier.position = FrontierPosition::RegionBoundary;
     let mut else_arm = parent.clone();
-    else_arm.frontier.position = at_branch;
     else_arm
         .record_condition_transition(
             &function,
@@ -2642,10 +2874,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     );
 
     let forged_fact = Proposition::condition_is(
-        StoredConditionTerm::signed_less_than(
-            OldMachineTerm::constant(1),
-            OldMachineTerm::constant(0),
-        ),
+        root_condition::signed_less_than(int32_literal(1), int32_literal(0)),
         true,
     );
     assert!(
@@ -2796,33 +3025,23 @@ fn opened_contract_entry_selects_premises_before_body_execution() {
 #[test]
 fn branch_interface_comparisons_retain_exact_shared_source_authority() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, MachineOperandView};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView};
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| OldMachineTerm::var(Variable(id));
-        let expression = OldMachineTerm::written_binary(
+        let variable = |id| machine_variable(format, Variable(id));
+        let expression = machine_binary(
             format,
             MachineBinaryOp::Add,
             variable(919001),
             variable(919002),
         );
-        let root = KernelTermImport::default()
-            .machine_arithmetic(format, &expression)
-            .unwrap();
+        let root = expression.clone();
         let right = variable(919003);
         let observed = |relation| {
             condition_for_operand_views(
                 format,
                 relation,
-                [
-                    MachineOperandView::Shared(&root),
-                    MachineOperandView::Old(&right),
-                ],
+                [MachineOperandView::Shared(&root), view(&right)],
             )
         };
         for relation in [
@@ -2835,8 +3054,7 @@ fn branch_interface_comparisons_retain_exact_shared_source_authority() {
                     StoredConditionTerm::machine_compare(
                         format,
                         relation,
-                        expression.clone(),
-                        right.clone(),
+                        [view(&expression), view(&right)],
                     ),
                     truth,
                 );
@@ -2904,7 +3122,7 @@ fn retained_condition_theorem_preserves_the_standalone_premises() {
             arguments: vec![],
         });
     let state = ExecutionState::new();
-    let condition = ProgramExpression::value(crate::kernel::int32(1));
+    let condition = ProgramExpression::value(int32_value(1));
     let evaluation = crate::kernel::prove_symbolic_program_condition_evaluation(
         state.clone(),
         condition.clone(),
@@ -2939,19 +3157,17 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
     let slot = Address::symbolic(Variable(92_399));
     let ty = ProgramType::Int32.ptr();
     let entry = ExecutionState::new().begin_function_entry_memory();
-    let changed = entry.memory().clone().store(
-        slot.offset_by_bytes(4),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            0u32.into(),
-        )),
-    );
+    let changed = entry
+        .memory()
+        .clone()
+        .store(slot.offset_by_bytes(4), uint32_value(int32_literal(0)));
     let before = entry.with_memory(changed);
     let point = before.program_point();
     assert!(point.ordinary_typed_version(&slot, ty).is_none());
-    let range = MemoryRange::new_with_element_width(
+    let range = int32_width_range(
         slot.clone(),
-        0u32.into(),
-        1u32.into(),
+        int32_literal(0u32),
+        int32_literal(1u32),
         ty.byte_width(),
     );
     let layout = ResourceCellLayout {
@@ -2977,8 +3193,8 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let pointer_type = ProgramType::Int32.ptr();
     let mut spec = ResourceSpec::owned_memory(crate::kernel::MemorySegment::new(
         ProgramExpression::value(ProgramValue::typed_pointer(base.clone(), pointer_type)),
-        ProgramExpression::value(crate::kernel::int32(0)),
-        ProgramExpression::value(crate::kernel::int32(8)),
+        ProgramExpression::value(int32_value(0)),
+        ProgramExpression::value(int32_value(8)),
     ));
     spec.cell_layout = Some(Arc::new(ResourceCellLayout {
         element_type: ProgramType::Int32,
@@ -3018,16 +3234,13 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     .into_observed_state();
     let point = before.program_point();
     assert_eq!(after.observation_point_id(), before.observation_point_id());
-    let name = |address: &Address, kind| {
-        OldMachineTerm::read_named(
-            point.entry_integer_version(address, kind).unwrap(),
-            Box::new(address.clone()),
-            kind,
-        )
-    };
+    let version = point.entry_integer_version(&base, LoadKind::Int32).unwrap();
     assert_eq!(
         after.memory().known_value(&base),
-        Some(crate::kernel::int32(name(&base, LoadKind::Int32)))
+        Some(int32_value(crate::kernel::test_terms::int32_read(
+            version,
+            base.clone()
+        )))
     );
     assert_eq!(after.memory().known_value(&base.offset_by_bytes(4)), None);
     let slot = base.offset_by_bytes(8);
@@ -3050,11 +3263,13 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let slot = base.offset_by_bytes(24);
     assert_eq!(
         after.memory().known_value(&slot),
-        Some(crate::kernel::float32(OldMachineTerm::read_named(
-            point.for_exact_read(),
-            Box::new(slot),
-            LoadKind::Float32
-        )))
+        Some(crate::kernel::float32(
+            crate::kernel::KernelTerm::float_read(
+                crate::kernel::KernelFloatType::Float32,
+                point.for_exact_read(),
+                slot.shared().clone()
+            )
+        ))
     );
 }
 
@@ -3098,7 +3313,7 @@ fn interface_load_definition_checks_the_selected_read_without_exporting_the_pred
             assert!(checked.matches_goal_exactly(&fact));
         }
         assert_eq!(KernelTermExport::machine_export_count(), before);
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
     };
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
         check(

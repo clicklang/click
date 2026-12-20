@@ -51,7 +51,7 @@ impl SharedAddressOffset {
     }
 
     /// One offset node with the index carrier selected for written syntax.
-    pub(crate) fn written_offset_view(&self) -> OffsetView<'_, Self> {
+    pub fn written_offset_view(&self) -> OffsetView<'_, Self> {
         match self.node() {
             KernelAddressOffset::Int32Scaled { byte_width, .. } => OffsetView::Int32Scaled {
                 index: self.written_index().expect("written offset index").clone(),
@@ -264,7 +264,7 @@ impl AddressOffset {
         Self(root)
     }
 
-    pub(crate) fn shared(&self) -> &SharedAddressOffset {
+    pub fn shared(&self) -> &SharedAddressOffset {
         &self.0
     }
 
@@ -279,7 +279,7 @@ impl AddressOffset {
         )
     }
 
-    pub(crate) fn try_from_ref(root: &SharedAddressOffset) -> Result<&Self, &'static str> {
+    pub fn try_from_ref(root: &SharedAddressOffset) -> Result<&Self, &'static str> {
         Self::check_written(root)?;
         Ok(Self::from_ref(root))
     }
@@ -297,7 +297,7 @@ impl AddressOffset {
 
     /// A small address index can carry arbitrarily deep *retained* operands.
     /// Its offset structure itself must stay bounded for source publication.
-    pub(crate) fn is_shallow(&self) -> bool {
+    pub fn is_shallow(&self) -> bool {
         match self.view() {
             OffsetView::Add(left, right) => {
                 !matches!(left.view(), OffsetView::Add(..))
@@ -307,36 +307,13 @@ impl AddressOffset {
         }
     }
 
-    /// Preserve the written index node, including a zero scale; the smart
-    /// `scale_int32` constructor may separately fold literal displacements.
-    pub(crate) fn scaled_int32_node(value: OldMachineTerm, byte_width: i64) -> Self {
-        Self::int32_scaled(
-            SharedMachineIntegerTerm::index(MachineIntegerType::Int32, value),
-            byte_width,
-        )
-    }
-
-    pub(crate) fn scaled_int64_node(
-        value: OldMachineTerm,
-        byte_width: i64,
-        unsigned: bool,
-    ) -> Self {
-        Self::int64_scaled(
-            SharedMachineIntegerTerm::index(MachineIntegerType::Int64, value),
-            byte_width,
-            unsigned,
-        )
-    }
-
     /// Fold a retained literal at its written width and the offset's interpretation.
     pub(in crate::kernel) fn fold_retained_literal_index(
         operand: MachineOperandView<'_>,
         byte_width: i64,
         wide: Option<bool>,
     ) -> Option<Self> {
-        let MachineOperandView::Shared(root) = operand else {
-            return None;
-        };
+        let MachineOperandView::Shared(root) = operand;
         if !matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
             return None;
         }
@@ -351,120 +328,13 @@ impl AddressOffset {
             }
             _ => return None,
         };
-        // The old path charged once to read the literal before folding.
+        // Charge once for reading the literal before folding it.
         crate::instrumentation::record_deterministic_work(1);
         Some(Self::constant(displacement))
     }
 
-    /// The smart scaled index, which folds a literal index into a constant
-    /// displacement.
-    pub(crate) fn scale_int32(value: OldMachineTerm, byte_width: i64) -> Self {
-        match value.as_const() {
-            Some(value) => Self::constant((value as i32 as i64) * byte_width),
-            None => Self::scaled_int32_node(value, byte_width),
-        }
-    }
-
-    /// The smart 64-bit scaled index. Like [`Self::scale_int32`], it folds a
-    /// literal index, and it recovers a widened `int32` index's exact scale.
-    pub(crate) fn scale_int64(value: OldMachineTerm, byte_width: i64, unsigned: bool) -> Self {
-        // A widened int32 index times a u32 stride fits in signed int64.
-        // Recover its exact pointer scale without interpreting a modular
-        // int32 product as an address displacement.
-        if !unsigned {
-            if let cast_term!(Int64From32, index) = &value
-                && u32::try_from(byte_width).is_ok()
-            {
-                return Self::scale_int32(index.as_ref().clone(), byte_width);
-            }
-            if let OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Multiply,
-                left,
-                right,
-            } = &value
-            {
-                for (index, stride) in [(left, right), (right, left)] {
-                    if let (
-                        cast_term!(Int64From32, index),
-                        Some((crate::kernel::MachineIntegerType::Int64, stride)),
-                    ) = (index.as_ref(), &stride.as_ref().written_literal_bits())
-                        && let Ok(stride) = u32::try_from(constant_i64(*stride))
-                        && let Some(width) = i64::from(stride).checked_mul(byte_width)
-                        && u32::try_from(width).is_ok()
-                    {
-                        return Self::scale_int32(index.as_ref().clone(), width);
-                    }
-                }
-            }
-        }
-        let constant = if unsigned {
-            value.uint64_as_const().and_then(|value| {
-                i64::try_from(value)
-                    .ok()
-                    .and_then(|value| value.checked_mul(byte_width))
-            })
-        } else {
-            value
-                .int64_as_const()
-                .and_then(|value| value.checked_mul(byte_width))
-        };
-        match constant {
-            Some(value) => Self::constant(value),
-            None => Self::scaled_int64_node(value, byte_width, unsigned),
-        }
-    }
-
-    /// Maps scaled index values without changing the offset expression.
-    pub(crate) fn map_scaled_operands(
-        &self,
-        mut map: impl FnMut(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
-    ) -> Self {
-        enum Task<'a> {
-            Visit(&'a AddressOffset),
-            Add,
-        }
-        let mut pending = vec![Task::Visit(self)];
-        let mut values = Vec::new();
-        while let Some(task) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            match task {
-                Task::Visit(offset) => match offset.view() {
-                    OffsetView::Add(left, right) => {
-                        pending.push(Task::Add);
-                        pending.push(Task::Visit(right));
-                        pending.push(Task::Visit(left));
-                    }
-                    OffsetView::Int32Scaled { byte_width, .. } => {
-                        values.push(Self::int32_scaled(map(offset.index()), byte_width));
-                    }
-                    OffsetView::Int64Scaled {
-                        byte_width,
-                        unsigned,
-                        ..
-                    } => {
-                        values.push(Self::int64_scaled(
-                            map(offset.index()),
-                            byte_width,
-                            unsigned,
-                        ));
-                    }
-                    OffsetView::Constant(_) | OffsetView::Variable(_) => {
-                        values.push(offset.clone())
-                    }
-                },
-                Task::Add => {
-                    let right = values.pop().expect("right offset");
-                    let left = values.pop().expect("left offset");
-                    values.push(Self::raw_add(left, right));
-                }
-            }
-        }
-        values.pop().expect("one mapped offset")
-    }
-
-    /// Retained index operands, in the same order as the legacy value walker.
-    pub(crate) fn scaled_operands(&self) -> Vec<&SharedMachineIntegerTerm> {
+    /// Borrow the indices of every scaled term in the offset.
+    pub fn scaled_operands(&self) -> Vec<&SharedMachineIntegerTerm> {
         let mut values = Vec::new();
         let mut pending = vec![self];
         while let Some(offset) = pending.pop() {
@@ -509,16 +379,6 @@ impl AddressOffset {
             }
         }
         false
-    }
-
-    #[cfg(test)]
-    /// Native scalar payloads for legacy rendering and test output. This can
-    /// expand shared arithmetic; checking uses `for_each_scaled_operand`.
-    pub(crate) fn native_scaled_values_for_output(&self) -> Vec<&OldMachineTerm> {
-        self.scaled_operands()
-            .into_iter()
-            .map(SharedMachineIntegerTerm::structural_value)
-            .collect()
     }
 
     /// This offset as `sum(sext(index) * stride) + constant`, when every
@@ -568,7 +428,9 @@ impl AddressOffset {
 
     /// The folding sum: two constants fold, a zero addend drops, and a
     /// trailing constant joins a sum's trailing constant.
-    pub(crate) fn add(left: Self, right: Self) -> Self {
+    // This is a folding term constructor alongside the other named operations.
+    #[allow(clippy::should_implement_trait)]
+    pub fn add(left: Self, right: Self) -> Self {
         if let (Some(left), Some(right)) = (left.as_const(), right.as_const()) {
             return Self::constant(left + right);
         }

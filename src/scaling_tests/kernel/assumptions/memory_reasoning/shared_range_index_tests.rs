@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::int32_literal;
 #[test]
 fn retained_delta_and_affine_queries_scale_with_the_selected_dag() {
     let mut samples = Vec::new();
@@ -27,7 +28,7 @@ fn retained_delta_and_affine_queries_scale_with_the_selected_dag() {
             assert_eq!(
                 affine_bitvector_difference_constant_views(
                     MachineOperandView::Shared(&root),
-                    MachineOperandView::Old(&OldMachineTerm::constant(0))
+                    MachineOperandView::Shared(&int32_literal(0))
                 ),
                 Some(0)
             );
@@ -79,8 +80,5 @@ fn wide_coordinate_reconstruction_retains_cold_index_dags() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

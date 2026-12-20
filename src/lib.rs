@@ -24,35 +24,25 @@
 // The ordinary configurations still check for dead code and unused imports.
 #![cfg_attr(all(test, feature = "fast-gate"), allow(dead_code, unused_imports))]
 
-// The verifier allocates and frees persistent-map nodes and terms at a high
-// rate; glibc malloc and free were about a fifth of all verifier time.
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+pub use click_kernel::{instrumentation, kernel};
+pub use click_program::{languages, project};
+pub use click_verifier::surface;
 
-#[macro_use]
-mod types;
-pub use types::{NominalId, TypeId};
+pub use click_kernel::{NominalId, TypeId};
 
 pub mod cli;
 pub mod docs;
-mod id_hash;
-pub mod instrumentation;
-pub mod kernel;
-pub mod languages;
 pub mod nightly_report;
-mod omt_census;
-mod persistent;
-pub mod project;
-mod source;
-pub mod surface;
 
-// Integration-style proof fixtures share this crate's cfg(test) build in the
-// fast gate. The standalone integration targets remain available to nightly.
-// Unit tests share their claim helpers (`tests/support/claims.rs`) too.
-#[cfg(test)]
+// Run the API and corpus fixtures against the same libraries as the CLI.
+#[cfg(all(test, feature = "fast-gate"))]
 extern crate self as click;
 #[cfg(all(test, feature = "fast-gate"))]
 mod gate_tests;
 
-// The opaque type is available to checking without importing a planner.
-pub(crate) use kernel::search::SearchPermission;
+#[test]
+fn frontend_bundles_match_the_cli_release() {
+    // The CLI installs bundles under its version. The production program
+    // crate must look them up under that same version.
+    assert_eq!(click_program::CLICK_VERSION, env!("CARGO_PKG_VERSION"));
+}

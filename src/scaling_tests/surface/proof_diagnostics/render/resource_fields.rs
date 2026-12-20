@@ -5,14 +5,10 @@ fn resource_renderers_only_observe_displayed_fields() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(1_099_853));
-        let kind = LoadKind::of_type(ProgramType::Int32).unwrap();
         let point = ExecutionState::new().program_point();
-        let last = RetainedProgramValue::from(crate::kernel::int32(OldMachineTerm::read_named(
-            point, cell, kind,
-        )));
-        let visible = StoredResourceField::Input(AlgebraicValue::Program(crate::kernel::int32(
-            OldMachineTerm::constant(7),
-        )));
+        let last =
+            RetainedProgramValue::from(crate::kernel::test_terms::int32_read_value(point, cell));
+        let visible = StoredResourceField::Input(AlgebraicValue::Program(crate::kernel::int32(7)));
         let arguments = ResourceFieldValues::from_stored(
             std::iter::repeat_n(visible, size).chain([StoredResourceField::Program(last.clone())]),
         );

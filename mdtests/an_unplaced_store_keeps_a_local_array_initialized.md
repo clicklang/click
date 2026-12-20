@@ -63,7 +63,7 @@ int32 may_hit_either(int32 u) {
                 deduce(separate(memory(loc[u]), memory(loc[0])));
             }
             have loc[0] == at(statement(3).entry, loc[0]) by {
-                preserve(memory(loc[0]), statement(3));
+                close();
             }
             have loc[0] == 5 by { rewrite(loc[0], at(statement(3).entry, loc[0])); close(); }
             close();
@@ -91,7 +91,7 @@ int32 old_or_new(int32 u) {
                 deduce(separate(memory(loc[u]), memory(loc[0])));
             }
             have loc[0] == at(statement(3).entry, loc[0]) by {
-                preserve(memory(loc[0]), statement(3));
+                close();
             }
             have loc[0] == 5 by { rewrite(loc[0], at(statement(3).entry, loc[0])); close(); }
             close();

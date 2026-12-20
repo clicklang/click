@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms::{binary_root, int32_literal, int32_value, int32_var};
 
 // The held-term index answers from the locals that hold the variable, so
 // declaring more unrelated locals adds no work.
@@ -34,19 +34,15 @@ fn names_holding_a_count_visit_only_its_written_application() {
     let call = |index| {
         SharedPureApplication::intern(
             "held_bytes".into(),
-            vec![PureFunctionArgument::Value(
+            vec![PureFunctionArgument::from(
                 crate::kernel::test_terms::int32_literal_value(index),
             )],
         )
     };
-    let wanted = OldMachineTerm::PureApplicationCount(call(0));
+    let wanted = KernelTerm::application_count(&call(0));
     for size in [4, 16, 64, 256] {
-        let mut state = ExecutionState::new().with_local(
-            "wanted",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                wanted.clone(),
-            )),
-        );
+        let mut state = ExecutionState::new()
+            .with_retained_local("wanted", ExecutionValue::Shared(wanted.clone()));
         for index in 1..=size {
             state = state.with_retained_local(
                 format!("other_{index}"),
@@ -56,7 +52,7 @@ fn names_holding_a_count_visit_only_its_written_application() {
         let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
             state
                 .locals()
-                .names_holding_integer(&wanted)
+                .names_holding_operand(&wanted)
                 .collect::<Vec<_>>()
         });
         assert_eq!(names, [&BindingName::from("wanted")]);
@@ -154,10 +150,10 @@ fn local_name_index_borrows_the_shape_of_an_observed_fold() {
 fn local_variable_spelling_does_not_traverse_unrelated_symbolic_values_or_heap_runs() {
     let variable = Variable(971_012);
     for depth in [4usize, 16, 64, 256, 1024] {
-        let nested = (0..depth).fold(OldMachineTerm::var(variable), |term, _| {
-            binary_node!(Int32, Add, OldMachineTerm::constant(0), term)
+        let nested = (0..depth).fold(int32_var(variable), |term, _| {
+            binary_root!(Int32, Add, int32_literal(0), term)
         });
-        let state = scalar(ExecutionState::new(), "noise", crate::kernel::int32(nested));
+        let state = scalar(ExecutionState::new(), "noise", int32_value(nested));
         let base = Address::new("unrelated-heap".into(), AddressOffset::constant(0));
         let memory = state.memory().clone().with_seeded_cells(
             base,

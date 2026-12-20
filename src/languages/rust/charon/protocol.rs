@@ -6,10 +6,78 @@ pub(super) fn path(name: &a::Name, expected: &[&str]) -> bool {
     name.name.len() == expected.len()
         && name.name.iter().zip(expected).all(|(part, expected)| matches!(part, a::PathElem::Ident(actual, d) if actual == expected && *d == a::Disambiguator::ZERO))
 }
+
+pub(super) fn safe_rust_call(callee: &a::FunDecl, call: &a::Call) -> bool {
+    !callee.signature.is_unsafe
+        && !callee.signature.is_variadic
+        && callee.signature.abi == a::Abi::Rust
+        && call.safety != a::CallSafety::Unsafe
+}
+
+pub(super) fn is_into_iterator(tr: &a::TraitDecl) -> bool {
+    tr.item_meta.diagnostic_item.as_deref() == Some("IntoIterator")
+        && path(
+            &tr.item_meta.name,
+            &["core", "iter", "traits", "collect", "IntoIterator"],
+        )
+}
+
+pub(super) fn iterator_method(
+    tr: &a::TraitDecl,
+    trait_id: a::TraitDeclId,
+    imp: &a::TraitImpl,
+    item: a::TraitMethodId,
+    method: &str,
+    callee: &a::FunDecl,
+) -> bool {
+    !tr.item_meta.is_local
+        && !imp.item_meta.is_local
+        && !imp.is_unsafe
+        && !imp.is_negative
+        && matches!(imp.src, a::TraitImplSource::Normal)
+        && imp.impl_trait.id == trait_id
+        && tr
+            .methods
+            .get(item)
+            .is_some_and(|m| m.skip_binder.name.0 == method)
+        && imp
+            .methods
+            .get(item)
+            .is_some_and(|m| m.skip_binder.id == callee.def_id)
+}
+
 pub(super) fn variable(ty: &a::Ty) -> bool {
-    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == 0 && id.index() == 0)
+    bound_type(ty, 0, 0)
+}
+
+pub(super) fn bound_type(ty: &a::Ty, binder: usize, slot: usize) -> bool {
+    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == binder && id.index() == slot)
 }
 impl Adapter<'_> {
+    pub(super) fn opaque_argument<'t>(
+        &self,
+        ty: &'t a::Ty,
+        regions: usize,
+    ) -> Option<(&a::TypeDecl, &'t a::Ty)> {
+        let a::TyKind::Adt(r) = ty.kind() else {
+            return None;
+        };
+        let decl = self.krate.type_decls.get(r.id)?;
+        if decl.item_meta.is_local
+            || !matches!(decl.src, a::TypeSource::Normal)
+            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
+            || decl.generics.regions.len() != regions
+            || r.generics.regions.len() != regions
+            || decl.generics.types.len() != 1
+            || r.generics.types.len() != 1
+            || !decl.generics.const_generics.is_empty()
+            || !r.generics.const_generics.is_empty()
+        {
+            return None;
+        }
+        Some((decl, &r.generics.types[0]))
+    }
+
     fn protocol_reference(&self, ty: &a::Ty) -> Option<bool> {
         match ty.kind() {
             a::TyKind::Ref(_, p, kind)
@@ -370,26 +438,7 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
     let mut predecessors = vec![Vec::new(); original_len];
     for (index, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
-        let targets = match &block.terminator {
-            T::Goto { target }
-            | T::Call { target, .. }
-            | T::Drop { target, .. }
-            | T::BoxFree { target, .. } => vec![*target],
-            T::If {
-                then_target,
-                else_target,
-                ..
-            } => vec![*then_target, *else_target],
-            T::Switch {
-                cases, otherwise, ..
-            } => cases
-                .iter()
-                .map(|case| case.target)
-                .chain(*otherwise)
-                .collect(),
-            T::Return | T::ReturnValue { .. } | T::Unreachable | T::Panic { .. } => Vec::new(),
-        };
-        for target in targets {
+        for target in block.terminator.successors(None) {
             crate::instrumentation::record_deterministic_work(1);
             predecessors
                 .get_mut(target)
@@ -399,78 +448,65 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
     }
     for header in 0..original_len {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(next) = blocks[header].statements.last().cloned() else {
-            continue;
-        };
-        let (iterator, option, shared) = match &next {
-            S::ChunkNext {
+        let (condition, (then_target, else_target)) = match blocks[header].statements.last() {
+            Some(S::RangeNext {
                 iterator,
                 option: Some(option),
                 ..
-            } => (iterator.clone(), option.clone(), false),
-            S::SharedArrayNext {
+            }) => (
+                E::RangeHasNext {
+                    iterator: iterator.clone(),
+                },
+                range_targets(blocks, &predecessors, header, option)?,
+            ),
+            Some(S::ChunkNext {
                 iterator,
                 option: Some(option),
                 ..
-            } => (iterator.clone(), option.clone(), true),
-            S::EnumerateNext {
-                iterator,
-                option: Some(option),
-                ..
-            } => (iterator.clone(), option.clone(), true),
-            S::RangeNext {
-                iterator,
-                option: Some(option),
-                ..
-            } => {
-                split_range_next(blocks, &predecessors, header, iterator, option, &next)?;
-                continue;
-            }
+            }) => (
+                E::ChunkHasNext {
+                    iterator: iterator.clone(),
+                },
+                slice_targets(blocks, &predecessors, header, option, false)?,
+            ),
+            Some(
+                S::SharedArrayNext {
+                    iterator,
+                    option: Some(option),
+                    ..
+                }
+                | S::EnumerateNext {
+                    iterator,
+                    option: Some(option),
+                    ..
+                },
+            ) => (
+                E::SharedArrayHasNext {
+                    iterator: iterator.clone(),
+                },
+                slice_targets(blocks, &predecessors, header, option, true)?,
+            ),
             _ => continue,
         };
-        let T::Goto { target: dispatch } = blocks[header].terminator else {
-            return Err(unsupported("iterator next continuation"));
-        };
-        let T::If {
-            condition: tag,
-            then_target,
-            else_target,
-        } = &blocks[dispatch].terminator
-        else {
-            return Err(unsupported("iterator next requires typed Option dispatch"));
-        };
-        let dispatched = match tag {
-            E::ChunkOptionTag { option } if !shared => option,
-            E::SharedArrayOptionTag { option } if shared => option,
-            _ => return Err(unsupported("iterator Option kind")),
-        };
-        if dispatched != &option || !blocks[dispatch].statements.iter().all(|s| matches!(s, S::Site { .. }) || matches!(s, S::Assign { target: E::Local { .. }, value: E::ChunkOptionTag { option: value } | E::SharedArrayOptionTag { option: value } } if value == &option)) { return Err(unsupported("iterator next dispatch effects")) }
-        // Reject external entry into the dispatch; it must denote this call.
-        if predecessors[dispatch].as_slice() != [header] {
-            return Err(unsupported("shared iterator next dispatch"));
-        }
-        let targets = [(*then_target, true), (*else_target, false)];
         let first = blocks.len();
-        let site = next_site(&blocks[header]);
-        for (target, yields) in targets {
-            // The header's test decides whether a slice iterator yields.
-            let mut next = next.clone();
-            if let S::SharedArrayNext { taken, .. }
-            | S::EnumerateNext { taken, .. }
-            | S::ChunkNext { taken, .. } = &mut next
-            {
-                *taken = Some(yields);
+        let site = blocks[header].last_statement_site();
+        let next = blocks[header].statements.pop().expect("matched next");
+        for (mut step, target, yields) in [
+            (next.clone(), then_target, true),
+            (next, else_target, false),
+        ] {
+            match &mut step {
+                S::SharedArrayNext { taken, .. }
+                | S::EnumerateNext { taken, .. }
+                | S::ChunkNext { taken, .. }
+                | S::RangeNext { taken, .. } => *taken = Some(yields),
+                _ => unreachable!(),
             }
-            blocks.push(sited_next_block(site, next, target));
+            blocks.push(sited_next_block(site, step, target));
         }
-        blocks[header].statements.pop();
         blocks[header].terminator_site = site;
         blocks[header].terminator = T::If {
-            condition: if shared {
-                E::SharedArrayHasNext { iterator }
-            } else {
-                E::ChunkHasNext { iterator }
-            },
+            condition,
             then_target: first,
             else_target: first + 1,
         };
@@ -478,17 +514,56 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
     Ok(())
 }
 
-/// [`split_next_branches`] for a range's `next`, whose `Option` is an
-/// ordinary enum value its `match` reads: the dispatch is that `match` of
-/// `Some` and `None`, and the guard is the range's `start < end`.
-fn split_range_next(
-    blocks: &mut Vec<out::MirBlock>,
+fn slice_targets(
+    blocks: &[out::MirBlock],
     predecessors: &[Vec<usize>],
     header: usize,
-    iterator: &MirLocalId,
     option: &MirLocalId,
-    next: &S,
-) -> Result<(), String> {
+    shared: bool,
+) -> Result<(usize, usize), String> {
+    let T::Goto { target: dispatch } = blocks[header].terminator else {
+        return Err(unsupported("iterator next continuation"));
+    };
+    let T::If {
+        condition: tag,
+        then_target,
+        else_target,
+    } = &blocks[dispatch].terminator
+    else {
+        return Err(unsupported("iterator next requires typed Option dispatch"));
+    };
+    let dispatched = match tag {
+        E::ChunkOptionTag { option } if !shared => option,
+        E::SharedArrayOptionTag { option } if shared => option,
+        _ => return Err(unsupported("iterator Option kind")),
+    };
+    if dispatched != option
+        || !blocks[dispatch].statements.iter().all(|s| match s {
+            S::Site { .. } => true,
+            S::Assign {
+                target: E::Local { .. },
+                value:
+                    E::ChunkOptionTag { option: value } | E::SharedArrayOptionTag { option: value },
+            } => value == option,
+            _ => false,
+        })
+    {
+        return Err(unsupported("iterator next dispatch effects"));
+    }
+    // Reject external entry into the dispatch; it must denote this call.
+    if predecessors[dispatch].as_slice() != [header] {
+        return Err(unsupported("shared iterator next dispatch"));
+    }
+    Ok((*then_target, *else_target))
+}
+
+/// A range dispatches through an ordinary Option match.
+fn range_targets(
+    blocks: &[out::MirBlock],
+    predecessors: &[Vec<usize>],
+    header: usize,
+    option: &MirLocalId,
+) -> Result<(usize, usize), String> {
     let T::Goto { target: dispatch } = blocks[header].terminator else {
         return Err(unsupported("range next continuation"));
     };
@@ -522,38 +597,7 @@ fn split_range_next(
     if predecessors[dispatch].as_slice() != [header] {
         return Err(unsupported("range next dispatch"));
     }
-    let first = blocks.len();
-    let site = next_site(&blocks[header]);
-    for (target, taken) in [(then_target, true), (else_target, false)] {
-        let mut next = next.clone();
-        if let S::RangeNext { taken: decided, .. } = &mut next {
-            *decided = Some(taken);
-        }
-        blocks.push(sited_next_block(site, next, target));
-    }
-    blocks[header].statements.pop();
-    blocks[header].terminator_site = site;
-    blocks[header].terminator = T::If {
-        condition: E::RangeHasNext {
-            iterator: iterator.clone(),
-        },
-        then_target: first,
-        else_target: first + 1,
-    };
-    Ok(())
-}
-
-/// The source statement `header`'s `next` call comes from, its `for` loop:
-/// the last source site before it.
-fn next_site(header: &out::MirBlock) -> Option<u32> {
-    header
-        .statements
-        .iter()
-        .rev()
-        .find_map(|statement| match statement {
-            S::Site { site } => Some(*site),
-            _ => None,
-        })
+    Ok((then_target, else_target))
 }
 
 /// A block that runs one outcome of a `next` call and goes on to `target`,

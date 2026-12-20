@@ -2,13 +2,11 @@ use super::cell_store::CellValueRef;
 use super::kernel_term::StoredFloatArithmetic;
 use super::*;
 use crate::kernel::CheckedPopulationMemberExchange;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::ResourceDescription;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::population_authority::storage_creation::is_external_population_anchor;
 use crate::kernel::{CheckedPopulationAuthorityExchange, ExecutionValue};
 use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::fmt::Write;
 
@@ -30,8 +28,8 @@ enum HavocIdentityTask {
     Text(&'static str),
     Pointer(Address),
     PointerOffset(AddressOffset),
-    Bitvector(OldMachineTerm),
-    Arithmetic(KernelTerm),
+    Machine(KernelTerm),
+    // Preserve the float spelling until the consuming operation supplies the observation width.
     FloatArithmetic(StoredFloatArithmetic),
     Literal(MachineIntegerType, u128),
     SharedCondition(KernelTerm),
@@ -39,50 +37,33 @@ enum HavocIdentityTask {
 }
 
 impl HavocIdentityTask {
-    fn arithmetic(root: &KernelTerm, written: impl FnOnce() -> OldMachineTerm) -> Self {
-        match root.node() {
-            // Preserve compatibility validation for any arithmetic tree whose
-            // children do not already have a known written machine output.
-            KernelTermNode::MachineLiteral(_)
-            | KernelTermNode::MachineBinary { .. }
-            | KernelTermNode::MachineUnary { .. }
-                if root.has_known_machine_output() =>
-            {
-                Self::Arithmetic(root.clone())
-            }
-            _ => Self::Bitvector(written()),
-        }
-    }
-
-    fn bound(bound: &StoredMachineTerm) -> Self {
-        match bound.operand_view() {
-            MachineOperandView::Shared(root) => Self::arithmetic(root, || bound.old_form().clone()),
-            MachineOperandView::Old(word) => Self::Bitvector(word.clone()),
-        }
-    }
-
-    fn predicate(operand: MachineOperandView<'_>) -> Self {
+    fn machine(operand: MachineOperandView<'_>) -> Self {
         match operand {
-            MachineOperandView::Shared(root) => {
-                Self::arithmetic(root, || operand.written_predicate_operand().into_owned())
+            MachineOperandView::Shared(root)
+                if let Some(float) = FloatOperandView::from_shared(root) =>
+            {
+                Self::float(float)
             }
-            MachineOperandView::Old(word) => Self::Bitvector(word.clone()),
+            MachineOperandView::Shared(root) => Self::Machine(root.clone()),
+            // Untyped word-call arguments retain their own written shape.
         }
     }
 
     fn float(operand: FloatOperandView<'_>) -> Self {
-        if let FloatOperandView::Shared(root) = operand {
-            match root.node() {
-                KernelTermNode::FloatLiteral { carrier, bits } => {
-                    return Self::Literal(*carrier, *bits);
+        match operand.producer() {
+            FloatOperandView::Shared(root) => {
+                let producer = root.written_machine_producer();
+                match producer.node() {
+                    KernelTermNode::FloatLiteral { carrier, bits } => {
+                        Self::Literal(*carrier, *bits)
+                    }
+                    KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
+                        Self::FloatArithmetic(StoredFloatArithmetic::from_root(producer))
+                    }
+                    _ => Self::Machine(producer.clone()),
                 }
-                KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
-                    return Self::FloatArithmetic(StoredFloatArithmetic::from_root(root));
-                }
-                _ => {}
             }
         }
-        Self::Bitvector(operand.written_operand().expect("float operand").clone())
     }
 }
 
@@ -93,7 +74,7 @@ fn write_havoc_literal(identity: &mut String, format: MachineIntegerType, bits: 
         M::UInt32 => write!(identity, "tuc{};", constant_u32(bits)),
         M::Int64 => write!(identity, "ti64c{};", constant_i64(bits)),
         M::UInt64 => write!(identity, "tu64c{};", constant_u64(bits)),
-        _ => write!(identity, "twc{:?}:{bits:032x};", format.format()),
+        _ => write!(identity, "twc{:?}:{bits:032x};", format),
     }
     .expect("writing to a String");
 }
@@ -289,21 +270,6 @@ fn havoc_machine_binary_tag(format: MachineIntegerType, op: MachineBinaryOp) -> 
     }
 }
 
-fn push_havoc_binary(
-    identity: &mut String,
-    tasks: &mut Vec<HavocIdentityTask>,
-    tag: &'static str,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) {
-    push_havoc_pair(
-        identity,
-        tasks,
-        tag,
-        [left, right].map(HavocIdentityTask::Bitvector),
-    );
-}
-
 fn push_havoc_pair(
     identity: &mut String,
     tasks: &mut Vec<HavocIdentityTask>,
@@ -320,7 +286,7 @@ fn push_havoc_comparison(
     identity: &mut String,
     tasks: &mut Vec<HavocIdentityTask>,
     op: BitvectorComparisonOp,
-    operands: [MachineOperandView<'_>; 2],
+    operands: [&KernelTerm; 2],
 ) {
     use CompareRelation as R;
     use MachineIntegerType as Ty;
@@ -366,7 +332,7 @@ fn push_havoc_comparison(
         identity,
         tasks,
         tag,
-        operands.map(HavocIdentityTask::predicate),
+        operands.map(|operand| HavocIdentityTask::Machine(operand.clone())),
     );
 }
 
@@ -387,11 +353,14 @@ fn havoc_range_identity(range: &MemoryRange) -> String {
         }),
         vec![
             HavocIdentityTask::Text(")"),
-            HavocIdentityTask::Bitvector(OldMachineTerm::constant(range.element_width())),
+            HavocIdentityTask::Literal(
+                MachineIntegerType::Int32,
+                u128::from(range.element_width()),
+            ),
             HavocIdentityTask::Text(","),
-            HavocIdentityTask::bound(end),
+            HavocIdentityTask::Machine(end.operand_root().clone()),
             HavocIdentityTask::Text(","),
-            HavocIdentityTask::bound(start),
+            HavocIdentityTask::Machine(start.operand_root().clone()),
             HavocIdentityTask::Text(","),
             HavocIdentityTask::Pointer(range.base().clone()),
         ],
@@ -410,8 +379,129 @@ fn havoc_condition_identity(condition: &StoredConditionTerm, value: bool) -> Str
     )
 }
 
-/// Runs the havoc identity encoding of `tasks` (a stack, last task first)
-/// onto `identity`.
+fn push_havoc_machine(
+    identity: &mut String,
+    tasks: &mut Vec<HavocIdentityTask>,
+    active_loads: &mut BTreeSet<Variable>,
+    operand: MachineOperandView<'_>,
+) {
+    use HavocIdentityTask as Task;
+    use MachineCastSpelling as Cast;
+    crate::instrumentation::record_deterministic_work(1);
+    if let Some(leaf) = operand.written_leaf() {
+        match leaf {
+            WrittenMachineLeaf::Literal(format, bits) => {
+                write_havoc_literal(identity, format, bits)
+            }
+            WrittenMachineLeaf::Variable(variable) => {
+                if !push_registered_load(identity, tasks, active_loads, variable) {
+                    let _ = write!(identity, "tv{};", variable.0);
+                }
+            }
+            WrittenMachineLeaf::ThreadHandle(id) => {
+                let _ = write!(identity, "thread-handle:{id:?};");
+            }
+        }
+    } else if let Some((format, op, children)) = operand.binary() {
+        push_havoc_pair(
+            identity,
+            tasks,
+            havoc_machine_binary_tag(format, op),
+            children.map(Task::machine),
+        );
+    } else if let Some((format, _, child)) = operand.unary() {
+        let tag = match format {
+            MachineIntegerType::Int32 => "tbn(",
+            MachineIntegerType::UInt64 => "tu64bn(",
+            _ => "ti64bn(",
+        };
+        push_havoc_connective(identity, tasks, tag, [Task::machine(child)]);
+    } else if let Some((spelling, source, destination, child)) = operand.cast() {
+        let tag = match spelling {
+            Cast::Generic => {
+                let _ = write!(identity, "tmcast{source:?}:{destination:?}");
+                push_havoc_connective(identity, tasks, "(", [Task::machine(child)]);
+                return;
+            }
+            Cast::Int64From32 => "ti64f32",
+            Cast::UInt64From32 => "tu64f32",
+            Cast::UInt32From64 => "tu32f64",
+            Cast::Int64FromUInt32 => "ti64fu32",
+            Cast::UInt64FromInt32 => "tu64fi32",
+            Cast::UInt64FromInt64 => "tu64fi64",
+        };
+        // A named widening or truncation writes its operand in both positions.
+        push_havoc_pair(identity, tasks, tag, [child; 2].map(Task::machine));
+    } else if let Some((to, value)) = operand.boolean_conversion() {
+        let _ = write!(identity, "tbcast{to:?}");
+        push_havoc_connective(
+            identity,
+            tasks,
+            "(",
+            [Task::SharedCondition(value.kernel_operand())],
+        );
+    } else if let Some((BooleanOperandView::Shared(guard), [yes, no])) = operand.conditional_view()
+    {
+        push_havoc_connective(
+            identity,
+            tasks,
+            "ti(",
+            [
+                Task::SharedCondition(guard.clone()),
+                Task::machine(yes),
+                Task::machine(no),
+            ],
+        );
+    } else if let Some((accumulator, item, children)) = operand.fold() {
+        let _ = write!(identity, "tf({};{};", accumulator.0, item.0);
+        push_havoc_connective(identity, tasks, "", children.map(Task::machine));
+    } else if let MachineOperandView::Shared(root) = operand
+        && let Some((name, input)) = root.numeric_conversion_call()
+    {
+        identity.push_str("tp(");
+        write_havoc_string(identity, "n", name);
+        tasks.push(Task::Text(")"));
+        tasks.push(Task::machine(MachineOperandView::Shared(input)));
+    } else if let Some((name, arguments)) = operand.word_call() {
+        identity.push_str("tp(");
+        write_havoc_string(identity, "n", name);
+        tasks.push(Task::Text(")"));
+        for (index, argument) in arguments.iter().enumerate().rev() {
+            tasks.push(Task::machine(argument));
+            if index > 0 {
+                tasks.push(Task::Text(","));
+            }
+        }
+    } else if let Some(application) = operand.counted_application() {
+        write_havoc_count(identity, application);
+    } else if let Some((_, pointer, kind)) = operand.written_read_point() {
+        let _ = write!(identity, "load:{kind:?}");
+        push_havoc_connective(identity, tasks, "(", [Task::Pointer(pointer)]);
+    } else if let Some(pointer) = operand.written_integer_address() {
+        push_havoc_connective(
+            identity,
+            tasks,
+            "address(",
+            [Task::Pointer(pointer.clone())],
+        );
+    } else {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        let producer = operand.written_producer();
+        if producer.is_click_function_call() || producer.integer_conversion().is_some() {
+            PredicateWord::from_operand(producer).hash(&mut hasher);
+        } else if producer.is_match()
+            || matches!(producer, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::FloatCall(_)))
+        {
+            PredicateWord::hash_structural_operand(producer, &mut hasher);
+        } else {
+            unreachable!("missing havoc identity for machine producer");
+        }
+        let _ = write!(identity, "click:{:x};", hasher.finish());
+    }
+}
+
+/// Append the havoc identity by consuming `tasks` in stack order.
 fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>) -> String {
     let mut active_loads = BTreeSet::new();
     while let Some(task) = tasks.pop() {
@@ -466,65 +556,18 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             byte_width,
                         )));
                         tasks.push(HavocIdentityTask::Text(","));
-                        if let Some(root) = index
-                            .shared_operand()
-                            .map(KernelTerm::retained_observation_producer)
-                            && let KernelTermNode::ApplicationCount(count) = root.node()
-                        {
-                            crate::instrumentation::record_deterministic_work(1);
-                            write_havoc_count(&mut identity, &count.application);
-                        } else {
-                            tasks.push(HavocIdentityTask::Bitvector(
-                                index.structural_value().clone(),
-                            ));
-                        }
+                        tasks.push(HavocIdentityTask::Machine(index.producer().clone()));
                     }
                 }
             }
-            HavocIdentityTask::Arithmetic(root) => {
-                crate::instrumentation::record_deterministic_work(1);
-                match root.node() {
-                    KernelTermNode::MachineLiteral(literal) => {
-                        let (format, bits) = literal.written_bits();
-                        write_havoc_literal(&mut identity, format, bits);
-                    }
-                    KernelTermNode::MachineBinary {
-                        format,
-                        operator,
-                        arguments,
-                    } => {
-                        push_havoc_pair(
-                            &mut identity,
-                            &mut tasks,
-                            havoc_machine_binary_tag(*format, *operator),
-                            arguments.each_ref().map(|child| {
-                                HavocIdentityTask::arithmetic(child, || {
-                                    kernel_term::StoredBinaryOperand::new(child.clone())
-                                        .written()
-                                        .clone()
-                                })
-                            }),
-                        );
-                    }
-                    KernelTermNode::MachineUnary {
-                        format, operand, ..
-                    } => {
-                        let tag = match format {
-                            MachineIntegerType::Int32 => "tbn(",
-                            MachineIntegerType::UInt64 => "tu64bn(",
-                            _ => "ti64bn(",
-                        };
-                        push_havoc_connective(
-                            &mut identity,
-                            &mut tasks,
-                            tag,
-                            [HavocIdentityTask::arithmetic(operand, || {
-                                KernelTermExport::machine(operand).expect("written unary operand")
-                            })],
-                        );
-                    }
-                    _ => unreachable!("arithmetic identity task"),
-                }
+            HavocIdentityTask::Machine(root) => {
+                let producer = root.retained_observation_producer();
+                push_havoc_machine(
+                    &mut identity,
+                    &mut tasks,
+                    &mut active_loads,
+                    MachineOperandView::Shared(producer).written_input_view(),
+                );
             }
             HavocIdentityTask::FloatArithmetic(operation) => {
                 crate::instrumentation::record_deterministic_work(1);
@@ -534,192 +577,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                 crate::instrumentation::record_deterministic_work(1);
                 write_havoc_literal(&mut identity, format, bits);
             }
-            HavocIdentityTask::Bitvector(term) => {
-                crate::instrumentation::record_deterministic_work(1);
-                match term {
-                    OldMachineTerm::SharedLeaf(leaf) => {
-                        let id = MachineOperandView::Shared(leaf.root())
-                            .thread_handle()
-                            .expect("thread handle");
-                        let _ = write!(identity, "thread-handle:{id:?};");
-                    }
-                    OldMachineTerm::PureApplicationCount(application) => {
-                        write_havoc_count(&mut identity, &application);
-                    }
-                    OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value,
-                        from: source,
-                        to: destination,
-                    } => {
-                        let _ = write!(identity, "tmcast{source:?}:{destination:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
-                    }
-
-                    OldMachineTerm::RetainedLiteral(leaf) => {
-                        let crate::kernel::WrittenMachineLeaf::Literal(format, bits) =
-                            leaf.written()
-                        else {
-                            unreachable!("retained literal")
-                        };
-                        write_havoc_literal(&mut identity, format, bits);
-                    }
-                    OldMachineTerm::RetainedVariable(variable) => {
-                        let variable = variable.variable();
-                        if !push_registered_load(
-                            &mut identity,
-                            &mut tasks,
-                            &mut active_loads,
-                            *variable,
-                        ) {
-                            let _ = write!(identity, "tv{};", variable.0);
-                        }
-                    }
-                    crate::kernel::OldMachineTerm::RetainedUnary(unary)
-                        if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-                    {
-                        let value = unary.written_child();
-                        identity.push_str("tbn(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.clone()));
-                    }
-                    OldMachineTerm::FloatArithmetic(operation) => {
-                        push_havoc_float_arithmetic(&mut identity, &mut tasks, &operation);
-                    }
-
-                    cast_term!(Int64From32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "ti64f32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt64From32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu64f32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt32From64, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu32f64",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(Int64FromUInt32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "ti64fu32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt64FromInt32, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu64fi32",
-                        *value.clone(),
-                        *value,
-                    ),
-                    cast_term!(UInt64FromInt64, value) => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        "tu64fi64",
-                        *value.clone(),
-                        *value,
-                    ),
-                    OldMachineTerm::RetainedUnary(unary) => {
-                        let (format, _, _) = unary.parts();
-                        identity.push_str(match format {
-                            MachineIntegerType::UInt64 => "tu64bn(",
-                            _ => "ti64bn(",
-                        });
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(unary.written_child().clone()));
-                    }
-                    OldMachineTerm::RetainedBinary {
-                        format,
-                        op,
-                        left,
-                        right,
-                    } => push_havoc_binary(
-                        &mut identity,
-                        &mut tasks,
-                        havoc_machine_binary_tag(format, op),
-                        left.written().clone(),
-                        right.written().clone(),
-                    ),
-                    OldMachineTerm::BoolCast { to, value } => {
-                        let _ = write!(identity, "tbcast{to:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::SharedCondition(value.kernel_operand()));
-                    }
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } => {
-                        identity.push_str("ti(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(*else_term));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*then_term));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::SharedCondition(
-                            condition.kernel_operand(),
-                        ));
-                    }
-                    OldMachineTerm::RangeFold {
-                        start,
-                        end,
-                        initial,
-                        accumulator,
-                        item,
-                        body,
-                    } => {
-                        let _ = write!(identity, "tf({};{};", accumulator.0, item.0);
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(*body));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*initial));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*end));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*start));
-                    }
-                    OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                        identity.push_str("tp(");
-                        write_havoc_string(&mut identity, "n", &name);
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        for (index, argument) in arguments.into_iter().enumerate().rev() {
-                            tasks.push(HavocIdentityTask::Bitvector(argument));
-                            if index > 0 {
-                                tasks.push(HavocIdentityTask::Text(","));
-                            }
-                        }
-                    }
-                    OldMachineTerm::ClickFunctionApplication { .. }
-                    | OldMachineTerm::AlgebraicMatch { .. }
-                    | OldMachineTerm::IntegerToMachine { .. } => {
-                        use std::hash::{Hash, Hasher};
-                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                        term.hash(&mut hasher);
-                        let _ = write!(identity, "click:{:x};", hasher.finish());
-                    }
-                    OldMachineTerm::MemoryLoad(_, pointer, kind) => {
-                        let _ = write!(identity, "load:{kind:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Pointer(pointer.into()));
-                    }
-                    OldMachineTerm::IntegerAddress(pointer, _) => {
-                        identity.push_str("address(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Pointer(*pointer));
-                    }
-                }
-            }
             HavocIdentityTask::SharedCondition(root) => {
                 let view = BooleanOperandView::Shared(&root);
                 if let Some(value) = view.constant() {
@@ -728,7 +585,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     write_havoc_call(&mut identity, &call);
                 } else if let Some(variable) = view.variable() {
                     let _ = write!(identity, "cv{};", variable.0);
-                } else if let KernelTermNode::BoolIf { arguments } = root.node() {
+                } else if let KernelTermNode::If { arguments } = root.node() {
                     push_havoc_connective(
                         &mut identity,
                         &mut tasks,
@@ -742,7 +599,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         "beq(",
                         arguments.clone().map(HavocIdentityTask::SharedCondition),
                     );
-                } else if let Some((operator, operands)) = view.machine_predicate() {
+                } else if let Some((operator, operands)) = root.machine_predicate_roots() {
                     push_havoc_comparison(&mut identity, &mut tasks, operator, operands);
                 } else if let Some([left, right]) = view.written_algebraic_equality() {
                     let _ = write!(identity, "aeq({left:?},{right:?});");
@@ -852,9 +709,9 @@ mod call_havoc_local_retention_tests {
                 expected.as_str(),
             ),
         ] {
-            let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field);
+            let word = KernelTerm::boolean_cast(MachineIntegerType::UInt8, field.kernel_operand());
             assert_eq!(
-                write_havoc_identity(String::new(), vec![HavocIdentityTask::Bitvector(word)]),
+                write_havoc_identity(String::new(), vec![HavocIdentityTask::Machine(word)]),
                 expected
             );
         }
@@ -864,9 +721,8 @@ mod call_havoc_local_retention_tests {
     fn stored_overflow_havoc_encoding_matches_written_operand_order() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let mut import = KernelTermImport::default();
-        let left = OldMachineTerm::var(Variable(941_088));
-        let right = OldMachineTerm::constant(7);
+        let left = crate::kernel::test_terms::int32_var(Variable(941_088));
+        let right = crate::kernel::test_terms::int32_literal(7);
         for (left, right, expected) in [
             (&left, &right, "cso(tv941088;,tc7;)"),
             (&right, &left, "cso(tc7;,tv941088;)"),
@@ -874,7 +730,7 @@ mod call_havoc_local_retention_tests {
             let root = KernelTerm::boolean_overflow_raw(
                 format,
                 OverflowOperation::Subtract,
-                [left, right].map(|operand| import.machine(format, operand)),
+                [left.clone(), right.clone()],
             );
             let encode = |task| write_havoc_identity(String::new(), vec![task]);
             assert_eq!(
@@ -883,6 +739,140 @@ mod call_havoc_local_retention_tests {
             );
             assert!(!root.has_cached_native_argument());
         }
+    }
+
+    #[test]
+    fn havoc_hashes_captured_calls_and_integer_conversions_without_word_output() {
+        use crate::kernel::test_terms as roots;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let name = "havoc_call";
+        let argument = PureFunctionArgument::from(
+            SharedMachineIntegerTerm::from_shared(format, roots::int32_literal(7)).unwrap(),
+        );
+        let application =
+            SharedPureApplication::intern_fixture(name.into(), vec![argument.clone()]);
+        let call = KernelTermImport::for_exact_field_inputs().machine_call(format, &application);
+        let integer: SharedIntegerTerm = IntegerTerm::constant_i64(87).into();
+        let conversion = KernelTerm::integer_to_machine(format, integer.root().clone()).unwrap();
+        let before = KernelTermExport::machine_export_count();
+        let check = |root: &KernelTerm, fields: DefaultHasher| {
+            let key = write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::Machine(root.clone())],
+            );
+            assert_eq!(key, format!("click:{:x};", fields.finish()));
+            assert!(!root.has_exported_machine_leaf());
+        };
+        let mut fields = DefaultHasher::new();
+        7isize.hash(&mut fields);
+        name.hash(&mut fields);
+        [argument].hash(&mut fields);
+        check(&call, fields);
+        assert_eq!(
+            call.captured_machine_application().unwrap().payload_id(),
+            application.payload_id()
+        );
+        assert!(!application.has_native_call_output());
+
+        let mut fields = DefaultHasher::new();
+        11isize.hash(&mut fields);
+        integer.hash(&mut fields);
+        format.hash(&mut fields);
+        check(&conversion, fields);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn havoc_match_hash_includes_declarations_and_nested_choice_fields() {
+        use crate::kernel::{KernelMatch, VerificationSession, test_terms as roots};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let scrutinee =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::UInt64)]);
+        let guard = StoredConditionTerm::variable(Variable(719_082));
+        let before = KernelTermExport::machine_export_count();
+        for id in [Variable(719_083), Variable(719_084)] {
+            let binding = roots::uint64_var(id);
+            let body = roots::machine_if(&guard, binding.clone(), roots::uint64_literal(7));
+            let root = KernelMatch::test_arm(
+                KernelTermImport::default().algebraic(&scrutinee),
+                vec![binding.clone()],
+                Default::default(),
+                body.clone(),
+            )
+            .into_term();
+            let key = write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::Machine(root.clone())],
+            );
+            let mut fields = DefaultHasher::new();
+            let bindings = [AlgebraicValue::Program(format.symbolic_value(id))];
+            let branch = (4isize, &guard, (1isize, id), (0isize, format, 7u128));
+            (8isize, &scrutinee, [("Arm", bindings, branch)]).hash(&mut fields);
+            assert_eq!(key, format!("click:{:x};", fields.finish()));
+            for term in [root, body, binding] {
+                assert!(!term.has_exported_machine_leaf());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn havoc_carries_exact_cast_and_nested_call_spellings() {
+        use crate::kernel::test_terms as t;
+        use MachineCastSpelling as Cast;
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let encode =
+            |root| write_havoc_identity(String::new(), vec![HavocIdentityTask::Machine(root)]);
+        for (spelling, tag, literal) in [
+            (Cast::Int64From32, "ti64f32", "tc7;"),
+            (Cast::UInt64From32, "tu64f32", "tuc7;"),
+            (Cast::UInt32From64, "tu32f64", "tu64c7;"),
+            (Cast::Int64FromUInt32, "ti64fu32", "tuc7;"),
+            (Cast::UInt64FromInt32, "tu64fi32", "tc7;"),
+            (Cast::UInt64FromInt64, "tu64fi64", "ti64c7;"),
+        ] {
+            let (from, to) = spelling.legacy_formats().unwrap();
+            let root =
+                t::machine_cast_spelled(spelling, from, to, KernelTerm::machine_word(from, 7));
+            let before = KernelTermExport::machine_export_count();
+            assert_eq!(encode(root), format!("{tag}({literal},{literal})"));
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+        }
+
+        let pointer = Address::new("arg".into(), AddressOffset::constant(8));
+        let read = t::int32_read(ProgramPoint::starting_at(&SymbolicMemory::new()), pointer);
+        let body = t::int32_if(
+            &StoredConditionTerm::from_root(KernelTerm::variable(KernelType::Bool, Variable(961)))
+                .unwrap(),
+            t::int32_var(Variable(962)),
+            read,
+        );
+        let fold = t::int32_fold_node(
+            t::int32_literal(1),
+            t::int32_literal(4),
+            t::int32_literal(0),
+            Variable(962),
+            Variable(963),
+            body,
+        );
+        let call =
+            KernelTerm::machine_word_call(T::Int32, "pair".into(), vec![fold, t::int32_literal(3)]);
+        let root = t::machine_cast_spelled(Cast::Generic, T::Int32, T::UInt64, call);
+        let before = KernelTermExport::machine_export_count();
+        assert_eq!(
+            encode(root),
+            concat!(
+                "tmcastInt32:UInt64(tp(n4:pairtf(962;963;tc1;,tc4;,tc0;,",
+                "ti(cv961;,tv962;,load:Int32(pointer(bc3:arg,oc8;)))),tc3;))",
+            )
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
@@ -921,6 +911,73 @@ mod call_havoc_local_retention_tests {
     }
 
     #[test]
+    fn havoc_float_calls_and_matches_keep_carriers_and_written_field_order() {
+        use crate::kernel::{KernelMatch, test_terms as roots};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let scalar = roots::int32_literal(29);
+        let selected =
+            SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, scalar.clone())
+                .unwrap();
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        fn encode(root: &KernelTerm) -> String {
+            write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::float(FloatOperandView::Shared(root))],
+            )
+        }
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let name = "float_payload";
+            let zero = format.literal_from_bits(0);
+            let call = KernelTerm::float_call(
+                format,
+                name.into(),
+                vec![
+                    (scalar.clone(), Some(selected.clone())),
+                    (zero.clone(), None),
+                ],
+            );
+            let arguments = [
+                PureFunctionArgument::from(selected.clone()),
+                PureFunctionArgument::from(format.retain(zero.clone())),
+            ];
+            let mut fields = DefaultHasher::new();
+            (7isize, name, &arguments).hash(&mut fields);
+            assert_eq!(encode(&call), format!("click:{:x};", fields.finish()));
+            let matched = KernelMatch::test_arm(
+                KernelTermImport::default().algebraic(&scrutinee),
+                vec![],
+                Default::default(),
+                call.clone(),
+            )
+            .into_term();
+            let arm = (
+                "Arm",
+                Vec::<AlgebraicValue>::new(),
+                (7isize, name, &arguments),
+            );
+            let mut fields = DefaultHasher::new();
+            (8isize, &scrutinee, [arm]).hash(&mut fields);
+            assert_eq!(encode(&matched), format!("click:{:x};", fields.finish()));
+            for root in [&zero, &call, &matched] {
+                assert!(!root.has_exported_machine_leaf());
+            }
+            assert_eq!(
+                (
+                    KernelTermExport::machine_export_count(),
+                    KernelTermExport::float_export_count()
+                ),
+                exports
+            );
+        }
+        assert!(!selected.has_boxed_operand());
+    }
+
+    #[test]
     fn havoc_float_guards_preserve_carriers_and_arithmetic_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         for (format, carrier, negative_zero, nan, expected) in [
@@ -940,8 +997,10 @@ mod call_havoc_local_retention_tests {
             ),
         ] {
             let import = |bits| {
-                let word = OldMachineTerm::literal_word(carrier, bits);
-                FloatOperandView::Native(format, &word).retained_operand()
+                KernelTerm::intern(
+                    KernelType::Program(format.program_type()),
+                    KernelTermNode::FloatLiteral { carrier, bits },
+                )
             };
             let zero = import(negative_zero);
             let negated = KernelTerm::float_negate(format, import(nan)).unwrap();
@@ -965,6 +1024,41 @@ mod call_havoc_local_retention_tests {
     }
 
     #[test]
+    fn floating_guard_keeps_conversion_and_leaf_names_without_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let source =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(941_092));
+        let negated = KernelTerm::float_negate(KernelFloatType::Float32, source.clone()).unwrap();
+        let converted = KernelTerm::float_convert(
+            KernelFloatType::Float64,
+            ProgramType::Float32,
+            negated.clone(),
+        )
+        .unwrap();
+        let other =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(941_093));
+        let guard = KernelTerm::float_identity(
+            KernelFloatType::Float64,
+            [converted.clone(), other.clone()],
+        )
+        .unwrap();
+        let exports = KernelTermExport::float_export_count();
+        let description = format!("{:?}", BooleanOperandView::Shared(&guard));
+        assert!(description.contains("Float64"));
+        assert_eq!(
+            write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::SharedCondition(guard)]
+            ),
+            "fc64identity(tp(n20:c_float32_to_float64tf32n(tv941092;)),tv941093;)"
+        );
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        for root in [source, negated, converted, other] {
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
     fn call_havoc_drops_explicitly_written_local_fields_and_keeps_disjoint_cells() {
         let block: AddressBase = "local:borrowed-guard".into();
         let at = |offset| Address::new(block.clone(), AddressOffset::constant(offset));
@@ -973,7 +1067,7 @@ mod call_havoc_local_retention_tests {
             .store(at(0), crate::kernel::test_terms::int32_literal_value(7))
             .store(at(8), crate::kernel::test_terms::int32_literal_value(1))
             .store(at(12), crate::kernel::test_terms::int32_literal_value(9));
-        let range = MemoryRange::new_with_element_width(at(8), 0u32.into(), 4u32.into(), 1);
+        let range = crate::kernel::test_terms::int32_width_range(at(8), 0, 4, 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_012),
@@ -1016,7 +1110,7 @@ mod call_havoc_local_retention_tests {
         let before = SymbolicMemory::new()
             .with_block(at(0).base.clone(), 16)
             .store(at(0), crate::kernel::test_terms::int32_literal_value(7));
-        let range = MemoryRange::new_with_element_width(at(0), 0u32.into(), 16u32.into(), 1);
+        let range = crate::kernel::test_terms::int32_width_range(at(0), 0, 16, 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_015),
@@ -1079,8 +1173,7 @@ mod call_havoc_local_retention_tests {
                     crate::kernel::test_terms::int32_literal_value(1),
                 )],
             );
-        let range =
-            MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), 4u32.into(), 1);
+        let range = crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_013),
@@ -1111,7 +1204,7 @@ mod call_havoc_local_retention_tests {
             StoredConditionTerm::address_equal(&alias.clone(), &pointer.offset_by_bytes(1)),
             true,
         );
-        let range = MemoryRange::new_with_element_width(alias, 0u32.into(), 1u32.into(), 1);
+        let range = crate::kernel::test_terms::int32_width_range(alias, 0, 1, 1);
         let after = before.clone().with_call_memory_havoc(
             Variable(944_022),
             std::slice::from_ref(&range),
@@ -1139,6 +1232,75 @@ mod call_havoc_local_retention_tests {
     }
 
     #[test]
+    fn call_havoc_private_slot_selection_matches_full_invalidation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let registries = capture_block_registries();
+        set_never_address_taken_locals(BTreeSet::from(["private".into()]));
+        let value = crate::kernel::test_terms::int32_literal_value(41);
+        let state = ExecutionState::new()
+            .with_local("private", value.clone())
+            .with_local("exposed", value.clone());
+        let private = state.locals.slot("private").unwrap().clone();
+        let exposed = state.locals.slot("exposed").unwrap().clone();
+        let before = SymbolicMemory::new()
+            .with_block(private.base.clone(), 4)
+            .store(private.clone(), value.clone())
+            .with_block(exposed.base.clone(), 4)
+            .store(exposed.clone(), value.clone());
+        let pointer = Address::symbolic(Variable(944_031));
+        let ranges = [crate::kernel::test_terms::int32_literal_range(
+            pointer.clone(),
+            0,
+            1,
+        )];
+        for alias in [None, Some(&exposed), Some(&private)] {
+            // A later source bundle can take the address of a previously
+            // private slot. Its address can then occur in a real alias.
+            if alias == Some(&private) {
+                assert!(withdraw_never_address_taken_locals(&BTreeSet::from([
+                    "private".into()
+                ])));
+            }
+            let mut facts = PureFactContext::new();
+            if let Some(target) = alias {
+                facts = facts.assume_proposition(Proposition::condition_is(
+                    StoredConditionTerm::address_equal(&pointer, target),
+                    true,
+                ));
+            }
+            assert_eq!(call_only_through_pointers(&ranges, &facts), alias.is_none());
+            // With no frame the original selector visits every candidate.
+            // The empty frame below must yield exactly the same observations.
+            let full =
+                before
+                    .clone()
+                    .with_call_memory_havoc(Variable(944_032), &ranges, &facts, None);
+            let kept = CallKeptOwnership::new(
+                ResourceContext::new(),
+                CallKeptRanges::new(ResourceContext::new(), vec![], None),
+                &facts,
+            );
+            let after = before.clone().with_call_memory_havoc(
+                Variable(944_032),
+                &ranges,
+                &facts,
+                Some(&kept),
+            );
+            assert!(after.matches_call_memory_havoc_result(&before, &ranges, &facts, Some(&kept)));
+            for slot in [&private, &exposed] {
+                assert_eq!(after.known_value(slot), full.known_value(slot));
+            }
+            if let Some(target) = alias {
+                assert_eq!(after.known_value(target), None);
+            } else {
+                assert_eq!(after.known_value(&private), Some(value.clone()));
+                assert_eq!(after.known_value(&exposed), None);
+            }
+        }
+        restore_block_registries(&registries);
+    }
+
+    #[test]
     fn call_havoc_drops_local_cell_when_write_range_is_assumed_equal_to_it() {
         let local = Address::new(
             AddressBase::Concrete("local:t".to_string()),
@@ -1148,19 +1310,16 @@ mod call_havoc_local_retention_tests {
             AddressBase::Symbolic(Variable(944_001)),
             AddressOffset::constant(0),
         );
-        let assumed_alias_range = MemoryRange::new(
-            symbolic.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        );
+        let assumed_alias_range =
+            crate::kernel::test_terms::int32_literal_range(symbolic.clone(), 0, 1);
         let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
             StoredConditionTerm::address_equal(&symbolic, &local.clone()),
             true,
         ));
-        let unrelated_range = MemoryRange::new(
+        let unrelated_range = crate::kernel::test_terms::int32_literal_range(
             Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         );
         let value = crate::kernel::test_terms::int32_literal_value(41);
         let before = SymbolicMemory::new()
@@ -1225,11 +1384,12 @@ mod call_havoc_union_view_tests {
             .with_block(block, 16)
             .store_union_views(written.clone(), 8, vec![view(&written, 3)])
             .store_union_views(sibling.clone(), 8, vec![view(&sibling, 5)]);
-        let range = MemoryRange::new_with_element_width(
+        let range = MemoryRange::from_bound_operands(
             written.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(4),
+            StoredMachineTerm::from(0),
+            StoredMachineTerm::from(4),
             1,
+            RangeIndexKind::Int32,
         );
         let assumptions = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
@@ -1397,8 +1557,8 @@ mod forget_cached_values_tests {
         assert!(wide.is_zeroed_heap_address(&at(8), 4, &facts));
         // A symbolic offset into a block that holds a cell is not separated
         // from it by any constant.
-        let symbolic = base.with_offset(AddressOffset::scaled_int32_node(
-            OldMachineTerm::var(Variable(944_105)),
+        let symbolic = base.with_offset(crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::int32_var(Variable(944_105)),
             4,
         ));
         assert!(memory.is_zeroed_heap_address(&symbolic, 4, &facts));
@@ -1435,26 +1595,38 @@ mod forget_cached_values_tests {
 mod havoc_identity_tests {
     use super::*;
 
-    fn nested_term(depth: usize, tail: u32) -> OldMachineTerm {
-        (0..depth).fold(OldMachineTerm::constant(tail), |term, _| {
-            binary_node!(Int32, Add, OldMachineTerm::constant(0), term)
+    fn nested_term(depth: usize, tail: u32) -> KernelTerm {
+        use crate::kernel::test_terms::{int32_binary, int32_literal};
+        (0..depth).fold(int32_literal(tail), |term, _| {
+            int32_binary(MachineBinaryOp::Add, int32_literal(0), term)
         })
     }
 
     fn range(depth: usize, tail: u32) -> MemoryRange {
-        MemoryRange::new(
+        crate::kernel::test_terms::int32_range(
             Address::new("deep-havoc-range".into(), AddressOffset::constant(0)),
             nested_term(depth, tail),
-            OldMachineTerm::constant(1_024),
+            crate::kernel::test_terms::int32_literal(1_024),
         )
     }
 
     #[test]
     fn havoc_bounds_encode_retained_arithmetic_in_written_order_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
-        for (format, kind, expected_tag) in [
-            (MachineIntegerType::Int32, RangeIndexKind::Int32, "ts("),
-            (MachineIntegerType::UInt64, RangeIndexKind::UInt64, "tu64s("),
+        for (format, kind, expected) in [
+            (
+                MachineIntegerType::Int32,
+                RangeIndexKind::Int32,
+                ["ts(tc7;,tbn(tc2;))", "ts(tbn(tc2;),tc7;)"],
+            ),
+            (
+                MachineIntegerType::UInt64,
+                RangeIndexKind::UInt64,
+                [
+                    "tu64s(tu64c7;,tu64bn(tu64c2;))",
+                    "tu64s(tu64bn(tu64c2;),tu64c7;)",
+                ],
+            ),
         ] {
             let left = KernelTerm::machine_word(format, 7);
             let right = KernelTerm::machine_unary_shared(
@@ -1478,12 +1650,8 @@ mod havoc_identity_tests {
             let identities = ranges.each_ref().map(havoc_range_identity);
             assert_eq!(KernelTermExport::machine_export_count(), before);
             assert_ne!(identities[0], identities[1]);
-            for (root, identity) in roots.iter().zip(identities) {
-                let legacy = KernelTermExport::machine(root).unwrap();
-                let expected =
-                    write_havoc_identity(String::new(), vec![HavocIdentityTask::Bitvector(legacy)]);
-                assert!(expected.starts_with(expected_tag));
-                assert!(identity.contains(&expected));
+            for (identity, expected) in identities.iter().zip(expected) {
+                assert!(identity.contains(expected), "{identity}");
             }
         }
     }
@@ -1499,10 +1667,10 @@ mod havoc_identity_tests {
             AddressBase::from("local:__click_exception"),
         ]
         .map(|block| {
-            let range = MemoryRange::new(
+            let range = crate::kernel::test_terms::int32_literal_range(
                 Address::new(block, AddressOffset::constant(0)),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                0,
+                1,
             );
             memory_havoc_write_set_identity(&[range])
         });
@@ -1592,7 +1760,7 @@ fn memory_havoc_write_set_fingerprint(mutable_ranges: &[MemoryRange]) -> u32 {
 pub(crate) fn resource_context_has_symbolic_range_read(
     resources: &ResourceContext,
     base: &Address,
-    bytes: MachineOperandView<'_>,
+    bytes: &KernelTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     let check = |kind: RangeIndexKind, start: StoredMachineTerm, end: StoredMachineTerm| {
@@ -1602,41 +1770,23 @@ pub(crate) fn resource_context_has_symbolic_range_read(
             .unwrap_or(false)
             || resources.permits_object_access(&footprint, false, assumptions)
     };
-    let zero_u64 =
-        || StoredMachineTerm::new(MachineIntegerType::UInt64, OldMachineTerm::constant(0));
-    match bytes {
-        MachineOperandView::Old(word) => {
-            check(
-                RangeIndexKind::Int32,
-                0u32.into(),
-                StoredMachineTerm::from(word.clone()),
-            ) || check(
-                RangeIndexKind::UInt64,
-                zero_u64(),
-                StoredMachineTerm::new(MachineIntegerType::UInt64, word.clone()),
-            )
-        }
-        MachineOperandView::Shared(root) => {
-            if let Some(end) = StoredMachineTerm::from_root(
-                root.with_machine_observation_type(MachineIntegerType::UInt64),
-            ) && check(RangeIndexKind::UInt64, zero_u64(), end)
-            {
-                return true;
-            }
-            let Some(end) = StoredMachineTerm::from_root(
-                root.with_machine_observation_type(MachineIntegerType::Int32),
-            ) else {
-                return false;
-            };
-            check(RangeIndexKind::Int32, 0u32.into(), end)
-        }
-    }
+    // Test the wide range first, then the signed range. Both footprints
+    // observe the same byte-count producer at their own bound format.
+    check(
+        RangeIndexKind::UInt64,
+        StoredMachineTerm::new(MachineIntegerType::UInt64, KernelTerm::int32_literal(0)),
+        StoredMachineTerm::new(MachineIntegerType::UInt64, bytes.clone()),
+    ) || check(
+        RangeIndexKind::Int32,
+        0u32.into(),
+        StoredMachineTerm::new(MachineIntegerType::Int32, bytes.clone()),
+    )
 }
 
 impl LocalEnvironment {
     /// The innermost live declaration spelled `source`, when a local is
     /// one: a local that hides a parameter of that spelling. One lookup.
-    pub(crate) fn visible_local_declaration(
+    pub fn visible_local_declaration(
         &self,
         source: &str,
     ) -> Option<&crate::kernel::LocalBindingId> {
@@ -1647,7 +1797,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn resolve_binding(&self, name: &BindingName) -> BindingName {
+    pub fn resolve_binding(&self, name: &BindingName) -> BindingName {
         if matches!(name, BindingName::ReferenceCarrier(_)) {
             crate::instrumentation::record_deterministic_work(1);
         }
@@ -1682,7 +1832,7 @@ impl LocalEnvironment {
     }
     /// The source spelling of this active lexical binding, for source-name
     /// environments. Hidden declarations remain addressable by their typed ID.
-    pub(crate) fn active_source_name<'a>(&self, name: &'a BindingName) -> Option<&'a str> {
+    pub fn active_source_name<'a>(&self, name: &'a BindingName) -> Option<&'a str> {
         let source = match name {
             BindingName::Local(id) => id.spelling()?,
             BindingName::Static(id) => id.spelling(),
@@ -1970,6 +2120,35 @@ impl LocalEnvironment {
         );
     }
 
+    /// Bind a resource definition's parameters to its argument fields as
+    /// they are stored: a retained field by its retained value, a native
+    /// input as written. Each argument must be a program value of its
+    /// parameter's type.
+    pub(in crate::kernel) fn bind_resource_parameters(
+        &mut self,
+        parameters: &[ProgramParameter],
+        arguments: &ResourceArguments,
+    ) -> Result<(), ResourceParameterRefusal> {
+        for (index, parameter) in parameters.iter().enumerate() {
+            let argument = arguments
+                .program_value(index)
+                .ok_or(ResourceParameterRefusal::NotProgramValue)?;
+            if parameter.program_type() != argument.program_type() {
+                return Err(ResourceParameterRefusal::WrongType(index));
+            }
+            self.set_retained_typed_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                argument,
+                parameter.program_type(),
+                false,
+                false,
+                false,
+                false,
+            );
+        }
+        Ok(())
+    }
+
     pub(in crate::kernel) fn set_retained_typed_with_all_qualifiers(
         &mut self,
         name: impl Into<BindingName>,
@@ -2087,7 +2266,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn nonvolatile_scalar(
+    pub fn nonvolatile_scalar(
         &self,
         name: &BindingName,
         expected_type: ProgramType,
@@ -2268,7 +2447,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn scalar_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
+    pub fn scalar_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         let name = self.resolve_binding(&name.into());
         match self.binding(&name) {
             Some(LocalBinding::Object { program_type, .. }) => Some(*program_type),
@@ -2287,7 +2466,7 @@ impl LocalEnvironment {
 
     /// Whether `name` is bound here at all: a scalar, an array, an aggregate
     /// or a global object, whatever its type.
-    pub(crate) fn binds(&self, name: impl Into<BindingName>) -> bool {
+    pub fn binds(&self, name: impl Into<BindingName>) -> bool {
         self.binding(name).is_some()
     }
 
@@ -2325,14 +2504,26 @@ impl LocalEnvironment {
         })
     }
 
-    pub(crate) fn name_for_slot(&self, pointer: &Address) -> Option<&BindingName> {
+    pub fn name_for_slot(&self, pointer: &Address) -> Option<&BindingName> {
         self.slots.get(pointer)
+    }
+
+    /// Whether `name` is an array of scalars: its recorded element type is
+    /// the declared one, so `name[i]` reads one of them. An array of structs
+    /// records its byte storage instead.
+    pub fn declares_scalar_array(&self, name: &BindingName) -> bool {
+        matches!(
+            self.binding(name),
+            Some(LocalBinding::ArrayObject {
+                program_type, ..
+            }) if program_type.array_leaf_type().is_some_and(|ty| ty.record_name().is_none())
+        )
     }
 
     /// The array objects whose slots lie in `block`, with their element
     /// types and slots, found through the slot index as
     /// [`Self::names_with_slot_in`] finds them.
-    pub(crate) fn array_objects_with_slot_in(
+    pub fn array_objects_with_slot_in(
         &self,
         block: &AddressBase,
     ) -> Vec<(&BindingName, ProgramType, &Address)> {
@@ -2396,10 +2587,16 @@ impl LocalEnvironment {
         )
     }
 
-    pub(crate) fn aggregate_object_pointer(
-        &self,
-        name: impl Into<BindingName>,
-    ) -> Option<&Address> {
+    /// The storage address of a global object binding.
+    pub fn global_object_pointer(&self, name: impl Into<BindingName>) -> Option<&Address> {
+        let name = self.resolve_binding(&name.into());
+        match self.binding(&name) {
+            Some(LocalBinding::GlobalObject { slot, .. }) => Some(slot),
+            _ => None,
+        }
+    }
+
+    pub fn aggregate_object_pointer(&self, name: impl Into<BindingName>) -> Option<&Address> {
         let name = self.resolve_binding(&name.into());
         match self.binding(&name) {
             Some(LocalBinding::AggregateObject { slot, .. }) => Some(slot),
@@ -2407,10 +2604,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn aggregate_layout(
-        &self,
-        name: impl Into<BindingName>,
-    ) -> Option<&AggregateLayout> {
+    pub fn aggregate_layout(&self, name: impl Into<BindingName>) -> Option<&AggregateLayout> {
         let name = self.resolve_binding(&name.into());
         match self.binding(&name) {
             Some(LocalBinding::AggregateObject { layout, .. }) => Some(layout),
@@ -2481,8 +2675,7 @@ fn unindex_name<K: Ord + Clone>(
 fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'_>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(term) = numeric {
-        // RecordedInteger uses native syntax to index compound Boolean words.
-        Some(MachineOperandView::Old(term.old_form()))
+        Some(term.operand_view())
     } else {
         numeric
             .written_integer_operand()
@@ -2490,22 +2683,31 @@ fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'
     }
 }
 
+/// Compare the selected operands only after the held-value index finds a candidate.
+#[derive(Clone, Copy)]
+pub struct RecordedCompound<'a>(MachineOperandView<'a>);
+
+impl PartialEq for RecordedCompound<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_predicate_operand(other.0)
+    }
+}
+
+impl Eq for RecordedCompound<'_> {}
+
 /// Written identity of a recorded scalar. A counted application keeps its
 /// argument payload identity across recorded states.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RecordedInteger<'a> {
+#[derive(Clone, PartialEq, Eq)]
+pub enum RecordedInteger<'a> {
     Leaf(WrittenMachineLeaf),
     /// The counted application's payload (equality) and its creation number
     /// (the fingerprint, which must not change between runs).
     ApplicationCount(usize, u64),
     Read(u64, LoadKind),
-    Compound(&'a OldMachineTerm),
-}
-
-impl<'a> From<&'a OldMachineTerm> for RecordedInteger<'a> {
-    fn from(value: &'a OldMachineTerm) -> Self {
-        Self::from_operand(MachineOperandView::from(value)).unwrap_or(Self::Compound(value))
-    }
+    // A normalized Boolean keeps the destination as well as the guard.
+    // Stored condition equality also covers equivalent retained spellings.
+    BoolCast(MachineIntegerType, StoredConditionTerm),
+    Compound(RecordedCompound<'a>),
 }
 
 impl<'a> RecordedInteger<'a> {
@@ -2520,10 +2722,17 @@ impl<'a> RecordedInteger<'a> {
             return Some(Self::Leaf(leaf));
         }
         match operand {
-            MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
-                Some(Self::Read(cell.load().id(), *kind))
+            MachineOperandView::Shared(root)
+                if let KernelTermNode::BoolCast {
+                    destination,
+                    operand,
+                } = root.node() =>
+            {
+                Some(Self::BoolCast(
+                    *destination,
+                    StoredConditionTerm::from_root(operand.clone())?,
+                ))
             }
-            MachineOperandView::Old(term) => Some(Self::Compound(term)),
             MachineOperandView::Shared(root)
                 if matches!(
                     root.ty(),
@@ -2538,16 +2747,33 @@ impl<'a> RecordedInteger<'a> {
         }
     }
 
-    pub(crate) fn fingerprint(self) -> u64 {
+    pub fn fingerprint(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         match self {
-            Self::Compound(term) => return held_term_fingerprint(term),
-            Self::ApplicationCount(_, creation) => hash_held_count(creation, &mut hash),
+            Self::Compound(operand) => {
+                return held_operand_fingerprint(operand.0).expect("recorded machine operand");
+            }
+            Self::BoolCast(..) => HeldMachineShape::BoolCast.hash(&mut hash),
+            Self::ApplicationCount(_, creation) => hash_held_count(*creation, &mut hash),
             Self::Leaf(leaf) => leaf.hash(&mut hash),
             Self::Read(..) => return held_read_fingerprint(),
         }
         hash.finish()
     }
+}
+
+fn recorded_boolean(byte: &crate::kernel::RetainedBool) -> RecordedInteger<'_> {
+    let operand = byte.operand_view();
+    if let Some(key) = recorded_integer_of(operand) {
+        return key;
+    }
+    let root = byte.operand_root();
+    if let KernelTermNode::MemoryLoad { kind, .. } = root.node()
+        && let Some(load) = root.selected_read_load()
+    {
+        return RecordedInteger::Read(load.id(), *kind);
+    }
+    RecordedInteger::Compound(RecordedCompound(operand))
 }
 
 fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
@@ -2558,7 +2784,11 @@ fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
         MachineIntegerType::from_program_type(value.program_type())?;
         return RecordedInteger::from_operand(MachineOperandView::Shared(root));
     }
-    RecordedInteger::from_operand(recorded_integer_operand(value.native_payload()?)?)
+    let native = value.native_payload()?;
+    if let ProgramValue::Bool(byte) = native.numeric_value() {
+        return Some(recorded_boolean(byte));
+    }
+    RecordedInteger::from_operand(recorded_integer_operand(native)?)
 }
 
 /// The specification value a local of an abstract type holds, when it is a
@@ -2610,18 +2840,11 @@ fn held_value_fingerprint(value: &StoredExecutionValue) -> Option<u64> {
     if let Some(fingerprint) = value
         .native_payload()
         .and_then(recorded_integer_operand)
-        .and_then(recorded_operand_fingerprint)
+        .and_then(held_operand_fingerprint)
     {
         return Some(fingerprint);
     }
     held_algebraic_payload(value).and_then(held_algebraic_fingerprint)
-}
-
-fn recorded_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
-    match operand {
-        MachineOperandView::Old(term) => Some(held_term_fingerprint(term)),
-        MachineOperandView::Shared(root) => held_kernel_term_fingerprint(root),
-    }
 }
 
 /// A counted application's bucket: its creation number, never its address.
@@ -2644,36 +2867,52 @@ enum HeldMachineShape {
     Read,
     Address,
     Fold,
+    Match,
+    FloatArithmetic,
 }
 
-fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
+// Only the head contributes here. A load's point and a count's creation
+// are handled separately when the operand itself is indexed.
+fn hash_held_atom(operand: MachineOperandView<'_>, hash: &mut impl Hasher) -> Option<()> {
     use std::hash::Hash;
-    if matches!(term, OldMachineTerm::PureApplicationCount(_)) {
-        "application count".hash(hasher);
-        return;
+    if let Some(leaf) = operand.written_leaf() {
+        leaf.hash(hash);
+        return Some(());
     }
-    if let Some(leaf) = MachineOperandView::Old(term).written_leaf() {
-        leaf.hash(hasher);
-        return;
-    }
-    let shape = match term {
-        OldMachineTerm::RetainedBinary { format, op, .. } => HeldMachineShape::Binary(*format, *op),
-        OldMachineTerm::RetainedUnary(unary) => {
-            let (format, op, _) = unary.parts();
-            HeldMachineShape::Unary(format, op)
-        }
-        OldMachineTerm::Cast { spelling, .. } => HeldMachineShape::Cast(*spelling),
-        OldMachineTerm::BoolCast { .. } => HeldMachineShape::BoolCast,
-        OldMachineTerm::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
-        OldMachineTerm::PureFunctionApplication { .. } => HeldMachineShape::WordCall,
-        OldMachineTerm::ClickFunctionApplication { .. } => HeldMachineShape::Call,
-        OldMachineTerm::If { .. } => HeldMachineShape::Conditional,
-        OldMachineTerm::MemoryLoad(..) => HeldMachineShape::Read,
-        OldMachineTerm::IntegerAddress(..) => HeldMachineShape::Address,
-        OldMachineTerm::RangeFold { .. } => HeldMachineShape::Fold,
-        other => return std::mem::discriminant(other).hash(hasher),
+    let shape = if let Some((format, op, _)) = operand.binary_roots() {
+        HeldMachineShape::Binary(format, op)
+    } else if let Some((format, op, _)) = operand.unary() {
+        HeldMachineShape::Unary(format, op)
+    } else if let Some((spelling, ..)) = operand.cast() {
+        HeldMachineShape::Cast(spelling)
+    } else if operand.boolean_conversion().is_some() {
+        HeldMachineShape::BoolCast
+    } else if operand.integer_conversion().is_some() {
+        HeldMachineShape::IntegerToMachine
+    } else if operand.conditional_view().is_some() {
+        HeldMachineShape::Conditional
+    } else if operand.integer_address().is_some() {
+        HeldMachineShape::Address
+    } else if operand.is_match() {
+        HeldMachineShape::Match
+    } else if operand.fold().is_some() {
+        HeldMachineShape::Fold
+    } else if operand.float_operation().is_some() {
+        HeldMachineShape::FloatArithmetic
+    } else if operand.counted_application().is_some() {
+        "application count".hash(hash);
+        return Some(());
+    } else if operand.is_click_function_call() {
+        HeldMachineShape::Call
+    } else if operand.word_call().is_some() {
+        HeldMachineShape::WordCall
+    } else if operand.written_read_parts().is_some() {
+        HeldMachineShape::Read
+    } else {
+        return None;
     };
-    shape.hash(hasher);
+    shape.hash(hash);
+    Some(())
 }
 
 pub(crate) fn held_read_fingerprint() -> u64 {
@@ -2706,18 +2945,56 @@ fn held_load_key_hash((load, kind): (&Load, LoadKind)) -> Option<u64> {
     held_read_key_hash(load.point(), load.cell().shared(), kind)
 }
 
-/// The holding fingerprint of a machine operand in either form: the key a
-/// local, a call step and a recorded cell holding it are indexed under. A
-/// shared root is keyed from its own node, without exporting it.
-pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
-    match operand {
-        MachineOperandView::Old(term) => Some(held_term_fingerprint(term)),
-        MachineOperandView::Shared(root) => held_kernel_term_fingerprint(root),
+/// Local names, call steps and recorded cells use the same shallow key.
+/// Only an immediate binary includes the heads of its two arguments.
+/// Full identity is checked within each bucket.
+pub fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
+    use KernelTermNode as N;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    {
+        let MachineOperandView::Shared(root) = operand;
+        if matches!(root.ty(), KernelType::Algebraic(_)) {
+            let N::Variable(variable) = root.node() else {
+                return None;
+            };
+            ("algebraic", variable).hash(&mut hash);
+            return Some(hash.finish());
+        }
+        if hash_held_call(root, &mut hash) {
+            return Some(hash.finish());
+        }
     }
+    let producer = match operand {
+        MachineOperandView::Shared(root) => {
+            MachineOperandView::Shared(root.retained_observation_producer())
+        }
+    };
+    if let Some(count) = producer.counted_application() {
+        hash_held_count(count.payload_creation(), &mut hash);
+        return Some(hash.finish());
+    }
+    let children = match operand {
+        MachineOperandView::Shared(root) => {
+            held_kernel_term_atom(root, &mut hash)?;
+            match root.node() {
+                N::MachineBinary { arguments, .. } | N::FloatBinary { arguments, .. } => {
+                    Some(arguments.each_ref())
+                }
+                _ => None,
+            }
+        }
+    };
+    if let Some(children) = children {
+        for child in children {
+            held_kernel_term_atom(child, &mut hash)?;
+        }
+    }
+    Some(hash.finish())
 }
 
 /// The read identity of an operand being raised, when it is a read.
-pub(crate) fn held_operand_read_identity(operand: MachineOperandView<'_>) -> Option<u64> {
+pub fn held_operand_read_identity(operand: MachineOperandView<'_>) -> Option<u64> {
     let (load, kind) = operand.held_read_identity()?;
     held_load_key_hash((&load, kind))
 }
@@ -2726,9 +3003,8 @@ pub(crate) fn held_operand_read_identity(operand: MachineOperandView<'_>) -> Opt
 /// exact match a holding passes after its fingerprint selected it.
 /// A read is the same read when its load and kind are: a cell holding a
 /// native read and a shared read slot of that load hold one value.
-pub(crate) fn value_holds_operand(value: &ExecutionValue, operand: MachineOperandView<'_>) -> bool {
+pub fn value_holds_operand(value: &ExecutionValue, operand: MachineOperandView<'_>) -> bool {
     match operand {
-        MachineOperandView::Old(term) => value.matches_written_integer(term),
         MachineOperandView::Shared(root) => match recorded_integer_of(operand) {
             Some(read @ RecordedInteger::Read(..)) => {
                 recorded_value_integer(value).is_some_and(|held| held == read)
@@ -2742,7 +3018,7 @@ pub(crate) fn value_holds_operand(value: &ExecutionValue, operand: MachineOperan
 fn recorded_value_integer(value: &ExecutionValue) -> Option<RecordedInteger<'_>> {
     match value {
         ExecutionValue::Shared(root) => recorded_integer_of(MachineOperandView::Shared(root)),
-        ExecutionValue::Native(value) => recorded_integer_of(recorded_integer_operand(value)?),
+        ExecutionValue::Native(value) => recorded_program_integer(value),
     }
 }
 
@@ -2751,47 +3027,27 @@ fn recorded_value_integer(value: &ExecutionValue) -> Option<RecordedInteger<'_>>
 fn stored_value_integer(held: &StoredExecutionValue) -> Option<RecordedInteger<'_>> {
     match held.shared() {
         Some(root) => recorded_integer_of(MachineOperandView::Shared(root)),
-        None => recorded_integer_of(recorded_integer_operand(held.native_payload()?)?),
+        None => recorded_program_integer(held.native_payload()?),
     }
+}
+
+fn recorded_program_integer(value: &ProgramValue) -> Option<RecordedInteger<'_>> {
+    if let ProgramValue::Bool(byte) = value.numeric_value() {
+        return Some(recorded_boolean(byte));
+    }
+    recorded_integer_of(recorded_integer_operand(value)?)
 }
 
 /// The recorded-local key of an operand being raised. A shared read is keyed
 /// by its load, as a recorded native read is; a shared compound has no
 /// recorded-local key.
-pub(crate) fn recorded_integer_of(operand: MachineOperandView<'_>) -> Option<RecordedInteger<'_>> {
+pub fn recorded_integer_of(operand: MachineOperandView<'_>) -> Option<RecordedInteger<'_>> {
     match operand {
-        MachineOperandView::Old(term) => Some(RecordedInteger::from(term)),
         MachineOperandView::Shared(_) => RecordedInteger::from_operand(operand).or_else(|| {
             let (load, kind) = operand.held_read_identity()?;
             Some(RecordedInteger::Read(load.id(), kind))
         }),
     }
-}
-
-/// A constant-time fingerprint of a term: its root's variant and, for a
-/// variable, constant or opaque handle, its payload, and for a format-carrying operator its
-/// format and operator, and the same of a binary node's two
-/// operands. A top-level count uses its written application identity.
-/// A lookup compares the candidates in its fingerprint bucket.
-pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
-    use std::hash::Hasher;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    if let Some(application) = MachineOperandView::Old(term).counted_application() {
-        hash_held_count(application.payload_creation(), &mut hasher);
-        return hasher.finish();
-    }
-    held_term_atom(term, &mut hasher);
-    if let OldMachineTerm::RetainedBinary { left, right, .. } = term {
-        for operand in [left, right] {
-            if held_kernel_term_atom(operand.root(), &mut hasher).is_none() {
-                held_term_atom(operand.written(), &mut hasher);
-            }
-        }
-    } else if let Some((_, left, right)) = term.as_binary() {
-        held_term_atom(left, &mut hasher);
-        held_term_atom(right, &mut hasher);
-    }
-    hasher.finish()
 }
 
 fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
@@ -2823,77 +3079,100 @@ fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
     false
 }
 
-fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
+// Hash the holding bucket of a slot, or continue on the producer it owns.
+fn hash_held_slot<'a>(slot: &'a WrittenWordSlot, hash: &mut impl Hasher) -> Option<&'a KernelTerm> {
+    use WrittenWordSlot as Slot;
+    use std::hash::Hash;
+    let shape = match slot {
+        Slot::Produced(value) => return Some(value.operand_root()),
+        Slot::Float(root) => return Some(root),
+        Slot::Leaf(leaf, ..) => {
+            leaf.leaf().hash(hash);
+            return None;
+        }
+        Slot::Call(_) => HeldMachineShape::WordCall,
+        Slot::MixedCall(_) => HeldMachineShape::Call,
+        Slot::Read(..) => HeldMachineShape::Read,
+        Slot::Address(..) => HeldMachineShape::Address,
+        Slot::IntegerConversion(..) => HeldMachineShape::IntegerToMachine,
+        Slot::BoolCast(..) => HeldMachineShape::BoolCast,
+    };
+    shape.hash(hash);
+    None
+}
+
+fn held_kernel_term_atom(mut term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
     use KernelTermNode as N;
     use std::hash::Hash;
-    if hash_held_call(term, hash) {
-        return Some(());
-    }
-    if let N::MachineObservationInput { observation, .. } = term.node() {
-        let producer = term.retained_observation_producer();
-        if producer != term && held_kernel_term_atom(producer, hash).is_some() {
+    loop {
+        if hash_held_call(term, hash) {
             return Some(());
         }
-        held_term_atom(observation.value(), hash);
-        return Some(());
-    }
-    if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
-        leaf.hash(hash);
-        return Some(());
-    }
-    if matches!(
-        term.integer_read_form(),
-        Some(crate::kernel::IntegerReadForm::Slot(..))
-    ) {
-        HeldMachineShape::Read.hash(hash);
-        return Some(());
+        term = match term.node() {
+            N::MachineObservationInput { observation, .. } => observation.producer(),
+            node if let Some(slot) = node.written_word_slot() => {
+                let Some(root) = hash_held_slot(slot, hash) else {
+                    return Some(());
+                };
+                root
+            }
+            N::ObservedArgument(_) | N::CallArgument(_)
+                if let Some(root) = FloatOperandView::argument_root(term) =>
+            {
+                root
+            }
+            _ => break,
+        };
+        crate::instrumentation::record_deterministic_work(1);
     }
     let shape = match term.node() {
-        N::MachineBinary {
-            format, operator, ..
-        } => HeldMachineShape::Binary(*format, *operator),
-        N::MachineUnary {
-            format, operator, ..
-        } => HeldMachineShape::Unary(*format, *operator),
-        N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
-        N::BoolCast { .. } => HeldMachineShape::BoolCast,
-        N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
-        N::MachineIf { .. } => HeldMachineShape::Conditional,
-        N::MemoryLoad { .. } => HeldMachineShape::Read,
-        N::IntegerAddress { .. } => HeldMachineShape::Address,
-        N::Fold(_) => HeldMachineShape::Fold,
-        N::ApplicationCount(_) => {
-            "application count".hash(hash);
-            return Some(());
-        }
-        // A written cast hashes the shape its word has, without exporting it.
-        N::WrittenMachine(_)
-            if matches!(
-                term.node().written_word_slot(),
-                Some(WrittenWordSlot::BoolCast(..))
-            ) =>
+        N::FloatConvert { .. } => HeldMachineShape::WordCall,
+        N::FloatCall(_) => HeldMachineShape::Call,
+        N::MemoryLoad { .. } | N::FloatRead(_) => HeldMachineShape::Read,
+        _ if matches!(
+            term.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(..))
+        ) =>
         {
-            HeldMachineShape::BoolCast
+            HeldMachineShape::Read
         }
-        N::WrittenMachine(input) => {
-            held_term_atom(input.value(), hash);
-            return Some(());
-        }
-        N::ImportedScalar(input)
-            if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
-        {
-            held_term_atom(input.value(), hash);
-            return Some(());
-        }
-        _ => return None,
+        _ => return hash_held_atom(MachineOperandView::Shared(term), hash),
     };
     shape.hash(hash);
     Some(())
 }
 
-/// The existing local-name index key, read from common roots and their two
-/// immediate binary children. Hash their written shapes directly without
-/// constructing operands to obtain a native variant tag.
+/// Whether `held` and `term` are one scalar read that differ only in
+/// `written_point`. An Integer observation normalizes a written load to
+/// `written_point: false` (see `SharedIntegerTerm::same_node`), so a local
+/// holding the written load holds the value its observation reads.
+fn same_read_up_to_written_point(held: &KernelTerm, term: &KernelTerm) -> bool {
+    match (held.node(), term.node()) {
+        (
+            KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind,
+                written_point: true,
+                ..
+            },
+            KernelTermNode::MemoryLoad {
+                point: read_point,
+                address: read_address,
+                kind: read_kind,
+                written_point: false,
+                block_payload: None,
+            },
+        ) => {
+            held.ty() == term.ty()
+                && point == read_point
+                && address == read_address
+                && kind == read_kind
+        }
+        _ => false,
+    }
+}
+
 /// Whether the held value `held` is the machine integer `term`: the exact
 /// match a local or a call step's result holding `term` passes after its
 /// fingerprint bucket selected it.
@@ -2910,18 +3189,14 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
         {
             return read.is_registered_at_format(MachineIntegerType::Int64)
                 && (root.with_machine_observation_type(format) == *term
-                    || read
-                        .producer(format)
-                        .is_some_and(|producer| producer == *term));
+                    || read.producer(format) == *term);
         }
-        root.with_machine_observation_type(format) == *term
+        let held = root.with_machine_observation_type(format);
+        held == *term || same_read_up_to_written_point(&held, term)
     } else {
         held.native_payload()
             .and_then(recorded_integer_operand)
             .is_some_and(|operand| match operand {
-                MachineOperandView::Old(bits) => {
-                    KernelTermImport::default().machine(format, bits) == *term
-                }
                 MachineOperandView::Shared(root) => {
                     match (
                         RecordedInteger::from_operand(operand),
@@ -2937,37 +3212,14 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
 }
 
 pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
-    if matches!(term.ty(), KernelType::Algebraic(_)) {
-        let KernelTermNode::Variable(variable) = term.node() else {
-            return None;
-        };
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        ("algebraic", variable).hash(&mut hasher);
-        return Some(hasher.finish());
-    }
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    if hash_held_call(term, &mut hash) {
-        return Some(hash.finish());
-    }
-    let producer = term.retained_observation_producer();
-    if let Some(application) = MachineOperandView::Shared(producer).counted_application() {
-        hash_held_count(application.payload_creation(), &mut hash);
-        return Some(hash.finish());
-    }
-    held_kernel_term_atom(term, &mut hash)?;
-    if let KernelTermNode::MachineBinary { arguments, .. } = term.node() {
-        held_kernel_term_atom(&arguments[0], &mut hash)?;
-        held_kernel_term_atom(&arguments[1], &mut hash)?;
-    }
-    Some(hash.finish())
+    held_operand_fingerprint(MachineOperandView::Shared(term))
 }
 
 /// A concrete cell's held-integer fingerprint, as the recorded-cell index
 /// keys it, and, when it holds a read,
 /// that read's identity ([`held_read_key_hash`]), from the same branch.
 fn cell_integer_holding(value: &StoredMemoryValue) -> Option<(u64, Option<u64>)> {
-    if value.program_type() == ProgramType::UInt64 && value.written_machine_read().is_some() {
+    if value.program_type() == ProgramType::UInt64 && value.holds_owned_read() {
         return value.exact_written_read().map(|(_, read)| {
             (
                 held_read_fingerprint(),
@@ -3018,7 +3270,7 @@ fn cell_integer_holding(value: &StoredMemoryValue) -> Option<(u64, Option<u64>)>
 
 fn recorded_operand_holding(operand: MachineOperandView<'_>) -> Option<(u64, Option<u64>)> {
     Some((
-        recorded_operand_fingerprint(operand)?,
+        held_operand_fingerprint(operand)?,
         operand
             .held_read_identity()
             .and_then(|(load, kind)| held_load_key_hash((&load, kind))),
@@ -3132,7 +3384,7 @@ impl LocalEnvironment {
     /// nested struct's fields are listed flattened, by name); no other local
     /// is visited. Only `int32` and `uint8` fields, and arrays of them, are
     /// elements here.
-    pub(crate) fn aggregate_element_at(
+    pub fn aggregate_element_at(
         &self,
         cell: &Address,
     ) -> Option<(&BindingName, &AggregateField, u32)> {
@@ -3180,7 +3432,7 @@ impl LocalEnvironment {
 
     /// Pointer-valued locals in name order whose held pointers have `block`.
     /// Looking up a spelling visits these candidates, never unrelated locals.
-    pub(crate) fn pointer_objects_in_block<'a>(
+    pub fn pointer_objects_in_block<'a>(
         &'a self,
         block: &AddressBase,
     ) -> impl Iterator<Item = (&'a BindingName, &'a Pointer)> {
@@ -3199,7 +3451,7 @@ impl LocalEnvironment {
     /// Pointer-valued locals in name order holding exactly `address`, from
     /// an index keyed by the held address: the objects a pointer derived
     /// from that address may be named from.
-    pub(crate) fn pointer_objects_at<'a>(
+    pub fn pointer_objects_at<'a>(
         &'a self,
         address: &Address,
     ) -> impl Iterator<Item = (&'a BindingName, &'a Pointer)> {
@@ -3215,71 +3467,62 @@ impl LocalEnvironment {
             })
     }
 
-    /// The names, in name order, of the scalar objects holding exactly
-    /// `term`: the index narrows the candidates to those sharing its
-    /// fingerprint, and each is compared with `term`.
-    pub(crate) fn names_holding_integer<'a, 't>(
-        &'a self,
-        term: &'t OldMachineTerm,
-    ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
-        self.names_holding_integer_matching(Some(held_term_fingerprint(term)), move |held| {
-            if let Some(ProgramValue::Bool(word)) = held.native_payload() {
-                return word.matches_written(term);
-            }
-            if let Some(root) = held.shared() {
-                if root.ty() == &KernelType::Program(ProgramType::Int64)
-                    && root.owned_integer_read().is_some()
-                {
-                    return RecordedInteger::from_operand(MachineOperandView::Shared(root))
-                        == Some(RecordedInteger::from(term));
-                }
-                held.machine().is_some_and(|(format, _)| {
-                    KernelTermImport::default().machine(format, term) == *root
-                })
-            } else {
-                let Some(operand) = held.native_payload().and_then(recorded_integer_operand) else {
-                    return false;
-                };
-                if let Some(recorded) = RecordedInteger::from_operand(operand) {
-                    return recorded == RecordedInteger::from(term);
-                }
-                matches!(operand, MachineOperandView::Shared(root)
-                    if root.owned_integer_read().is_none()
-                    && MachineIntegerType::from_program_type(held.program_type())
-                        .is_some_and(|format| KernelTermImport::default().machine(format, term) == *root))
-            }
+    /// The names, in name order, of the scalar objects holding exactly the
+    /// variable `variable`: the index narrows the candidates to those keyed
+    /// by its leaf, and each is compared by its recorded leaf, whatever its
+    /// carrier.
+    pub fn names_holding_variable(
+        &self,
+        variable: Variable,
+    ) -> impl Iterator<Item = &BindingName> + '_ {
+        let leaf = RecordedInteger::Leaf(WrittenMachineLeaf::Variable(variable));
+        self.names_holding_integer_matching(Some(leaf.fingerprint()), move |held| {
+            stored_value_integer(held).as_ref() == Some(&leaf)
         })
     }
 
-    /// The names holding an operand being raised, from its own key: a
-    /// written word by [`names_holding_integer`](Self::names_holding_integer),
-    /// a shared read by its load identity, as a cell holding it is matched,
-    /// and any other shared term by
-    /// [`names_holding_kernel_integer`](Self::names_holding_kernel_integer).
-    pub(crate) fn names_holding_operand<'a, 't>(
+    #[cfg(test)]
+    /// The names, in name order, of the scalar objects whose recorded key is
+    /// `recorded`: its bucket, each compared by its own recorded key.
+    pub(crate) fn names_holding_recorded<'a, 't>(
         &'a self,
-        operand: MachineOperandView<'t>,
-    ) -> Box<dyn Iterator<Item = &'a BindingName> + 'a>
-    where
-        't: 'a,
-    {
-        match operand {
-            MachineOperandView::Old(term) => Box::new(self.names_holding_integer(term)),
-            MachineOperandView::Shared(root) => match recorded_integer_of(operand) {
-                Some(read @ RecordedInteger::Read(..)) => {
-                    Box::new(self.names_holding_integer_matching(
-                        held_kernel_term_fingerprint(root),
-                        move |held| stored_value_integer(held).is_some_and(|held| held == read),
-                    ))
-                }
-                _ => Box::new(self.names_holding_kernel_integer(root)),
-            },
+        recorded: RecordedInteger<'t>,
+    ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
+        self.names_holding_integer_matching(Some(recorded.fingerprint()), move |held| {
+            stored_value_integer(held).as_ref() == Some(&recorded)
+        })
+    }
+
+    /// The names holding a machine integer being raised, from its root's
+    /// own key: a read by its load identity, as a cell holding it is
+    /// matched, and any other root by
+    /// [`names_holding_kernel_integer`](Self::names_holding_kernel_integer).
+    pub fn names_holding_operand<'a>(
+        &'a self,
+        root: &KernelTerm,
+    ) -> Box<dyn Iterator<Item = &'a BindingName> + 'a> {
+        let fingerprint = held_kernel_term_fingerprint(root);
+        if let Some(RecordedInteger::Read(load, kind)) =
+            recorded_integer_of(MachineOperandView::Shared(root))
+        {
+            let read = RecordedInteger::Read(load, kind);
+            return Box::new(
+                self.names_holding_integer_matching(fingerprint, move |held| {
+                    stored_value_integer(held).as_ref() == Some(&read)
+                }),
+            );
         }
+        let root = root.clone();
+        Box::new(
+            self.names_holding_integer_matching(fingerprint, move |held| {
+                held_value_is_kernel_integer(held, &root)
+            }),
+        )
     }
 
     /// Name a common arithmetic value using the same indexed candidates as
     /// native spelling. Import only the selected candidate for exact matching.
-    pub(crate) fn names_holding_kernel_integer<'a, 't>(
+    pub fn names_holding_kernel_integer<'a, 't>(
         &'a self,
         term: &'t KernelTerm,
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
@@ -3336,10 +3579,7 @@ impl LocalEnvironment {
 
     /// The names, in name order, of the objects holding exactly the named
     /// specification value `term`, by the same index.
-    pub(crate) fn names_holding_algebraic<'a>(
-        &'a self,
-        term: &AlgebraicTerm,
-    ) -> Vec<&'a BindingName> {
+    pub fn names_holding_algebraic<'a>(&'a self, term: &AlgebraicTerm) -> Vec<&'a BindingName> {
         let Some(fingerprint) = held_algebraic_fingerprint(term) else {
             return Vec::new();
         };
@@ -3375,7 +3615,7 @@ impl LocalEnvironment {
     /// with the term each holds now: every scalar object when there is no
     /// earlier environment. Shared subtrees are skipped, so for environments
     /// derived from one another the walk visits only the changed bindings.
-    pub(crate) fn changed_integer_holdings<'a>(
+    pub fn changed_integer_holdings<'a>(
         &'a self,
         earlier: Option<&'a Self>,
     ) -> Vec<(&'a BindingName, RecordedInteger<'a>)> {
@@ -3383,7 +3623,7 @@ impl LocalEnvironment {
                        now: Option<&'a LocalBinding>,
                        before: Option<&LocalBinding>| {
             let held = recorded_integer(now?)?;
-            (before.and_then(recorded_integer) != Some(held)).then_some((name, held))
+            (before.and_then(recorded_integer).as_ref() != Some(&held)).then_some((name, held))
         };
         match earlier {
             Some(earlier) => self
@@ -3404,7 +3644,7 @@ impl LocalEnvironment {
     /// is no earlier environment. The walk visits only the changed bindings
     /// of environments derived from one another, as
     /// [`Self::changed_integer_holdings`] does.
-    pub(crate) fn changed_address_bases<'a>(
+    pub fn changed_address_bases<'a>(
         &'a self,
         earlier: Option<&'a Self>,
     ) -> Vec<(&'a BindingName, &'a AddressBase)> {
@@ -3429,7 +3669,7 @@ impl LocalEnvironment {
     }
 
     /// Whether the object `name` holds a pointer into `block`.
-    pub(crate) fn holds_pointer_in_block(
+    pub fn holds_pointer_in_block(
         &self,
         name: impl Into<BindingName>,
         block: &AddressBase,
@@ -3439,11 +3679,7 @@ impl LocalEnvironment {
     }
 
     /// Whether the scalar object `name` holds exactly `term`.
-    pub(crate) fn holds_integer(
-        &self,
-        name: impl Into<BindingName>,
-        term: RecordedInteger<'_>,
-    ) -> bool {
+    pub fn holds_integer(&self, name: impl Into<BindingName>, term: RecordedInteger<'_>) -> bool {
         let name = self.resolve_binding(&name.into());
         self.bindings.get(&name).and_then(recorded_integer) == Some(term)
     }
@@ -3531,12 +3767,7 @@ impl MemoryBlock {
     }
 
     fn allocation_size_of(size: crate::kernel::LayoutSize) -> AllocationSize {
-        match size {
-            crate::kernel::LayoutSize::Bytes(bytes) => AllocationSize::int32(bytes),
-            crate::kernel::LayoutSize::Of(_) => {
-                AllocationSize::new(size.term(), crate::kernel::AllocationSizeKind::UInt64)
-            }
-        }
+        AllocationSize::of_layout(size)
     }
 
     pub fn read_only(size: impl Into<crate::kernel::LayoutSize>) -> Self {
@@ -3557,10 +3788,10 @@ impl MemoryBlock {
         }
     }
 
-    /// The block's byte count. A comparison whose width matters reads it
-    /// through [`Self::allocation_size`].
-    pub fn size(&self) -> &OldMachineTerm {
-        self.size.bytes()
+    /// The block's byte count when it is a 32-bit literal. Any other count
+    /// is read through [`Self::allocation_size`].
+    pub fn constant_size(&self) -> Option<u32> {
+        self.size.constant_bytes()
     }
 
     pub fn allocation_size(&self) -> &AllocationSize {
@@ -3578,6 +3809,21 @@ impl MemoryBlock {
 /// and the checker both visit these alone.
 fn call_havoc_candidates(mutable_ranges: &[MemoryRange]) -> AliasCandidates {
     AliasCandidates::of_blocks(mutable_ranges.iter().map(|range| &range.base().base))
+}
+
+/// Like a store through a pointer value, a write through a symbolic
+/// parameter cannot reach a scalar whose address the program never takes.
+/// This is the same exclusion as `AddressBase::proven_distinct`. Keep
+/// the full selection for an explicitly aliased base or a direct object.
+fn call_only_through_pointers(ranges: &[MemoryRange], assumptions: &PureFactContext) -> bool {
+    !ranges.is_empty()
+        && ranges.iter().all(|range| {
+            matches!(range.base().base, AddressBase::Symbolic(_))
+                && assumptions
+                    .exact_pointer_aliases(range.base())
+                    .next()
+                    .is_none()
+        })
 }
 
 /// The physical bounds of one exact local byte write. These offsets stay
@@ -3962,7 +4208,7 @@ impl CallKeptRanges {
 
     /// Recorded caller ranges, for state diagnostics: the listed
     /// ranges and those of every argument-direct composite.
-    pub(crate) fn diagnostic_ranges(&self) -> ResourceContext {
+    pub fn diagnostic_ranges(&self) -> ResourceContext {
         let mut ranges = self.identity.ranges.clone();
         for fact in self.identity.composites.keys() {
             for range in self.direct_ranges(fact) {
@@ -3981,7 +4227,7 @@ impl CallKeptRanges {
     }
 
     /// Recorded placement premises, for state diagnostics.
-    pub(crate) fn diagnostic_premises(&self) -> &[(StoredConditionTerm, bool)] {
+    pub fn diagnostic_premises(&self) -> &[(StoredConditionTerm, bool)] {
         &self.premises
     }
 
@@ -4393,15 +4639,16 @@ fn borrow_preserving_havoc_keeps_run(
     let Some(ledger) = ledger else {
         return (SlotSet::Nothing, exact);
     };
-    let whole = MemoryRange::new_with_element_width(
+    let whole = MemoryRange::from_bound_operands(
         run.base().clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(
+        StoredMachineTerm::from(0),
+        StoredMachineTerm::from(
             (run.count().saturating_sub(1))
                 .saturating_mul(run.element_width())
                 .saturating_add(run.value_width()),
         ),
         1,
+        RangeIndexKind::Int32,
     );
     if !ledger.has_indexed_memory_overlap(&whole) {
         // An unindexable whole range can contain indexable individual slots.
@@ -4600,7 +4847,7 @@ impl SymbolicMemory {
         self.blocks.get(&pointer.base)?.declared_class.clone()
     }
 
-    pub(crate) fn has_boolean_cell_type(&self, pointer: &Address) -> bool {
+    pub fn has_boolean_cell_type(&self, pointer: &Address) -> bool {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         self.declared_class(pointer)
             .or_else(|| self.heap_effective_class(pointer))
@@ -4617,9 +4864,12 @@ impl SymbolicMemory {
         if !matches!(pointer.base, AddressBase::Heap(_)) {
             return None;
         }
-        self.heap
-            .effective_types
-            .class_at(pointer, self.cells.explicitly_stored_value(pointer))
+        self.heap.effective_types.class_at(
+            pointer,
+            self.cells
+                .explicitly_stored_value(pointer)
+                .map(StoredMemoryValue::native),
+        )
     }
 
     /// Records the effective type a C store of `value` through an lvalue of
@@ -4646,7 +4896,7 @@ impl SymbolicMemory {
     /// A fresh block whose object, or every element of it, has
     /// `declared_class` (`design/effective-types.md`). The class is part of
     /// the declaration, so the block-declared derivation covers it.
-    pub(crate) fn with_classed_block(
+    pub fn with_classed_block(
         self,
         block: AddressBase,
         declared_class: Option<crate::kernel::effective_type::CAccessClass>,
@@ -4795,10 +5045,7 @@ impl SymbolicMemory {
         let block = block.into();
         std::sync::Arc::make_mut(&mut self.blocks).insert(
             block.clone(),
-            MemoryBlock::with_symbolic_size(AllocationSize::new(
-                size.term(),
-                crate::kernel::AllocationSizeKind::UInt64,
-            )),
+            MemoryBlock::with_symbolic_size(AllocationSize::of_layout(size)),
         );
         self.with_uninitialized_object(
             Address::new(block, AddressOffset::constant(0)),
@@ -4811,7 +5058,7 @@ impl SymbolicMemory {
     /// end of the block is treated as possibly unwritten. That is
     /// conservative for other memory of the same block, which then needs
     /// write or `defined` evidence too.
-    pub(crate) const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
+    pub const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
 
     /// Record an unwritten object footprint without declaring or resizing its
     /// containing allocation. Proof-entry ownership supplies its storage
@@ -4923,13 +5170,7 @@ impl SymbolicMemory {
                     crate::kernel::LayoutSize::Bytes(bytes) => {
                         ProgramValue::Int32(RetainedInt32::literal(u128::from(bytes))).into()
                     }
-                    crate::kernel::LayoutSize::Of(_) => {
-                        let OldMachineTerm::PureFunctionApplication { name, .. } = size.term()
-                        else {
-                            unreachable!("symbolic layout size is a named query");
-                        };
-                        crate::kernel::program_expression::layout_query_value(name)
-                    }
+                    crate::kernel::LayoutSize::Of(layout) => layout.size_value(),
                 },
             ],
         );
@@ -4940,7 +5181,7 @@ impl SymbolicMemory {
     /// or before a declaration is re-entered. The tombstone is semantic: it
     /// makes aliases to the old object invalid instead of merely making an
     /// eventual load unresolved because the block disappeared.
-    pub(crate) fn without_local_block(&self, block: &AddressBase) -> Self {
+    pub fn without_local_block(&self, block: &AddressBase) -> Self {
         if !self.blocks.contains_key(block) && self.forgotten.ended_local_blocks.contains(block) {
             return self.clone();
         }
@@ -5443,7 +5684,7 @@ impl SymbolicMemory {
         }
         // A zero-byte allocation, a Rust `Box` of a zero-sized type, holds no
         // byte: there is no block to track, and its token is the whole claim.
-        if bytes.bytes().as_const() == Some(0) {
+        if bytes.constant_bytes() == Some(0) {
             return Some(self);
         }
         match self.heap.live_allocations.get(&base) {
@@ -5534,7 +5775,7 @@ impl SymbolicMemory {
         // retirement inside its own call's havoc keeps that havoc's mark
         // instead: see `retirement_keeps_its_call_havocs_forget_mark`.
         use crate::kernel::resource_tracker::cell_source::retirement_keeps_its_call_havocs_forget_mark;
-        if !retirement_keeps_its_call_havocs_forget_mark(&prior, base, bytes.bytes()) {
+        if !retirement_keeps_its_call_havocs_forget_mark(&prior, base, bytes.byte_operand()) {
             self.mark_forgotten_from(&prior);
         }
         record_memory_derivation(
@@ -5584,7 +5825,7 @@ impl SymbolicMemory {
                 MemoryDerivation::HeapAllocationPending {
                     base: prior,
                     allocation_base: base,
-                    bytes: bytes.bytes().clone(),
+                    bytes,
                 },
             );
         }
@@ -5638,7 +5879,7 @@ impl SymbolicMemory {
     /// Name the success identity already reserved by this allocation producer.
     /// This is a value observation, not evidence that allocation succeeded or
     /// that the object is still live. No facts or memory history are consulted.
-    pub(crate) fn fresh_allocation_identity(&self, result: &Pointer) -> Option<Pointer> {
+    pub fn fresh_allocation_identity(&self, result: &Pointer) -> Option<Pointer> {
         let base = result.address();
         match base.base {
             AddressBase::Heap(_) => Some(result.clone()),
@@ -5783,7 +6024,7 @@ impl SymbolicMemory {
                     MemoryDerivation::HeapAllocated {
                         base: prior,
                         block: resolved_base.base.clone(),
-                        bytes: bytes.bytes().clone(),
+                        bytes: bytes.clone(),
                     },
                 );
             }
@@ -5824,7 +6065,7 @@ impl SymbolicMemory {
                 std::sync::Arc::make_mut(&mut memory.heap)
                     .uninitialized_allocations
                     .remove(&resolved_base);
-                if bytes.bytes().as_const() == Some(zeroed_prefix) {
+                if bytes.constant_bytes() == Some(zeroed_prefix) {
                     std::sync::Arc::make_mut(&mut memory.heap)
                         .zeroed_allocations
                         .insert(resolved_base.clone());
@@ -6261,7 +6502,7 @@ impl SymbolicMemory {
                             .heap
                             .live_allocations
                             .get(base)
-                            .and_then(|size| size.bytes().as_const())
+                            .and_then(|size| size.constant_bytes())
                     } else {
                         memory.heap.zeroed_prefix_allocations.get(base).copied()
                     }
@@ -6539,6 +6780,7 @@ impl SymbolicMemory {
             kept.map(|kept| &kept.residual),
             &candidates,
             &cells_kept,
+            preserve_local_slots && call_only_through_pointers(mutable_ranges, assumptions),
         );
         let scope = match selected.as_ref() {
             Some(selected) => ForgetScope::Ordered {
@@ -6873,6 +7115,7 @@ impl SymbolicMemory {
             kept.map(|kept| &kept.residual),
             &candidates,
             &cells_kept,
+            call_only_through_pointers(mutable_ranges, assumptions),
         );
         let entries = before.cells.candidate_cell_widths(
             &candidates,
@@ -6961,8 +7204,8 @@ impl SymbolicMemory {
                 .is_without(&before.union_cells, &dropped_union_cells)
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_seeded_cells(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_seeded_cells(
         self,
         base: Address,
         element_width: u32,
@@ -6995,7 +7238,7 @@ impl SymbolicMemory {
     ///
     /// A recorded source point is retained for each slot whose version the
     /// typed read selector can name.
-    pub(crate) fn with_seeded_cells_at(
+    pub fn with_seeded_cells_at(
         mut self,
         base: Address,
         element_width: u32,
@@ -7280,8 +7523,8 @@ impl SymbolicMemory {
                     offset >= 0
                         && offset % i64::from(element_type.byte_width()) == 0
                         && self
-                            .block_size(&pointer.base)
-                            .and_then(OldMachineTerm::as_const)
+                            .block_allocation_size(&pointer.base)
+                            .and_then(|size| size.byte_operand().word32_constant())
                             .is_some_and(|size| {
                                 offset
                                     .checked_add(i64::from(bytes))
@@ -7295,8 +7538,8 @@ impl SymbolicMemory {
             || (fresh
                 && (!matches!(base.offset.view(), OffsetView::Constant(0))
                     || self
-                        .block_size(&base.base)
-                        .and_then(OldMachineTerm::as_const)
+                        .block_allocation_size(&base.base)
+                        .and_then(|size| size.byte_operand().word32_constant())
                         != Some(bytes)
                     || AliasCandidates::only_block(&base.base)
                         .entries(self.cells.concrete())
@@ -7324,8 +7567,8 @@ impl SymbolicMemory {
                 || (fresh
                     && (!matches!(pointer.offset.view(), OffsetView::Constant(0))
                         || self
-                            .block_size(&pointer.base)
-                            .and_then(OldMachineTerm::as_const)
+                            .block_allocation_size(&pointer.base)
+                            .and_then(|size| size.byte_operand().word32_constant())
                             != Some(bytes)))
             {
                 return Err(RuntimeError::FunctionContract(
@@ -7536,8 +7779,8 @@ impl SymbolicMemory {
                 && (!base.base.is_local_block()
                     || !matches!(base.offset.view(), OffsetView::Constant(0))
                     || self
-                        .block_size(&base.base)
-                        .and_then(OldMachineTerm::as_const)
+                        .block_allocation_size(&base.base)
+                        .and_then(|size| size.byte_operand().word32_constant())
                         != Some(bytes)
                     || self.cells.runs_in_block(&base.base).next().is_some()
                     || AliasCandidates::only_block(&base.base)
@@ -7841,7 +8084,7 @@ impl SymbolicMemory {
         self.materialize_cell_at(pointer, program_type, &ProgramPoint::unplaced(&source))
     }
 
-    pub(crate) fn materialize_cell_at(
+    pub fn materialize_cell_at(
         self,
         pointer: Address,
         program_type: ProgramType,
@@ -8227,12 +8470,11 @@ impl SymbolicMemory {
         }
         if let Some(value) = self.cells.concrete().get(pointer) {
             if let Some(stored) = MachineIntegerType::from_program_type(value.program_type())
-                && stored.format().bits() <= 64
+                && stored.bits() <= 64
             {
                 return MachineIntegerType::from_program_type(value_type).is_some_and(|read| {
                     read == stored
-                        || (read.format().bits() == stored.format().bits()
-                            && !value.has_pointer_integer_payload())
+                        || (read.bits() == stored.bits() && !value.has_pointer_integer_payload())
                 });
             }
             return value_type.accepts(value.native());
@@ -8257,7 +8499,7 @@ impl SymbolicMemory {
             && !self.is_ended_local_address(pointer)
             && self.blocks.get(&pointer.base).is_some_and(|block| {
                 block.declared_scalar_type == Some(ProgramType::UInt32)
-                    && block.size().as_const() == Some(ProgramType::UInt32.byte_width())
+                    && block.constant_size() == Some(ProgramType::UInt32.byte_width())
             })
     }
 
@@ -8276,7 +8518,7 @@ impl SymbolicMemory {
     /// As [`Self::changed_cell_integer_fingerprints`], with each value's
     /// read identity when it holds a read ([`held_read_key_hash`]) and the
     /// address of the cell that holds it, in ascending address order.
-    pub(crate) fn changed_cell_integer_holdings<'a>(
+    pub fn changed_cell_integer_holdings<'a>(
         &'a self,
         earlier: Option<&'a Self>,
     ) -> Vec<(u64, Option<u64>, &'a Address)> {
@@ -8444,10 +8686,7 @@ impl SymbolicMemory {
                 index: value,
                 byte_width: scale,
             } => (
-                match value.operand_view().read_source() {
-                    Some(leaf) => assumptions.signed_interval(&leaf),
-                    None => assumptions.signed_interval_view(value.operand_view()),
-                },
+                assumptions.signed_interval_view(value.operand_view()),
                 scale,
             ),
             // `values[x]` for an unsigned index scales its zero-extended
@@ -8974,7 +9213,7 @@ impl SymbolicMemory {
         let kind = self
             .blocks
             .get(&pointer.base)
-            .filter(|block| block.size().as_const() == Some(bytes))
+            .filter(|block| block.constant_size() == Some(bytes))
             .and_then(|block| block.declared_scalar_type)
             .filter(|&ty| MachineIntegerType::from_program_type(ty).is_some())
             .and_then(LoadKind::of_type)
@@ -9022,7 +9261,7 @@ impl SymbolicMemory {
 
     /// Populate the derived cell partition while establishing function inputs,
     /// so the first field store pays only for its own cached cells.
-    pub(crate) fn prepare_parameter_store_partition(
+    pub fn prepare_parameter_store_partition(
         &self,
         resources: &ResourceContext,
         assumptions: &PureFactContext,
@@ -9438,7 +9677,7 @@ impl SymbolicMemory {
     /// The intended end state is an `AddressBase` variant that carries the
     /// binding, as `AutomaticLocal` does; it waits for pointer representation
     /// to unfreeze.
-    pub(crate) fn named_local_binding(block: &AddressBase) -> Option<BindingName> {
+    pub fn named_local_binding(block: &AddressBase) -> Option<BindingName> {
         let AddressBase::Concrete(block) = block else {
             return None;
         };
@@ -9500,7 +9739,7 @@ impl SymbolicMemory {
         Address::new(block, AddressOffset::constant(0))
     }
 
-    pub(crate) fn global_pointer(name: impl Into<BindingName>) -> Address {
+    pub fn global_pointer(name: impl Into<BindingName>) -> Address {
         let block = match name.into() {
             BindingName::Static(binding) => AddressBase::StaticObject { binding },
             BindingName::Named(name) => format!("global:{name}").into(),
@@ -9515,7 +9754,7 @@ impl SymbolicMemory {
         Address::new(block, AddressOffset::constant(0))
     }
 
-    pub(crate) fn string_literal_pointer(identity: &StringLiteralId, bytes: &[u8]) -> Address {
+    pub fn string_literal_pointer(identity: &StringLiteralId, bytes: &[u8]) -> Address {
         Address::new(
             AddressBase::StringLiteral {
                 identity: identity.clone(),
@@ -9525,7 +9764,7 @@ impl SymbolicMemory {
         )
     }
 
-    pub(crate) fn static_pointer(function: &str, name: impl Into<BindingName>) -> Address {
+    pub fn static_pointer(function: &str, name: impl Into<BindingName>) -> Address {
         let block = match name.into() {
             BindingName::Static(binding) => AddressBase::StaticObject { binding },
             BindingName::Named(name) => format!("static:{function}:{name}").into(),
@@ -9583,7 +9822,7 @@ impl SymbolicMemory {
         }
     }
 
-    pub(crate) fn has_block(&self, block: &AddressBase) -> bool {
+    pub fn has_block(&self, block: &AddressBase) -> bool {
         self.blocks.contains_key(block)
     }
 
@@ -9663,14 +9902,10 @@ impl SymbolicMemory {
         self.blocks.range(first..end).next().is_some()
     }
 
-    pub(crate) fn is_read_only_block(&self, block: &AddressBase) -> bool {
+    pub fn is_read_only_block(&self, block: &AddressBase) -> bool {
         self.blocks
             .get(block)
             .is_some_and(MemoryBlock::is_read_only)
-    }
-
-    pub(in crate::kernel) fn block_size(&self, block: &AddressBase) -> Option<&OldMachineTerm> {
-        self.blocks.get(block).map(MemoryBlock::size)
     }
 
     /// The block's byte count with its format; see [`MemoryBlock::allocation_size`].
@@ -9734,16 +9969,16 @@ impl SymbolicMemory {
         let Some(block) = self.blocks.get(&pointer.base) else {
             return false;
         };
-        let size = block.size();
+        let size = block.allocation_size();
         match crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset) {
             Some((None, layout, field)) => {
-                *size == layout.size_term() && layout.within_field(field, extent)
+                size.is_size_of(layout.value_type()) && layout.within_field(field, extent)
             }
             Some(_) => false,
             None => {
                 pointer.offset.as_const() == Some(0)
                     && matches!(extent, crate::kernel::AccessExtent::Object(parameter)
-                        if *size == parameter.size_term())
+                        if size.is_size_of(parameter))
             }
         }
     }
@@ -9758,7 +9993,7 @@ impl SymbolicMemory {
         let Some(block) = self.blocks.get(&pointer.base) else {
             return false;
         };
-        let Some(block_size) = block.size().as_const() else {
+        let Some(block_size) = block.constant_size() else {
             return false;
         };
         offset
@@ -9781,26 +10016,22 @@ impl ProgramPoint {
     /// A `kind` read of `pointer` made at this point: named at the version
     /// the touch index selects, else exactly at this point.
     #[cfg_attr(test, track_caller)]
+    fn scalar_read_point(&self, pointer: &Address, kind: LoadKind) -> Self {
+        let point = self
+            .point_for_read(pointer, kind)
+            .unwrap_or_else(|| self.clone().for_exact_read());
+        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
+        point
+    }
+
+    #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_scalar_read_descriptor(
         &self,
         pointer: &Address,
         kind: LoadKind,
     ) -> WrittenMachineRead {
-        let point = self
-            .point_for_read(pointer, kind)
-            .unwrap_or_else(|| self.clone().for_exact_read());
-        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
+        let point = self.scalar_read_point(pointer, kind);
         crate::kernel::KernelMemoryRead::at(point, pointer).written_read(kind)
-    }
-
-    #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_scalar_read(
-        &self,
-        pointer: &Address,
-        kind: LoadKind,
-    ) -> OldMachineTerm {
-        self.symbolic_scalar_read_descriptor(pointer, kind)
-            .into_word()
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9810,7 +10041,7 @@ impl ProgramPoint {
     }
 
     /// A signed byte read: the two's-complement conversion of the byte's
-    /// one unsigned read ([`OldMachineTerm::memory_read`]).
+    /// one unsigned read.
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int8_load(&self, pointer: &Address) -> ProgramValue {
         let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int8);
@@ -9889,23 +10120,35 @@ impl ProgramPoint {
         pointer: &Address,
         ty: MachineIntegerType,
     ) -> Option<ProgramValue> {
-        if ty.format().bits() != 128 {
+        if ty.bits() != 128 {
             return None;
         }
-        let load = self.symbolic_scalar_read(pointer, LoadKind::of_type(ty.program_type())?);
-        crate::kernel::wrap_exact_machine_value(ty, load)
+        let read =
+            self.symbolic_scalar_read_descriptor(pointer, LoadKind::of_type(ty.program_type())?);
+        super::kernel_term::wrap_read(ty, read)
+    }
+
+    fn symbolic_float_load(
+        &self,
+        pointer: &Address,
+        format: crate::kernel::KernelFloatType,
+    ) -> ProgramValue {
+        let point = self.scalar_read_point(pointer, format.load_kind());
+        format.retain(crate::kernel::KernelTerm::float_read(
+            format,
+            point,
+            pointer.shared().clone(),
+        ))
     }
 
     pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::float32(self.symbolic_scalar_read(pointer, LoadKind::Float32))
+        self.symbolic_float_load(pointer, crate::kernel::KernelFloatType::Float32)
     }
 
     pub(in crate::kernel) fn symbolic_float64_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::float64(self.symbolic_scalar_read(pointer, LoadKind::Float64))
+        self.symbolic_float_load(pointer, crate::kernel::KernelFloatType::Float64)
     }
 
-    /// A logical pointer read retains the whole value when its own read
-    /// was materialized in the cell, including its provenance and bounds.
     pub(in crate::kernel) fn symbolic_pointer_version_load(
         &self,
         pointer: &Address,
@@ -10168,19 +10411,17 @@ impl ExecutionState {
     /// Check restoration at a proof-only join. Compare the resource
     /// exchanges since the split and use persistent identities for memory
     /// and the rest of the execution state.
-    pub(crate) fn restores_outcome_resource_state(&self, entry: &Self) -> bool {
+    pub fn restores_outcome_resource_state(&self, entry: &Self) -> bool {
         self.memory().same_storage_roots(entry.memory())
             && self.borrow_bindings() == entry.borrow_bindings()
-            && self
-                .resources
-                .same_exchange_from(&entry.resources, &entry.resources)
+            && self.resources.restores_exchange(&entry.resources)
             && self
                 .clone()
                 .with_resource_context(entry.resources.clone())
                 .shares_non_memory_storage_with(entry)
     }
 
-    pub(crate) fn resource_instance_at_path(
+    pub fn resource_instance_at_path(
         &self,
         identity: impl Into<InstanceRef>,
         children: &[String],
@@ -10219,7 +10460,7 @@ impl ExecutionState {
         Some(identity)
     }
 
-    pub(crate) fn opened_iterated_clause_at_path(
+    pub fn opened_iterated_clause_at_path(
         &self,
         identity: InstanceId,
         children: &[String],
@@ -10231,7 +10472,7 @@ impl ExecutionState {
         }
     }
 
-    pub(crate) fn opened_resource_at_path(
+    pub fn opened_resource_at_path(
         &self,
         identity: impl Into<InstanceRef>,
         children: &[String],
@@ -10243,7 +10484,7 @@ impl ExecutionState {
         }
     }
 
-    pub(crate) fn resource_witness(
+    pub fn resource_witness(
         &self,
         identity: InstanceRef,
         children: &[String],
@@ -10262,7 +10503,7 @@ impl ExecutionState {
     /// The value `identity` last held on this path before it was retired:
     /// one lookup. Only a proof term's `at(point, ...)` reads it; contract
     /// evaluation reads held instances only. This never grants ownership.
-    pub(crate) fn retired_resource_instance(
+    pub fn retired_resource_instance(
         &self,
         identity: impl Into<InstanceRef>,
     ) -> Option<&ResourceInstance> {
@@ -10275,7 +10516,7 @@ impl ExecutionState {
 
     /// Model reads may use an opening's captured fields. Resource operations
     /// use the separate live-instance lookup.
-    pub(crate) fn projected_resource_field(
+    pub fn projected_resource_field(
         &self,
         identity: InstanceRef,
         children: &[String],
@@ -10344,7 +10585,7 @@ impl ExecutionState {
     /// The instance a field read names. [`InstanceRef::Body`] is the opened
     /// instance its body binding names, or else the field view of a
     /// definition evaluated without one.
-    pub(crate) fn resource_instance_fields(
+    pub fn resource_instance_fields(
         &self,
         identity: impl Into<InstanceRef>,
     ) -> Option<&ResourceInstance> {
@@ -10367,7 +10608,7 @@ impl ExecutionState {
     }
     /// The owned instance a reference names. [`InstanceRef::Body`] names
     /// only an opened instance: a definition's field view is never owned.
-    pub(crate) fn owned_resource_instance(
+    pub fn owned_resource_instance(
         &self,
         identity: impl Into<InstanceRef>,
     ) -> Option<&ResourceInstance> {
@@ -10377,7 +10618,7 @@ impl ExecutionState {
         };
         self.resources.owned_instance(actual)
     }
-    pub(crate) fn resolve_named_mutex_authority(
+    pub fn resolve_named_mutex_authority(
         &self,
         identity: MutexAuthorityId,
     ) -> Option<&ResourceFact> {
@@ -10460,7 +10701,7 @@ impl ExecutionState {
 
     /// Initialize the checked creation ledger only at a fresh source proof
     /// entry, before any C statement executes.
-    pub(crate) fn with_population_creation_tracking(mut self) -> Self {
+    pub fn with_population_creation_tracking(mut self) -> Self {
         if self.population_effects.creation.is_none() {
             Arc::make_mut(&mut self.population_effects).creation =
                 Some(super::super::population_authority::storage_creation::CreationEvents::new());
@@ -10471,7 +10712,7 @@ impl ExecutionState {
     /// Equality that also identifies two creation ledgers recording nothing.
     /// Separately built entry states for one contract differ only in their
     /// fresh ledger names, which nothing else in the state refers to.
-    pub(crate) fn equal_up_to_unused_creation_ledgers(&self, other: &Self) -> bool {
+    pub fn equal_up_to_unused_creation_ledgers(&self, other: &Self) -> bool {
         if self == other {
             return true;
         }
@@ -10537,7 +10778,7 @@ impl ExecutionState {
         if owned_members == 1 {
             let member = ResourceFact::own(Resource::Composite {
                 name: description.family().to_owned(),
-                arguments: description.arguments().to_vec().into(),
+                arguments: description.arguments().clone(),
             });
             if !self.resources.contains_exact_representation(&member) {
                 return Err("opaque import requires the declared owned member".into());
@@ -10555,7 +10796,7 @@ impl ExecutionState {
         Ok(next)
     }
 
-    pub(crate) fn import_opaque_population_inputs(
+    pub fn import_opaque_population_inputs(
         &self,
         authority: &ResourceFact,
     ) -> Result<Self, String> {
@@ -10581,7 +10822,7 @@ impl ExecutionState {
         }
         let member = ResourceFact::own(Resource::Composite {
             name: description.family().to_owned(),
-            arguments: description.arguments().to_vec().into(),
+            arguments: description.arguments().clone(),
         });
         let held = self
             .resources
@@ -10611,10 +10852,7 @@ impl ExecutionState {
                 .creation
                 .as_ref()
                 .ok_or("batch import requires the creation ledger")?
-                .import_observable_contract_population_quantity(
-                    description,
-                    &OldMachineTerm::constant(total),
-                )
+                .import_observable_contract_population(description, total)
                 .map_err(|refusal| format!("batch population import refused: {refusal}"))?;
             let mut next = self.clone();
             Arc::make_mut(&mut next.population_effects).creation = Some(events);
@@ -10657,7 +10895,7 @@ impl ExecutionState {
             .creation
             .as_ref()
             .ok_or("batch import requires the creation ledger")?
-            .import_observable_contract_population_quantity(description, quantity.old_form())
+            .import_observable_contract_population_quantity(description, quantity.operand_view())
             .map_err(|refusal| format!("batch population import refused: {refusal}"))?;
         let mut next = self.clone();
         Arc::make_mut(&mut next.population_effects).creation = Some(events);
@@ -10666,7 +10904,7 @@ impl ExecutionState {
 
     /// Import exactly the authority and identified member declared at a
     /// wildcard helper entry. Neither input is a population creation event.
-    pub(crate) fn import_opaque_wildcard_population(
+    pub fn import_opaque_wildcard_population(
         &self,
         authority: &ResourceFact,
         member: &ResourceFact,
@@ -10702,7 +10940,7 @@ impl ExecutionState {
         Ok(next)
     }
 
-    pub(crate) fn import_opaque_wildcard_authority(
+    pub fn import_opaque_wildcard_authority(
         &self,
         authority: &ResourceFact,
     ) -> Result<Self, String> {
@@ -10729,7 +10967,7 @@ impl ExecutionState {
         Ok(next)
     }
 
-    pub(crate) fn with_checked_current_control_wrapper(
+    pub fn with_checked_current_control_wrapper(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -10760,7 +10998,7 @@ impl ExecutionState {
 
     /// Whether an exact resource belongs to an established or imported population.
     /// Wrapping such a resource's body must use the population exchange law.
-    pub(crate) fn tracks_authority_member(&self, selected: &ResourceFact) -> bool {
+    pub fn tracks_authority_member(&self, selected: &ResourceFact) -> bool {
         let Resource::Composite { name, arguments } = selected.resource() else {
             return false;
         };
@@ -10781,23 +11019,23 @@ impl ExecutionState {
     /// Project the exact body of a folded, field-free control resource for
     /// checking its current facts. This does not publish the projection: the
     /// resource-rewrite certificate independently checks the eventual exchange.
-    pub(crate) fn checked_authority_wrapper_projection(
+    pub fn checked_authority_wrapper_projection(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<(ResourceContext, Vec<OldMachineTerm>), String> {
+    ) -> Result<ResourceContext, String> {
         self.authority_wrapper_fact_projection(selected, definition, assumptions, true)
     }
 
     /// Closing an open control checks actual owned children, not its suspended
     /// invariant. This projection grants custody reads and publishes no facts.
-    pub(crate) fn checked_authority_wrapper_closing_projection(
+    pub fn checked_authority_wrapper_closing_projection(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<(ResourceContext, Vec<OldMachineTerm>), String> {
+    ) -> Result<ResourceContext, String> {
         self.authority_wrapper_fact_projection(selected, definition, assumptions, false)
     }
 
@@ -10807,8 +11045,8 @@ impl ExecutionState {
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
         require_folded: bool,
-    ) -> Result<(ResourceContext, Vec<OldMachineTerm>), String> {
-        let (children, count) =
+    ) -> Result<ResourceContext, String> {
+        let children =
             self.authority_wrapper_body(selected, definition, assumptions, require_folded)?;
         // Retire the head before composing its body. Its ownership observations
         // can otherwise coalesce with a child and retire that child's access.
@@ -10824,19 +11062,18 @@ impl ExecutionState {
             .into_iter()
             .filter(|child| !projected.satisfies_fact(child, assumptions))
             .collect::<Vec<_>>();
-        let projected = projected
+        projected
             .install_established_partition(missing, assumptions)
             .map(|(context, _)| context)
-            .map_err(|error| format!("control body ownership refused: {error}"))?;
-        Ok((projected, count))
+            .map_err(|error| format!("control body ownership refused: {error}"))
     }
 
-    pub(crate) fn checked_authority_wrapper_body(
+    pub fn checked_authority_wrapper_body(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<(Vec<ResourceFact>, Vec<OldMachineTerm>), String> {
+    ) -> Result<Vec<ResourceFact>, String> {
         self.authority_wrapper_body(selected, definition, assumptions, true)
     }
 
@@ -10855,14 +11092,14 @@ impl ExecutionState {
     /// Before a fold, require the exact body already owned. The certificate
     /// still checks the resulting exchange; this preflight only refuses a
     /// fold whose body is not yet owned.
-    pub(crate) fn checked_authority_wrapper_fold_preflight(
+    pub fn checked_authority_wrapper_fold_preflight(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<Vec<OldMachineTerm>, String> {
-        let (_, count) = self.authority_wrapper_body(selected, definition, assumptions, false)?;
-        Ok(count)
+    ) -> Result<(), String> {
+        self.authority_wrapper_body(selected, definition, assumptions, false)
+            .map(|_| ())
     }
 
     fn authority_wrapper_body(
@@ -10871,11 +11108,15 @@ impl ExecutionState {
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
         require_folded: bool,
-    ) -> Result<(Vec<ResourceFact>, Vec<OldMachineTerm>), String> {
+    ) -> Result<Vec<ResourceFact>, String> {
         let (children, descriptions) =
             self.authority_wrapper_candidates(selected, definition, assumptions, require_folded)?;
-        let counts = self.authority_counts_for_descriptions(descriptions)?;
-        Ok((children, counts))
+        // Every child still needs a current count, even when the caller
+        // only needs the checked body.
+        for description in &descriptions {
+            self.retained_authority_count(description)?;
+        }
+        Ok(children)
     }
 
     /// Connect newly emitted authority descriptions to the live ledger. This
@@ -10887,58 +11128,44 @@ impl ExecutionState {
         let descriptions = authorities
             .iter()
             .map(|fact| match fact.resource() {
-                Resource::PopulationAuthority(description) => Ok(description.clone()),
+                Resource::PopulationAuthority(description) => Ok(description),
                 _ => Err("expected an emitted authority".into()),
             })
             .collect::<Result<Vec<_>, String>>()?;
-        self.retained_authority_counts(descriptions)
+        descriptions
+            .into_iter()
+            .map(|description| self.retained_authority_count(description))
+            .collect()
     }
 
-    fn authority_counts_for_descriptions(
+    fn retained_authority_count(
         &self,
-        descriptions: Vec<ResourceDescription>,
-    ) -> Result<Vec<OldMachineTerm>, String> {
-        self.retained_authority_counts(descriptions).map(|counts| {
-            counts
-                .into_iter()
-                .map(|count| count.old_form().clone())
-                .collect()
-        })
-    }
-
-    fn retained_authority_counts(
-        &self,
-        descriptions: Vec<ResourceDescription>,
-    ) -> Result<Vec<StoredMachineTerm>, String> {
-        let mut counts = Vec::with_capacity(descriptions.len());
-        for description in descriptions {
-            let Some(pointer) = description.arguments().only_pointer() else {
-                return Err("control authority needs one pointer anchor".into());
-            };
-            let anchor = pointer.address();
-            let events = self
-                .population_effects
-                .creation
-                .as_ref()
-                .ok_or("control resource requires the creation ledger")?;
-            if !events.owns_population_authority(&description) {
-                return Err("Requires owns authority(R(p))".into());
-            }
-            let external = is_external_population_anchor(anchor);
-            let count = if !external && matches!(anchor.offset.view(), OffsetView::Constant(0)) {
-                events
-                    .observe_term(&anchor.base, description.family())
-                    .map(StoredMachineTerm::from)
-                    .map_err(|_| "Requires a current authority count")?
-            } else {
-                events
-                    .observe_symbolic(&description)
-                    .map(|count| count.into_current_count())
-                    .ok_or("Requires a current authority count")?
-            };
-            counts.push(count);
+        description: &ResourceDescription,
+    ) -> Result<StoredMachineTerm, String> {
+        let Some(pointer) = description.arguments().only_pointer() else {
+            return Err("control authority needs one pointer anchor".into());
+        };
+        let anchor = pointer.address();
+        let events = self
+            .population_effects
+            .creation
+            .as_ref()
+            .ok_or("control resource requires the creation ledger")?;
+        if !events.owns_population_authority(description) {
+            return Err("Requires owns authority(R(p))".into());
         }
-        Ok(counts)
+        let external = is_external_population_anchor(anchor);
+        let count = if !external && matches!(anchor.offset.view(), OffsetView::Constant(0)) {
+            events
+                .observe_term(&anchor.base, description.family())
+                .map_err(|_| "Requires a current authority count")?
+        } else {
+            events
+                .observe_symbolic(description)
+                .map(|count| count.into_current_count())
+                .ok_or("Requires a current authority count")?
+        };
+        Ok(count)
     }
 
     /// A standalone helper's typed lock returns a fresh authority-bearing
@@ -11002,7 +11229,7 @@ impl ExecutionState {
             }
             let member = ResourceFact::own(Resource::Composite {
                 name: description.family().to_owned(),
-                arguments: description.arguments().to_vec().into(),
+                arguments: description.arguments().clone(),
             });
             let owned = next
                 .resources
@@ -11021,7 +11248,7 @@ impl ExecutionState {
     /// A standalone helper assumes a folded control from its caller. Only the
     /// checked body of that exact owned wrapper may seed its opaque population
     /// inputs; no direct authority or creator right is manufactured here.
-    pub(crate) fn import_opaque_control_wrapper(
+    pub fn import_opaque_control_wrapper(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -11056,7 +11283,7 @@ impl ExecutionState {
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<Vec<(ResourceDescription, Option<OldMachineTerm>)>, String> {
+    ) -> Result<Vec<(ResourceDescription, Option<StoredMachineTerm>)>, String> {
         if !self.resources.contains_exact_representation(selected) {
             return Err("Requires the declared owned control resource".into());
         }
@@ -11151,10 +11378,11 @@ impl ExecutionState {
             }
             components.push((
                 description.clone(),
-                Some(
+                Some(StoredMachineTerm::from_written_read(
+                    MachineIntegerType::Int32,
                     self.program_point()
-                        .symbolic_scalar_read(&anchor, LoadKind::Int32),
-                ),
+                        .symbolic_scalar_read_descriptor(&anchor, LoadKind::Int32),
+                )),
             ));
         }
         Ok(components)
@@ -11205,19 +11433,17 @@ impl ExecutionState {
         let mut evaluation = ExecutionState::new();
         evaluation.keep_memory_of(self);
         evaluation.population_effects = self.population_effects.clone();
-        for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let value = argument
-                .as_program_value()
-                .ok_or("control resource needs concrete arguments")?;
-            if parameter.program_type() != value.program_type() {
-                return Err("control resource argument has the wrong type".into());
-            }
-            evaluation.locals.set_typed(
-                parameter.binding_name().clone(),
-                value.clone(),
-                parameter.program_type(),
-            );
-        }
+        evaluation
+            .locals
+            .bind_resource_parameters(definition.parameters(), arguments)
+            .map_err(|refusal| match refusal {
+                ResourceParameterRefusal::NotProgramValue => {
+                    "control resource needs concrete arguments".to_string()
+                }
+                ResourceParameterRefusal::WrongType(_) => {
+                    "control resource argument has the wrong type".to_string()
+                }
+            })?;
         let mut children = Vec::with_capacity(definition.contains().len());
         let mut authorities = Vec::new();
         let mut seen_authorities = std::collections::BTreeSet::new();
@@ -11312,7 +11538,7 @@ impl ExecutionState {
             };
             let detail = allocation.map(|(pointer, bytes)| {
                 let anchor = pointer.address();
-                let bytes = bytes.bytes();
+                let bytes = bytes.byte_operand();
                 let detail = format!("anchor={anchor:?}, bytes={bytes:?}");
                 detail.chars().take(256).collect::<String>()
             });
@@ -11439,7 +11665,7 @@ impl ExecutionState {
     /// Exchange one member and its private owned-memory body while the
     /// matching authority is owned. The resource and population ledgers
     /// advance together.
-    pub(crate) fn checked_population_member_exchange(
+    pub fn checked_population_member_exchange(
         &self,
         selected: &ResourceFact,
         produce: bool,
@@ -11620,7 +11846,7 @@ impl ExecutionState {
                     &self.state_at().memory,
                     &self.memory_point(),
                     &base,
-                    &OldMachineTerm::constant(bytes),
+                    &bytes.into(),
                 )
             {
                 return Err("member private memory exceeds live storage".into());
@@ -11672,7 +11898,7 @@ impl ExecutionState {
                 &anchor.base,
                 &description,
                 produce,
-                quantity.old_form(),
+                quantity.operand_view(),
                 assumptions,
             )
         } else {
@@ -11680,7 +11906,7 @@ impl ExecutionState {
                 &anchor.base,
                 &description,
                 produce,
-                quantity.old_form(),
+                quantity.operand_view(),
                 assumptions,
             )
         };
@@ -11863,7 +12089,7 @@ impl ExecutionState {
         self.next_local_lifetime
     }
 
-    pub(crate) fn with_next_local_lifetime(mut self, next: u64) -> Self {
+    pub fn with_next_local_lifetime(mut self, next: u64) -> Self {
         self.next_local_lifetime = next;
         self
     }
@@ -11877,8 +12103,8 @@ impl ExecutionState {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_nonlocal_storage_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_nonlocal_storage_with(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(
             &self.state_at().memory.blocks,
             &other.state_at().memory.blocks,
@@ -11909,8 +12135,8 @@ impl ExecutionState {
 
     /// Binds `name` to a local aggregate object of `layout` at `slot`, for
     /// tests that need one without running its declaration.
-    #[cfg(test)]
-    pub(crate) fn with_aggregate_local(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_aggregate_local(
         mut self,
         name: impl Into<BindingName>,
         layout: AggregateLayout,
@@ -11924,7 +12150,7 @@ impl ExecutionState {
     /// automatic object, rather than assigning the object the name resolves
     /// to: a theorem's parameter names its argument, even where the program
     /// has a live local of the same spelling.
-    pub(crate) fn with_logical_local(
+    pub fn with_logical_local(
         mut self,
         name: impl Into<BindingName>,
         value: impl Into<ExecutionValue>,
@@ -11937,7 +12163,7 @@ impl ExecutionState {
 
     /// Bind an existing producer for proof-side expression lowering through
     /// the same local type/qualifier policy as `with_local`.
-    pub(crate) fn with_retained_local(
+    pub fn with_retained_local(
         mut self,
         name: impl Into<BindingName>,
         value: ExecutionValue,
@@ -11990,10 +12216,7 @@ impl ExecutionState {
     /// Install a proof-only view at the current point. Settle genuine source
     /// steps first. Keep the path's versions available through a certified
     /// naming suffix without turning those cache entries into execution steps.
-    pub(crate) fn with_materialized_memory_at_current_point(
-        mut self,
-        mut memory: SymbolicMemory,
-    ) -> Self {
+    pub fn with_materialized_memory_at_current_point(mut self, mut memory: SymbolicMemory) -> Self {
         let source = super::intern_memory_ref(&self.state_at().memory);
         let view = super::intern_memory_ref(&memory);
         let verified = super::program_point::StepLog::materializes_from(
@@ -12014,7 +12237,7 @@ impl ExecutionState {
 
     /// Start the path of a standalone function proof after preparing its
     /// storage. Contract-provided cells belong to this entry point.
-    pub(crate) fn begin_function_entry_memory(mut self) -> Self {
+    pub fn begin_function_entry_memory(mut self) -> Self {
         self.state_at_mut().memory.pending_steps = None;
         let memory = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = super::program_point::PathLink::function_entry(memory);
@@ -12028,7 +12251,7 @@ impl ExecutionState {
     /// read setup makes is named at the entry point
     /// (`design/point-named-reads.md`, F2). The proof entry's binding ends
     /// the setup ([`Self::end_function_entry_setup`]).
-    pub(crate) fn begin_function_entry_setup(mut self) -> Self {
+    pub fn begin_function_entry_setup(mut self) -> Self {
         self.state_at_mut().memory.pending_steps = None;
         let memory = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = super::program_point::PathLink::function_entry_setup(memory);
@@ -12039,7 +12262,7 @@ impl ExecutionState {
     /// state ([`super::program_point::PathLink::recording_entry_memory`]):
     /// the globals' and string literals' contents, before the input objects
     /// and loadable cells, which name their reads at the entry point.
-    pub(crate) fn record_function_entry_memory(mut self) -> Self {
+    pub fn record_function_entry_memory(mut self) -> Self {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "function entry memory is recorded between points"
@@ -12071,7 +12294,7 @@ impl ExecutionState {
     /// Install a provisional or finished memory view during function entry
     /// setup. The setup log describes initial contents and does not record
     /// executed statements. Keep the ordinary resource invalidation checks.
-    pub(crate) fn with_function_entry_memory(mut self, memory: SymbolicMemory) -> Self {
+    pub fn with_function_entry_memory(mut self, memory: SymbolicMemory) -> Self {
         self.replace_memory(memory, false);
         self.state_at_mut().memory.pending_steps = None;
         let point = std::mem::take(&mut self.state_at_mut().point);
@@ -12089,7 +12312,7 @@ impl ExecutionState {
     /// compared by what each changed from `base`
     /// ([`SymbolicMemory::eq_relative_to`]), so the cost is the arms' changes; the
     /// answer is exact whatever the memories share.
-    pub(crate) fn eq_with_memories_from(&self, other: &Self, base: &SymbolicMemory) -> bool {
+    pub fn eq_with_memories_from(&self, other: &Self, base: &SymbolicMemory) -> bool {
         if !self
             .state_at()
             .memory
@@ -12104,7 +12327,7 @@ impl ExecutionState {
         *self == other
     }
 
-    pub(crate) fn set_memory(&mut self, memory: SymbolicMemory) {
+    pub fn set_memory(&mut self, memory: SymbolicMemory) {
         self.set_memory_with_checked_stores(memory, false);
     }
 
@@ -12124,12 +12347,12 @@ impl ExecutionState {
     /// invalidation, and stand where `source` stands: the steps that made
     /// that memory were taken on `source`'s path, so this state's path
     /// continues from there.
-    pub(crate) fn set_memory_of(&mut self, source: &Self) {
+    pub fn set_memory_of(&mut self, source: &Self) {
         self.set_memory_continuing(source, source.state_at().memory.clone());
     }
 
     /// [`Self::set_memory_of`], by value.
-    pub(crate) fn with_memory_of(mut self, source: &Self) -> Self {
+    pub fn with_memory_of(mut self, source: &Self) -> Self {
         self.set_memory_of(source);
         self
     }
@@ -12204,14 +12427,14 @@ impl ExecutionState {
     }
 
     /// The point this state stands at on its path.
-    pub(crate) fn program_point(&self) -> super::ProgramPoint {
+    pub fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
     }
 
     /// A fresh state standing at `point`: its memory and its place on the
     /// path. A state that evaluates something at a point (a resource body,
     /// a callee frame) starts here, so its reads stay on the point's path.
-    pub(crate) fn at_point(point: &super::ProgramPoint) -> Self {
+    pub fn at_point(point: &super::ProgramPoint) -> Self {
         let mut state = Self::blank();
         state.install_memory(point.seen_memory().memory().clone());
         state.state_at_mut().point = point.path_link().clone();
@@ -12224,7 +12447,7 @@ impl ExecutionState {
     /// caller's memory value, not only equal contents, because a call's
     /// requirements are matched to the memory they were evaluated in by its
     /// storage.
-    pub(crate) fn at_state(state: &Self) -> Self {
+    pub fn at_state(state: &Self) -> Self {
         let point = state.program_point();
         let mut fresh = Self::blank();
         fresh.install_memory(state.state_at().memory.clone());
@@ -12234,14 +12457,14 @@ impl ExecutionState {
     }
 
     /// Where on its path this state stands.
-    pub(crate) fn path_link(&self) -> &super::program_point::PathLink {
+    pub fn path_link(&self) -> &super::program_point::PathLink {
         &self.state_at().point
     }
 
     /// The point this state's memory is the state at, for a fact that
     /// quotes it: where the state stands. A state with staged steps stands
     /// between points, and no fact quotes its memory.
-    pub(crate) fn memory_point(&self) -> super::program_point::PathLink {
+    pub fn memory_point(&self) -> super::program_point::PathLink {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "a fact quotes a state with staged steps before its atomic region completes"
@@ -12251,13 +12474,13 @@ impl ExecutionState {
 
     /// The identity of the point this state stands at, without interning its
     /// memory.
-    pub(crate) fn program_point_id(&self) -> Option<super::program_point::ProgramPointId> {
+    pub fn program_point_id(&self) -> Option<super::program_point::ProgramPointId> {
         self.state_at().point.id()
     }
 
     /// Point of an observation in this state: the point it stands at. A
     /// state with staged steps is between points and is never observed.
-    pub(crate) fn observation_point_id(&self) -> Option<super::program_point::ProgramPointId> {
+    pub fn observation_point_id(&self) -> Option<super::program_point::ProgramPointId> {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "a state with staged steps is read before its atomic region completes"
@@ -12302,7 +12525,7 @@ impl ExecutionState {
 
     /// Ends the atomic region in progress at a new point, even when it
     /// staged nothing: a contract call's exit, which follows its effect point.
-    pub(crate) fn complete_staged_memory_at_new_point(&mut self) {
+    pub fn complete_staged_memory_at_new_point(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = self.state_at().point.at_new_point(shared, steps);
@@ -12331,7 +12554,7 @@ impl ExecutionState {
     /// from: this state's resources, at that point's memory, with `entry`'s
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
-    pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
+    pub fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
         let [effect] = &*self.state_at().point.predecessors() else {
             return None;
         };
@@ -12364,7 +12587,7 @@ impl ExecutionState {
     /// resource invalidation of [`Self::set_memory_of`]: for a state rebuilt
     /// around unchanged memory, or one taking the memory a transition that
     /// already accounted for its resources produced.
-    pub(crate) fn keep_memory_of(&mut self, before: &Self) {
+    pub fn keep_memory_of(&mut self, before: &Self) {
         self.at = before.at.clone();
     }
 
@@ -12383,7 +12606,7 @@ impl ExecutionState {
         );
     }
 
-    pub(crate) fn prepare_interface_join_point(
+    pub fn prepare_interface_join_point(
         &mut self,
         arms: [&Self; 2],
         split: &Self,
@@ -12456,14 +12679,14 @@ impl ExecutionState {
 
     /// Summarize the installed inputs while establishing an execution entry.
     /// Later calls need only the bindings and resources changed from it.
-    pub(crate) fn prepare_execution_variable_reservations(&self) {
+    pub fn prepare_execution_variable_reservations(&self) {
         crate::kernel::reasoning::execution_state_variable_bound(self);
     }
 
     /// This state with the instance `identity` recorded as first named
     /// `name` by its source binder. Provenance only; see
     /// [`ResourceContext::with_instance_source_name`].
-    pub(crate) fn with_instance_source_name(mut self, identity: InstanceId, name: &str) -> Self {
+    pub fn with_instance_source_name(mut self, identity: InstanceId, name: &str) -> Self {
         self.resources = self.resources.with_instance_source_name(identity, name);
         self
     }
@@ -12477,7 +12700,7 @@ impl ExecutionState {
     /// occurrences created by that rewrite.  The destination occurrences are
     /// supplied by the resource algebra; this method never derives them from
     /// equal facts or from the active ledger.
-    pub(crate) fn with_resource_context_and_borrow_dependencies(
+    pub fn with_resource_context_and_borrow_dependencies(
         mut self,
         resources: ResourceContext,
         dependencies: impl IntoIterator<
@@ -12493,10 +12716,10 @@ impl ExecutionState {
         }
         self
     }
-    pub(crate) fn borrow_ledger(&self) -> Option<&crate::kernel::borrows::BorrowLedger> {
+    pub fn borrow_ledger(&self) -> Option<&crate::kernel::borrows::BorrowLedger> {
         self.borrow_ledger.as_ref()
     }
-    pub(crate) fn with_borrow_ledger(
+    pub fn with_borrow_ledger(
         mut self,
         ledger: Option<crate::kernel::borrows::BorrowLedger>,
     ) -> Self {
@@ -12504,11 +12727,11 @@ impl ExecutionState {
         self
     }
 
-    pub(crate) fn borrow_participant(&self) -> Option<crate::kernel::borrows::BorrowParticipantId> {
+    pub fn borrow_participant(&self) -> Option<crate::kernel::borrows::BorrowParticipantId> {
         self.borrow_participant
     }
 
-    pub(crate) fn with_borrow_participant(
+    pub fn with_borrow_participant(
         mut self,
         participant: Option<crate::kernel::borrows::BorrowParticipantId>,
     ) -> Self {
@@ -12516,7 +12739,7 @@ impl ExecutionState {
         self
     }
 
-    pub(crate) fn borrow_bindings(&self) -> crate::kernel::borrows::BorrowBindings {
+    pub fn borrow_bindings(&self) -> crate::kernel::borrows::BorrowBindings {
         crate::kernel::borrows::BorrowBindings::from_state(self.resources.borrow_dependency_state())
     }
 
@@ -12536,7 +12759,10 @@ impl ExecutionState {
     ) -> Option<RuntimeError> {
         self.borrow_ledger
             .as_ref()?
-            .automatic_storage_retirement_refusal(block, self.state_at().memory.block_size(block)?)
+            .automatic_storage_retirement_refusal(
+                block,
+                self.state_at().memory.block_allocation_size(block)?,
+            )
             .map(|refusal| RuntimeError::BorrowRefusal(Box::new(refusal)))
     }
 
@@ -12544,11 +12770,11 @@ impl ExecutionState {
         &self.locals
     }
 
-    pub(crate) fn local_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
+    pub fn local_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         self.locals.object_type(name)
     }
 
-    pub(crate) fn global_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
+    pub fn global_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         let name = name.into();
         self.locals
             .is_global_object(&name)
@@ -12556,10 +12782,7 @@ impl ExecutionState {
             .flatten()
     }
 
-    pub(crate) fn global_array_element_type(
-        &self,
-        name: impl Into<BindingName>,
-    ) -> Option<ProgramType> {
+    pub fn global_array_element_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         let name = name.into();
         self.locals
             .is_array_object(&name)
@@ -12615,7 +12838,7 @@ impl ExecutionState {
     /// The value one scalar local or parameter holds now, by name: a stored
     /// local's slot cell, or a logical parameter's binding, which no store
     /// can change. Nothing when a stored slot's cell is not known.
-    pub(crate) fn retained_scalar_local_value(
+    pub fn retained_scalar_local_value(
         &self,
         name: impl Into<BindingName>,
     ) -> Option<ExecutionValue> {
@@ -12636,7 +12859,7 @@ impl ExecutionState {
         }
     }
 
-    pub(crate) fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
+    pub fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
         self.retained_scalar_local_value(name)
             .map(ExecutionValue::into_native)
     }
@@ -12674,16 +12897,15 @@ impl ExecutionState {
     /// A speculative spelling lookup visits only declared local slots. It
     /// borrows each atom, never materializing all local values or array runs.
     /// Slot order retains the same deterministic first name as local_cell_values.
-    pub(crate) fn local_name_holding_bitvector_variable(
+    pub fn local_name_holding_bitvector_variable(
         &self,
         variable: Variable,
     ) -> Option<&BindingName> {
         // The candidates are the scalar locals bound to the variable, found
         // through the held-term index; each must still hold it in current
         // memory at its slot's start. The first such slot answers.
-        let term = OldMachineTerm::var(variable);
         let mut held = None;
-        for name in self.locals.names_holding_integer(&term) {
+        for name in self.locals.names_holding_variable(variable) {
             if crate::instrumentation::deadline_exceeded() {
                 return None;
             }
@@ -12701,7 +12923,7 @@ impl ExecutionState {
     }
 
     /// An atom's recorded load address selects one local slot directly.
-    pub(crate) fn local_name_holding_bitvector_variable_at(
+    pub fn local_name_holding_bitvector_variable_at(
         &self,
         variable: Variable,
         pointer: &Address,
@@ -12887,11 +13109,11 @@ pub(crate) fn register_aggregate_argument_source(slot: &AddressBase, source: &Ad
     });
 }
 
-pub(crate) fn registered_aggregate_argument_source(slot: &AddressBase) -> Option<Address> {
+pub fn registered_aggregate_argument_source(slot: &AddressBase) -> Option<Address> {
     AGGREGATE_ARGUMENT_SOURCES.with(|sources| sources.borrow().get(slot).cloned())
 }
 
-pub(crate) fn register_block_alignment(block: &AddressBase, alignment: u32) {
+pub fn register_block_alignment(block: &AddressBase, alignment: u32) {
     if alignment < 2 {
         return;
     }
@@ -12993,7 +13215,15 @@ pub(crate) fn never_address_taken_locals_key() -> std::sync::Arc<()> {
     NEVER_ADDRESS_TAKEN_LOCALS_KEY.with(|key| key.borrow().clone())
 }
 
-pub(crate) fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {
+/// Why a resource definition's arguments could not be bound to its
+/// parameters ([`LocalEnvironment::bind_resource_parameters`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::kernel) enum ResourceParameterRefusal {
+    NotProgramValue,
+    WrongType(usize),
+}
+
+pub fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {
     NEVER_ADDRESS_TAKEN_LOCALS_KEY.with(|key| *key.borrow_mut() = std::sync::Arc::new(()));
     NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| *registry.borrow_mut() = names);
     advance_never_address_taken_generation();
@@ -13006,7 +13236,7 @@ pub(crate) fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {
 /// tables that may already hold an answer computed while the name was still
 /// in the registry. Today no caller joins a session with different sources,
 /// and this keeps that from becoming a silent staleness bug if one appears.
-pub(crate) fn withdraw_never_address_taken_locals(taken: &BTreeSet<BindingName>) -> bool {
+pub fn withdraw_never_address_taken_locals(taken: &BTreeSet<BindingName>) -> bool {
     let changed = NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| {
         let mut registry = registry.borrow_mut();
         let before = registry.len();
@@ -13142,8 +13372,7 @@ mod pending_reallocation_diagnostics_tests {
             zeroed_prefix: Some(4),
             copied_cells: vec![(
                 AddressOffset::constant(0),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9.into()))
-                    .into(),
+                crate::kernel::test_terms::int32_literal_value(9).into(),
             )],
             initialized_prefix: vec![(0, 4)],
         };
@@ -13528,7 +13757,10 @@ mod initialization_record_tests {
             Address::symbolic(Variable(924_041)),
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(924_042)), 4),
+                crate::kernel::test_terms::scale_int32(
+                    crate::kernel::test_terms::int32_var(Variable(924_042)),
+                    4,
+                ),
             ),
         ] {
             for seeded in [false, true] {
@@ -13590,7 +13822,10 @@ mod initialization_record_tests {
     fn unplaced(block: &str) -> Address {
         Address::new(
             AddressBase::from(block),
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(924_001)), 4),
+            crate::kernel::test_terms::scale_int32(
+                crate::kernel::test_terms::int32_var(Variable(924_001)),
+                4,
+            ),
         )
     }
 
@@ -13721,49 +13956,22 @@ mod initialization_record_tests {
     fn an_element_index_the_facts_bound_reads_a_covering_run() {
         let block = "local:record-index";
         let forgotten = forgotten_pair(block);
-        let index = OldMachineTerm::var(Variable(924_004));
+        let index = crate::kernel::test_terms::int32_var(Variable(924_004));
         let read = Address::new(
             AddressBase::from(block),
-            AddressOffset::scale_int32(index.clone(), 4),
+            crate::kernel::test_terms::scale_int32(index.clone(), 4),
         );
-        let bounded = |high: u32| {
-            PureFactContext::new()
-                .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::constant(0),
-                        index.clone(),
-                    ),
-                    true,
-                )
-                .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        index.clone(),
-                        OldMachineTerm::constant(high),
-                    ),
-                    true,
-                )
-        };
+        let bounded = |high: u32| index_between(&index, 0, high);
         assert!(forgotten.has_initialized_bytes_under(&read, 4, &bounded(1)));
         assert!(!forgotten.has_initialized_bytes_under(&read, 4, &bounded(2)));
         assert!(!forgotten.has_initialized_bytes_under(&read, 4, &PureFactContext::new()));
     }
 
-    fn index_between(index: &OldMachineTerm, low: u32, high: u32) -> PureFactContext {
+    fn index_between(index: &KernelTerm, low: u32, high: u32) -> PureFactContext {
+        use crate::kernel::test_terms::{int32_literal, root_condition::signed_less_equal};
         PureFactContext::new()
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(low),
-                    index.clone(),
-                ),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    index.clone(),
-                    OldMachineTerm::constant(high),
-                ),
-                true,
-            )
+            .assume_condition_field(signed_less_equal(int32_literal(low), index.clone()), true)
+            .assume_condition_field(signed_less_equal(index.clone(), int32_literal(high)), true)
     }
 
     #[test]
@@ -13774,10 +13982,10 @@ mod initialization_record_tests {
         let block = "local:record-cells";
         let written = written_pair(block);
         assert!(!written.has_initialized_bytes_at(&element(block, 0), 8));
-        let index = OldMachineTerm::var(Variable(924_007));
+        let index = crate::kernel::test_terms::int32_var(Variable(924_007));
         let read = Address::new(
             AddressBase::from(block),
-            AddressOffset::scale_int32(index.clone(), 4),
+            crate::kernel::test_terms::scale_int32(index.clone(), 4),
         );
         assert!(written.has_initialized_bytes_under(&read, 4, &index_between(&index, 0, 1)));
         assert!(!written.has_initialized_bytes_under(&read, 4, &index_between(&index, 0, 2)));
@@ -13871,32 +14079,37 @@ mod local_variable_spelling_tests {
     #[test]
     fn recorded_slice_counts_name_only_their_own_written_argument_producer() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(971_030));
+        use crate::kernel::test_terms as t;
+        let word = t::int32_variable(971_030);
         let applications = [
-            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                word,
-            )),
+            PureFunctionArgument::from(t::int32_value(word.clone())),
+            PureFunctionArgument::from(
+                SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, word).unwrap(),
+            ),
         ]
         .map(|argument| {
             SharedPureApplication::intern_fixture("local_bytes".into(), vec![argument])
         });
         assert_eq!(applications[0], applications[1]);
         let roots = applications.each_ref().map(KernelTerm::application_count);
-        let written = applications.map(OldMachineTerm::PureApplicationCount);
-        let sums = written
+        let sums = roots.each_ref().map(|count| {
+            t::machine_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                count.clone(),
+                t::uint64_literal(1),
+            )
+        });
+        let exports = KernelTermExport::machine_export_count();
+        assert!(t::view(&sums[0]).same_predicate_operand(t::view(&sums[1])));
+        let buckets = sums
             .each_ref()
-            .map(|count| OldMachineTerm::add(count.clone(), OldMachineTerm::constant(1)));
-        assert_eq!(sums[0], sums[1]);
-        assert_eq!(
-            held_term_fingerprint(&sums[0]),
-            held_term_fingerprint(&sums[1])
-        );
+            .map(|root| held_kernel_term_fingerprint(root).unwrap());
+        assert_eq!(buckets[0], buckets[1]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         for (a, b) in [(0, 1), (1, 0)] {
             let previous_count =
-                RetainedUInt64::from_slice_count_operand(MachineOperandView::Old(&written[a]))
-                    .expect("written application count");
+                RetainedUInt64::from_slice_count_root(&roots[a]).expect("application count");
             let prior =
                 ExecutionState::new().with_local("prior", ProgramValue::UInt64(previous_count));
             let state = prior
@@ -13904,11 +14117,13 @@ mod local_variable_spelling_tests {
                 .with_retained_local("now", ExecutionValue::Shared(roots[b].clone()));
             let before = KernelTermExport::machine_export_count();
             for (index, name) in [(a, "prior"), (b, "now")] {
-                assert!(state.locals().holds_integer(name, (&written[index]).into()));
+                let recorded =
+                    recorded_integer_of(MachineOperandView::Shared(&roots[index])).unwrap();
+                assert!(state.locals().holds_integer(name, recorded));
                 assert_eq!(
                     state
                         .locals()
-                        .names_holding_integer(&written[index])
+                        .names_holding_operand(&roots[index])
                         .collect::<Vec<_>>(),
                     vec![&BindingName::from(name)],
                 );
@@ -13926,11 +14141,53 @@ mod local_variable_spelling_tests {
             let changed = replaced
                 .locals()
                 .changed_integer_holdings(Some(state.locals()));
+            let recorded = recorded_integer_of(MachineOperandView::Shared(&roots[a])).unwrap();
             assert!(
-                matches!(changed.as_slice(), [(name, value)] if **name == BindingName::from("now") && *value == (&written[a]).into())
+                matches!(changed.as_slice(), [(name, value)] if **name == BindingName::from("now") && *value == recorded)
             );
             assert_eq!(KernelTermExport::machine_export_count(), before);
         }
+    }
+
+    #[test]
+    fn recorded_boolean_choices_keep_distinct_arms_in_the_same_holding_bucket() {
+        use crate::kernel::{RetainedBool, VerificationSession};
+        let _session = VerificationSession::enter();
+        let ty = MachineIntegerType::UInt8;
+        let guard = StoredConditionTerm::variable(Variable(1_048_157));
+        let choose = |yes, no| {
+            let root = KernelTerm::machine_if_shared(
+                ty,
+                [
+                    guard.kernel_operand(),
+                    KernelTerm::written_machine_literal(ty, yes),
+                    KernelTerm::written_machine_literal(ty, no),
+                ],
+            );
+            RetainedBool::from_exact_root(&root).unwrap()
+        };
+        let first = choose(1, 0);
+        let second = choose(0, 1);
+        let exports = KernelTermExport::machine_export_count();
+        let state = ExecutionState::new()
+            .with_local("first", ProgramValue::Bool(first.clone()))
+            .with_local("second", ProgramValue::Bool(second.clone()));
+        let locals = state.locals();
+        let a = recorded_boolean(&first);
+        let b = recorded_boolean(&second);
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        assert!(a != b);
+        for (byte, name) in [(first, "first"), (second, "second")] {
+            let name = BindingName::from(name);
+            let key = recorded_boolean(&byte);
+            assert!(locals.holds_integer(&name, key.clone()));
+            assert_eq!(
+                locals.names_holding_recorded(key).collect::<Vec<_>>(),
+                [&name]
+            );
+            assert!(!byte.operand_root().has_exported_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -13943,15 +14200,15 @@ mod local_variable_spelling_tests {
             .for_exact_read()
             .symbolic_uint64_read(&address);
         let root = word.operand_root().clone();
-        let written = word.written_read().unwrap().clone().into_word();
         let exports = KernelTermExport::machine_export_count();
         let state = state.with_local("selected", ProgramValue::UInt64(word));
         let name = BindingName::from("selected");
-        assert!(state.locals().holds_integer(&name, (&written).into()));
+        let recorded = recorded_integer_of(MachineOperandView::Shared(&root)).unwrap();
+        assert!(state.locals().holds_integer(&name, recorded));
         assert_eq!(
             state
                 .locals()
-                .names_holding_integer(&written)
+                .names_holding_operand(&root)
                 .collect::<Vec<_>>(),
             [&name]
         );
@@ -13972,63 +14229,52 @@ mod local_variable_spelling_tests {
     }
 
     #[test]
-    fn held_machine_calls_use_the_native_index_bucket_without_building_output() {
-        use crate::kernel::{IntegerTerm, WrittenWordSlot};
+    fn held_machine_calls_select_their_written_bucket_without_building_output() {
+        use crate::kernel::{WrittenWordSlot, test_terms as t};
+        use std::hash::{DefaultHasher, Hash, Hasher};
 
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let variable = Variable(971_031);
-        let argument = OldMachineTerm::var(variable);
-        let pure = OldMachineTerm::PureFunctionApplication {
-            name: "held_pure".into(),
-            arguments: vec![argument.clone()],
-        };
-        let mixed = OldMachineTerm::ClickFunctionApplication {
-            name: "held_mixed".into(),
-            arguments: vec![PureFunctionArgument::Integer(
-                IntegerTerm::constant_i64(1).into(),
-            )],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let observe = |word: &OldMachineTerm| {
-            KernelTerm::machine_observation_leaf(
-                format,
-                SharedMachineIntegerTerm::intern(format, word.clone()),
-            )
-        };
+        let argument = t::int32_variable(971_031);
         let written = KernelTerm::written_word_call(
             format,
             "held_pure".into(),
-            [WrittenWordSlot::from(argument)],
-        );
-        let checked_pure = KernelTerm::machine_word_call(
-            format,
-            "held_pure".into(),
-            vec![KernelTerm::variable(
-                KernelType::Program(ProgramType::Int32),
-                variable,
+            [WrittenWordSlot::from(
+                StoredMachineTerm::from_root(argument.clone()).unwrap(),
             )],
         );
-        let checked = KernelTerm::fixture_call(
+        let pure = KernelTerm::machine_word_call(format, "held_pure".into(), vec![argument]);
+        let mixed = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "held_mixed".into(),
             vec![KernelTerm::integer_literal(1.into())],
         );
+        let observe = |root: &KernelTerm| {
+            KernelTerm::machine_observation_leaf(
+                format,
+                SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
+            )
+        };
+        let expected = |shape: HeldMachineShape| {
+            let mut hash = DefaultHasher::new();
+            shape.hash(&mut hash);
+            hash.finish()
+        };
+        let word_bucket = expected(HeldMachineShape::WordCall);
+        let mixed_bucket = expected(HeldMachineShape::Call);
+        assert_ne!(word_bucket, mixed_bucket);
         let name = BindingName::from("held");
         let exports = KernelTermExport::machine_export_count();
-        for (native, retained) in [
-            (&pure, written),
-            (&pure, checked_pure),
-            (&pure, observe(&pure)),
-            (&mixed, checked),
-            (&mixed, observe(&mixed)),
+        for (bucket, retained) in [
+            (word_bucket, observe(&written)),
+            (word_bucket, written),
+            (word_bucket, pure),
+            (mixed_bucket, observe(&mixed)),
+            (mixed_bucket, mixed),
         ] {
             let state = ExecutionState::new()
                 .with_retained_local(name.clone(), ExecutionValue::from(retained.clone()));
-            assert_eq!(
-                held_kernel_term_fingerprint(&retained),
-                Some(held_term_fingerprint(native))
-            );
+            assert_eq!(held_kernel_term_fingerprint(&retained), Some(bucket));
             assert_eq!(
                 state
                     .locals()
@@ -14045,25 +14291,140 @@ mod local_variable_spelling_tests {
     }
 
     #[test]
+    fn held_float_heads_use_their_operands_without_requesting_output() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let input = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(971_034),
+            );
+            let left = KernelTerm::float_negate(format, input.clone()).unwrap();
+            let right = KernelTerm::numeric_float_convert(
+                format.program_type(),
+                ProgramType::Int32,
+                crate::kernel::test_terms::int32_variable(971_035),
+            )
+            .unwrap();
+            let root = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [left.clone(), right.clone()],
+            )
+            .unwrap();
+            let mut expected = DefaultHasher::new();
+            HeldMachineShape::FloatArithmetic.hash(&mut expected);
+            HeldMachineShape::FloatArithmetic.hash(&mut expected);
+            HeldMachineShape::WordCall.hash(&mut expected);
+            assert_eq!(held_kernel_term_fingerprint(&root), Some(expected.finish()));
+            let converted = KernelTerm::from_written_word_slot(
+                MachineIntegerType::UInt64,
+                WrittenWordSlot::Float(right.clone()),
+            );
+            let mut bucket = DefaultHasher::new();
+            HeldMachineShape::WordCall.hash(&mut bucket);
+            assert_eq!(
+                held_kernel_term_fingerprint(&converted),
+                Some(bucket.finish())
+            );
+            assert!(!input.has_exported_machine_leaf());
+            assert!(!left.has_exported_machine_leaf());
+            assert!(!right.has_exported_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
+    }
+
+    #[test]
+    fn held_operator_keys_stop_after_the_two_immediate_children() {
+        use crate::kernel::{MachineCastSpelling, test_terms as t};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = StoredConditionTerm::variable(Variable(971_034));
+        let mut child = t::int32_variable(971_035);
+        let mut expected = DefaultHasher::new();
+        HeldMachineShape::Binary(format, MachineBinaryOp::Add).hash(&mut expected);
+        HeldMachineShape::Cast(MachineCastSpelling::Generic).hash(&mut expected);
+        HeldMachineShape::Conditional.hash(&mut expected);
+        let exports = KernelTermExport::machine_export_count();
+        for _ in 0..64 {
+            let wide = t::machine_cast(format, MachineIntegerType::Int64, child.clone());
+            let cast = t::machine_cast(MachineIntegerType::Int64, format, wide);
+            let choice = KernelTerm::machine_if_shared(
+                format,
+                [guard.kernel_operand(), child, cast.clone()],
+            );
+            child = t::int32_add(cast, choice);
+            let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+                held_kernel_term_fingerprint(&child)
+            });
+            assert_eq!(key, Some(expected.finish()));
+            assert_eq!(work, 0);
+            assert!(!child.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn held_binary_heads_keep_matches_and_numeric_conversions_in_the_same_bucket() {
+        use crate::kernel::{KernelMatch, WrittenWordSlot, test_terms};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let slot = WrittenWordSlot::fixture_match_arm(
+            KernelMatch::test_scrutinee(vec![]),
+            "Arm",
+            vec![],
+            BindingNames::default(),
+            test_terms::int32_variable(971_032),
+        );
+        let matched = KernelTerm::from_written_word_slot(format, slot);
+        let conversion = KernelTerm::numeric_float_convert(
+            ProgramType::Int32,
+            ProgramType::Float32,
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(971_033)),
+        )
+        .unwrap();
+        let op = MachineBinaryOp::Add;
+        let mut expected = DefaultHasher::new();
+        HeldMachineShape::Binary(format, op).hash(&mut expected);
+        HeldMachineShape::Match.hash(&mut expected);
+        HeldMachineShape::WordCall.hash(&mut expected);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(matched.machine_constant_reading().is_none());
+        assert!(!matched.has_exported_machine_leaf());
+        for child in [matched.clone(), matched.opened_written_machine().unwrap()] {
+            let root = KernelTerm::machine_binary_shared(format, op, [child, conversion.clone()]);
+            let retained = crate::kernel::StoredMachineTerm::from_root(root.clone()).unwrap();
+            assert_eq!(
+                held_operand_fingerprint(retained.operand_view()),
+                Some(expected.finish())
+            );
+            assert!(!retained.has_written_output());
+            assert_eq!(held_kernel_term_fingerprint(&root), Some(expected.finish()));
+        }
+        assert!(!matched.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn held_term_index_agrees_with_a_scan_of_the_bindings() {
-        let x = OldMachineTerm::var(Variable(971_020));
-        let y = OldMachineTerm::var(Variable(971_021));
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_value, int32_var};
+        let x = int32_var(Variable(971_020));
+        let y = int32_var(Variable(971_021));
         // Terms that share a fingerprint (same root and operand roots) but
         // differ deeper, beside equal terms held by several locals.
-        let deep = |term: OldMachineTerm| {
-            binary_node!(
-                Int32,
-                Add,
-                binary_node!(Int32, Add, term, x.clone()),
-                OldMachineTerm::constant(1),
-            )
-        };
+        let deep = |term: KernelTerm| int32_add(int32_add(term, x.clone()), int32_literal(1));
         let terms = [
             x.clone(),
             y.clone(),
             deep(x.clone()),
             deep(y.clone()),
-            OldMachineTerm::constant(7),
+            int32_literal(7),
         ];
         let mut state = ExecutionState::new();
         for step in 0..60usize {
@@ -14072,7 +14433,7 @@ mod local_variable_spelling_tests {
                 state.locals.remove(&name);
             } else {
                 let term = terms[step % terms.len()].clone();
-                state = state.with_local(name, crate::kernel::int32(term));
+                state = state.with_local(name, int32_value(term));
             }
         }
         state = state.with_local(
@@ -14083,31 +14444,30 @@ mod local_variable_spelling_tests {
             let scanned = state
                 .locals()
                 .object_values()
-                .filter(|(_, value)| held_integer_term_of(value).as_ref() == Some(term))
+                .filter(|(_, value)| held_integer_root_of(value) == Some(term))
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>();
             let indexed = state
                 .locals()
-                .names_holding_integer(term)
+                .names_holding_operand(term)
                 .collect::<Vec<_>>();
             assert_eq!(indexed, scanned, "{term:?}");
         }
     }
 
-    fn held_integer_term_of(value: &StoredExecutionValue) -> Option<OldMachineTerm> {
-        recorded_integer_operand(value.native_payload()?)?
-            .try_written_predicate_operand()
-            .ok()
-            .map(std::borrow::Cow::into_owned)
+    fn held_integer_root_of(value: &StoredExecutionValue) -> Option<&KernelTerm> {
+        if let Some(root) = value.shared() {
+            return Some(root);
+        }
+        match recorded_integer_operand(value.native_payload()?)? {
+            MachineOperandView::Shared(root) => Some(root),
+        }
     }
 
     #[test]
     fn local_variable_spelling_uses_current_memory_and_stable_slot_order() {
         let variable = Variable(971_010);
-        let value = ProgramValue::UInt64(
-            RetainedUInt64::from_exact_word(OldMachineTerm::var(variable))
-                .expect("written variable"),
-        );
+        let value = crate::kernel::test_terms::uint64_variable_value(variable.0);
         let state = scalar(
             scalar(ExecutionState::new(), "z", value.clone()),
             "a",
@@ -14169,11 +14529,13 @@ mod kept_range_identity_tests {
 
     fn ranges(id: u64) -> HashedOrdMap<MemoryRange, ()> {
         ResourceContext::new()
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                Address::symbolic(Variable(id)),
-                0.into(),
-                4.into(),
-            )))
+            .unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    Address::symbolic(Variable(id)),
+                    0,
+                    4,
+                ),
+            ))
             .flat_owned_memory_ranges()
             .clone()
     }
@@ -14245,10 +14607,10 @@ mod kept_range_identity_tests {
 
     #[test]
     fn owned_range_index_keeps_duplicates_until_the_last_withdrawal() {
-        let fact = ResourceFact::own_memory(MemoryRange::new(
+        let fact = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(7)),
-            0.into(),
-            4.into(),
+            0,
+            4,
         ));
         let resources = ResourceContext::new().unchecked_with_facts([fact.clone(), fact.clone()]);
         let once = resources
@@ -14265,6 +14627,38 @@ mod kept_range_identity_tests {
 #[cfg(test)]
 mod cell_label_tests {
     use super::*;
+
+    #[test]
+    fn retiring_symbolic_local_storage_keeps_the_layout_query_and_its_index_width() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = SymbolicMemory::local_pointer("local_symbolic_size");
+        let layout = crate::kernel::SymbolicLayoutName::intern(
+            "LocalStorageCount",
+            vec![("byte".into(), ProgramType::UInt8)],
+        );
+        let memory = SymbolicMemory::new().with_block(base.base.clone(), LayoutSize::Of(layout));
+        let size = memory.block_allocation_size(&base.base).unwrap();
+        assert_eq!(size.constant_bytes(), None);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let local = size.local_storage_range(base.clone());
+        assert_eq!(local.kind(), crate::kernel::RangeIndexKind::Int32);
+        assert_eq!(local.constant_start(), Some(0));
+        assert_eq!(local.element_width(), 1);
+        let wide = size.byte_range(base);
+        assert_eq!(wide.kind(), crate::kernel::RangeIndexKind::UInt64);
+        for range in [local, wide] {
+            let end = range.retained_bounds().1;
+            assert_eq!(
+                end.operand_view().word_call().unwrap().0,
+                layout.value_type().size_call_name()
+            );
+            assert!(!end.has_written_output());
+        }
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
 
     #[test]
     fn ending_a_local_lifetime_does_not_export_its_stored_read() {
@@ -14359,8 +14753,7 @@ mod cell_label_tests {
             LoadKind::UInt16,
         )
         .unwrap();
-        let expected =
-            held_term_fingerprint(&OldMachineTerm::read_named(point, source, LoadKind::UInt16));
+        let expected = held_read_fingerprint();
         let exports = KernelTermExport::machine_export_count();
         let after = before.clone().store_retained(target, root.clone().into());
         assert_eq!(
@@ -14500,13 +14893,13 @@ mod named_local_binding_tests {
 /// bucket of the key built from its input and compares only those
 /// candidates; the index is maintained where a result is set or ended.
 #[derive(Clone, Default)]
-pub(crate) struct StepResults {
+pub struct StepResults {
     values: crate::persistent::PersistentMap<u32, StoredExecutionValue>,
     by_key: crate::persistent::PersistentMap<(u64, u32), ()>,
 }
 
 impl StepResults {
-    pub(crate) fn get(&self, call: &u32) -> Option<&StoredExecutionValue> {
+    pub fn get(&self, call: &u32) -> Option<&StoredExecutionValue> {
         self.values.get(call)
     }
 
@@ -14518,7 +14911,7 @@ impl StepResults {
         self.values.is_empty()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&u32, &StoredExecutionValue)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&u32, &StoredExecutionValue)> {
         self.values.iter()
     }
 
@@ -14539,23 +14932,26 @@ impl StepResults {
         }
     }
 
-    /// The results whose integer key is `term`'s, in call order.
-    pub(crate) fn keyed_by_written_integer<'a>(
-        &'a self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
-        self.bucket(Some(held_term_fingerprint(term)))
+    /// The results that are exactly the variable `variable`, in call order:
+    /// its leaf's bucket, each compared by its recorded leaf.
+    pub fn keyed_by_variable(
+        &self,
+        variable: Variable,
+    ) -> impl Iterator<Item = (u32, &StoredExecutionValue)> + '_ {
+        let leaf = RecordedInteger::Leaf(WrittenMachineLeaf::Variable(variable));
+        self.bucket(Some(leaf.fingerprint()))
+            .filter(move |(_, held)| stored_value_integer(held).as_ref() == Some(&leaf))
     }
 
     /// The call step whose result is the machine integer `term`: one keyed
     /// bucket, then the same exact match a local holding `term` passes.
-    pub(crate) fn step_holding_kernel_integer(&self, term: &KernelTerm) -> Option<u32> {
+    pub fn step_holding_kernel_integer(&self, term: &KernelTerm) -> Option<u32> {
         self.bucket(held_kernel_term_fingerprint(term))
             .find_map(|(step, held)| held_value_is_kernel_integer(held, term).then_some(step))
     }
 
     /// The pointer results at `address`, in call order.
-    pub(crate) fn keyed_by_address<'a>(
+    pub fn keyed_by_address<'a>(
         &'a self,
         address: &Address,
     ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
@@ -14563,7 +14959,7 @@ impl StepResults {
     }
 
     /// The specification-value results that are `variable`, in call order.
-    pub(crate) fn keyed_by_algebraic_variable<'a>(
+    pub fn keyed_by_algebraic_variable<'a>(
         &'a self,
         variable: &Variable,
     ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
@@ -14694,9 +15090,7 @@ fn step_result_algebraic_variable(value: &StoredExecutionValue) -> Option<&Varia
             return Some(held);
         }
         return match root.written_argument() {
-            Some(crate::kernel::PureFunctionArgument::Value(ProgramValue::Parameter(term))) => {
-                variable(term)
-            }
+            Some(crate::kernel::program_argument!(ProgramValue::Parameter(term))) => variable(term),
             _ => None,
         };
     }
@@ -14716,7 +15110,7 @@ mod aggregate_element_tests {
     // nothing.
     #[test]
     fn a_local_aggregate_cell_is_placed_by_its_address() {
-        let block = |name: &str| AddressBase::Concrete(format!("local:{name}").into());
+        let block = |name: &str| AddressBase::Concrete(format!("local:{name}"));
         let at =
             |name: &str, offset: i64| Address::new(block(name), AddressOffset::constant(offset));
         let layout = AggregateLayout::new(

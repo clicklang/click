@@ -7,16 +7,16 @@
 use super::wide_pointer_tests::{complete_equal, count, wide};
 use super::*;
 
-pub(super) fn argument(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+pub(super) fn argument(id: u64) -> KernelTerm {
+    crate::kernel::test_terms::int32_var(Variable(id))
 }
 
 /// `name(x)` for the `int32` variable `x`.
 pub(super) fn application(name: &str, id: u64) -> crate::kernel::SharedPureApplication {
     crate::kernel::SharedPureApplication::intern(
         name.into(),
-        vec![crate::kernel::PureFunctionArgument::Value(
-            crate::kernel::int32(argument(id)),
+        vec![crate::kernel::PureFunctionArgument::from(
+            crate::kernel::test_terms::int32_index(argument(id)),
         )],
     )
 }
@@ -29,8 +29,8 @@ pub(super) fn slice_of(name: &str, id: u64) -> Pointer {
     )
 }
 
-pub(super) fn count_of(name: &str, id: u64) -> OldMachineTerm {
-    OldMachineTerm::PureApplicationCount(application(name, id))
+pub(super) fn count_of(name: &str, id: u64) -> KernelTerm {
+    KernelTerm::application_count(&application(name, id))
 }
 
 #[test]
@@ -65,11 +65,11 @@ fn application_counts_are_congruent_on_their_arguments() {
 fn an_application_count_is_not_an_integer_application() {
     let _session = crate::kernel::VerificationSession::enter();
     let graph = EqualityGraph::default();
-    let integer = OldMachineTerm::ClickFunctionApplication {
-        name: "bytes_of".into(),
-        arguments: application("bytes_of", 956_010).arguments().to_vec(),
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
+    let integer = crate::kernel::test_terms::click_call(
+        "bytes_of",
+        application("bytes_of", 956_010).arguments().to_vec(),
+        crate::kernel::DeclaredResultType::int32(),
+    );
     assert!(!graph.are_uint64_equal(&count_of("bytes_of", 956_010), &integer));
 }
 
@@ -82,25 +82,43 @@ fn unfolding_a_slice_application_joins_both_components() {
     let application = slice_of("bytes_of", 956_020);
     let body = wide(956_021, 956_022);
     let mut graph = EqualityGraph::default();
-    assert!(!graph.are_uint64_equal(
-        application.shared().element_count_operand().unwrap(),
-        &count(956_022)
-    ));
+    assert!(
+        !graph.are_uint64_equal(
+            application
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap(),
+            &count(956_022)
+        )
+    );
     graph.add_pointer_equality(&application, &body);
-    assert!(graph.are_uint64_equal(
-        application.shared().element_count_operand().unwrap(),
-        &count(956_022)
-    ));
+    assert!(
+        graph.are_uint64_equal(
+            application
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap(),
+            &count(956_022)
+        )
+    );
     assert!(graph.are_equal(application.address(), body.address()));
     assert!(graph.knows_condition(&complete_equal(&application, &body), true));
 
     let condition = StoredConditionTerm::reduced_pointer_equal(&application.clone(), &body.clone());
     assert!(condition.producer_view().pointer_values().is_some());
     let context = PureFactContext::new().assume_condition_field(condition, true);
-    assert!(context.equality_graph.are_uint64_equal(
-        application.shared().element_count_operand().unwrap(),
-        &count(956_022)
-    ));
+    assert!(
+        context.equality_graph.are_uint64_equal(
+            application
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap(),
+            &count(956_022)
+        )
+    );
     // Another application's count is untouched.
     assert!(
         !context

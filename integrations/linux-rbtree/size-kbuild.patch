@@ -1,0 +1,331 @@
+--- rbtree_size_rotate_set_parents.click
++++ rbtree_size_rotate_set_parents.click
+@@ -189,7 +189,3 @@
+             }
+-            let s0 = statement(0).entry; step();
+-            have (old as (uint8 *) as (struct sized_node *))->size == at(s0, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            let s1 = statement(0).region(1).entry; step();
+-            have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            step(); // Assign the decoded parent before reading the C local.
++            step_until(statement(1).entry);
+             have parent == 0;
+@@ -206,7 +202,3 @@
+             have (old as (uint8 *) as (struct sized_node *))->size == at(s3, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            have old->__rb_parent_color == (address(new) | color);
+-            have old->__rb_parent_color == address(new) + color by {
+-                rewrite(old->__rb_parent_color, (address(new) | color));
+-                apply(sized_aligned_parent_word_from_bit(new, color));
+-            }
++            have old->__rb_parent_color == address(new) + color by close();
+             have parent == 0 or new != parent by {
+@@ -275,7 +267,3 @@
+             }
+-            let s0 = statement(0).entry; step();
+-            have (old as (uint8 *) as (struct sized_node *))->size == at(s0, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            let s1 = statement(0).region(1).entry; step();
+-            have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            step(); // Assign the decoded parent before reading the C local.
++            step_until(statement(1).entry);
+             have parent == id;
+@@ -292,7 +280,3 @@
+             have (old as (uint8 *) as (struct sized_node *))->size == at(s3, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            have old->__rb_parent_color == (address(new) | color);
+-            have old->__rb_parent_color == address(new) + color by {
+-                rewrite(old->__rb_parent_color, (address(new) | color));
+-                apply(sized_aligned_parent_word_from_bit(new, color));
+-            }
++            have old->__rb_parent_color == address(new) + color by close();
+             have parent == 0 or new != parent by {
+@@ -363,7 +347,3 @@
+             }
+-            let s0 = statement(0).entry; step();
+-            have (old as (uint8 *) as (struct sized_node *))->size == at(s0, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            let s1 = statement(0).region(1).entry; step();
+-            have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            step(); // Assign the decoded parent before reading the C local.
++            step_until(statement(1).entry);
+             have parent == id;
+@@ -380,7 +360,3 @@
+             have (old as (uint8 *) as (struct sized_node *))->size == at(s3, (old as (uint8 *) as (struct sized_node *))->size) by close();
+-            have old->__rb_parent_color == (address(new) | color);
+-            have old->__rb_parent_color == address(new) + color by {
+-                rewrite(old->__rb_parent_color, (address(new) | color));
+-                apply(sized_aligned_parent_word_from_bit(new, color));
+-            }
++            have old->__rb_parent_color == address(new) + color by close();
+             have parent == 0 or new != parent by {
+--- rbtree_size_insert_context_rotation.click
++++ rbtree_size_insert_context_rotation.click
+@@ -257,6 +257,6 @@
+                     step(); step(); step();
+-                    step(); // Store the null middle child in gparent->rb_left.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Store the null middle child in gparent->rb_left.
+                     have g->rb_left == 0 by close();
+                     let kept_g_left = fold(context_rotation_link(&g->rb_left), { child: g->rb_left });
+-                    step(); // Put the old grandparent under the promoted parent.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old grandparent under the promoted parent.
+                     have p->rb_right == g by close();
+@@ -405,5 +405,5 @@
+                     let { whole: whole } = restore_sized_context(p, root->rb_node, 0, 3, { path: path, sub: checked });
+-                    have whole.model == sized_plug(old(state.context), at(region(46).entry, checked.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), checked.model) by { close(); }
+                     let state = fold(sized_insert_context_three_at(node, root), {
+-                        phase: SizedInsertContextThreePhase::After(g, p, above), model: at(region(46).entry, checked.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertContextThreePhase::After(g, p, above), model: checked.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert_context_double_rotation.click
++++ rbtree_size_insert_context_double_rotation.click
+@@ -8,2 +8,3 @@
+ import "rbtree_size_rotate_set_parents.click";
++import "rbtree_size_packed_tag.click";
+
+@@ -255,6 +256,6 @@
+                     let parent_left = fold(context_double_link(&p->rb_left), { child: p->rb_left });
+-                    step(); step(); // Read the null middle child and store it in parent->rb_right.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Read the null middle child and store it in parent->rb_right.
+                     have p->rb_right == 0 by close();
+                     let parent_right = fold(context_double_link(&p->rb_right), { child: p->rb_right });
+-                    step(); // Put the old parent under the inner pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old parent under the inner pivot.
+                     have node->rb_left == p by close();
+@@ -332,3 +333,3 @@
+                     unfold(grandparent_left);
+-                    step(); step(); step(); // Select the pivot and store the null outer middle child.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Select the pivot and store the null outer middle child.
+                     have parent == node by close();
+@@ -336,3 +337,3 @@
+                     let kept_g_left = fold(context_double_link(&g->rb_left), { child: g->rb_left });
+-                    step(); // Put the grandparent under the promoted pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the grandparent under the promoted pivot.
+                     have node->rb_right == g by close();
+@@ -473,5 +474,5 @@
+                     let { whole: whole } = restore_sized_context(node, root->rb_node, 0, 3, { path: path, sub: second });
+-                    have whole.model == sized_plug(old(state.context), at(region(46).entry, second.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), second.model) by { close(); }
+                     let state = fold(sized_insert_context_double_at(node, root), {
+-                        phase: SizedInsertContextDoublePhase::After(g, p, above), model: at(region(46).entry, second.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertContextDoublePhase::After(g, p, above), model: second.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert_context_uncle_rotation.click
++++ rbtree_size_insert_context_uncle_rotation.click
+@@ -328,6 +328,6 @@
+                     have tmp != node by { rewrite(tmp, m); close(); }
+-                    step(); // Transfer the middle child to the grandparent.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Transfer the middle child to the grandparent.
+                     have g->rb_left == m by close();
+                     let kept_g_left = fold(context_uncle_link(&g->rb_left), { child: m });
+-                    step(); // Put the old grandparent under the promoted parent.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old grandparent under the promoted parent.
+                     have p->rb_right == g by close();
+@@ -491,5 +491,5 @@
+                     let { whole: whole } = restore_sized_context(p, root->rb_node, 0, gv, { path: path, sub: checked });
+-                    have whole.model == sized_plug(old(state.context), at(region(46).entry, checked.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), checked.model) by { close(); }
+                     let state = fold(sized_insert_context_uncle_at(node, root), {
+-                        phase: SizedInsertContextUnclePhase::After(g, p, m, u, above, nv, pv, gv, mv, uv, left, right, middle_left, middle_right, uncle_left, uncle_right), model: at(region(46).entry, checked.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertContextUnclePhase::After(g, p, m, u, above, nv, pv, gv, mv, uv, left, right, middle_left, middle_right, uncle_left, uncle_right), model: checked.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert_context_double_middle_subtree_rotation.click
++++ rbtree_size_insert_context_double_middle_subtree_rotation.click
+@@ -316,6 +316,6 @@
+                     have tmp == m by close();
+-                    step(); // Install it as the parent's right child.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Install it as the parent's right child.
+                     have p->rb_right == m by close();
+                     let parent_right = fold(context_double_middle_link(&p->rb_right), { child: m });
+-                    step(); // Put the old parent under the pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old parent under the pivot.
+                     have node->rb_left == p by close();
+@@ -385,3 +385,3 @@
+                     unfold(grandparent_left);
+-                    step(); step(); step(); // Select the pivot and store the null outer middle child.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Select the pivot and store the null outer middle child.
+                     have parent == node by close();
+@@ -389,3 +389,3 @@
+                     let kept_g_left = fold(context_double_middle_link(&g->rb_left), { child: g->rb_left });
+-                    step(); // Put the grandparent under the promoted pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the grandparent under the promoted pivot.
+                     have node->rb_right == g by close();
+@@ -537,5 +537,5 @@
+                     let { whole: whole } = restore_sized_context(node, root->rb_node, 0, gv, { path: path, sub: second });
+-                    have whole.model == sized_plug(old(state.context), at(region(46).entry, second.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), second.model) by { close(); }
+                     let state = fold(sized_insert_context_double_middle_subtree_at(node, root), {
+-                        phase: SizedInsertContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_left, middle_right, nv), model: at(region(46).entry, second.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_left, middle_right, nv), model: second.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert_mirrored_context_rotation.click
++++ rbtree_size_insert_mirrored_context_rotation.click
+@@ -241,6 +241,6 @@
+                     step(); step(); step();
+-                    step(); // Store the null middle child in gparent->rb_right.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Store the null middle child in gparent->rb_right.
+                     have g->rb_right == 0 by close();
+                     let kept_g_right = fold(mirrored_context_rotation_link(&g->rb_right), { child: g->rb_right });
+-                    step(); // Put the old grandparent under the promoted parent.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old grandparent under the promoted parent.
+                     have p->rb_left == g by close();
+@@ -372,5 +372,5 @@
+                     let { whole: whole } = restore_sized_context(p, root->rb_node, 0, 3, { path: path, sub: checked });
+-                    have whole.model == sized_plug(old(state.context), at(region(77).entry, checked.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), checked.model) by { close(); }
+                     let state = fold(sized_insert_mirrored_context_three_at(node, root), {
+-                        phase: SizedInsertMirroredContextThreePhase::After(g, p, above), model: at(region(77).entry, checked.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertMirroredContextThreePhase::After(g, p, above), model: checked.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert_mirrored_context_double_rotation.click
++++ rbtree_size_insert_mirrored_context_double_rotation.click
+@@ -8,2 +8,3 @@
+ import "rbtree_size_rotate_set_parents.click";
++import "rbtree_size_packed_tag.click";
+
+@@ -248,6 +249,6 @@
+                     let parent_right = fold(mirrored_context_double_link(&p->rb_right), { child: p->rb_right });
+-                    step(); step(); // Read the null middle child and store it in parent->rb_left.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Read the null middle child and store it in parent->rb_left.
+                     have p->rb_left == 0 by close();
+                     let parent_left = fold(mirrored_context_double_link(&p->rb_left), { child: p->rb_left });
+-                    step(); // Put the old parent under the inner pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old parent under the inner pivot.
+                     have node->rb_right == p by close();
+@@ -321,3 +322,3 @@
+                     unfold(grandparent_right);
+-                    step(); step(); step(); // Select the pivot and store the null outer middle child.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Select the pivot and store the null outer middle child.
+                     have parent == node by close();
+@@ -325,3 +326,3 @@
+                     let kept_g_right = fold(mirrored_context_double_link(&g->rb_right), { child: g->rb_right });
+-                    step(); // Put the grandparent under the promoted pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the grandparent under the promoted pivot.
+                     have node->rb_left == g by close();
+@@ -450,5 +451,5 @@
+                     let { whole: whole } = restore_sized_context(node, root->rb_node, 0, 3, { path: path, sub: second });
+-                    have whole.model == sized_plug(old(state.context), at(region(77).entry, second.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), second.model) by { close(); }
+                     let state = fold(sized_insert_mirrored_context_double_at(node, root), {
+-                        phase: SizedInsertMirroredContextDoublePhase::After(g, p, above), model: at(region(77).entry, second.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertMirroredContextDoublePhase::After(g, p, above), model: second.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert_mirrored_context_uncle_rotation.click
++++ rbtree_size_insert_mirrored_context_uncle_rotation.click
+@@ -316,6 +316,6 @@
+                     have tmp != node by { rewrite(tmp, m); close(); }
+-                    step(); // Transfer the middle child to the grandparent.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Transfer the middle child to the grandparent.
+                     have g->rb_right == m by close();
+                     let kept_g_right = fold(mirrored_context_uncle_link(&g->rb_right), { child: m });
+-                    step(); // Put the old grandparent under the promoted parent.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old grandparent under the promoted parent.
+                     have p->rb_left == g by close();
+@@ -470,5 +470,5 @@
+                     let { whole: whole } = restore_sized_context(p, root->rb_node, 0, gv, { path: path, sub: checked });
+-                    have whole.model == sized_plug(old(state.context), at(region(77).entry, checked.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), checked.model) by { close(); }
+                     let state = fold(sized_insert_mirrored_context_uncle_at(node, root), {
+-                        phase: SizedInsertMirroredContextUnclePhase::After(g, p, m, u, above, nv, pv, gv, mv, uv, left, right, middle_left, middle_right, uncle_left, uncle_right), model: at(region(77).entry, checked.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertMirroredContextUnclePhase::After(g, p, m, u, above, nv, pv, gv, mv, uv, left, right, middle_left, middle_right, uncle_left, uncle_right), model: checked.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert_mirrored_context_double_middle_subtree_rotation.click
++++ rbtree_size_insert_mirrored_context_double_middle_subtree_rotation.click
+@@ -309,6 +309,6 @@
+                     have tmp == m by close();
+-                    step(); // Install it as the parent's left child.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Install it as the parent's left child.
+                     have p->rb_left == m by close();
+                     let parent_left = fold(mirrored_context_double_middle_link(&p->rb_left), { child: m });
+-                    step(); // Put the old parent under the pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the old parent under the pivot.
+                     have node->rb_right == p by close();
+@@ -410,3 +410,3 @@
+                     unfold(grandparent_right);
+-                    step(); step(); step(); // Select the pivot and store the null outer middle child.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Select the pivot and store the null outer middle child.
+                     have parent == node by close();
+@@ -414,3 +414,3 @@
+                     let kept_g_right = fold(mirrored_context_double_middle_link(&g->rb_right), { child: g->rb_right });
+-                    step(); // Put the grandparent under the promoted pivot.
++                    step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); // Put the grandparent under the promoted pivot.
+                     have node->rb_left == g by close();
+@@ -555,5 +555,5 @@
+                     let { whole: whole } = restore_sized_context(node, root->rb_node, 0, gv, { path: path, sub: second });
+-                    have whole.model == sized_plug(old(state.context), at(region(77).entry, second.model)) by { close(); }
++                    have whole.model == sized_plug(old(state.context), second.model) by { close(); }
+                     let state = fold(sized_insert_mirrored_context_double_middle_subtree_at(node, root), {
+-                        phase: SizedInsertMirroredContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv), model: at(region(77).entry, second.model), context: old(state.context), whole_model: whole.model,
++                        phase: SizedInsertMirroredContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv), model: second.model, context: old(state.context), whole_model: whole.model,
+                         whole: whole
+--- rbtree_size_insert.click
++++ rbtree_size_insert.click
+@@ -2,5 +2,6 @@
+ // The child subtrees may be nonempty; their cached sizes remain owned and valid.
+-verifying "inputs/lib/rbtree.c";
++verifying "inputs/lib/rbtree.c" as insert;
+ verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+ verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
++import "rbtree_size_rotate_set_parents.click";
+ import "rbtree_size_recolor.click";
+--- rbtree_size_insert_context_stop.click
++++ rbtree_size_insert_context_stop.click
+@@ -4,2 +4,3 @@
+ verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
++import "rbtree_size_rotate_set_parents.click";
+ import "rbtree_size_context_resources.click";
+--- rbtree_size_insert_flip_chain.click
++++ rbtree_size_insert_flip_chain.click
+@@ -5,2 +5,4 @@
+ import click::integer;
++import "rbtree_size_rotate_set_parents.click";
++import "rbtree_size_packed_tag.click";
+ import "rbtree_size_insert_flips.click";
+@@ -80,16 +82,2 @@
+     fact sized_flip_chain_node(up) == 1;
+-}
+-
+-// The packed word already identifies a typed parent, possibly null.
+-struct rb_node* insert::rb_parent(struct rb_node* r) {
+-    consumes word: sized_flip_chain_grand_word(r);
+-    produces kept: sized_flip_chain_grand_word(r);
+-    ensures kept.up == old(word.up);
+-    ensures kept.word == old(word.word);
+-    ensures result == old(word.up);
+-    ensures result != 0 implies sized_flip_chain_node(result) == 1;
+-} by {
+-    unfold(word);
+-    step_until(function.exit);
+-    let kept = fold(sized_flip_chain_grand_word(r), { up: old(word.up), word: old(word.word) });
+ }
+@@ -299,5 +287,4 @@
+                                                     step();
+-                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
+-                                                    step();
+                                                     unfold(grand_word);
++                                                    step();
+                                                     have node == g by close();
+@@ -474,5 +461,4 @@
+                                                     step();
+-                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
+-                                                    step();
+                                                     unfold(grand_word);
++                                                    step();
+                                                     have node == g by close();
+@@ -655,5 +641,4 @@
+                                                     step();
+-                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
+-                                                    step();
+                                                     unfold(grand_word);
++                                                    step();
+                                                     have node == g by close();
+@@ -836,5 +821,4 @@
+                                                     step();
+-                                                    let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
+-                                                    step();
+                                                     unfold(grand_word);
++                                                    step();
+                                                     have node == g by close();
+@@ -1129,4 +1113,4 @@
+                     have sized_plug(path.model, focus.model) == sized_flip_result(old(state.chain), old(state.model)) by {
+-                        rewrite(path.model, at(region(78).entry, state.context));
+-                        rewrite(focus.model, at(region(78).entry, state.model));
++                        rewrite(path.model, at(statement(1).exit, state.context));
++                        rewrite(focus.model, at(statement(1).exit, state.model));
+                         close();

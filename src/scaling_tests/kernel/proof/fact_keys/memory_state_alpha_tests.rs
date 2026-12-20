@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, retained_int32, shared_machine};
 
 #[test]
 fn state_alpha_work_ignores_unrelated_heap_size() {
@@ -48,10 +49,7 @@ fn state_alpha_registered_load_dags_scale_linearly() {
             IntegerTerm::constant_i64(0),
             Variable(321_000),
             Variable(321_001),
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(load),
-            )),
+            IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, int32_var(load))),
         );
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
             integer_equality_alpha_key(&equality(term)).expect("registered load DAG key")
@@ -76,10 +74,7 @@ fn state_alpha_registered_load_branching_dags_stay_linear() {
             IntegerTerm::constant_i64(0),
             Variable(323_000),
             Variable(323_001),
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(load),
-            )),
+            IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, int32_var(load))),
         );
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
             integer_equality_alpha_key(&equality(term)).expect("branching load DAG key")
@@ -158,10 +153,53 @@ fn machine_comparison_alpha_keys_retain_shared_dags() {
         assert!(!operand.has_boxed_operand());
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
+        assert!(lw * small <= sw * large * 2, "{samples:?}");
+    }
+}
+
+/// A narrow comparison keys from its operand roots: the comparison is
+/// widened over typed observations, so neither shared operand exports its
+/// written word, and the work stays linear in the shared DAG.
+#[test]
+fn narrow_machine_comparison_alpha_keys_read_operand_roots_without_export() {
+    use crate::kernel::{
+        CompareRelation, KernelTerm, KernelType, MachineBinaryOp, MachineOperandView,
+        StoredConditionTerm,
+    };
+    let samples = [8usize, 32, 96].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt8;
+        let ty = KernelType::Program(format.program_type());
+        let mut term = KernelTerm::variable(ty.clone(), Variable(98131));
+        for _ in 0..size {
+            term = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [term.clone(), term],
+            );
+        }
+        let other = KernelTerm::variable(ty, Variable(98132));
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(98133));
+        let term = KernelTerm::machine_if_shared(format, [guard, term, other.clone()]);
+        let condition = StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::LessThan,
+            [
+                MachineOperandView::Shared(&term),
+                MachineOperandView::Shared(&other),
+            ],
+        );
+        let proposition = Proposition::condition_is(condition, true);
+        let conversions = crate::omt_census::conversion_count();
+        let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+            proposition_identity_key(&proposition)
+        });
+        assert!(key.is_some());
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        (size, work)
+    });
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -172,14 +210,8 @@ fn machine_comparison_alpha_keys_retain_shared_dags() {
 /// work does not grow with the state's unrelated cells.
 #[test]
 fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
-    use crate::kernel::{AlgebraicSchemas, AlgebraicType, SharedPureApplication};
-    let algebraic_type = AlgebraicType {
-        rigid: true,
-        name: "SliceIter<uint8>".into(),
-        arguments: vec![],
-        variants: std::sync::Arc::new([]),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::new())),
-    };
+    use crate::kernel::{AlgebraicType, SharedPureApplication};
+    let algebraic_type = AlgebraicType::parameter("SliceIter<uint8>".into());
     let fold = |memory: &SharedMemory| {
         let read = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
@@ -215,7 +247,7 @@ fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
                     AddressBase::Heap(993_000 + index),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+                ProgramValue::Int32(retained_int32(int32_literal(0))),
             );
         }
         let memory = crate::kernel::intern_memory(memory);
@@ -227,4 +259,66 @@ fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
         work.push(measured);
     }
     assert!(work.iter().all(|w| *w == work[0]), "{work:?}");
+}
+
+#[test]
+fn alpha_machine_calls_share_repeated_arguments_and_keep_binder_ordinals() {
+    use crate::kernel::{KernelFloatType, KernelType};
+    use crate::kernel::{KernelTermExport, MachineOperandView};
+    for floating in [false, true] {
+        let mut samples = Vec::new();
+        for depth in [8, 32, 128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let binder = Variable(1_029_530);
+            let mut root = if floating {
+                KernelTerm::variable(KernelType::Program(ProgramType::Float32), binder)
+            } else {
+                int32_var(binder)
+            };
+            for _ in 0..depth {
+                root = if floating {
+                    KernelTerm::float_call(
+                        KernelFloatType::Float32,
+                        "shared_alpha".into(),
+                        vec![(root.clone(), None), (root, None)],
+                    )
+                } else {
+                    KernelTerm::machine_word_call(
+                        MachineIntegerType::Int32,
+                        "shared_alpha".into(),
+                        vec![root.clone(), root],
+                    )
+                };
+            }
+            let mut bindings = fold_keys::bindings();
+            bindings.names.program_values.insert(binder, 5);
+            let float_exports = KernelTermExport::float_export_count();
+            let exports = KernelTermExport::machine_export_count();
+            let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+                alpha_machine_key::<false>(MachineOperandView::Shared(&root), &mut bindings, &mut 6)
+                    .unwrap()
+            });
+            assert_eq!(key.root, depth);
+            assert_eq!(key.nodes.len(), depth + 1);
+            assert_eq!(
+                key.nodes[0],
+                AlphaMachineNode::Leaf(AlphaBitvectorKey::Variable(AlphaVariableKey::Bound(5)))
+            );
+            for (i, node) in key.nodes[1..].iter().enumerate() {
+                if floating {
+                    let edge = AlphaCallArgument::Scalar(ProgramType::Float32, i);
+                    assert!(matches!(node, AlphaMachineNode::MixedCall(name, edges)
+                    if name == "shared_alpha" && edges.as_slice() == [edge.clone(), edge]));
+                } else {
+                    assert!(
+                        matches!(node, AlphaMachineNode::WordCall(name, edges) if name == "shared_alpha" && edges.as_slice() == [i, i])
+                    );
+                }
+            }
+            assert_eq!(KernelTermExport::float_export_count(), float_exports);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            samples.push(work);
+        }
+        assert!(samples.windows(2).all(|p| p[1] <= 5 * p[0]), "{samples:?}");
+    }
 }

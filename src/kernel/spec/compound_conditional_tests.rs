@@ -4,17 +4,20 @@ use super::*;
 fn native_spec_conditional_retains_boolean_calls_in_guard_and_arms() {
     let _session = crate::kernel::VerificationSession::enter();
     let calls = ["guard", "first", "second"]
-        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+        .map(|name| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]));
     let [guard, first, second] = calls
         .each_ref()
         .map(|call| StoredConditionTerm::from_root(call.clone()).unwrap());
     let condition = Proposition::condition_is(guard, false);
-    let ProgramValue::Bool(word) = conditional_spec_value(
+    let ProgramValue::Bool(word) = SpecValue::conditional(
         &condition,
-        ProgramValue::of_stored_bool(first),
-        ProgramValue::of_stored_bool(second),
+        &SpecValue::Native(ProgramValue::of_stored_bool(first)),
+        &SpecValue::Native(ProgramValue::of_stored_bool(second)),
+        false,
     )
-    .unwrap() else {
+    .unwrap()
+    .unwrap()
+    .into_native() else {
         panic!("Boolean result")
     };
     let result = word.cast_operand().unwrap().1;
@@ -37,18 +40,22 @@ fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
         } else {
             Proposition::Or(left, right)
         };
-        let value = conditional_spec_value(&guard, int32(7), int32(9)).unwrap();
-        let retained = SpecValue::conditional(&guard, &int32(7).into(), &int32(9).into(), true)
-            .unwrap()
-            .unwrap();
-        assert_eq!(retained.into_native(), value);
-        let ProgramValue::Int32(bits) = value else {
-            panic!("int32 conditional");
+        let seven = KernelTerm::int32_literal(7);
+        let nine = KernelTerm::int32_literal(9);
+        let retained = SpecValue::conditional(
+            &guard,
+            &SpecValue::Shared(seven.clone()),
+            &SpecValue::Shared(nine.clone()),
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        let root = retained.shared().unwrap();
+        let KernelTermNode::If { arguments } = root.node() else {
+            panic!("int32 conditional")
         };
-        let is_seven = StoredConditionTerm::int32_equal(
-            bits.export_written_word().unwrap(),
-            OldMachineTerm::constant(7),
-        );
+        assert_eq!(&arguments[1..], &[seven.clone(), nine]);
+        let is_seven = crate::kernel::test_terms::root_condition::int32_equal(root.clone(), seven);
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(is_seven.producer_view()),
             None

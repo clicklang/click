@@ -1,51 +1,84 @@
 //! Selected native storage identity for retained Boolean value carriers.
 use super::*;
 
-/// A C Boolean retains the written word and its carrier. A cast's logical
-/// condition is a child of the written word, and a raw byte keeps its bits.
+/// A C Boolean keeps its selected carrier. A cast retains the logical
+/// condition as a child, while a raw byte keeps its original bits.
 #[derive(Clone)]
 pub struct RetainedBool {
     root: KernelTerm,
-    compatibility_word: OnceLock<Arc<OldMachineTerm>>,
 }
 
 impl RetainedBool {
     fn from_root(root: KernelTerm) -> Self {
-        Self {
-            root,
-            compatibility_word: OnceLock::new(),
-        }
+        Self { root }
     }
 
-    pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
-        let root = match word {
-            OldMachineTerm::BoolCast { to, value } => {
-                KernelTerm::bool_cast(to, value.kernel_operand()).expect("written Boolean cast")
+    /// A C Boolean byte named directly by a machine variable. The carrier
+    /// differs from a byte cast of a logical Boolean variable.
+    pub fn byte_variable(variable: Variable) -> Self {
+        Self::from_root(KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt8),
+            variable,
+        ))
+    }
+
+    /// Retain the exact integer destination of a Boolean conversion, including
+    /// a raw cast whose operand already has a known truth value.
+    pub fn cast(to: MachineIntegerType, condition: &StoredConditionTerm) -> Self {
+        Self::from_root(
+            KernelTerm::bool_cast(to, condition.kernel_operand()).expect("Boolean operand"),
+        )
+    }
+
+    /// The Boolean word whose root is `root` exactly as given: a byte-sized
+    /// machine root (an unselected read refused), a Boolean cast, or a
+    /// Boolean match or conditional. Unlike [`Self::from_rewritten_root`], a literal keeps
+    /// its bits, so two distinct canonical roots stay distinct.
+    pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
+        let admitted = match root.node() {
+            KernelTermNode::BoolCast { .. } => true,
+            KernelTermNode::Match(_) | KernelTermNode::If { .. }
+                if root.ty() == &KernelType::Program(ProgramType::Bool) =>
+            {
+                true
             }
-            word @ OldMachineTerm::AlgebraicMatch { .. } => {
-                KernelTermImport::for_exact_field_inputs().boolean_word_match(&word)
+            KernelTermNode::MemoryLoad { .. } => {
+                root.ty() == &KernelType::Program(MachineIntegerType::UInt8.program_type())
+                    && root.selected_read_load().is_some()
             }
-            word @ OldMachineTerm::MemoryLoad(..) => KernelTerm::from_owned_machine_read(
-                MachineIntegerType::UInt8,
-                WrittenMachineRead::from_word(word).expect("written Boolean read"),
-            ),
-            word => KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, word),
+            _ => root.ty() == &KernelType::Program(MachineIntegerType::UInt8.program_type()),
         };
+        admitted.then(|| Self::from_root(root.clone()))
+    }
+
+    pub(in crate::kernel) fn operand_root(&self) -> &KernelTerm {
+        &self.root
+    }
+
+    /// A Boolean carrier of `root` exactly as given, malformed or not, for
+    /// tests of how evaluation treats carriers it did not build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::kernel) fn from_test_root(root: KernelTerm) -> Self {
         Self::from_root(root)
     }
 
-    /// The Boolean word a rewrite of this word's root produced: a literal
-    /// stays a literal and any other byte-sized root is kept as written.
-    pub(in crate::kernel) fn from_rewritten_root(root: KernelTerm) -> Self {
-        if let Some((_, bits)) = MachineOperandView::Shared(&root).written_literal_bits() {
+    /// Only a logical cast computes a truth value. A raw byte replacement
+    /// keeps its exact literal, even when that byte is neither zero nor one.
+    pub(in crate::kernel) fn rewritten(&self, root: KernelTerm) -> Self {
+        if self.cast_operand().is_some()
+            && let Some((_, bits)) = MachineOperandView::Shared(&root).written_literal_bits()
+        {
             return Self::literal(bits & 0xff != 0);
         }
         Self::from_root(root)
     }
 
-    pub(in crate::kernel) fn from_match(root: &KernelTerm) -> Option<Self> {
+    pub(in crate::kernel) fn from_control_flow(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(ProgramType::Bool)
-            && matches!(root.node(), KernelTermNode::Match(_)))
+            && matches!(
+                root.node(),
+                KernelTermNode::Match(_) | KernelTermNode::If { .. }
+            ))
         .then(|| Self::from_root(root.clone()))
     }
 
@@ -60,13 +93,10 @@ impl RetainedBool {
         if let Some(value) = condition.operand_view().constant() {
             return Self::literal(value);
         }
-        Self::from_root(
-            KernelTerm::bool_cast(MachineIntegerType::UInt8, condition.kernel_operand())
-                .expect("Boolean condition"),
-        )
+        Self::cast(MachineIntegerType::UInt8, condition)
     }
 
-    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+    pub fn operand_view(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(&self.root)
     }
 
@@ -88,18 +118,18 @@ impl RetainedBool {
         Some((format, bits))
     }
 
-    pub(crate) fn bool_constant_value(&self) -> Option<bool> {
+    pub fn bool_constant_value(&self) -> Option<bool> {
         let (MachineIntegerType::UInt8, bits @ 0..=1) = self.written_literal_bits()? else {
             return None;
         };
         Some(bits != 0)
     }
 
-    pub(crate) fn written_variable(&self) -> Option<&Variable> {
+    pub fn written_variable(&self) -> Option<&Variable> {
         self.operand_view().variable()
     }
 
-    pub(crate) fn truth(&self) -> KernelTerm {
+    pub fn truth(&self) -> KernelTerm {
         if let Some((_, condition)) = self.cast_operand() {
             return condition.clone();
         }
@@ -111,42 +141,34 @@ impl RetainedBool {
         {
             return KernelTerm::boolean_literal(value.bits() != 0);
         }
+        if let KernelTermNode::Variable(variable) = self.root.node() {
+            if crate::kernel::eval::is_load_variable(variable)
+                && let Some(read) = crate::kernel::eval::registered_scalar_read_term(variable, byte)
+            {
+                return KernelTerm::nonzero_byte(read);
+            }
+            return KernelTerm::nonzero_byte(self.root.with_machine_observation_type(byte));
+        }
+        if self.root.ty() == &KernelType::Program(ProgramType::Bool)
+            && matches!(self.root.node(), KernelTermNode::Match(_))
+        {
+            return self.root.boolean_match_truth().expect("Boolean match arms");
+        }
         if let Some((point, address, kind)) = self.operand_view().written_read_parts()
             && let Some(read) = KernelTerm::scalar_read_descriptor(byte, point, address, kind)
         {
             return KernelTerm::nonzero_byte(read);
         }
-        KernelTermImport::default().truth_of_bool_word(self.old_form())
-    }
-
-    pub(in crate::kernel) fn matches_written(&self, word: &OldMachineTerm) -> bool {
-        if let Some((format, condition)) = self.cast_operand()
-            && let OldMachineTerm::BoolCast { to, value } = word
-        {
-            return format == *to
-                && StoredConditionTerm::from_root(condition.clone()).expect("Boolean cast")
-                    == *value;
+        if matches!(
+            self.root.node(),
+            KernelTermNode::WrittenMachine(_) | KernelTermNode::MachineObservationInput { .. }
+        ) {
+            return KernelTermImport::default()
+                .machine_operator_input(&self.root, byte)
+                .expect("retained boolean byte")
+                .bool_word_truth();
         }
-        self.operand_view()
-            .same_predicate_operand(MachineOperandView::Old(word))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_compatibility_word(&self) -> bool {
-        self.compatibility_word.get().is_some()
-    }
-
-    pub(crate) fn old_form(&self) -> &OldMachineTerm {
-        self.root.retained_machine_input().unwrap_or_else(|| {
-            self.compatibility_word
-                .get_or_init(|| {
-                    Arc::new(
-                        KernelTermExport::condition_machine_operand(&self.root)
-                            .expect("written Boolean word"),
-                    )
-                })
-                .as_ref()
-        })
+        self.root.bool_word_truth()
     }
 
     pub(in crate::kernel) fn written_key(
@@ -158,7 +180,7 @@ impl RetainedBool {
 
 impl std::fmt::Debug for RetainedBool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.old_form().fmt(f)
+        self.operand_view().fmt(f)
     }
 }
 
@@ -194,48 +216,12 @@ impl AtomicConditionKey {
     }
 }
 
-fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMachineTerm; 2]> {
-    Box::new(operands.map(|operand| operand.written_predicate_operand().into_owned()))
-}
-
-impl KernelTerm {
-    pub(in crate::kernel) fn cached_predicate_operands(
-        &self,
-    ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
-        let MachineLeaf::PredicateOperands(operator, operands) = self.0.machine_leaf.0.get()?
-        else {
-            return None;
-        };
-        Some((*operator, operands.each_ref()))
-    }
-}
-
 impl StoredConditionTerm {
-    /// Borrow a machine comparison in its producer's written spelling.
-    pub(crate) fn written_comparison_operands(
-        &self,
-    ) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
-        self.producer_view().comparison()?;
-        let (operator, operands) = self.written_machine_predicate_operands()?;
-        let BitvectorComparisonOp::Compare(format, relation) = operator else {
-            return None;
-        };
-        Some((format, relation, operands))
-    }
-
-    /// Borrow exact word32 leaves whose read selection and written carrier
-    /// can be inspected without opening the legacy predicate operands.
+    /// Borrow word32 leaves with a known read selection and written carrier.
     pub(in crate::kernel) fn borrowed_word32_equality_atoms(
         &self,
     ) -> Option<[MachineOperandView<'_>; 2]> {
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            operands,
-        ) = self.producer_view().comparison()?
-        else {
-            return None;
-        };
+        let operands = self.word32_equality_operand_views()?;
         let safe_endpoint = |operand: MachineOperandView<'_>| {
             if let MachineOperandView::Shared(root) = operand
                 && !matches!(
@@ -253,10 +239,6 @@ impl StoredConditionTerm {
                     root.node(),
                     KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
                 ),
-                MachineOperandView::Old(word) => matches!(
-                    word,
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
-                ),
             };
             plain_written_atom
                 && (operand
@@ -272,47 +254,21 @@ impl StoredConditionTerm {
         operands.into_iter().all(safe_endpoint).then_some(operands)
     }
 
-    /// Preserve the existing written comparison for shapes outside the
-    /// borrowed leaf family.
+    /// Loop reconciliation and signed-order evidence can use the selected
+    /// operands directly, including compound expressions. The atomic memo
+    /// still restricts its endpoints in `borrowed_word32_equality_atoms`.
     pub(in crate::kernel) fn word32_equality_operand_views(
         &self,
     ) -> Option<[MachineOperandView<'_>; 2]> {
-        self.borrowed_word32_equality_atoms().or_else(|| {
-            self.written_word32_equality_operands()
-                .map(|operands| operands.map(MachineOperandView::Old))
-        })
-    }
-
-    pub(in crate::kernel) fn written_word32_equality_operands(
-        &self,
-    ) -> Option<[&OldMachineTerm; 2]> {
-        let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, _) =
-            self.producer_view().comparison()?
+        let (
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            operands,
+        ) = self.producer_view().comparison()?
         else {
             return None;
         };
-        self.written_comparison_operands()
-            .map(|(_, _, operands)| operands)
-    }
-
-    /// Borrow the written operands for worklists over native machine terms.
-    /// A cold shared predicate retains only its operand pair.
-    pub(crate) fn written_machine_predicate_operands(
-        &self,
-    ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
-        if let Some(cached) = self.root().and_then(KernelTerm::cached_predicate_operands) {
-            return Some(cached);
-        }
-        let root = self.root()?;
-        let (op, operands) = BooleanOperandView::Shared(root).machine_predicate()?;
-        let MachineLeaf::PredicateOperands(op, operands) =
-            root.0.machine_leaf.0.get_or_init(|| {
-                MachineLeaf::PredicateOperands(op, export_machine_operands(operands))
-            })
-        else {
-            unreachable!("machine predicate operands");
-        };
-        Some((*op, operands.each_ref()))
+        Some(operands)
     }
 }
 
@@ -382,9 +338,6 @@ impl<'a> BooleanOperandView<'a> {
         'a: 'b,
     {
         let root = self.root();
-        if let Some((operator, operands)) = root.cached_predicate_operands() {
-            return ConditionIdentity::machine_predicate(operator, operands);
-        }
         match root.node() {
             KernelTermNode::BoolLiteral(value) => ConditionIdentity::Constant(*value),
             KernelTermNode::Variable(variable) => ConditionIdentity::Variable(variable),
@@ -399,6 +352,11 @@ impl<'a> BooleanOperandView<'a> {
                     {
                         return AtomicConditionKey::IntegerComparison(operator, operands);
                     }
+                    if let Some(pair) = self.pointer_term_operands() {
+                        return AtomicConditionKey::PointerTermEquality(
+                            pair.each_ref().map(KernelTerm::condition_storage_key),
+                        );
+                    }
                     AtomicConditionKey::machine_predicate(self).unwrap_or_else(|| {
                         self.pointer_equality()
                             .expect("written Boolean leaf")
@@ -411,8 +369,8 @@ impl<'a> BooleanOperandView<'a> {
 }
 
 impl KernelTerm {
-    pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {
-        let PureFunctionArgument::Value(value) = self.old_boolean_argument()? else {
+    pub fn old_boolean_value(&self) -> Option<&ProgramValue> {
+        let crate::kernel::program_argument!(value) = self.old_boolean_argument()? else {
             unreachable!("Boolean storage descriptor")
         };
         Some(value)
@@ -443,9 +401,9 @@ impl KernelTerm {
                     .argument_leaf
                     .get_or_init(|| {
                         let _conversion = crate::omt_census::enter("old_boolean_variable");
-                        Box::new(PureFunctionArgument::Value(
-                            ProgramValue::from_written_bool(OldMachineTerm::var(*variable)),
-                        ))
+                        Box::new(PureFunctionArgument::from(ProgramValue::Bool(
+                            crate::kernel::RetainedBool::byte_variable(*variable),
+                        )))
                     })
                     .as_ref(),
             );
@@ -462,7 +420,7 @@ impl KernelTerm {
                     .argument_leaf
                     .get_or_init(|| {
                         let _conversion = crate::omt_census::enter("old_boolean_literal");
-                        Box::new(PureFunctionArgument::Value(ProgramValue::bool_constant(
+                        Box::new(PureFunctionArgument::from(ProgramValue::bool_constant(
                             *value,
                         )))
                     })
@@ -477,6 +435,50 @@ impl KernelTerm {
 mod predicate_key_tests {
     use super::*;
     use std::hash::BuildHasher;
+
+    #[test]
+    fn word32_equality_lends_compound_endpoints_without_making_them_atomic() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let name =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(998914));
+            let literal = KernelTerm::written_machine_literal(format, 7);
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [name, literal.clone()],
+            );
+            let make = |relation| {
+                StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                    format,
+                    relation,
+                    [sum.clone(), literal.clone()],
+                ))
+                .unwrap()
+            };
+            let equal = make(CompareRelation::Equal);
+            let exports = KernelTermExport::machine_export_count();
+            let Some(
+                [
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                ],
+            ) = equal.word32_equality_operand_views()
+            else {
+                panic!("retained compound equality");
+            };
+            assert_eq!(left, &sum);
+            assert_eq!(right, &literal);
+            assert!(equal.borrowed_word32_equality_atoms().is_none());
+            assert!(!equal.root().unwrap().has_cached_machine_leaf());
+            assert!(
+                make(CompareRelation::LessThan)
+                    .word32_equality_operand_views()
+                    .is_none()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn predicate_keys_keep_the_selected_reads_and_the_written_identity() {
@@ -494,9 +496,11 @@ mod predicate_key_tests {
             address.shared(),
             LoadKind::Bits64,
         );
-        let written = KernelTerm::owned_written_machine_operand(
+        let read = crate::kernel::KernelMemoryRead::at(exact.clone(), &address)
+            .written_read(LoadKind::Bits64);
+        let written = KernelTerm::from_written_word_slot(
             format,
-            OldMachineTerm::read_named(exact.clone(), address, LoadKind::Bits64),
+            crate::kernel::WrittenWordSlot::Read(read, Default::default()),
         );
         let make = |root| {
             StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
@@ -514,11 +518,21 @@ mod predicate_key_tests {
             let [first, second] = order.each_ref().map(|(root, point)| {
                 let condition = make(root.clone());
                 let key = AtomicConditionKey::machine_predicate(condition.operand_view()).unwrap();
-                let (operator, words) = condition.written_machine_predicate_operands().unwrap();
-                let legacy = ConditionIdentity::machine_predicate(operator, words);
-                assert!(key.identity().cmp(&legacy).is_eq());
-                assert_eq!(hashes.hash_one(key.identity()), hashes.hash_one(legacy));
-                let (selected, _, _) = MachineOperandView::from(words[0]).read_point().unwrap();
+                let seven = KernelTerm::written_machine_literal(format, 7);
+                let expected = ConditionIdentity::machine_predicate(
+                    crate::kernel::BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
+                    [root, &seven].map(MachineOperandView::Shared),
+                );
+                assert!(key.identity().cmp(&expected).is_eq());
+                assert_eq!(hashes.hash_one(key.identity()), hashes.hash_one(expected));
+                let (_, operands) = condition.root().unwrap().machine_predicate_roots().unwrap();
+                let (selected, cell, kind) = MachineOperandView::Shared(operands[0])
+                    .written_read_parts()
+                    .unwrap();
+                assert_eq!(selected.is_exact_read(), point.is_exact_read());
+                assert!(!condition.root().unwrap().has_cached_machine_leaf());
+                assert_eq!(cell, &address);
+                assert_eq!(kind, LoadKind::Bits64);
                 assert!(selected.written_read_key() == point.written_read_key());
                 key
             });
@@ -532,6 +546,34 @@ mod payload_tests {
     use super::*;
 
     #[test]
+    fn retained_byte_truth_reads_the_cast_and_compound_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let byte = MachineIntegerType::UInt8;
+        let guard = StoredConditionTerm::variable(Variable(996_207));
+        let cast = KernelTerm::from_written_word_slot(
+            byte,
+            WrittenWordSlot::BoolCast(byte, guard.clone(), Default::default()),
+        );
+        let yes = KernelTerm::machine_word(byte, 1);
+        let no = KernelTerm::machine_word(byte, 0);
+        let selected =
+            KernelTerm::fixture_written_choice(byte, guard.clone(), [yes.clone(), no.clone()]);
+        let choice = KernelTerm::machine_if_shared(byte, [guard.kernel_operand(), yes, no]);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            RetainedBool::from_root(cast.clone()).truth(),
+            guard.kernel_operand()
+        );
+        assert_eq!(
+            RetainedBool::from_root(selected.clone()).truth(),
+            KernelTerm::nonzero_byte(choice)
+        );
+        assert!(!cast.node().written_boolean_cast_has_native_output());
+        assert!(!selected.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn retained_bool_preserves_written_keys_and_cold_read_selection() {
         let _session = crate::kernel::VerificationSession::enter();
         let point = ExecutionState::new()
@@ -539,33 +581,41 @@ mod payload_tests {
             .program_point();
         let address = Address::symbolic(Variable(996_201));
         let condition = StoredConditionTerm::variable(Variable(996_202));
-        let words = [
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0),
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-            OldMachineTerm::constant(2),
-            OldMachineTerm::bool_cast_raw(MachineIntegerType::Int32, condition.clone()),
-            OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition),
-            OldMachineTerm::read_named(
-                point.clone().for_exact_read(),
-                address.clone(),
-                LoadKind::UInt8,
-            ),
-            OldMachineTerm::read_named(
-                point.for_indexed_cell_read(),
-                address.clone(),
-                LoadKind::UInt8,
-            ),
-        ];
+        // Signed literals precede byte literals, then reads, then casts.
+        let ranks = [1, 2, 0, 4, 5, 3, 3];
         let exports = KernelTermExport::machine_export_count();
-        let retained = words
-            .each_ref()
-            .map(|word| RetainedBool::from_written_word(word.clone()));
-        for (index, (old, value)) in words.iter().zip(&retained).enumerate() {
-            for (other_old, other) in words.iter().zip(&retained) {
-                assert_eq!(value.cmp(other), old.cmp(other_old));
-                assert_eq!(value == other, old == other_old);
+        let byte = MachineIntegerType::UInt8;
+        let literal = |format, bits| {
+            RetainedBool::from_root(
+                KernelTerm::written_machine_literal(format, bits)
+                    .with_machine_observation_type(byte),
+            )
+        };
+        let read = |point| {
+            RetainedBool::from_root(
+                KernelTerm::scalar_read_descriptor(byte, &point, &address, LoadKind::UInt8)
+                    .unwrap(),
+            )
+        };
+        let retained = [
+            RetainedBool::literal(false),
+            literal(byte, 2),
+            literal(MachineIntegerType::Int32, 2),
+            RetainedBool::cast(MachineIntegerType::Int32, &condition),
+            RetainedBool::cast(byte, &condition),
+            read(point.clone().for_exact_read()),
+            read(point.for_indexed_cell_read()),
+        ];
+        for (index, value) in retained.iter().enumerate() {
+            for (j, other) in retained.iter().enumerate() {
+                assert_eq!(
+                    value.cmp(other),
+                    ranks[index].cmp(&ranks[j]),
+                    "{index} vs {j}"
+                );
+                assert_eq!(value == other, ranks[index] == ranks[j]);
             }
-            assert!(value.compatibility_word.get().is_none());
+            assert!(!value.operand_root().has_exported_machine_leaf());
             if index >= 5 {
                 let (selected, cell, kind) = value.operand_view().written_read_parts().unwrap();
                 assert_eq!(selected.is_exact_read(), index == 5);

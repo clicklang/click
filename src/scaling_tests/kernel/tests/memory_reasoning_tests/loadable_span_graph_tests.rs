@@ -14,13 +14,13 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (range_bytes.clone()).into(),
+            bytes: stored(range_bytes.clone()),
             wide: false,
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                root_condition::int32_equal(var(index), var(index + 1)),
                 true,
             );
         }
@@ -33,13 +33,13 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &goal_bytes,
+                    &stored(goal_bytes.clone())
                 ));
                 assert!(context.proves_loadable_region_from_range(
                     &base,
-                    &range_bytes,
+                    view(&range_bytes),
                     &base,
-                    &goal_bytes,
+                    view(&goal_bytes)
                 ));
             }
         });
@@ -59,7 +59,7 @@ fn filing_a_loadable_fact_in_a_fork_shares_every_other_block() {
         point: Default::default(),
         memory: memory.clone(),
         base: Address::symbolic(Variable(9_330_000 + id)),
-        bytes: (span(var(id))).into(),
+        bytes: stored(span(var(id))),
         wide: false,
     };
     let mut parent = PureFactContext::new();
@@ -112,15 +112,24 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
         )
     };
     let load_condition = |id: u64| {
-        crate::kernel::KernelFloatType::Float64.comparison(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-                Box::new(pointer(id)),
-                crate::kernel::LoadKind::Float64,
-            ),
-            var(id),
-            crate::kernel::ComparisonOperator::Equal,
+        use crate::kernel::{KernelFloatType, KernelTerm, KernelType, StoredConditionTerm};
+        let format = KernelFloatType::Float64;
+        let read = KernelTerm::float_read(
+            format,
+            ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+            pointer(id).shared().clone(),
+        );
+        let variable =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+        StoredConditionTerm::from_root(
+            KernelTerm::float_compare(
+                format,
+                crate::kernel::ComparisonOperator::Equal,
+                [read, variable],
+            )
+            .unwrap(),
         )
+        .unwrap()
     };
     let key = |id: u64| {
         let pointer = pointer(id);
@@ -178,16 +187,12 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let pointer = Address::symbolic(Variable(9_330_000));
-    let read = OldMachineTerm::read_named(
-        ProgramPoint::at(&memory),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
+    let read = int32_read(ProgramPoint::at(&memory), pointer.clone());
     for count in [16, 32, 64] {
         let mut facts = PureFactContext::new();
         for i in 0..count {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(read.clone(), var(9_331_000 + i)),
+                root_condition::int32_equal(read.clone(), var(9_331_000 + i)),
                 true,
             );
         }
@@ -200,7 +205,7 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
         assert!(work <= 1);
         assert_eq!(
             facts.decide_boolean_operand(
-                StoredConditionTerm::int32_equal(read.clone(), var(9_331_000)).producer_view()
+                root_condition::int32_equal(read.clone(), var(9_331_000)).producer_view()
             ),
             Some(true)
         );

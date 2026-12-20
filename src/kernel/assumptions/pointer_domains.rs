@@ -121,12 +121,13 @@ impl PureFactContext {
         available: &MemoryRange,
     ) -> bool {
         self.access_provenance_matches_span(required, available, |bounds| {
+            let zero = KernelTerm::int32_literal(0);
             self.pointer_access_in_range(
                 pointer,
                 bytes,
                 bounds.start(),
-                &0u32.into(),
-                bounds.width(),
+                super::RangeBound::View(MachineOperandView::Shared(&zero)),
+                super::RangeBound::View(bounds.width().into()),
                 1,
             )
         }) || required.1.is_some_and(|owner| {
@@ -153,13 +154,14 @@ impl PureFactContext {
         self.access_provenance_matches_span(required, available, |bounds| {
             // Check both ends as positions, allowing one-past, at the range's
             // own width and coordinate system.
+            let zero = KernelTerm::int32_literal(0);
             endpoints().all(|endpoint| {
                 self.pointer_access_in_range(
                     &endpoint,
                     0,
                     bounds.start(),
-                    &0u32.into(),
-                    bounds.width(),
+                    super::RangeBound::View(MachineOperandView::Shared(&zero)),
+                    super::RangeBound::View(bounds.width().into()),
                     1,
                 )
             })
@@ -199,9 +201,9 @@ mod tests {
         parent
             .clone()
             .with_address(parent.address().offset_by_bytes(4))
-            .with_bounds(Some(SubobjectBounds::new(
+            .with_bounds(Some(SubobjectBounds::constant(
                 parent.address().offset_by_bytes(4),
-                4u32.into(),
+                4,
             )))
     }
 
@@ -309,11 +311,13 @@ mod tests {
 
     #[test]
     fn admitted_selected_domain_matches_only_covered_authority() {
+        use crate::kernel::test_terms::{int32_literal, stored};
         let _session = crate::kernel::VerificationSession::enter();
         let parent = pointer(997_021);
         let selected = member(&parent);
         let returned = pointer(997_022);
-        let held = MemoryRange::from_pointer_value(&selected, 0u32.into(), 1u32.into(), 4);
+        let held =
+            MemoryRange::from_pointer_value(&selected, &int32_literal(0), &int32_literal(1), 4);
         let empty = PureFactContext::new();
         assert!(!empty.access_provenance_match(returned.access_provenance(), &held));
         let facts = equal(empty.clone(), &returned, &selected);
@@ -348,15 +352,24 @@ mod tests {
             4,
             &facts
         ));
-        let sibling = held.with_bounds(parent.address().clone(), 0u32.into(), 1u32.into());
+        let sibling = held.with_stored_bounds(
+            parent.address().clone(),
+            stored(int32_literal(0)),
+            stored(int32_literal(1)),
+        );
         assert!(!facts.access_provenance_match(returned.access_provenance(), &sibling));
-        let oversized = held.with_bounds(held.base().clone(), 0u32.into(), 2u32.into());
+        let oversized = held.with_stored_bounds(
+            held.base().clone(),
+            stored(int32_literal(0)),
+            stored(int32_literal(2)),
+        );
         assert!(!facts.access_provenance_match(returned.access_provenance(), &oversized));
         assert!(!empty.access_provenance_match(returned.access_provenance(), &held));
 
         // Coalescing adjacent holdings can leave one supplier whose carrier
         // names the parent, with no selected bounds of its own.
-        let parent_range = MemoryRange::from_pointer_value(&parent, 0u32.into(), 2u32.into(), 4);
+        let parent_range =
+            MemoryRange::from_pointer_value(&parent, &int32_literal(0), &int32_literal(2), 4);
         let resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(parent_range.clone()));
         let required = returned.access_provenance();
@@ -382,19 +395,22 @@ mod tests {
         let selected = member(&pointer(997_031));
         let returned = pointer(997_032);
         let facts = equal(PureFactContext::new(), &returned, &selected);
-        let held = MemoryRange::from_pointer_value_wide(
-            &selected,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1),
+        use crate::kernel::test_terms::{uint64_literal, uint64_range};
+        let held = uint64_range(
+            selected.address().clone(),
+            uint64_literal(0),
+            uint64_literal(1),
             4,
-        );
+        )
+        .with_pointer_carrier(&selected);
         assert!(facts.access_provenance_match(returned.access_provenance(), &held));
-        let outside = MemoryRange::from_pointer_value_wide(
-            &selected,
-            OldMachineTerm::uint64_constant(1 << 32),
-            OldMachineTerm::uint64_constant((1 << 32) + 1),
+        let outside = uint64_range(
+            selected.address().clone(),
+            uint64_literal(1 << 32),
+            uint64_literal((1 << 32) + 1),
             4,
-        );
+        )
+        .with_pointer_carrier(&selected);
         assert!(!facts.access_provenance_match(returned.access_provenance(), &outside));
     }
 }

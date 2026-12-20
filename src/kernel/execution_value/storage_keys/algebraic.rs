@@ -76,48 +76,11 @@ impl AlgebraicStorageKey {
             key
         })
     }
-    pub(super) fn matches_native_variable(&self, ty: &AlgebraicType, variable: Variable) -> bool {
-        let Node::List(parts) = &self.0.node else {
-            return false;
-        };
-        let [key_type, kind, key_var] = parts.as_slice() else {
-            return false;
-        };
-        matches!(&key_type.0.node, Node::Atom(Atom::Type(found)) if found == ty)
-            && matches!(&kind.0.node, Node::Atom(Atom::Tag(0)))
-            && matches!(&key_var.0.node, Node::Atom(Atom::Variable(found)) if *found == variable)
+    /// The key's content hash, equal for equal keys: a bucket index for
+    /// maps that compare keys by equality, not by their structural order.
+    pub(in crate::kernel) fn fingerprint(&self) -> u64 {
+        self.0.fingerprint
     }
-
-    pub(in crate::kernel) fn matches_native_term(&self, value: &AlgebraicTerm) -> bool {
-        match &value.node {
-            AlgebraicTermNode::Variable(variable) => {
-                self.matches_native_variable(&value.algebraic_type, *variable)
-            }
-            _ => *self == Self::native(value),
-        }
-    }
-
-    pub(in crate::kernel) fn matches_native_field(&self, value: &AlgebraicValue) -> bool {
-        if let Some((ty, variable)) = Self::native_program_variable(value) {
-            let Node::List(parts) = &self.0.node else {
-                return false;
-            };
-            let [tag, payload] = parts.as_slice() else {
-                return false;
-            };
-            let Node::List(payload) = &payload.0.node else {
-                return false;
-            };
-            let [_, key] = payload.as_slice() else {
-                return false;
-            };
-            return matches!(tag.0.node, Node::Atom(Atom::Tag(0)))
-                && matches!(&key.0.node, Node::Atom(Atom::Program(ProgramStorageKey::Scalar(carrier, key)))
-                    if *carrier == ty && key.atom() == Some(&ScalarAtom::Variable(variable)));
-        }
-        *self == Self::native_field(value)
-    }
-
     fn native_program_variable(value: &AlgebraicValue) -> Option<(ProgramType, Variable)> {
         let AlgebraicValue::Program(program) = value else {
             return None;
@@ -170,10 +133,8 @@ impl AlgebraicStorageKey {
         use super::scalar::ArgumentKey;
 
         if let Some(carrier) = carrier {
-            let ArgumentKey::Program(value) = ArgumentKey::shared_machine(carrier) else {
-                unreachable!("a machine carrier keys as a program value")
-            };
-            return Self::list(vec![Self::tag(0), Self::program_payload(value)]);
+            let key = ProgramStorageKey::machine(carrier.ty(), carrier.arithmetic_root());
+            return Self::stored_program_field(&key);
         }
         if matches!(root.ty(), KernelType::Algebraic(_)) {
             return Self::list(vec![Self::tag(3), for_root(root)]);
@@ -273,7 +234,7 @@ impl AlgebraicStorageKey {
                         .collect(),
                 ),
             ]),
-            KernelTermNode::AlgebraicIf { arguments } => parts.extend([
+            KernelTermNode::If { arguments } => parts.extend([
                 Self::tag(4),
                 Self::atom(Atom::Condition(condition_for_root(&arguments[0]))),
                 for_root(&arguments[1]),
@@ -291,13 +252,9 @@ impl AlgebraicStorageKey {
         }
         Self::list(parts)
     }
-    /// The key of an algebraic call argument, built from the root the
-    /// argument imported once.
+    /// The key of an algebraic call argument, built once by the argument.
     pub(in crate::kernel) fn argument_native(value: &crate::kernel::AlgebraicArgument) -> Self {
-        if let AlgebraicTermNode::Variable(variable) = &value.node {
-            return Self::variable(&value.algebraic_type, *variable);
-        }
-        for_root(value.key_root())
+        value.storage_key().clone()
     }
     pub(in crate::kernel) fn native(value: &AlgebraicTerm) -> Self {
         if let AlgebraicTermNode::Variable(variable) = &value.node {
@@ -430,7 +387,7 @@ fn dependencies(root: &KernelTerm) -> Vec<&KernelTerm> {
     let children: Vec<&KernelTerm> = match root.node() {
         KernelTermNode::Constructor(c) => c.fields.iter().collect(),
         KernelTermNode::AlgebraicCall(c) => c.arguments.iter().collect(),
-        KernelTermNode::AlgebraicIf { arguments } => arguments[1..].iter().collect(),
+        KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
         KernelTermNode::Match(m) => m
             .arguments
             .iter()

@@ -18,10 +18,6 @@
 //! the one signed overflow, `MIN / -1`.
 
 use super::representation::{self, Division};
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::{
     IntegerTerm, KernelMachineLiteral, MachineIntegerType, Proposition, SharedMachineIntegerTerm,
 };
@@ -42,7 +38,7 @@ fn unsigned_constant(literal: &KernelMachineLiteral) -> Option<BigInt> {
 
 /// A count literal keeps its own promoted type, which need not be the
 /// shifted operand's type (for example a uint64 shifted by an int32 literal).
-pub(crate) fn constant_shift_count(count: crate::kernel::MachineOperandView<'_>) -> Option<u32> {
+pub fn constant_shift_count(count: crate::kernel::MachineOperandView<'_>) -> Option<u32> {
     let literal = count.written_literal()?;
     let (format, _) = literal.written_bits();
     literal.constant_at(format)?.to_integer().to_u32()
@@ -65,20 +61,16 @@ pub(crate) fn positive_literal_remainder_divisor(
 /// `upper` selects the upper bound. A value that is no such operation, a
 /// divisor that is not a positive constant of the value's format, a shift
 /// by the width or more, an unsigned remainder's lower bound, and a format
-/// with no division nodes (`representation::word_division`) have none.
-pub(crate) fn operation_bound(
-    value: &SharedMachineIntegerTerm,
-    upper: bool,
-) -> Option<Proposition> {
+/// with no division nodes (`representation::view_division`) have none.
+pub fn operation_bound(value: &SharedMachineIntegerTerm, upper: bool) -> Option<Proposition> {
     let ty = value.ty();
-    let format = ty.format();
-    let signed = format.is_signed();
+    let signed = ty.is_signed();
     let (division, [operand, divisor]) = representation::view_division(ty, value.operand_view())?;
     let divisor = divisor.written_literal()?;
     let divisor = match division {
         Division::ShiftRight => {
             let amount = usize::try_from(unsigned_constant(&divisor)?).ok()?;
-            if amount >= usize::try_from(format.bits()).ok()? {
+            if amount >= usize::try_from(ty.bits()).ok()? {
                 return None;
             }
             BigInt::one() << amount
@@ -127,8 +119,12 @@ mod tests {
     use crate::kernel::MachineBinaryOp;
     use crate::kernel::{MachineIntegerType, Variable};
 
-    fn machine(ty: MachineIntegerType, value: OldMachineTerm) -> SharedMachineIntegerTerm {
-        SharedMachineIntegerTerm::intern(ty, value)
+    use crate::kernel::{
+        KernelTerm,
+        test_terms::{int32_literal, machine_binary, machine_literal, machine_variable},
+    };
+    fn machine(ty: MachineIntegerType, value: KernelTerm) -> SharedMachineIntegerTerm {
+        SharedMachineIntegerTerm::from_shared(ty, value).unwrap()
     }
 
     fn less_equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
@@ -151,22 +147,15 @@ mod tests {
 
     #[test]
     fn a_signed_quotient_is_within_its_divisor_of_its_operand_either_way() {
-        for (ty, word, divisor) in [
-            (
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(Variable(173_001)),
-                OldMachineTerm::constant(8),
-            ),
-            (
-                MachineIntegerType::Int64,
-                OldMachineTerm::var(Variable(173_001)),
-                OldMachineTerm::int64_constant(8),
-            ),
-        ] {
-            let operand = IntegerTerm::from_machine(ty, word.clone()).unwrap();
+        for ty in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
+            let word = machine_variable(ty, Variable(173_001));
+            let divisor = machine_literal(ty, 8);
+            let operand =
+                IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Shared(&word))
+                    .unwrap();
             let quotient = machine(
                 ty,
-                representation_quotient(ty, word.clone(), divisor.clone()),
+                machine_binary(ty, MachineBinaryOp::Divide, word.clone(), divisor.clone()),
             );
             // `8 * q - 7 <= x` and `x <= 8 * q + 7`: truncation toward zero
             // leaves a remainder with the sign of `x`.
@@ -181,17 +170,12 @@ mod tests {
             // A remainder lies in `-7..=7`.
             let remainder = machine(
                 ty,
-                match ty {
-                    MachineIntegerType::Int32 => {
-                        binary_node!(Int32, Remainder, word.clone(), divisor.clone(),)
-                    }
-                    _ => OldMachineTerm::written_binary(
-                        MachineIntegerType::Int64,
-                        MachineBinaryOp::Remainder,
-                        word.clone(),
-                        divisor.clone(),
-                    ),
-                },
+                machine_binary(
+                    ty,
+                    MachineBinaryOp::Remainder,
+                    word.clone(),
+                    divisor.clone(),
+                ),
             );
             let observed = IntegerTerm::Machine(remainder.clone());
             assert_eq!(
@@ -205,17 +189,12 @@ mod tests {
             // An arithmetic shift is the floor: `8 * (x >> 3) <= x`.
             let shifted = machine(
                 ty,
-                match ty {
-                    MachineIntegerType::Int32 => {
-                        binary_node!(Int32, ShiftRight, word.clone(), OldMachineTerm::constant(3),)
-                    }
-                    _ => OldMachineTerm::written_binary(
-                        MachineIntegerType::Int64,
-                        MachineBinaryOp::ShiftRight,
-                        word.clone(),
-                        OldMachineTerm::constant(3),
-                    ),
-                },
+                machine_binary(
+                    ty,
+                    MachineBinaryOp::ShiftRight,
+                    word.clone(),
+                    int32_literal(3),
+                ),
             );
             assert_eq!(
                 operation_bound(&shifted, false),
@@ -228,36 +207,25 @@ mod tests {
         }
     }
 
-    fn representation_quotient(
-        ty: MachineIntegerType,
-        word: OldMachineTerm,
-        divisor: OldMachineTerm,
-    ) -> OldMachineTerm {
-        match ty {
-            MachineIntegerType::Int32 => {
-                binary_node!(Int32, Divide, word, divisor)
-            }
-            _ => OldMachineTerm::written_binary(
-                MachineIntegerType::Int64,
-                MachineBinaryOp::Divide,
-                word,
-                divisor,
-            ),
-        }
-    }
-
     #[test]
     fn a_signed_divisor_is_read_at_its_format() {
         // The word `0xfffffff8` is `-8` in `int32`, which bounds nothing,
         // though its unsigned reading is a large positive number.
-        let x = OldMachineTerm::var(Variable(173_002));
-        for divisor in [
-            OldMachineTerm::constant(-8i32 as u32),
-            OldMachineTerm::constant(0),
-        ] {
+        let x = machine_variable(MachineIntegerType::Int32, Variable(173_002));
+        for divisor in [int32_literal(-8i32 as u32), int32_literal(0)] {
             for word in [
-                binary_node!(Int32, Divide, x.clone(), divisor.clone()),
-                binary_node!(Int32, Remainder, x.clone(), divisor.clone()),
+                machine_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Divide,
+                    x.clone(),
+                    divisor.clone(),
+                ),
+                machine_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Remainder,
+                    x.clone(),
+                    divisor.clone(),
+                ),
             ] {
                 let value = machine(MachineIntegerType::Int32, word);
                 assert_eq!(operation_bound(&value, false), None);
@@ -268,11 +236,11 @@ mod tests {
         for amount in [32u32, -1i32 as u32] {
             let value = machine(
                 MachineIntegerType::Int32,
-                binary_node!(
-                    Int32,
-                    ShiftRight,
+                machine_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::ShiftRight,
                     x.clone(),
-                    OldMachineTerm::constant(amount),
+                    int32_literal(amount),
                 ),
             );
             assert_eq!(operation_bound(&value, true), None);

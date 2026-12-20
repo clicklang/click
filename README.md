@@ -197,9 +197,8 @@ to change the global fallback. Without either, Click runs the launcher version.
 removes one.
 
 C is built in. `click add cpp` and `click add rust` add the C++ and Rust front
-ends, which prepare compiler imports (C++ on Linux x86-64 and macOS arm64,
-Rust on Linux x86-64), to the version that
-runs; `click languages` lists them. A new version from `click upgrade` or
+ends to the running version on Linux x86-64 GNU and macOS arm64.
+`click languages` lists them. A new version from `click upgrade` or
 `click version add` gets the same languages. To add them while installing, set
 `CLICK_LANGUAGES`:
 
@@ -251,6 +250,8 @@ to publish. The `site-preview` workflow builds them for validation only.
 Click verifies existing C as written: a proof failure is not permission to
 refactor working C into a verifier-friendly shape
 ([What Click proves](docs/concepts/what-click-proves.md#existing-c-comes-first)).
-`scripts/check.sh` is the full gate that CI runs. Read the
+`scripts/check.sh` is the full gate that CI runs. See the
+[8 GB setup](docs/internals/testing.md#memory-and-disk-in-cloud-sessions)
+to run it without swap and require both frontends. Read the
 [contribution workflow](docs/internals/contributing.md) before opening a pull
 request; agents also follow [AGENTS.md](AGENTS.md).

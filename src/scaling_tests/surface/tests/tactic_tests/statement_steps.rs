@@ -141,7 +141,7 @@ void write(struct job *job, int32 *dest) {
         have separate(statement({index}).footprint, memory(job->output)) by {{
             close();
         }}
-        preserve(memory(job->output), statement({index}));
+        close();
     }}
 "#
             ));
@@ -177,11 +177,11 @@ void write(struct job *job, int32 *dest) {
 /// input facts; count kernel executions and charged work, not wall time.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: nine prepared-call proofs across contract and context sizes"]
+#[ignore = "nightly: twelve prepared-call proofs across contract and context sizes"]
 fn prepared_call_obligations_execute_once_as_contract_and_context_grow() {
     for mode in ["bare", "by", "requires"] {
         let mut samples = Vec::new();
-        for size in [1, 8, 32] {
+        for size in [1, 4, 8, 32] {
             let conditions = (1..=size)
                 .map(|n| format!("ensures result != -{n};\n"))
                 .collect::<String>();
@@ -216,15 +216,13 @@ int32 caller(int32 a, int32 unrelated) {{
 }}
 "#
             );
+            let sources = [(
+                "call.c",
+                "int32 caller(int32 a, int32 unrelated) { return callee(a); }",
+            )];
             let ((result, work), events) = crate::instrumentation::collect(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
-                    verify_c_sources(
-                        &source,
-                        &[(
-                            "call.c",
-                            "int32 caller(int32 a, int32 unrelated) { return callee(a); }",
-                        )],
-                    )
+                    verify_c_sources(&source, &sources)
                 })
             });
             result.unwrap_or_else(|error| panic!("{mode}, {size}: {error}"));
@@ -241,6 +239,18 @@ int32 caller(int32 a, int32 unrelated) {{
                 applications, 1,
                 "{mode}, {size}: a prepared call must not execute twice"
             );
+            if mode == "bare" && size == 1 {
+                let expanded = expand_function_proof_source(&source, &sources, "caller").unwrap();
+                without_implicit_solve_for_claim(
+                    &crate::surface::claim_labels::claim(
+                        &expanded,
+                        &sources,
+                        "ensures result == a",
+                    ),
+                    || verify_c_sources(&expanded, &sources).map_err(|e| e.report()),
+                )
+                .unwrap();
+            }
             samples.push((size, work));
         }
         eprintln!("prepared {mode} call work: {samples:?}");
@@ -1091,4 +1101,136 @@ fn check_word_store_source_publication(
             .all(|work| *work <= publication_work[0] + 36),
         "{lvalue} publication grew with RHS depth: {publication_work:?}"
     );
+}
+
+/// Keep the call and its selected contract fixed while adding unrelated
+/// premises. Check the written certificate independently of implicit solve.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: direct calls with expression domains and active views"]
+fn prepared_calls_collect_domains_and_write_bounds_once() {
+    let (view, files) = crate::surface::tests::expansion_tests::mdtest_sources(
+        "mdtests/verified_call_mixed_write_bounds.md",
+    );
+    let argument = r#"verifying "call.c";
+extern int32 callee(int32 x) {
+    requires x > 0;
+    ensures result == x;
+}
+int32 caller(int32 a, int32 spare) {
+    requires a >= 0;
+    requires a < 2147483647;
+    ensures result == a + 1;
+} by {
+    step();
+    step();
+    close();
+}"#;
+    for (name, c, proof, function) in [
+        (
+            "call.c",
+            "int32 caller(int32 a, int32 spare) { return callee(a + 1); }".to_string(),
+            argument.to_string(),
+            "caller",
+        ),
+        (
+            files[0].0.as_str(),
+            files[0].1.replace(
+                "read_saved(struct cells *p, int enabled)",
+                "read_saved(struct cells *p, int enabled, int spare)",
+            ),
+            view.replace(
+                "read_saved(struct cells* p, int32 enabled)",
+                "read_saved(struct cells* p, int32 enabled, int32 spare)",
+            ),
+            "read_saved",
+        ),
+    ] {
+        let sources = [(name, c.as_str())];
+        let work = [1, 4, 16, 64].map(|size| {
+            let spare = (1..=size)
+                .map(|k| format!("    requires spare != -{k};\n"))
+                .collect::<String>();
+            let start = proof.find(&format!("int32 {function}(")).unwrap();
+            let mut source = proof.clone();
+            source.insert_str(start + proof[start..].find("{\n").unwrap() + 2, &spare);
+            let (result, events) =
+                crate::instrumentation::collect(|| verify_c_sources(&source, &sources));
+            result.unwrap_or_else(|error| panic!("{function} {size}: {}", error.report()));
+            let calls = events
+                .iter()
+                .filter(|event| {
+                    matches!(event,
+                        crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                        if name == "verification statement: call"
+                    )
+                })
+                .count();
+            assert_eq!(calls, 1, "{function} {size}");
+            if size == 1 {
+                let label = crate::surface::claim_labels::claim(&source, &sources, "} ‸by");
+                let expanded =
+                    crate::surface::expand_c_claim_source_by_label(&source, &sources, &label)
+                        .unwrap();
+                without_implicit_solve_for_claim(
+                    &crate::surface::claim_labels::claim_after_expansion(
+                        &source, &expanded, &sources, &label,
+                    ),
+                    || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+                )
+                .unwrap();
+            }
+            events
+                .iter()
+                .find_map(|event| match event {
+                    crate::instrumentation::VerificationEvent::TacticFinished {
+                        tactic,
+                        work,
+                        ..
+                    } if tactic.tactic_name == "step" => Some(*work),
+                    _ => None,
+                })
+                .unwrap()
+        });
+        assert!(
+            work.iter().all(|&w| w <= work[0] + 8),
+            "{function}: {work:?}"
+        );
+    }
+}
+
+/// Repeated wrapper exchanges should retain the current body without
+/// reconstructing earlier folds or the surrounding call history.
+#[test]
+fn repeated_outcome_folds_keep_the_checked_cell() {
+    use crate::surface::{
+        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+    };
+    let (source, files) =
+        crate::surface::tests::expansion_tests::mdtest_sources("mdtests/fold_at_either_outcome.md");
+    let files = crate::source::source_refs(&files);
+    let operations = "fold(wrapper(p)); with(wrapper(p)) { check_cell(p); } unfold(wrapper(p));\n";
+    let mut previous = None;
+    for count in [2, 4, 8] {
+        let repeated = source.replace(
+            "let c = fold(",
+            &format!("{}let c = fold(", operations.repeat(count)),
+        );
+        let expanded =
+            expand_c_claim_source(&repeated, &files, "sample", ContractProofClaim::Grouped)
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(
+            expanded.matches("with(wrapper(p))").count(),
+            count + 1,
+            "{expanded}"
+        );
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            without_implicit_solve(|| verify_c_sources(&expanded, &files))
+        });
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        if let Some(before) = previous {
+            assert!(work <= 3 * before, "{count} exchanges: {before} -> {work}");
+        }
+        previous = Some(work);
+    }
 }

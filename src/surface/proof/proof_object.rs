@@ -1,3 +1,4 @@
+use super::driver::branching::{ExecutionContinuation, ExecutionExit};
 use super::pure_theorems::{
     PureInductionSetup, PureStructuralInductionBranchSetup, PureTheoremContext,
 };
@@ -24,9 +25,6 @@ use std::sync::Arc;
 #[cfg(test)]
 thread_local! {
     static CHECKED_EXECUTION_INTERFACE_JOINS: std::cell::Cell<usize> = const {
-        std::cell::Cell::new(0)
-    };
-    static CHECKED_EXPANDED_EXECUTION_IFS: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
     };
     static FINALIZATION_VIEW_CONSTRUCTIONS: std::cell::Cell<usize> = const {
@@ -61,16 +59,6 @@ pub(in crate::surface) fn count_finalization_view_constructions<R>(
     let before = FINALIZATION_VIEW_CONSTRUCTIONS.with(std::cell::Cell::get);
     let result = operation();
     let after = FINALIZATION_VIEW_CONSTRUCTIONS.with(std::cell::Cell::get);
-    (result, after - before)
-}
-
-#[cfg(test)]
-pub(in crate::surface) fn count_checked_expanded_execution_ifs<R>(
-    operation: impl FnOnce() -> R,
-) -> (R, usize) {
-    let before = CHECKED_EXPANDED_EXECUTION_IFS.with(std::cell::Cell::get);
-    let result = operation();
-    let after = CHECKED_EXPANDED_EXECUTION_IFS.with(std::cell::Cell::get);
     (result, after - before)
 }
 
@@ -466,14 +454,12 @@ pub(super) struct ProofScope<'a> {
     structure: Box<ProofScopeStructure>,
     body: Proof<'a>,
     introduced_facts: Vec<Proposition>,
-    /// The selected producer judgment and its consumed implication prefix.
-    /// Shared metadata; source-step descendants never copy the original goal.
-    loop_entry_goal: Option<(Arc<crate::kernel::ProofObligation>, usize)>,
 }
 
 #[derive(Clone)]
 enum ProofScopeStructure {
     Have {
+        name: Option<String>,
         proposition: SyntaxProposition,
         kernel: Proposition,
     },
@@ -519,11 +505,19 @@ impl CheckedFocusedTransition {
     }
 }
 
+/// The kernel proposition fixes the meaning. The written form supplies
+/// binder names and program-point selectors for projection and printing.
+struct NamedFact {
+    kernel: Proposition,
+    written: SyntaxProposition,
+}
+
 /// Proof-local surface names introduced by checked refinements such as
-/// `choose`. The persistent map makes forks and one local binding logarithmic;
+/// `obtain`. The persistent map makes forks and one local binding logarithmic;
 /// the counter is branch-local scalar freshness state.
 #[derive(Clone, Default)]
 struct ProofLocals {
+    named_facts: PersistentBinderMap<Arc<NamedFact>>,
     values: PersistentBinderMap<SyntaxTerm>,
     value_names: binding_names::BindingNames,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -541,10 +535,6 @@ struct ProofLocals {
     next_choice_variable: u64,
     /// Induction declarations and case witnesses belong to the current proof
     /// scope, independently of other open branches.
-    /// Producer names needed to spell retained facts after a match arm ends.
-    /// These are distinct from the authored lexical bindings in `values`.
-    retained_match_algebraic: PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
-    retained_match_integers: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     induction_active: bool,
     structural_induction_setup: Option<Arc<PureStructuralInductionBranchSetup>>,
 }
@@ -577,7 +567,9 @@ impl ProofLocals {
 }
 
 struct MaintenanceResourceScope {
-    resource: ResourceClause,
+    names: crate::surface::ProofScopeNames,
+    resource: OpenTarget,
+    source_index: usize,
     restoration: OpenResourceRestoration,
     enclosing: Option<Arc<Self>>,
 }
@@ -587,8 +579,12 @@ struct MaintenanceResourceScope {
 /// frontier state, certificate-construction metadata, and persistent branch evidence.
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
-    pub(in crate::surface::proof) call_exit: Option<MaintenanceCallExit>,
+    /// Number of enclosing C arm boundaries privately crossed and still
+    /// awaiting their certificate. A nested split starts at zero and its
+    /// certificate accounts for exactly its own boundary.
+    private_arm_depth: usize,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
+    pub(in crate::surface::proof) departures: PersistentMap<usize, Arc<OutcomeEvidence>>,
     pub(in crate::surface::proof) loop_return_proofs: PersistentMap<usize, PlannedLoopReturns>,
     /// The immutable states recorded at program points,
     /// which `at(selector, ...)` premises resolve against.
@@ -620,9 +616,7 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// Frontier-local loop clauses, paired with the kernel-owned verified
     /// rules and migrated across joins as arm deltas.
     pub(in crate::surface::proof) frontier_loop_clauses: FrontierLoopClauses,
-    pub(in crate::surface::proof) finished_by_loop_guard: bool,
-    /// A written split has no surviving execution arm.
-    pub(in crate::surface::proof) finished_execution_split: Option<&'static str>,
+    pub(in crate::surface::proof) continuation: ExecutionContinuation,
     /// Outcome tactics deferred during execution, applied in order at
     /// finalization; joins carry each arm's suffix.
     pub(in crate::surface::proof) post_execution_tactics:
@@ -657,8 +651,6 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// call postconditions keep the relation lazy so source expansion retains
     /// their anchored rewrites.
     pub(in crate::surface::proof) resource_unfolded: bool,
-    /// This temporary exit-match arm can retain only a checked refutation.
-    pub(in crate::surface::proof) refuting_exit_match_arm: bool,
     /// Where a source tactic's expansion is being captured on this path.
     pub(in crate::surface::proof) expansion: ExpansionCursor,
     pub(in crate::surface::proof) branch_path: PersistentSequence<String>,
@@ -754,11 +746,58 @@ pub(in crate::surface::proof) struct ExistentialProjectionLeaf {
 pub(in crate::surface::proof) type ExecutionProofState =
     KernelProofExecutionState<ExecutionProofPresentation>;
 
-impl ExecutionProofState {
-    pub(in crate::surface::proof) fn loop_return_proof(
+/// Surface presentation and bookkeeping for the kernel's execution state.
+/// Keeping this as an extension preserves the kernel state type at every
+/// proof transition, including transitions that return a fresh state.
+pub(super) trait ExecutionProofStateExt: Sized {
+    fn loop_return_proof(&self, path_index: usize) -> Option<&Arc<LoopReturnProof>>;
+    fn record_terminal_loop_return_proofs(
+        &mut self,
+        returns: &[Arc<LoopReturnProof>],
+    ) -> Result<(), ClickError>;
+    fn retain_terminal_statement_cases(
+        &mut self,
+        cases: Vec<(
+            Vec<Proposition>,
+            Vec<(Proposition, [crate::kernel::Address; 2])>,
+        )>,
+        state: ExecutionState,
+        point: ProgramPointRef,
+    );
+    fn departure(&self, path_index: usize) -> Option<&OutcomeEvidence>;
+    fn departure_id(&self, index: usize) -> Option<usize>;
+    fn departure_tactics(
         &self,
         path_index: usize,
-    ) -> Option<&Arc<LoopReturnProof>> {
+    ) -> Option<&PersistentSequence<DeferredPostExecutionTactic>>;
+    fn evidence_for_outcome(&self, path_index: usize) -> OutcomeEvidence;
+    fn view(&self) -> ExecutionView<'_>;
+    fn at_entry(
+        state: ExecutionState,
+        frontier: ExecutionFrontier,
+        recorded_states: RecordedStates,
+        surface_propositions: SurfacePropositionMap,
+        branch_path: PersistentSequence<String>,
+    ) -> Self;
+    fn at_entry_with_descent(
+        state: ExecutionState,
+        frontier: ExecutionFrontier,
+        recorded_states: RecordedStates,
+        surface_propositions: SurfacePropositionMap,
+        branch_path: PersistentSequence<String>,
+        function: &ProgramFunction,
+        environment: &ExecutionEnvironment,
+    ) -> Result<Self, ClickError>;
+    fn with_entry_core(
+        core: ExecutionProofCore,
+        recorded_states: RecordedStates,
+        surface_propositions: SurfacePropositionMap,
+        branch_path: PersistentSequence<String>,
+    ) -> Self;
+}
+
+impl ExecutionProofStateExt for ExecutionProofState {
+    fn loop_return_proof(&self, path_index: usize) -> Option<&Arc<LoopReturnProof>> {
         if let Some(proof) = self
             .presentation
             .outcome_evidence
@@ -775,7 +814,7 @@ impl ExecutionProofState {
             .get(return_index)
     }
 
-    pub(in crate::surface::proof) fn record_terminal_loop_return_proofs(
+    fn record_terminal_loop_return_proofs(
         &mut self,
         returns: &[Arc<LoopReturnProof>],
     ) -> Result<(), ClickError> {
@@ -800,7 +839,7 @@ impl ExecutionProofState {
         Ok(())
     }
 
-    pub(super) fn retain_terminal_statement_cases(
+    fn retain_terminal_statement_cases(
         &mut self,
         cases: Vec<(
             Vec<Proposition>,
@@ -827,7 +866,39 @@ impl ExecutionProofState {
             .into();
     }
 
+    fn departure(&self, path_index: usize) -> Option<&OutcomeEvidence> {
+        let id = self.core.departure_at(path_index)?;
+        self.presentation.departures.get(&id).map(AsRef::as_ref)
+    }
+
+    fn departure_id(&self, index: usize) -> Option<usize> {
+        self.core.departure_at(index).or_else(|| {
+            Some(
+                self.presentation
+                    .outcome_evidence
+                    .get(index)?
+                    .departure_tactics
+                    .as_ref()?
+                    .id,
+            )
+        })
+    }
+
+    fn departure_tactics(
+        &self,
+        path_index: usize,
+    ) -> Option<&PersistentSequence<DeferredPostExecutionTactic>> {
+        self.departure(path_index)
+            .or_else(|| self.presentation.outcome_evidence.get(path_index))?
+            .departure_tactics
+            .as_ref()
+            .map(|departure| &departure.tactics)
+    }
+
     fn evidence_for_outcome(&self, path_index: usize) -> OutcomeEvidence {
+        if let Some(departure) = self.departure(path_index) {
+            return departure.clone();
+        }
         self.presentation
             .outcome_evidence
             .get(path_index)
@@ -839,6 +910,7 @@ impl ExecutionProofState {
                 Some(evidence)
             })
             .unwrap_or_else(|| OutcomeEvidence {
+                departure_tactics: None,
                 terminal_statement_case: None,
                 checked_leaf_facts: self.presentation.checked_leaf_facts.clone(),
                 loop_return: self.loop_return_proof(path_index).cloned(),
@@ -854,7 +926,7 @@ impl ExecutionProofState {
     }
 
     /// The read-only execution data lowering and fixed-state proofs consult.
-    pub(in crate::surface::proof) fn view(&self) -> ExecutionView<'_> {
+    fn view(&self) -> ExecutionView<'_> {
         ExecutionView::new(
             &self.core.frontier,
             &self.presentation.recorded_states,
@@ -864,7 +936,7 @@ impl ExecutionProofState {
 
     /// The execution state at a proof's entry: the frontier's C state and
     /// effect facts with no branch decisions yet.
-    pub(in crate::surface::proof) fn at_entry(
+    fn at_entry(
         state: ExecutionState,
         frontier: ExecutionFrontier,
         recorded_states: RecordedStates,
@@ -879,7 +951,7 @@ impl ExecutionProofState {
         )
     }
 
-    pub(in crate::surface::proof) fn at_entry_with_descent(
+    fn at_entry_with_descent(
         state: ExecutionState,
         frontier: ExecutionFrontier,
         recorded_states: RecordedStates,
@@ -908,8 +980,9 @@ impl ExecutionProofState {
         Self::new(
             core,
             ExecutionProofPresentation {
-                call_exit: None,
+                private_arm_depth: 0,
                 loop_return_proofs: PersistentMap::default(),
+                departures: PersistentMap::default(),
                 maintenance_scope: None,
                 recorded_states,
                 surface_propositions,
@@ -918,8 +991,7 @@ impl ExecutionProofState {
                 listed_case_assumptions: PersistentSequence::default(),
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
-                finished_by_loop_guard: false,
-                finished_execution_split: None,
+                continuation: ExecutionContinuation::Ready,
                 post_execution_tactics: PersistentSequence::default(),
                 deferred_value_bindings: DeferredValueBindings::default(),
                 partitioned_post_execution_tactics: PersistentSequence::default(),
@@ -928,7 +1000,6 @@ impl ExecutionProofState {
                 invariant_closer_step: Default::default(),
                 region_solve: None,
                 resource_unfolded: false,
-                refuting_exit_match_arm: false,
                 expansion: ExpansionCursor::default(),
                 branch_path,
                 branch_surface_facts: PersistentOrderedSet::default(),
@@ -1071,10 +1142,215 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
         .map_err(|_| ClickError::new("terminal execution route identities exhausted"))
 }
 
+/// A completed `have` whose proof was needed to lower a later fork.
+/// Retain the checked proposition judgment as well as its written steps.
+pub(in crate::surface::proof) struct PreparedReturnHave {
+    structure: Box<ProofScopeStructure>,
+    state: KernelProofHandle,
+    node: Arc<ProofNode>,
+}
+impl PreparedReturnHave {
+    fn capture(scope: &ProofScope<'_>) -> Self {
+        Self {
+            structure: scope.structure.clone(),
+            state: scope.body.state.clone(),
+            node: scope.body.node.clone(),
+        }
+    }
+
+    pub(in crate::surface::proof) fn publish<'a>(
+        &self,
+        root: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let body = Proof {
+            state: self.state.clone(),
+            node: self.node.clone(),
+            ..root.clone()
+        };
+        ProofScope {
+            root,
+            body,
+            structure: self.structure.clone(),
+            introduced_facts: Vec::new(),
+        }
+        .join()
+    }
+}
+
+struct PreparedOpening {
+    opened: Vec<(Proposition, Variable, Sort)>,
+    opening: crate::kernel::proof::CheckedOpening,
+}
+
+enum ReturnStepKind {
+    Obtain(PreparedOpening),
+    Resource,
+    Open {
+        restoration: OpenResourceRestoration,
+        outer: PersistentBinderMap<SyntaxTerm>,
+    },
+}
+
+#[derive(Clone)]
+struct PartitionBinding {
+    scope: Option<usize>,
+    // The saved state already contains the path facts up to this offset.
+    next_fact: usize,
+    checked: Arc<PreparedReturnStep>,
+}
+
+/// The partitioner needs the binding to lower the fork. The arm consumes
+/// the same checked evidence in its own lexical and resource scope.
+pub(in crate::surface::proof) struct PreparedReturnStep {
+    state: KernelProofHandle,
+    delta: Vec<Proposition>,
+    certificate: ProofCertificate,
+    evidence: ReturnStepKind,
+}
+impl PreparedReturnStep {
+    fn check(
+        entry: Proof<'_>,
+        step: &DeferredPostExecutionTactic,
+        opening: Option<&Self>,
+    ) -> Result<Self, ClickError> {
+        let (checked, certificate, evidence) =
+            if let PostExecutionTactic::Leaf(ProofTactic::LetSatisfy(binding)) = &step.tactic {
+                let prepared = entry.prepare_opening(binding)?;
+                let state =
+                    entry.publish_checked_transition(entry.attach_opening(binding, &prepared)?)?;
+                let certificate =
+                    ProofCertificate::from_validated_steps(vec![ProofStep::LetSatisfy(
+                        binding.clone(),
+                    )]);
+                (
+                    entry.with_kernel_state(state),
+                    certificate,
+                    ReturnStepKind::Obtain(prepared),
+                )
+            } else if let PostExecutionTactic::Open { resource, .. } = &step.tactic {
+                let (opened, restoration) = entry.open_outcome_resource_scope(resource)?;
+                (
+                    opened,
+                    ProofCertificate::from_validated_steps(Vec::new()),
+                    ReturnStepKind::Open {
+                        restoration,
+                        outer: entry.surface_local_scope(),
+                    },
+                )
+            } else if let PostExecutionTactic::CloseOpen { resource, .. } = &step.tactic {
+                let Some(ReturnStepKind::Open { restoration, outer }) =
+                    opening.map(|open| &open.evidence)
+                else {
+                    return Err(entry.step_error("return scope lost its opening"));
+                };
+                let (closed, tail) = entry.close_return_scope(resource, restoration)?;
+                (
+                    closed.with_surface_local_scope(outer),
+                    tail.unwrap_or_else(|| ProofCertificate::from_validated_steps(Vec::new())),
+                    ReturnStepKind::Resource,
+                )
+            } else {
+                let (checked, certificate) =
+                    crate::surface::proof::claim_proofs::check_return_operation(
+                        entry.clone(),
+                        step,
+                        None,
+                    )?;
+                (checked, certificate, ReturnStepKind::Resource)
+            };
+        let delta = checked
+            .facts()
+            .introduced_since(entry.facts())
+            .ok_or_else(|| entry.step_error("binding lost its outcome facts"))?;
+        Ok(Self {
+            state: checked.state,
+            delta,
+            certificate,
+            evidence,
+        })
+    }
+
+    pub(in crate::surface::proof) fn restoration(&self) -> OpenResourceRestoration {
+        let ReturnStepKind::Open { restoration, .. } = &self.evidence else {
+            unreachable!("scope entry has an opening")
+        };
+        restoration.clone()
+    }
+
+    pub(in crate::surface::proof) fn resume<'a>(
+        &self,
+        arm: Proof<'a>,
+        step: &DeferredPostExecutionTactic,
+    ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
+        match &self.evidence {
+            ReturnStepKind::Obtain(prepared) => {
+                let PostExecutionTactic::Leaf(ProofTactic::LetSatisfy(binding)) = &step.tactic
+                else {
+                    unreachable!("opening belongs to its source occurrence")
+                };
+                let state =
+                    arm.publish_checked_transition(arm.attach_opening(binding, prepared)?)?;
+                return Ok((arm.with_kernel_state(state), self.certificate.clone()));
+            }
+            ReturnStepKind::Open { .. } | ReturnStepKind::Resource => {}
+        }
+        let end = arm.with_kernel_state(self.state.clone());
+        let facts = self.delta.iter().fold(arm.facts().clone(), |facts, fact| {
+            facts.with_kernel_checked_fact(fact.clone())
+        });
+        let state = end
+            .state
+            .replace_focused_obligation_and_facts(
+                end.focused_obligation()
+                    .expect("binding keeps its goal")
+                    .clone(),
+                facts,
+            )
+            .map_err(|_| arm.step_error("a checked binding lost its outcome"))?;
+        Ok((end.with_kernel_state(state), self.certificate.clone()))
+    }
+}
+
+pub(in crate::surface::proof) struct ReturnStepEvidence {
+    pub(in crate::surface::proof) certificate: ProofCertificate,
+    locals: Arc<ProofLocals>,
+}
+impl ReturnStepEvidence {
+    pub(in crate::surface::proof) fn new(
+        proof: &Proof<'_>,
+        certificate: ProofCertificate,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            locals: Arc::new(proof.state.locals().clone()),
+            certificate,
+        })
+    }
+}
+
+/// A checked route enters an arm or takes the single edge from a join.
+/// These are distinct even when the join has just one surviving arm.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+pub(in crate::surface::proof) enum ReturnEdge {
+    Arm(usize, usize),
+    Join(usize),
+}
+
 /// Keeps source order for certificate stitching and an exact-condition index
 /// for case selection. Looking up one condition never walks path history.
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
+    return_sites: PersistentSequence<ReturnEdge>,
+    checked_joins: PersistentMap<usize, Arc<CheckedReturnJoin>>,
+    /// Shared successors that other arms reached or checked facts eliminated.
+    resolved: crate::persistent::PersistentSet<usize>,
+    opened_scopes: PersistentMap<usize, ReturnScopeEvidence>,
+    sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
+    sequence_locals: Option<Arc<ProofLocals>>,
+    // Only lives during descent. Cleared before a leaf is published.
+    partition_binding: Option<PartitionBinding>,
+    // Identical guard syntax may refer to distinct local witnesses.
+    bound_guards: PersistentMap<usize, bool>,
+    departed: bool,
     ordered: PersistentSequence<ExecutionBranchDecision>,
     /// The arm each terminal route's split took, recorded when the arm
     /// opens so every path the arm completes shares it.
@@ -1412,8 +1688,15 @@ struct TerminalStatementCase {
     point: ProgramPointRef,
 }
 
+struct Departure {
+    id: usize,
+    cases: PersistentSequence<CaseAssumption>,
+    tactics: PersistentSequence<DeferredPostExecutionTactic>,
+}
+
 #[derive(Clone)]
 pub(super) struct OutcomeEvidence {
+    departure_tactics: Option<Arc<Departure>>,
     terminal_statement_case: Option<Arc<TerminalStatementCase>>,
     checked_leaf_facts: Option<Arc<CheckedLeafFacts>>,
     loop_return: Option<Arc<LoopReturnProof>>,
@@ -1424,7 +1707,7 @@ pub(super) struct OutcomeEvidence {
     branch_decisions: ExecutionBranchDecisions,
     match_arms: OutcomeMatchArms,
     /// Ordinary exhaustiveness proofs completed before either case arm.
-    case_obligations: PersistentMap<usize, Arc<ProofCertificate>>,
+    case_obligations: PersistentMap<usize, Arc<(Proposition, ProofCertificate)>>,
     /// Explicit source haves already checked while preparing a later split.
     checked_haves: PersistentMap<usize, Arc<ProofCertificate>>,
     surface_propositions: SurfacePropositionMap,
@@ -1437,9 +1720,27 @@ pub(super) struct OutcomeEvidence {
 type Obligation = KernelBranchObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 
 type KernelProofHandle = KernelProofObject<ProofLocals, Obligation, ExecutionProofState>;
+type GoalSpellingState =
+    std::sync::Weak<crate::kernel::proof::ProofState<ProofLocals, Obligation, ExecutionProofState>>;
+
+thread_local! {
+    /// The last goal spelling raised, for [`Proof::goal_spelling`], with the
+    /// state and branch it was raised in. The state is held weakly: its
+    /// identity is not reused while remembered, and a finished verification's
+    /// facts are not kept alive by the memo.
+    static GOAL_SPELLING: std::cell::RefCell<Option<(GoalSpellingState, BranchId, bool, Option<SyntaxProposition>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 type PropositionObligation =
     KernelPropositionObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 type OutcomeObligation = FunctionOutcomeObligation<Arc<OutcomeProofData>>;
+
+/// Only a normal return binds `result`. On a throw the stored value
+/// belongs to `exception` and is available through the outcome locals.
+fn normal_outcome_result(goal: &OutcomeObligation) -> Option<FixedStateResult<'_>> {
+    (!goal.data.core.is_exceptional).then_some(FixedStateResult::Retained(&goal.data.core.result))
+}
 
 /// Opaque diagnostic view over the same persistent kernel handle used by the
 /// checker. Formatting happens only when the terminal error message is read.
@@ -1503,7 +1804,7 @@ impl DiagnosticNaming {
     }
 }
 
-/// The C values the proof's own binders name: `let`, `choose`, `obtain`
+/// The C values the proof's own binders name: `let`, `obtain`
 /// and `unfold` bindings. Diagnostics and premise raising both name values
 /// through these, so a report and a citation agree.
 fn proof_local_program_values(
@@ -1729,17 +2030,10 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
 fn diagnostic_arithmetic_word(
     value: &ProgramValue,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::{FloatOperandView, MachineOperandView};
-
-    if let Some((_, word)) = value.written_integer_operand() {
-        return Some(word);
-    }
-    match value {
-        ProgramValue::Bool(word) => Some(word.operand_view()),
-        value => FloatOperandView::from_value(value)?
-            .written_input()
-            .map(MachineOperandView::Old),
-    }
+    use crate::surface::proof_diagnostics::render;
+    render::diagnostic_arithmetic_word(value).or_else(|| {
+        crate::kernel::FloatOperandView::from_value(value).map(render::float_label_operand)
+    })
 }
 
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
@@ -1770,9 +2064,8 @@ fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<V
     }
     if let Some(float) = value.float() {
         return float.variable().or_else(|| {
-            crate::surface::proof_diagnostics::render::diagnostic_machine_binder(
-                float.written_input()?.into(),
-            )
+            use crate::surface::proof_diagnostics::render;
+            render::diagnostic_machine_binder(render::float_label_operand(float))
         });
     }
     diagnostic_value_variable(&value.native())
@@ -1839,14 +2132,7 @@ impl DiagnosticSourceValue {
             if let Some(variable) = float.variable() {
                 return Some(Self::Variable(variable, float.format().program_type()));
             }
-            if let crate::kernel::FloatOperandView::Shared(root) = float
-                && let crate::kernel::KernelTermNode::FloatRead(read) = root.node()
-            {
-                return Some(Self::Read((read.clone(), float.format().load_kind())));
-            }
-            return crate::kernel::MachineOperandView::Old(float.written_input()?)
-                .written_cell()
-                .map(Self::Read);
+            return float.written_cell().map(Self::Read);
         }
         if let Some(root) = value.shared() {
             match (root.ty(), root.node()) {
@@ -2161,7 +2447,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
         }
     }
 
-    fn written_goal(&self) -> Option<&SyntaxProposition> {
+    fn written_goal_text(&self) -> Option<String> {
         let branch = self
             .0
             .state()
@@ -2173,6 +2459,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
         (!goal.generated_surface)
             .then_some(goal.surface.as_deref())
             .flatten()
+            .map(|surface| WrittenGoal::new(surface).source_text())
     }
 
     fn premises(&self, limit: usize) -> Vec<&Proposition> {
@@ -2594,33 +2881,29 @@ impl Proof<'_> {
     ) -> Option<String> {
         let scope = crate::surface::proof::attempt::search_scope("diagnostic spelling");
         let text = crate::instrumentation::without_charging(|| {
-            let text = |surface: &SyntaxProposition| {
-                let text = crate::surface::printing::source_click_proposition(surface);
-                (!text.contains("__click_")
-                    && crate::surface::parser::has_valid_source_tokens(&text))
-                .then_some(text)
-            };
             let exact_source = |surface: &SyntaxProposition| {
-                let text = text(surface)?;
-                let lowered = self.lower_proposition_spelling(surface).ok()?;
-                crate::kernel::fact_stability::same_up_to_binders(&lowered, proposition)
-                    .then_some(text)
+                written_goal::checked_source_text(self, surface, proposition)
             };
             if self.goal() == Some(proposition)
-                && let Some(text) = self.surface_goal().and_then(exact_source)
+                && let Some(text) = self
+                    .written_goal()
+                    .and_then(|written| written.source_text_lowering_to(self, proposition))
             {
                 return Some(text);
             }
             if let Some(text) = self
                 .local_surface_facts()
                 .recorded_surface(proposition)
-                .or_else(|| self.premise_surface_facts()?.recorded_surface(proposition))
+                .or_else(|| {
+                    self.context_surface_propositions()?
+                        .recorded_surface(proposition)
+                })
                 .and_then(exact_source)
             {
                 return Some(text);
             }
             let surface = self.structural_goal_spelling(proposition)?;
-            text(&surface)
+            written_goal::valid_source_text(&surface)
         });
         drop(scope.finish());
         text
@@ -2834,8 +3117,6 @@ pub(in crate::surface::proof) struct FixedStateOperationView<'p> {
     pub(in crate::surface::proof) surface_propositions: &'p SurfacePropositionMap,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'p>,
     pub(in crate::surface::proof) theorem_environment: &'p TheoremEnvironment,
-    pub(in crate::surface::proof) original_requirements: &'p [Requirement],
-    pub(in crate::surface::proof) requirement_facts: FixedStateFacts<'p>,
 }
 
 impl<'p> FixedStateOperationView<'p> {
@@ -2852,8 +3133,6 @@ impl<'p> FixedStateOperationView<'p> {
             surface_propositions: context.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
-            original_requirements: context.original_requirements,
-            requirement_facts: context.requirement_facts,
         }
     }
 }
@@ -2875,10 +3154,6 @@ pub(in crate::surface::proof) struct OutcomeProofPresentation {
     /// The statement-entry anchor for premises naming a C local after it
     /// left scope, captured from the frontier at derivation.
     pub(in crate::surface::proof) premise_anchor: Option<ProgramPointRef>,
-    /// The lowered function-requirement facts in declaration order, captured
-    /// as the raw prefix of the drain's working set at derivation: `choose`
-    /// selects its source by requirement index, which persistent
-    /// deduplication would misalign.
     branch_decisions: ExecutionBranchDecisions,
     /// The checked call edges this outcome took, outermost `outcomes` first.
     /// `true` selects `returned`.
@@ -2886,7 +3161,8 @@ pub(in crate::surface::proof) struct OutcomeProofPresentation {
     /// The arm each `match` deferred after execution took on this path, by
     /// the match's source occurrence, with that arm's field bindings.
     pub(in crate::surface::proof) match_arms: OutcomeMatchArms,
-    pub(in crate::surface::proof) case_obligations: PersistentMap<usize, Arc<ProofCertificate>>,
+    pub(in crate::surface::proof) case_obligations:
+        PersistentMap<usize, Arc<(Proposition, ProofCertificate)>>,
     pub(in crate::surface::proof) checked_haves: PersistentMap<usize, Arc<ProofCertificate>>,
 }
 
@@ -2927,18 +3203,18 @@ pub(in crate::surface::proof) struct PropositionPresentation {
     /// An introduction reads it instead of inferring the Surface-to-kernel
     /// correspondence from a shape the written syntax happens to share.
     pub(in crate::surface::proof) introductions: GoalIntroductions,
-    /// The antecedents this goal's own introductions added to its fact
-    /// context, each retained as the checked Surface-to-kernel pair the
-    /// introduction consumed, plus the structural conjuncts of that pair.
-    /// A later citation of one of these facts reads the retained kernel
-    /// proposition instead of re-lowering the written antecedent under the
-    /// fact context the introduction changed.
-    pub(in crate::surface::proof) introduced_antecedents: IntroducedAntecedents,
+    /// How many antecedents this goal's own written-implication
+    /// introductions added to its fact context. `finish()` reads it to
+    /// refuse carrying an interface assumption into the enclosing goal.
+    pub(in crate::surface::proof) introduced_antecedents: usize,
     /// Checked per-child lowering records for a kernel conjunction assembled
     /// by the loop invariant body. The records retain the exact head chain
     /// that may wrap each child; they are consumed only by `both` when the
     /// generated Surface spelling needs that chain's written body.
     pub(in crate::surface::proof) both_children: Option<Arc<[BothChildPresentation; 2]>>,
+    /// Member boundaries and source sites for closing this exact loop
+    /// entry goal. An arm proving the same goal shares these records.
+    pub(in crate::surface::proof) loop_entry: Option<Arc<[LoopEntryMember]>>,
     /// Exact kernel parent retained by a checked witness refinement when its
     /// substituted Surface body cannot be lowered independently.
     pub(in crate::surface::proof) witness_refinement_kernel: Option<Proposition>,
@@ -2993,63 +3269,6 @@ impl GoalIntroductions {
             recorded: self.recorded.clone(),
             consumed: self.consumed.saturating_add(1),
         }
-    }
-}
-
-/// Checked Surface-to-kernel antecedent pairs retained by introductions on
-/// one goal, bucketed by a deterministic rendering of the Surface form. The
-/// bucket keeps the written form so a citation is accepted only on exact
-/// Surface equality, never on a rendering collision.
-pub(in crate::surface::proof) type IntroducedAntecedents =
-    PersistentMap<String, Arc<Vec<(SyntaxProposition, Proposition)>>>;
-
-/// The retained kernel form of `surface`, when an introduction on this goal
-/// added it. Work is one indexed lookup plus exact comparison inside the
-/// selected bucket.
-pub(in crate::surface::proof) fn retained_introduced_antecedent<'a>(
-    retained: &'a IntroducedAntecedents,
-    surface: &SyntaxProposition,
-) -> Option<&'a Proposition> {
-    retained
-        .get(&format!("{surface:?}"))?
-        .iter()
-        .find_map(|(written, kernel)| (written == surface).then_some(kernel))
-}
-
-/// Records one checked Surface-to-kernel antecedent pair and every
-/// structural conjunct pair it refines to. Refinement descends only where
-/// the written conjunction and the kernel conjunction agree, so each
-/// recorded pair remains an exact account of the introduction.
-pub(in crate::surface::proof) fn retain_introduced_antecedent(
-    retained: &IntroducedAntecedents,
-    surface: &SyntaxProposition,
-    kernel: &Proposition,
-) -> IntroducedAntecedents {
-    let key = format!("{surface:?}");
-    let mut bucket = retained
-        .get(&key)
-        .map_or_else(Vec::new, |bucket| bucket.as_ref().clone());
-    let retained = if bucket
-        .iter()
-        .any(|(written, recorded)| written == surface && recorded == kernel)
-    {
-        retained.clone()
-    } else {
-        bucket.push((surface.clone(), kernel.clone()));
-        retained.with_inserted(key, Arc::new(bucket))
-    };
-    match (kernel, surface_logical_children(surface, true)) {
-        (Proposition::And(left, right), Some((surface_left, surface_right))) => {
-            let retained = retain_introduced_antecedent(&retained, &surface_left, left);
-            retain_introduced_antecedent(&retained, &surface_right, right)
-        }
-        _ => retained,
-    }
-}
-
-impl KernelPropositionObligation<PropositionPresentation, Arc<OutcomeProofData>> {
-    fn kernel(&self) -> &Proposition {
-        self.proposition()
     }
 }
 
@@ -3232,27 +3451,13 @@ impl<'a> Proof<'a> {
         values
     }
 
-    pub(in crate::surface::proof) fn retained_match_algebraic_values(
-        &self,
-    ) -> &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression> {
-        &self.state().locals().retained_match_algebraic
-    }
-
-    pub(in crate::surface::proof) fn retained_match_integer_values(
-        &self,
-    ) -> &PersistentBinderMap<crate::kernel::SpecIntegerExpression> {
-        &self.state().locals().retained_match_integers
-    }
-
     pub(in crate::surface::proof) fn known_algebraic_value<
         Q: crate::surface::binders::BinderKey + ?Sized,
     >(
         &self,
         name: &Q,
     ) -> Option<&crate::kernel::SpecAlgebraicExpression> {
-        self.local_algebraic_values()
-            .get(name)
-            .or_else(|| self.state().locals().retained_match_algebraic.get(name))
+        self.local_algebraic_values().get(name)
     }
 
     pub(super) fn local_algebraic_values(
@@ -3271,6 +3476,33 @@ impl<'a> Proof<'a> {
             .locals()
             .checked_lowerings
             .recorded_surface(fact)
+    }
+
+    pub(super) fn has_named_facts(&self) -> bool {
+        !self.state.locals().named_facts.is_empty()
+    }
+
+    pub(super) fn named_fact(&self, surface: &SyntaxProposition) -> Option<&Proposition> {
+        self.fact_binding(surface).map(|binding| &binding.kernel)
+    }
+
+    pub(super) fn fact_spelling<'s>(
+        &'s self,
+        surface: &'s SyntaxProposition,
+    ) -> &'s SyntaxProposition {
+        self.fact_binding(surface)
+            .map_or(surface, |binding| &binding.written)
+    }
+
+    fn fact_binding(&self, surface: &SyntaxProposition) -> Option<&NamedFact> {
+        let SyntaxProposition::Value(SyntaxTerm::Binding(name)) = surface else {
+            return None;
+        };
+        self.state
+            .locals()
+            .named_facts
+            .get(name.as_str())
+            .map(AsRef::as_ref)
     }
 
     pub(super) fn local_surface_facts(&self) -> &SurfacePropositionMap {
@@ -3401,13 +3633,6 @@ impl<'a> Proof<'a> {
         self.state().locals().values.get(name)
     }
 
-    pub(super) fn has_proof_local_binding(&self, name: &SurfaceBinder) -> bool {
-        let locals = self.state().locals();
-        locals.values.contains_key(name)
-            || locals.integer_values.contains_key(name)
-            || locals.algebraic_values.contains_key(name)
-    }
-
     /// Every proof local in scope at this point, by name: a proof `match`
     /// arm's bindings, `let { ... } = unfold(...)` names, call-result binders, loop
     /// binders. Loop clauses written in this scope are resolved through it.
@@ -3464,16 +3689,17 @@ impl<'a> Proof<'a> {
         &self,
         state: BranchState,
         kernel: Proposition,
-        surface: Option<SyntaxProposition>,
         witness_refinement: bool,
     ) -> OpenBranch {
         let outcome = self.refinement_outcome();
+        // The refined goal is the raised kernel goal; no step edits a
+        // carried Surface copy (`docs/internals/raise-lower-principle.md`).
         let surface = if witness_refinement && kernel.literal_condition() == Some((false, true)) {
             Some(SyntaxProposition::Value(crate::surface::bool_literal(
                 false,
             )))
         } else {
-            surface.or_else(|| self.spelled_goal(&kernel))
+            self.spelled_goal(&kernel)
         };
         let presentation =
             self.refinement_presentation(surface, witness_refinement.then(|| kernel.clone()));
@@ -3497,10 +3723,10 @@ impl<'a> Proof<'a> {
         if crate::instrumentation::smart_tactic_active() {
             return self.structural_goal_spelling(goal);
         }
-        let recorded = (self).premise_surface_facts()?;
-        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
+        let recorded = self.context_surface_propositions()?;
+        crate::surface::proof::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
             || {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     self.local_surface_facts(),
                     goal,
@@ -3509,12 +3735,69 @@ impl<'a> Proof<'a> {
         )
     }
 
+    /// The focused goal's spelling, raised on demand from its kernel goal
+    /// (`docs/internals/raise-lower-principle.md`): a recorded fact that
+    /// states it, else its structural raising, checked to lower back to it.
+    /// For emitting a written step only; search decides from [`Self::goal`].
+    /// Routes ask for one goal's spelling repeatedly, so the last answer is
+    /// kept for its immutable proof state, focused goal and search mode.
+    #[inline(never)]
+    pub(in crate::surface::proof) fn goal_spelling(&self) -> Option<SyntaxProposition> {
+        let smart = crate::instrumentation::smart_tactic_active();
+        let remembered = GOAL_SPELLING.with(|memo| {
+            memo.borrow()
+                .as_ref()
+                .and_then(|(state, branch, mode, spelling)| {
+                    (self.state.has_state(state)
+                        && *branch == self.state.focused_branch()
+                        && *mode == smart)
+                        .then(|| spelling.clone())
+                })
+        });
+        if let Some(spelling) = remembered {
+            return spelling;
+        }
+        let goal = self.goal()?;
+        let spelling = self
+            .spelled_goal(goal)
+            .or_else(|| self.structural_goal_spelling(goal))
+            .map(|spelling| self.as_written_range(goal, spelling));
+        GOAL_SPELLING.with(|memo| {
+            *memo.borrow_mut() = Some((
+                self.state.state_reference(),
+                self.state.focused_branch(),
+                smart,
+                spelling.clone(),
+            ));
+        });
+        spelling
+    }
+
     /// Structural presentation from indexed names. Planning may use this for
     /// private query shapes; actual goals still pass the exact lowering check.
     pub(in crate::surface::proof) fn structural_proposition_candidate(
         &self,
         goal: &crate::kernel::KernelProposition,
     ) -> Option<SyntaxProposition> {
+        self.with_structural_raising(|site| site.proposition(goal))
+    }
+
+    /// The spelling of one machine operand of the goal, raised with the names
+    /// and states the goal's own raising uses. A route that reads an
+    /// operation from the kernel goal spells its operands this way.
+    pub(in crate::surface::proof) fn machine_operand_spelling(
+        &self,
+        operand: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<SyntaxTerm> {
+        self.with_structural_raising(|site| site.machine_operand(operand))
+    }
+
+    /// Runs `raise` with the names, states and scopes that raise a kernel
+    /// form at this proof's context.
+    fn with_structural_raising<T>(
+        &self,
+        raise: impl FnOnce(&super::surface_synthesis::RaisingSite<'_>) -> Option<T>,
+    ) -> Option<T> {
         let _binder_names = self.induction_binder_name_scope();
         use super::surface_synthesis as synthesis;
         let _binder_values =
@@ -3526,7 +3809,7 @@ impl<'a> Proof<'a> {
         };
         let _iterated = synthesis::IteratedProjectionScope::enter(resources);
         let _qualified = (self)
-            .premise_surface_facts()
+            .context_surface_propositions()
             .map(synthesis::QualifiedSynthesisScope::enter);
         synthesis::with_structural_goal_synthesis(|| match self.context.as_ref() {
             ProofContext::Pure(context) => {
@@ -3546,12 +3829,12 @@ impl<'a> Proof<'a> {
                     std::borrow::Cow::Owned(names)
                 };
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                    synthesis::synthesize_surface_proposition_with_names(
-                        goal,
-                        ParameterBinding::new(&[], &[]),
-                        &context.source_state,
-                        &names,
-                    )
+                    raise(&synthesis::RaisingSite {
+                        parameter_binding: ParameterBinding::new(&[], &[]),
+                        entry: None,
+                        state: &context.source_state,
+                        names: &names,
+                    })
                 })
             }
             ProofContext::FixedState(context) => {
@@ -3566,13 +3849,12 @@ impl<'a> Proof<'a> {
                 );
                 let (bound_variable_names, binder_names) = self.binder_variable_names();
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                    synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                        goal,
-                        context.parameter_binding,
-                        context.fixed_state.pre_state,
-                        context.fixed_state.state,
-                        &bound_variable_names,
-                    )
+                    raise(&synthesis::RaisingSite {
+                        parameter_binding: context.parameter_binding,
+                        entry: Some(context.fixed_state.pre_state),
+                        state: context.fixed_state.state,
+                        names: &bound_variable_names,
+                    })
                 })
             }
             ProofContext::Execution(_) => {
@@ -3621,14 +3903,53 @@ impl<'a> Proof<'a> {
                         .entry(variable)
                         .or_insert_with(|| SurfaceBinder::from("exception"));
                 }
+                // A returned 8- or 16-bit machine operation, which a Rust
+                // function computes at its own width, has no Surface
+                // spelling: contract arithmetic promotes narrow operands to
+                // `int`. A returned memory read is a value of the cell at a
+                // past statement, `at(statement(k).exit, local)`, which the
+                // contract spells `result`. Both are named `result` by their
+                // identity, where they were introduced. Every other returned
+                // term keeps its own spelling.
+                let result_term = if result_variable.is_some() {
+                    None
+                } else {
+                    view.fixed_state
+                        .result
+                        .map(crate::surface::FixedStateResult::to_stored)
+                        .as_ref()
+                        .and_then(|value| value.shared().cloned())
+                        .map(|term| match term.node() {
+                            crate::kernel::KernelTermNode::ProgramParameter { operand } => {
+                                operand.clone()
+                            }
+                            _ => term,
+                        })
+                        .filter(|term| {
+                            matches!(
+                                term.node(),
+                                crate::kernel::KernelTermNode::MachineBinary {
+                                    format: crate::kernel::MachineIntegerType::Int8
+                                        | crate::kernel::MachineIntegerType::Int16
+                                        | crate::kernel::MachineIntegerType::UInt8
+                                        | crate::kernel::MachineIntegerType::UInt16,
+                                    ..
+                                } | crate::kernel::KernelTermNode::MemoryLoad { .. }
+                            )
+                        })
+                };
                 synthesis::with_synthesis_result_variable(result_variable, || {
-                    synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                        synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                            goal,
-                            view.parameter_binding,
-                            view.fixed_state.pre_state,
-                            view.fixed_state.state,
-                            &bound_variable_names,
+                    synthesis::with_synthesis_result_term(result_term, || {
+                        synthesis::with_proof_binder_names(
+                            std::sync::Arc::new(binder_names),
+                            || {
+                                raise(&synthesis::RaisingSite {
+                                    parameter_binding: view.parameter_binding,
+                                    entry: Some(view.fixed_state.pre_state),
+                                    state: view.fixed_state.state,
+                                    names: &bound_variable_names,
+                                })
+                            },
                         )
                     })
                 })
@@ -3643,7 +3964,7 @@ impl<'a> Proof<'a> {
         candidate: &SyntaxProposition,
     ) -> Result<Proposition, ClickError> {
         super::execution_planning::without_open_obligation_probe(|| {
-            self.lower_surface_proposition_direct(candidate, "proposition spelling")
+            self.lower_surface_proposition(candidate, "proposition spelling")
         })
     }
 
@@ -3669,8 +3990,54 @@ impl<'a> Proof<'a> {
         goal: &Proposition,
     ) -> Option<SyntaxProposition> {
         let candidate = self.structural_proposition_candidate(goal)?;
+        self.checked_goal_spelling(goal, candidate)
+    }
+
+    fn checked_goal_spelling(
+        &self,
+        goal: &Proposition,
+        candidate: SyntaxProposition,
+    ) -> Option<SyntaxProposition> {
         let lowered = self.lower_proposition_spelling(&candidate).ok()?;
         crate::kernel::fact_stability::same_up_to_binders(&lowered, goal).then_some(candidate)
+    }
+
+    /// The focused goal's spelling as the range its lowering recorded it was
+    /// written as, `(lo..hi).all(|k| ...)`, rather than the universal and
+    /// membership guard both forms lower to. Any other goal keeps `spelling`.
+    fn as_written_range(
+        &self,
+        goal: &Proposition,
+        spelling: SyntaxProposition,
+    ) -> SyntaxProposition {
+        let written_range = self.proposition_obligation().is_some_and(|obligation| {
+            matches!(
+                obligation.introductions.head(),
+                Some(crate::kernel::LoweringIntroduction::WrittenUniversal { range: true, .. })
+            )
+        });
+        if !written_range {
+            return spelling;
+        }
+        // A wide range's `0u64 <= k` guard lowers to `true`: its start is
+        // the only unsigned bound that guard can have been.
+        let unsigned_start = match goal {
+            Proposition::ForAll { sort, .. }
+                if sort.machine_integer_type()
+                    == Some(crate::kernel::MachineIntegerType::UInt64) =>
+            {
+                Some(SyntaxTerm::ProgramExpression(
+                    crate::kernel::program_expression::uint64_literal(0),
+                ))
+            }
+            _ => None,
+        };
+        match written_range_spelling(&spelling, unsigned_start) {
+            // The range lowers to the kernel form its universal spelling
+            // did; the check keeps that spelling if it does not.
+            Some(range) => self.checked_goal_spelling(goal, range).unwrap_or(spelling),
+            None => spelling,
+        }
     }
 
     pub(in crate::surface::proof) fn conjunct_goal_spelling(
@@ -3708,8 +4075,9 @@ impl<'a> Proof<'a> {
                 surface_bindings: goal.surface_bindings.clone(),
                 generated_surface: goal.generated_surface,
                 introductions: GoalIntroductions::default(),
-                introduced_antecedents: goal.introduced_antecedents.clone(),
+                introduced_antecedents: goal.introduced_antecedents,
                 both_children: None,
+                loop_entry: None,
                 witness_refinement_kernel,
             },
             _ => PropositionPresentation {
@@ -3756,17 +4124,15 @@ impl<'a> Proof<'a> {
         self.scope_names().name_of(identity).map(str::to_owned)
     }
 
-    /// This proof's state with its frontier's proof scope names returned to
-    /// `root`'s, as a block that began at `root` ends.
-    fn state_with_scope_names_of(&self, root: Option<&ExecutionProofState>) -> KernelProofHandle {
-        if let (Some(root), Some(execution)) = (root, self.execution())
-            && execution.presentation.recorded_states.scope_names()
-                != root.presentation.recorded_states.scope_names()
+    /// A lexical resource boundary restores the names visible on entry.
+    fn state_with_scope_names(&self, names: &crate::surface::ProofScopeNames) -> KernelProofHandle {
+        if let Some(execution) = self.execution()
+            && execution.presentation.recorded_states.scope_names() != names
         {
             let mut presentation = execution.presentation.clone();
             presentation
                 .recorded_states
-                .restore_scope_names(root.presentation.recorded_states.scope_names().clone());
+                .restore_scope_names(names.clone());
             if let Ok(state) = self.state.replace_frontier_presentation(presentation) {
                 return state;
             }
@@ -3789,14 +4155,25 @@ impl<'a> Proof<'a> {
 
     pub(super) fn goal(&self) -> Option<&Proposition> {
         match self.focused_obligation() {
-            Some(Obligation::Proposition(goal)) => Some(goal.kernel()),
+            Some(Obligation::Proposition(goal)) => Some(goal.proposition()),
             _ => None,
         }
     }
 
-    pub(in crate::surface::proof) fn surface_goal(&self) -> Option<&SyntaxProposition> {
+    /// The retained written spelling itself, which only tests inspect.
+    #[cfg(test)]
+    pub(super) fn surface_goal_for_test(&self) -> Option<&SyntaxProposition> {
         match self.focused_obligation() {
             Some(Obligation::Proposition(goal)) => goal.surface.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The focused goal as its author wrote it, for messages only; see
+    /// [`WrittenGoal`].
+    pub(in crate::surface::proof) fn written_goal(&self) -> Option<WrittenGoal<'_>> {
+        match self.focused_obligation() {
+            Some(Obligation::Proposition(goal)) => goal.surface.as_deref().map(WrittenGoal::new),
             _ => None,
         }
     }
@@ -4023,6 +4400,9 @@ impl<'a> Proof<'a> {
     fn proof_context_description(&self) -> &'static str {
         match self.context.as_ref() {
             ProofContext::Pure(_) => "pure proposition proof",
+            ProofContext::FixedState(_) if self.is_loop_entry_goal() => {
+                "pure proof at loop entry (`initialize`)"
+            }
             ProofContext::FixedState(_) => "fixed-state proposition proof",
             ProofContext::Execution(_) if self.goal().is_some() => {
                 "proposition proof at a fixed C execution state"
@@ -4422,7 +4802,6 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofStep::CloseByFact => "close()",
         ProofStep::ArithmeticUsing(_) => "deduce",
-        ProofStep::Preserve(_) => "preserve",
 
         ProofStep::Intro
         | ProofStep::IntroAs(_)
@@ -4461,7 +4840,6 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CloseUnreachable => "close",
         ProofStep::Witness(_) => "witness",
         ProofStep::LetSatisfy(_) => "obtain",
-        ProofStep::Choose(_) => "choose",
         ProofStep::Reveal(_) => "reveal",
         ProofStep::UnfoldResource(_) | ProofStep::UnfoldWitnesses { .. } => "unfold",
         ProofStep::FoldResource(_) => "fold",
@@ -4477,8 +4855,10 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
 }
 
 mod construction;
+mod written_goal;
+pub(in crate::surface::proof) use written_goal::WrittenGoal;
 mod match_cases;
-pub(in crate::surface::proof) use match_cases::{OutcomeMatchInput, match_arm_group_condition};
+pub(in crate::surface::proof) use match_cases::{OutcomeMatchCases, OutcomeMatchInput};
 mod termination;
 pub(in crate::surface::proof) use match_cases::ExecutionMatchPlan;
 pub(in crate::surface::proof) use match_cases::PureMatchPlan;
@@ -4489,12 +4869,109 @@ mod execution_statements;
 pub(in crate::surface::proof) use execution_statements::implicit_solve_disabled;
 pub use execution_statements::without_implicit_solve;
 mod fact_index;
+/// An existential whose body begins with range bounds on its binder, `lo <=
+/// j and j < hi and ...`: the kernel form of `(lo..hi).any(|j| ...)`, and
+/// of any `exists` written with those leading bounds. `witness` proves such
+/// bounds before the rest of the body, whichever way the goal was written.
+/// An unsigned range from zero has a lower bound the kernel already decided,
+/// the constant `true`.
+pub(in crate::surface::proof) fn bounded_existential(goal: &Proposition) -> bool {
+    let Proposition::Exists { var, body, .. } = goal else {
+        return false;
+    };
+    let Proposition::And(bounds, _) = body.as_ref() else {
+        return false;
+    };
+    let Proposition::And(lower, upper) = bounds.as_ref() else {
+        return false;
+    };
+    // `bound` is `left relation right` with the binder at `side`.
+    let binder_bound = |bound: &Proposition, relation, side: usize| {
+        let Proposition::ConditionIs(condition, true) = bound else {
+            return false;
+        };
+        condition
+            .producer_view()
+            .comparison()
+            .is_some_and(|(_, found, operands)| {
+                found == relation && operands[side].variable() == Some(&**var)
+            })
+    };
+    (lower.literal_condition() == Some((true, true))
+        || binder_bound(lower, crate::kernel::CompareRelation::LessEqual, 1))
+        && binder_bound(upper, crate::kernel::CompareRelation::LessThan, 0)
+}
+
 mod fixed_state_steps;
 pub(in crate::surface::proof) use fixed_state_steps::{OutcomeBindings, frontier_returned_value};
 mod lineage;
 mod outcomes_and_focus;
 pub(in crate::surface::proof) use lineage::ProofCheckpoint;
 pub(in crate::surface::proof) use lineage::ProofStepSite;
+/// The range quantifier `(start..end).all(|k| body)` spelled by a raised
+/// universal whose body is its membership guard `start <= k and k < end`
+/// implying `body`: the kernel form a written range lowers to. A guard whose
+/// lower bound lowered to `true` starts at `unsigned_start`, when given. Any other
+/// shape is returned unchanged.
+fn written_range_spelling(
+    candidate: &SyntaxProposition,
+    unsigned_start: Option<SyntaxTerm>,
+) -> Option<SyntaxProposition> {
+    let SyntaxProposition::ForAll {
+        click_type,
+        name,
+        written_name,
+        body,
+    } = candidate
+    else {
+        return None;
+    };
+    let SyntaxProposition::Implies(guard, inner) = body.as_ref() else {
+        return None;
+    };
+    let SyntaxProposition::And(lower, upper) = guard.as_ref() else {
+        return None;
+    };
+    // A C-typed binder is referenced as a program variable.
+    let item = match (click_type, name.written()) {
+        (ClickType::Program(_), Some(written)) => {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(written.into()))
+        }
+        _ => name.reference(),
+    };
+    let SyntaxProposition::Comparison {
+        left: upper_item,
+        operator: ComparisonOperator::LessThan,
+        right: end,
+    } = upper.as_ref()
+    else {
+        return None;
+    };
+    let start = match lower.as_ref() {
+        SyntaxProposition::Comparison {
+            left: start,
+            operator: ComparisonOperator::LessEqual,
+            right: lower_item,
+        } if *lower_item == item => start.clone(),
+        SyntaxProposition::Value(value)
+            if crate::surface::bool_literal_value(value) == Some(true) =>
+        {
+            unsigned_start?
+        }
+        _ => return None,
+    };
+    if *upper_item != item {
+        return None;
+    }
+    Some(SyntaxProposition::RangeAll {
+        start,
+        end: end.clone(),
+        item: name.clone(),
+        written_item: written_name.clone(),
+        body: inner.clone(),
+    })
+}
+
 use lineage::{ProofNode, ProofStepBlock, ProofStepOrigin};
 mod local_predicate_unfold;
 mod resource_steps;
@@ -4510,6 +4987,38 @@ mod tests;
 pub(in crate::surface::proof) use fact_index::collect_surface_conjunct_leaves;
 pub(in crate::surface::proof) use outcomes_and_focus::frontier_premise_anchor;
 
+/// Return only changes to the variable's binding. Read annotations do
+/// not participate in the exact key, and ambiguity is permanent.
+pub(super) fn generated_load_update<'a>(
+    binding: &crate::kernel::GeneratedLoadBinding,
+    previous: impl FnOnce(&Variable) -> Option<&'a crate::kernel::GeneratedLoadBinding>,
+) -> Option<(Variable, crate::kernel::GeneratedLoadBinding)> {
+    use crate::kernel::GeneratedLoadBinding::{Ambiguous, Exact};
+    let variable = match binding {
+        Exact { variable, .. } | Ambiguous { variable } => *variable,
+    };
+    let merged = match (previous(&variable), binding) {
+        (None, _) => binding.clone(),
+        (Some(Ambiguous { .. }), _) => return None,
+        (
+            Some(Exact {
+                retained_state,
+                pointer,
+                load,
+                ..
+            }),
+            Exact {
+                retained_state: state,
+                pointer: address,
+                load: read,
+                ..
+            },
+        ) if retained_state == state && pointer == address && load == read => return None,
+        _ => Ambiguous { variable },
+    };
+    Some((variable, merged))
+}
+
 impl ExecutionProofPresentation {
     pub(in crate::surface::proof) fn record_generated_load_bindings(
         &mut self,
@@ -4520,32 +5029,10 @@ impl ExecutionProofPresentation {
         }
         let mut by_variable = self.generated_load_bindings.clone();
         for binding in incoming {
-            let variable = match binding {
-                crate::kernel::GeneratedLoadBinding::Exact { variable, .. }
-                | crate::kernel::GeneratedLoadBinding::Ambiguous { variable } => *variable,
-            };
-            let merged = match by_variable.get(&variable) {
-                Some(crate::kernel::GeneratedLoadBinding::Ambiguous { .. }) => continue,
-                Some(crate::kernel::GeneratedLoadBinding::Exact {
-                    retained_state,
-                    pointer,
-                    load,
-                    ..
-                }) => match binding {
-                    crate::kernel::GeneratedLoadBinding::Exact {
-                        retained_state: next_state,
-                        pointer: next_pointer,
-                        load: next_load,
-                        ..
-                    } if retained_state == next_state
-                        && pointer == next_pointer
-                        && load == next_load =>
-                    {
-                        continue;
-                    }
-                    _ => crate::kernel::GeneratedLoadBinding::Ambiguous { variable },
-                },
-                None => binding.clone(),
+            let Some((variable, merged)) =
+                generated_load_update(binding, |key| by_variable.get(key))
+            else {
+                continue;
             };
             by_variable = by_variable.with_inserted(variable, merged);
             self.generated_load_binding_events.push(binding.clone());

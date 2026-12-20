@@ -10,7 +10,7 @@
 //! can mint a `Bound` identity.
 //!
 //! Closing builds a quantifier from a body over a free variable. Opening
-//! (`intro`, `instantiate`, `choose`) replaces the binder by a free variable
+//! (`intro`, `instantiate`, `obtain`) replaces the binder by a free variable
 //! or a term, with the substitution functions every other rewrite uses.
 
 use super::*;
@@ -64,9 +64,13 @@ fn rename_unreduced(
     sort: &Sort,
 ) -> Option<Proposition> {
     let rename_program_occurrences = |body: &Proposition, pointer: Address| {
-        let renamed = substitute_int32_variable_in_proposition(body, from, OldMachineTerm::var(to));
-        let renamed =
-            proof::restore_range_span_spelling(body, renamed, from, &OldMachineTerm::var(to));
+        let to_root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), to);
+        // Closing a range-fold obligation can run inside a budgeted search.
+        // If renaming runs out of work, discard the entire partial body.
+        let renamed = crate::kernel::reasoning::try_substitute_bitvector_variable_in_proposition(
+            body, from, &to_root,
+        )?;
+        let renamed = proof::restore_range_span_spelling(body, renamed, from, &to_root);
         // What is left of `from` after the machine-term rename is an address
         // base, possibly behind a load variable; without one, the body is done.
         if !mentions_possibly(&renamed, from) {
@@ -90,15 +94,8 @@ fn rename_unreduced(
         })
     };
     match sort {
-        Sort::ProgramPointer(program_type) | Sort::ProgramObjectPointer(program_type, _) => {
-            let pointer = if matches!(
-                program_type,
-                ProgramType::Pointer(interned!(ProgramType::Function(_)))
-            ) {
-                Address::symbolic_function(to)
-            } else {
-                Address::symbolic(to)
-            };
+        Sort::Pointer(domain) => {
+            let pointer = domain.symbolic_address(to);
             let body = rename_slice_count(body, from, to, sort);
             rename_program_occurrences(&body, pointer)
         }
@@ -150,7 +147,10 @@ pub(crate) fn rename_slice_count(
     substitute_int32_variable_in_proposition(
         body,
         from.element_count(),
-        OldMachineTerm::var(to.element_count()),
+        crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            to.element_count(),
+        ),
     )
 }
 
@@ -182,7 +182,7 @@ pub(crate) fn close_quantifier(
 }
 
 /// `forall free: sort. body`, closed over `free`.
-pub(crate) fn close_forall(
+pub fn close_forall(
     name: BinderName,
     free: Variable,
     sort: Sort,
@@ -198,7 +198,7 @@ pub(crate) fn close_forall(
 }
 
 /// `exists free: sort. body`, closed over `free`.
-pub(crate) fn close_exists(
+pub fn close_exists(
     name: String,
     free: Variable,
     sort: Sort,
@@ -345,24 +345,14 @@ fn canonical_quantifier(
 
 /// `forall var: sort. body` closed over `var`, for tests that build a
 /// quantifier by hand.
-#[cfg(test)]
-pub(crate) fn test_forall(
-    name: BinderName,
-    var: Variable,
-    sort: Sort,
-    body: Proposition,
-) -> Proposition {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_forall(name: BinderName, var: Variable, sort: Sort, body: Proposition) -> Proposition {
     forall_over(name, var, sort, &body).expect("a test quantifier closes")
 }
 
 /// `exists var: sort. body` closed over `var`, for tests.
-#[cfg(test)]
-pub(crate) fn test_exists(
-    name: String,
-    var: Variable,
-    sort: Sort,
-    body: Proposition,
-) -> Proposition {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_exists(name: String, var: Variable, sort: Sort, body: Proposition) -> Proposition {
     exists_over(name, var, sort, &body).expect("a test quantifier closes")
 }
 
@@ -377,7 +367,7 @@ pub(crate) const fn innermost_binder() -> QuantifierBinder {
 /// `binder` renamed to it: the body as a step that opens the quantifier sees
 /// it. For planning code that compares a quantified goal's body with other
 /// facts; the variable is fresh, so no fact already mentions it.
-pub(crate) fn open_quantifier(
+pub fn open_quantifier(
     binder: QuantifierBinder,
     sort: &Sort,
     body: &Proposition,
@@ -437,13 +427,11 @@ pub(crate) fn close_foralls(
     body: &Proposition,
 ) -> Option<Proposition> {
     let base = quantifier_height_over(body);
-    let machine = |sort: &Sort| {
-        matches!(
-            sort,
-            Sort::ProgramInt32 | Sort::Bitvector32 | Sort::ProgramInt64 | Sort::ProgramInteger(_)
-        )
-    };
-    if binders.len() < 2 || !binders.iter().all(|(_, _, sort)| machine(sort)) {
+    if binders.len() < 2
+        || binders
+            .iter()
+            .any(|(_, _, sort)| matches!(sort, Sort::Pointer(_)))
+    {
         let mut proposition = body.clone();
         for (name, var, sort) in binders.iter().rev() {
             proposition = close_forall(name.clone(), *var, sort.clone(), &proposition)?;
@@ -451,27 +439,15 @@ pub(crate) fn close_foralls(
         return Some(proposition);
     }
     let count = binders.len() as u64;
-    let heights = binders
-        .iter()
-        .enumerate()
-        .map(|(position, (_, var, _))| (*var, base + count - 1 - position as u64))
-        .collect::<Vec<_>>();
-    let program = heights
-        .iter()
-        .map(|(var, height)| {
-            (
-                *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
-                    Variable::bound(*height),
-                )),
-            )
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let renamed = proof::term_rewrite::without_match_reduction(|| {
-        typed_rename(body, &program, &Default::default(), &Default::default())
-    })?;
-    let mut proposition = renamed;
-    for ((name, _, sort), (_, height)) in binders.iter().zip(&heights).rev() {
+    let mut names = proof::term_rewrite::ClosingNames::default();
+    let mut heights = Vec::with_capacity(binders.len());
+    for (position, (_, var, sort)) in binders.iter().enumerate() {
+        let height = base + count - 1 - position as u64;
+        heights.push(height);
+        names.insert(sort, *var, QuantifierBinder::of_height(height));
+    }
+    let mut proposition = names.apply(body)?;
+    for ((name, _, sort), height) in binders.iter().zip(&heights).rev() {
         proposition = Proposition::ForAll {
             var: QuantifierBinder::of_height(*height),
             sort: sort.clone(),
@@ -483,27 +459,17 @@ pub(crate) fn close_foralls(
 }
 
 /// `forall w1. g1 implies ... forall wn. gn implies body`, each binder
-/// closing over its guard and everything after it. Integer, `Bool` and
-/// machine binders are renamed in one pass over the guards and `body`, as
-/// [`close_foralls`] renames a prefix of machine binders, so closing `n`
-/// binders walks the body once rather than once per binder. A guarded
-/// chain with any other binder sort closes one binder at a time.
+/// closing over its guard and everything after it. As for [`close_foralls`],
+/// the outer syntax owns the heights and a single substitution walks the
+/// guards and body. Pointer declarations keep their count and address policy.
 pub(crate) fn close_guarded_foralls(
     binders: &[(BinderName, Variable, Sort, Proposition)],
     body: &Proposition,
 ) -> Option<Proposition> {
-    let one_pass = |sort: &Sort| {
-        matches!(
-            sort,
-            Sort::Integer
-                | Sort::Condition
-                | Sort::ProgramInt32
-                | Sort::Bitvector32
-                | Sort::ProgramInt64
-                | Sort::ProgramInteger(_)
-        )
-    };
-    if !binders.iter().all(|(_, _, sort, _)| one_pass(sort)) {
+    if binders
+        .iter()
+        .any(|(_, _, sort, _)| matches!(sort, Sort::Pointer(_)))
+    {
         let mut proposition = body.clone();
         for (name, var, sort, guard) in binders.iter().rev() {
             proposition = close_forall(
@@ -515,46 +481,26 @@ pub(crate) fn close_guarded_foralls(
         }
         return Some(proposition);
     }
-    let chain = binders
-        .iter()
-        .rev()
-        .fold(body.clone(), |chain, (_, _, _, guard)| {
-            Proposition::Implies(Box::new(guard.clone()), Box::new(chain))
-        });
-    let base = quantifier_height_over(&chain);
-    let count = binders.len() as u64;
-    let mut program = std::collections::BTreeMap::new();
-    let mut integer = std::collections::BTreeMap::new();
+    // Only a guard's suffix determines the height of its binder. An outer
+    // guard can contain a taller quantifier than the entire inner chain.
     let mut heights = Vec::with_capacity(binders.len());
-    for (position, (_, var, sort, _)) in binders.iter().enumerate() {
-        let height = base + count - 1 - position as u64;
+    let mut next = quantifier_height_over(body);
+    for (_, _, _, guard) in binders.iter().rev() {
+        let height = next.max(quantifier_height_over(guard));
         heights.push(height);
-        let bound = Variable::bound(height);
-        if *sort == Sort::Integer {
-            integer.insert(*var, IntegerTerm::var(bound));
-        } else {
-            program.insert(
-                *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
-                    bound,
-                )),
-            );
-        }
+        next = height + 1;
     }
-    let renamed = proof::term_rewrite::without_match_reduction(|| {
-        typed_rename(&chain, &program, &integer, &Default::default())
-    })?;
-    // The rename keeps the chain's implications; peel them back off.
+    heights.reverse();
+
+    // Install each declaration before its guard. Earlier guards cannot
+    // see later declarations, including later uses of the same name.
+    let mut names = proof::term_rewrite::ClosingNames::default();
     let mut guards = Vec::with_capacity(binders.len());
-    let mut rest = renamed;
-    for _ in binders {
-        let Proposition::Implies(guard, after) = rest else {
-            return None;
-        };
-        guards.push(*guard);
-        rest = *after;
+    for ((_, var, sort, guard), &height) in binders.iter().zip(&heights) {
+        names.insert(sort, *var, QuantifierBinder::of_height(height));
+        guards.push(names.apply(guard)?);
     }
-    let mut proposition = rest;
+    let mut proposition = names.apply(body)?;
     for (((name, _, sort, _), guard), height) in binders.iter().zip(guards).zip(heights).rev() {
         proposition = Proposition::ForAll {
             var: QuantifierBinder::of_height(height),

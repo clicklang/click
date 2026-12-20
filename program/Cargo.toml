@@ -1,0 +1,31 @@
+[package]
+name = "click-program"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "../src/program_lib.rs"
+
+[features]
+fast-gate = ["click-kernel/fast-gate"]
+test-support = []
+
+[dependencies]
+click-kernel.workspace = true
+charon.workspace = true
+flate2.workspace = true
+imbl.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+proc-macro2.workspace = true
+syn.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+click-kernel = { workspace = true, features = ["test-support"] }

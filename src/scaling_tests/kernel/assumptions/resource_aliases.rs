@@ -52,16 +52,14 @@ fn kept_frame_misses_do_not_walk_aliases_or_unrelated_ranges() {
                     );
                 } else {
                     ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(
-                        MemoryRange::new(pointer(index), 0u32.into(), 4u32.into()),
+                        crate::kernel::test_terms::int32_literal_range(pointer(index), 0, 4),
                     ));
                 }
             }
             if aliases {
-                ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    pointer(1000),
-                    0u32.into(),
-                    4u32.into(),
-                )));
+                ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(pointer(1000), 0, 4),
+                ));
             }
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
@@ -116,7 +114,7 @@ fn selected_read_validity_and_kept_frames_ignore_large_alias_classes() {
             });
         }
         let ranges = ResourceContext::new_with_equalities(&context).unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(source, 0u32.into(), 4u32.into())),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(source, 0, 4)),
         );
         let query = query.offset_by_bytes(4);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -166,9 +164,7 @@ fn read_validity_state_buckets_keep_exact_hits_and_bounded_misses() {
         for index in 0..size {
             memory = memory.store(
                 other.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    (index as u32).into(),
-                )),
+                crate::kernel::test_terms::int32_literal_value(index as u32),
             );
             context = context.assume_proposition(Proposition::MemoryReadDefined {
                 point: Default::default(),

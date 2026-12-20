@@ -18,7 +18,7 @@ impl Proof<'_> {
             crate::kernel::StoredConditionTerm::address_equal(left, right),
             true,
         );
-        let surface = crate::kernel::search::ProofSearch::available_surface_fact(
+        let surface = crate::surface::proof::ProofSearch::available_surface_fact(
             self,
             view.surface_propositions,
             &fact,
@@ -28,7 +28,7 @@ impl Proof<'_> {
                 crate::kernel::StoredConditionTerm::address_equal(right, left),
                 true,
             );
-            crate::kernel::search::ProofSearch::available_surface_fact(
+            crate::surface::proof::ProofSearch::available_surface_fact(
                 self,
                 view.surface_propositions,
                 &reversed,
@@ -36,7 +36,7 @@ impl Proof<'_> {
         });
         let surface = surface.or_else(|| {
             self.branch_execution()?;
-            crate::kernel::search::ProofSearch::available_surface_fact(
+            crate::surface::proof::ProofSearch::available_surface_fact(
                 self,
                 view.surface_propositions,
                 &fact,

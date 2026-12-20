@@ -316,7 +316,7 @@ pub(crate) fn has_surface_iterator_binding(name: &crate::kernel::BindingName) ->
 
 /// The Rust name of the scalar type `interface_type`, `u32` for `uint32`.
 pub(super) fn rust_scalar_spelling(interface_type: &ProgramType) -> Option<&'static str> {
-    Some(match interface_type {
+    Some(match *interface_type {
         ProgramType::Int8 => "i8",
         ProgramType::Int16 => "i16",
         ProgramType::Int32 => "i32",

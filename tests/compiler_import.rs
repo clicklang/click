@@ -832,6 +832,73 @@ fn adler_specifications() -> String {
         )
 }
 
+// Inline each layer before expanding imports introduced by that layer.
+fn inline_prefix_imports(source: &str) -> String {
+    source
+        .replace(
+            "import \"short-prefix.click\";",
+            include_str!("../design/adler32/project/zlib/short-prefix.click"),
+        )
+        .replace(
+            "import \"byte.click\";",
+            include_str!("../design/adler32/project/zlib/byte.click"),
+        )
+        .replace(
+            "import \"../adler2/count-bridge.click\";",
+            include_str!("../design/adler32/project/adler2/count-bridge.click"),
+        )
+        .replace(
+            "import \"../adler32-spec-bridge.click\";",
+            &adler_specifications(),
+        )
+}
+
+fn inline_block_imports(source: &str) -> String {
+    inline_prefix_imports(&source.replace(
+        "import \"block.click\";",
+        include_str!("../design/adler32/project/zlib/block.click"),
+    ))
+}
+
+fn inline_batch_imports(source: &str) -> String {
+    inline_block_imports(
+        &source
+            .replace(
+                "import \"batch-helpers.click\";",
+                include_str!("../design/adler32/project/zlib/batch-helpers.click"),
+            )
+            .replace(
+                "import \"window.click\";",
+                include_str!("../design/adler32/project/zlib/window.click"),
+            ),
+    )
+}
+
+fn inline_seeded_batch_imports(source: &str) -> String {
+    inline_batch_imports(&source.replace(
+        "import \"seeded-batch.click\";",
+        include_str!("../design/adler32/project/zlib/seeded-batch.click"),
+    ))
+}
+
+fn inline_canonical_imports(source: &str) -> String {
+    inline_seeded_batch_imports(
+        &source
+            .replace(
+                "import \"canonical-helpers.click\";",
+                include_str!("../design/adler32/project/zlib/canonical-helpers.click"),
+            )
+            .replace(
+                "import \"full-stream-helpers.click\";",
+                include_str!("../design/adler32/project/zlib/full-stream-helpers.click"),
+            )
+            .replace(
+                "import \"../adler2/bounded-count.click\";",
+                include_str!("../design/adler32/project/adler2/bounded-count.click"),
+            ),
+    )
+}
+
 fn zlib_project() -> ZlibProject {
     let copy = tempfile::tempdir().expect("isolated offline Adler-32 project");
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1171,27 +1238,7 @@ fn pinned_zlib_sixteen_block_matches_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked unchanged zlib source");
-    let proof = include_str!("../design/adler32/project/zlib/sixteen.click")
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let proof = inline_block_imports(include_str!("../design/adler32/project/zlib/sixteen.click"));
     let checked = verify_c_prepared_sources(&proof, &imports)
         .expect("DO16 shared checksum, termination, byte preservation, and all helper bodies");
     let contracts: Vec<_> = checked
@@ -1245,31 +1292,12 @@ fn pinned_zlib_repeated_blocks_match_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked unchanged zlib source");
-    let proof = include_str!("../design/adler32/project/zlib/repeated.click")
-        .replace(
+    let proof = inline_block_imports(
+        &include_str!("../design/adler32/project/zlib/repeated.click").replace(
             "import \"window.click\";",
             include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+        ),
+    );
     let checked = verify_c_prepared_sources(&proof, &imports)
         .expect("repeated-block checksum, termination, byte preservation, and all helper bodies");
     let contracts: Vec<_> = checked
@@ -1321,35 +1349,7 @@ fn pinned_zlib_nmax_batch_matches_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked unchanged zlib source");
-    let proof = include_str!("../design/adler32/project/zlib/batch.click")
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let proof = inline_batch_imports(include_str!("../design/adler32/project/zlib/batch.click"));
     let checked = verify_c_prepared_sources(&proof, &imports)
         .expect("NMAX batch checksum, termination, byte preservation, and all helper bodies");
     let contracts: Vec<_> = checked
@@ -1398,27 +1398,7 @@ fn pinned_zlib_nmax_batch_matches_checked_shared_specification_offline() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: symbolic DO16 count, lane, and read-bound theorem bodies"]
 fn pinned_zlib_window_lemmas_have_checked_bodies() {
-    let source = include_str!("../design/adler32/project/zlib/window.click")
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let source = inline_block_imports(include_str!("../design/adler32/project/zlib/window.click"));
     click::surface::verify_click_theorems(&source)
         .expect("all shared, native recurrence, and symbolic window bodies");
 }
@@ -1427,23 +1407,7 @@ fn pinned_zlib_window_lemmas_have_checked_bodies() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: shared checksum library and native block recurrence bodies"]
 fn pinned_zlib_block_lemmas_have_checked_bodies() {
-    let source = include_str!("../design/adler32/project/zlib/block.click")
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let source = inline_prefix_imports(include_str!("../design/adler32/project/zlib/block.click"));
     click::surface::verify_click_theorems(&source)
         .expect("all shared and native recurrence bodies");
 }
@@ -1452,35 +1416,9 @@ fn pinned_zlib_block_lemmas_have_checked_bodies() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: seeded NMAX arithmetic, reduction, prefix composition, and expansion"]
 fn pinned_zlib_seeded_batch_lemmas_have_checked_bodies() {
-    let source = include_str!("../design/adler32/project/zlib/seeded-batch.click")
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let source = inline_batch_imports(include_str!(
+        "../design/adler32/project/zlib/seeded-batch.click"
+    ));
     click::surface::verify_click_theorems(&source)
         .expect("seeded native recurrence, reductions, prefix composition, and all dependencies");
     let mut expanded = source.clone();
@@ -2006,39 +1944,8 @@ fn pinned_zlib_stream_matches_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked unchanged zlib source");
-    let proof = include_str!("../design/adler32/project/zlib/stream.click")
-        .replace(
-            "import \"seeded-batch.click\";",
-            include_str!("../design/adler32/project/zlib/seeded-batch.click"),
-        )
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let proof =
+        inline_seeded_batch_imports(include_str!("../design/adler32/project/zlib/stream.click"));
     let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "multi-batch and tail checksum, termination, byte preservation, and all helper bodies",
     );
@@ -2096,51 +2003,9 @@ fn pinned_zlib_full_stream_matches_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked unchanged zlib source");
-    let proof = include_str!("../design/adler32/project/zlib/full-stream.click")
-        .replace(
-            "import \"canonical-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/canonical-helpers.click"),
-        )
-        .replace(
-            "import \"full-stream-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/full-stream-helpers.click"),
-        )
-        .replace(
-            "import \"../adler2/bounded-count.click\";",
-            include_str!("../design/adler32/project/adler2/bounded-count.click"),
-        )
-        .replace(
-            "import \"seeded-batch.click\";",
-            include_str!("../design/adler32/project/zlib/seeded-batch.click"),
-        )
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let proof = inline_canonical_imports(include_str!(
+        "../design/adler32/project/zlib/full-stream.click"
+    ));
     let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "full signed-range checksum, termination, byte preservation, and all helper bodies",
     );
@@ -2195,43 +2060,12 @@ fn pinned_zlib_full_stream_matches_checked_shared_specification_offline() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: full-range native count, cursor, capacity, concatenation guards and expansion"]
 fn pinned_zlib_full_stream_lemmas_have_checked_bodies() {
-    let source = include_str!("../design/adler32/project/zlib/full-stream-helpers.click")
-        .replace(
+    let source = inline_seeded_batch_imports(
+        &include_str!("../design/adler32/project/zlib/full-stream-helpers.click").replace(
             "import \"../adler2/bounded-count.click\";",
             include_str!("../design/adler32/project/adler2/bounded-count.click"),
-        )
-        .replace(
-            "import \"seeded-batch.click\";",
-            include_str!("../design/adler32/project/zlib/seeded-batch.click"),
-        )
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+        ),
+    );
 
     click::surface::verify_click_theorems(&source)
         .expect("full-range helpers and every dependency body");
@@ -2293,51 +2127,9 @@ fn pinned_zlib_canonical_seed_matches_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), ZLIB_ADLER32).expect("offline locked unchanged zlib source");
-    let proof = include_str!("../design/adler32/project/zlib/canonical.click")
-        .replace(
-            "import \"canonical-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/canonical-helpers.click"),
-        )
-        .replace(
-            "import \"full-stream-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/full-stream-helpers.click"),
-        )
-        .replace(
-            "import \"../adler2/bounded-count.click\";",
-            include_str!("../design/adler32/project/adler2/bounded-count.click"),
-        )
-        .replace(
-            "import \"seeded-batch.click\";",
-            include_str!("../design/adler32/project/zlib/seeded-batch.click"),
-        )
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let proof = inline_canonical_imports(include_str!(
+        "../design/adler32/project/zlib/canonical.click"
+    ));
     let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "canonical-seed signed-range checksum, termination, byte preservation, and all helper bodies",
     );
@@ -2392,47 +2184,17 @@ fn pinned_zlib_canonical_seed_matches_checked_shared_specification_offline() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: canonical seed, reduction, unpacking and composition and expansion"]
 fn pinned_zlib_canonical_seed_lemmas_have_checked_bodies() {
-    let source = include_str!("../design/adler32/project/zlib/canonical-helpers.click")
-        .replace(
-            "import \"full-stream-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/full-stream-helpers.click"),
-        )
-        .replace(
-            "import \"../adler2/bounded-count.click\";",
-            include_str!("../design/adler32/project/adler2/bounded-count.click"),
-        )
-        .replace(
-            "import \"seeded-batch.click\";",
-            include_str!("../design/adler32/project/zlib/seeded-batch.click"),
-        )
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let source = inline_seeded_batch_imports(
+        &include_str!("../design/adler32/project/zlib/canonical-helpers.click")
+            .replace(
+                "import \"full-stream-helpers.click\";",
+                include_str!("../design/adler32/project/zlib/full-stream-helpers.click"),
+            )
+            .replace(
+                "import \"../adler2/bounded-count.click\";",
+                include_str!("../design/adler32/project/adler2/bounded-count.click"),
+            ),
+    );
 
     click::surface::verify_click_theorems(&source)
         .expect("full-range helpers and every dependency body");
@@ -2488,59 +2250,17 @@ fn pinned_zlib_incremental_c_matches_checked_shared_specification_offline() {
     let root = zlib_project();
     let imports =
         zlib_imports(root.path(), "incremental.c").expect("offline locked unchanged zlib source");
-    let proof = include_str!("../design/adler32/project/zlib/incremental.click")
-        .replace(
-            "import \"canonical.click\";",
-            include_str!("../design/adler32/project/zlib/canonical.click"),
-        )
-        .replace(
-            "verifying \"../../vendor/zlib-1.3.1/adler32.c\";",
-            "verifying \"incremental.c\";",
-        )
-        .replace(
-            "import \"canonical-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/canonical-helpers.click"),
-        )
-        .replace(
-            "import \"full-stream-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/full-stream-helpers.click"),
-        )
-        .replace(
-            "import \"../adler2/bounded-count.click\";",
-            include_str!("../design/adler32/project/adler2/bounded-count.click"),
-        )
-        .replace(
-            "import \"seeded-batch.click\";",
-            include_str!("../design/adler32/project/zlib/seeded-batch.click"),
-        )
-        .replace(
-            "import \"batch-helpers.click\";",
-            include_str!("../design/adler32/project/zlib/batch-helpers.click"),
-        )
-        .replace(
-            "import \"window.click\";",
-            include_str!("../design/adler32/project/zlib/window.click"),
-        )
-        .replace(
-            "import \"block.click\";",
-            include_str!("../design/adler32/project/zlib/block.click"),
-        )
-        .replace(
-            "import \"short-prefix.click\";",
-            include_str!("../design/adler32/project/zlib/short-prefix.click"),
-        )
-        .replace(
-            "import \"byte.click\";",
-            include_str!("../design/adler32/project/zlib/byte.click"),
-        )
-        .replace(
-            "import \"../adler2/count-bridge.click\";",
-            include_str!("../design/adler32/project/adler2/count-bridge.click"),
-        )
-        .replace(
-            "import \"../adler32-spec-bridge.click\";",
-            &adler_specifications(),
-        );
+    let proof = inline_canonical_imports(
+        &include_str!("../design/adler32/project/zlib/incremental.click")
+            .replace(
+                "import \"canonical.click\";",
+                include_str!("../design/adler32/project/zlib/canonical.click"),
+            )
+            .replace(
+                "verifying \"../../vendor/zlib-1.3.1/adler32.c\";",
+                "verifying \"incremental.c\";",
+            ),
+    );
     let checked = verify_c_prepared_sources(&proof, &imports).expect(
         "canonical-seed signed-range checksum, termination, byte preservation, and all helper bodies",
     );
@@ -2933,4 +2653,111 @@ fn verify_refreshes_only_the_captures_it_uses() {
     verify(&["--locked", "second.click"], false);
     assert!(verify(&["second.click"], true).contains("refreshing capture for `second.c`"));
     verify(&["--locked", "first.click"], true);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn project_execution_boundary_for_capture_and_refresh() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let marker = root.join("ran");
+    let tool = root.join("project-tool");
+    fs::write(&tool, "#!/bin/sh\necho ran > ran\nexit 1\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(root.join("value.c"), "int value(void) { return 42; }\n").unwrap();
+    fs::write(
+        root.join("value.click"),
+        r#"verifying "value.c"; int value() { ensures result == 42; }"#,
+    )
+    .unwrap();
+    let config = root.join("click.project.json");
+    let valid = json!({"units":{"app":{"language":"c","compiler":"/usr/bin/gcc","env":{"PATH":"/usr/bin:/bin","LANG":"C"},"sources":{"value.c":{}}}}});
+    let write = |project: &serde_json::Value| fs::write(&config, project.to_string()).unwrap();
+    let requested = [(
+        "value.c".to_string(),
+        Some(root.join("value.c").canonicalize().unwrap()),
+    )];
+    let load = || click::project::Project::load(&config).unwrap();
+    let lock = root.join(click::project::LOCK_NAME);
+    write(&valid);
+    load().lock().unwrap();
+    assert!(
+        load()
+            .prepared_sources_with_refresh(&requested)
+            .unwrap()
+            .is_some()
+    );
+    let bytes = fs::read(&lock).unwrap();
+    for (field, value, message) in [
+        ("compiler", json!("project-tool"), "unsupported C compiler"),
+        ("compiler", json!(tool), "unsupported C compiler"),
+        ("env", json!({"PATH":root}), "PATH"),
+        ("env", json!({"LANG":"project"}), "LANG"),
+        (
+            "env",
+            json!({"SOURCE_DATE_EPOCH":"today"}),
+            "SOURCE_DATE_EPOCH",
+        ),
+        ("args", json!(["-I", "@options"]), "operand"),
+        ("args", json!(["-include", "-other"]), "operand"),
+        (
+            "sources",
+            json!({"value.c":{"args":["-D","@options"]}}),
+            "operand",
+        ),
+    ] {
+        let mut project = valid.clone();
+        project["units"]["app"][field] = value;
+        write(&project);
+        let project = load();
+        for result in [
+            project.lock(),
+            project.capture_sources(&[root.join("value.c")]),
+            project
+                .prepared_sources_with_refresh(&requested)
+                .map(|_| ()),
+            project.prepared_sources(&requested).map(|_| ()),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains(message), "{error}");
+            assert!(!marker.exists());
+            assert_eq!(fs::read(&lock).unwrap(), bytes);
+        }
+    }
+    let mut project = valid.clone();
+    project["units"]["app"]["compiler"] = json!(tool);
+    write(&project);
+    #[cfg(not(feature = "fast-gate"))]
+    {
+        for args in [
+            &["expand", "value.click:1"][..],
+            &["profile", "value.click"],
+            &["audit", "value.click"],
+            &["capture", "value.click"],
+            &["verify", "value.click"],
+            &["verify", "--locked", "value.click"],
+        ] {
+            let out = std::process::Command::new(env!("CARGO_BIN_EXE_click"))
+                .current_dir(root)
+                .args(args)
+                .env("CLICK_NO_VERSION_DISPATCH", "1")
+                .output()
+                .unwrap();
+            assert!(!marker.exists(), "project tool ran during {args:?}");
+            assert!(!out.status.success(), "{args:?} {out:?}");
+            assert_eq!(fs::read(&lock).unwrap(), bytes);
+        }
+    }
+    fs::remove_file(&lock).unwrap();
+    assert!(load().prepared_sources_with_refresh(&requested).is_err());
+    assert!(!marker.exists() && !lock.exists());
+    write(&valid);
+    assert!(
+        load()
+            .prepared_sources_with_refresh(&requested)
+            .unwrap()
+            .is_some()
+    );
+    assert!(load().prepared_sources(&requested).unwrap().is_some());
 }

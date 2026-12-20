@@ -11,14 +11,16 @@ keywords = ["formal-verification", "program-verification", "c"]
 categories = ["command-line-utilities", "development-tools"]
 default-run = "click"
 # The command sources in `src/bin/` are modules of the `click` binary, which
-# is the only one shipped; do not also build each as a standalone binary.
+# is the only one shipped in the base archive; do not also build each as a standalone binary.
 autobins = false
 
 [features]
-# One test-only verifier build for the budgeted gate; production targets run nightly.
-fast-gate = []
-# Run-time census of conversions to the old term format (`scripts/omt-census.sh`).
-omt-census = []
+# All library test targets omit nightly-only tests together.
+# Keep the package-only prebuild and workspace nextest build on the same
+# features so the kernel tests never overlap a rebuild of the verifier.
+fast-gate = ["click-kernel/fast-gate", "click-program/fast-gate", "click-verifier/fast-gate"]
+# Count conversions from kernel terms to native carriers (`scripts/omt-census.sh`).
+omt-census = ["click-kernel/omt-census"]
 
 [lib]
 name = "click"
@@ -27,39 +29,36 @@ name = "click"
 name = "click"
 path = "src/bin/click.rs"
 
-[dependencies]
-charon = { git = "https://github.com/AeneasVerif/charon", rev = "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb", default-features = false }
-flate2 = "1"
-hashbrown = { version = "0.17", default-features = false }
-imbl = "7"
-libc = "0.2"
-mimalloc = { version = "0.1", default-features = false }
-num-bigint = "0.4"
-num-traits = "0.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-# The Rust frontend reads a function body's statements as written, for
-# `statement(i)` paths, from the source file; `span-locations` gives their
-# lines and columns.
-proc-macro2 = { version = "1", features = ["span-locations"] }
-syn = { version = "2", features = ["full", "visit"] }
-tar = "0.4.45"
-tempfile = "3"
+# Only the optional Rust frontend archive installs the Cargo build tool.
+[[bin]]
+name = "cargo-click"
+path = "src/bin/cargo-click.rs"
 
-# No debug information: every test executable links all of Click, and line
-# tables alone made each one about 60% larger. Panic and assertion messages
-# still name their file and line, and backtraces name every function; for
+[dependencies]
+click-program = { path = "program" }
+click-verifier = { path = "verifier" }
+click-kernel.workspace = true
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+
+# Line tables alone made test executables about 60% larger before the
+# workspace split. Panic and assertion messages still name their file and
+# line, and backtraces name every function. For
 # file/line in backtraces, rebuild with CARGO_PROFILE_DEV_DEBUG=line-tables-only
 # and CARGO_PROFILE_TEST_DEBUG=line-tables-only. The test profile inherits this.
 [profile.dev]
 debug = false
 
 # Dependencies are compiled once and cached, so optimizing them leaves Click's
-# rebuild after an edit about as fast and makes the gate's tests 12-15% faster. Click itself
-# stays at `opt-level = 0`: at `opt-level = 1` real PR changes rebuilt about
-# twice as slowly, which cancelled the faster tests in CI
-# (`docs/internals/testing.md`, "Speeding up the gate: what has been tried").
+# rebuild after an edit about as fast and makes the gate's tests 12-15% faster.
+# Click defaults to opt-level 0. At level 1 real PR changes rebuilt about
+# twice as slowly, which cancelled the faster tests in CI. The development
+# gate optimizes just the kernel in its test build (see
+# `docs/internals/testing.md`, "Memory and disk in cloud sessions").
 [profile.dev.package."*"]
 opt-level = 2
 
@@ -83,7 +82,29 @@ strip = false
 inherits = "release"
 lto = "thin"
 
+[workspace.dependencies]
+click-kernel = { path = "kernel" }
+charon = { git = "https://github.com/AeneasVerif/charon", rev = "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb", default-features = false }
+flate2 = "1"
+imbl = "7"
+libc = "0.2"
+num-bigint = "0.4"
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# The Rust frontend reads a function body's statements as written, for
+# `statement(i)` paths, from the source file; `span-locations` gives their
+# lines and columns.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit"] }
+tar = "0.4.45"
+tempfile = "3"
+toml = "0.8"
+
 [workspace]
+members = ["kernel", "program", "verifier"]
+default-members = [".", "kernel", "program", "verifier"]
 resolver = "3"
 
 # Config for 'dist'
@@ -129,5 +150,6 @@ syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = "1"
 
 [dev-dependencies]
-syn = { version = "2", features = ["full", "visit"] }
-proc-macro2 = "1"
+click-kernel = { path = "kernel", features = ["test-support"] }
+proc-macro2.workspace = true
+syn.workspace = true

@@ -91,15 +91,9 @@ fn plain_origin(mut offset: &AddressOffset) -> bool {
             OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
                 let value = index.operand_view();
                 return value.variable().is_some()
-                    || value.literal().is_some_and(|literal| {
-                        matches!(
-                            literal.written_literal_bits(),
-                            Some((
-                                crate::kernel::MachineIntegerType::Int32
-                                    | crate::kernel::MachineIntegerType::UInt32,
-                                _
-                            )) | Some((crate::kernel::MachineIntegerType::Int64, _))
-                        )
+                    || value.direct_literal().is_some_and(|literal| {
+                        use crate::kernel::MachineIntegerType as T;
+                        matches!(literal.written_bits().0, T::Int32 | T::UInt32 | T::Int64)
                     });
             }
             OffsetView::Add(left, right) => {
@@ -153,14 +147,17 @@ mod tests {
     #[test]
     fn structural_selection_preserves_width_forks_and_consumption() {
         let base = Address::symbolic(Variable(873_000));
-        let owner =
-            ResourceFact::own_memory(MemoryRange::new(base.clone(), 0u32.into(), 4u32.into()));
+        let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            base.clone(),
+            0,
+            4,
+        ));
         let resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         let empty = PureFactContext::new();
-        let partial = ResourceFact::view_memory(MemoryRange::new(
+        let partial = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             base.offset_by_bytes(4),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
         ));
         assert!(resources.satisfies_memory_fact_structurally(&partial));
         let removed = resources
@@ -173,7 +170,11 @@ mod tests {
         assert!(restored.satisfies_memory_fact_structurally(&partial));
 
         let slot = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(base.clone(), 0u32.into(), 1u32.into())),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                base.clone(),
+                0,
+                1,
+            )),
         );
         assert!(slot.permits_memory_read(&base, 4, &empty));
         assert!(!slot.permits_memory_read(&base, 5, &empty));
@@ -186,11 +187,9 @@ mod tests {
         assert!(equal.pointers_known_equal(&alias, &Address::symbolic(Variable(873_000)),));
         assert!(slot.permits_memory_read(&alias, 4, &equal));
         assert!(
-            !slot.satisfies_memory_fact_structurally(&ResourceFact::view_memory(MemoryRange::new(
-                alias,
-                0u32.into(),
-                1u32.into()
-            ),))
+            !slot.satisfies_memory_fact_structurally(&ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(alias, 0, 1)
+            ))
         );
     }
 }
@@ -198,29 +197,24 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn retained_plain_origin_requires_an_exact_allowed_atom() {
-    use crate::kernel::{
-        KernelTerm, KernelTermExport, MachineBinaryOp, MachineIntegerType as T,
-        MachineOperandView as V,
+    use crate::kernel::test_terms::{
+        binary_root, int32_literal, int32_var, int64_literal, uint32_literal, uint64_literal,
     };
+    use crate::kernel::{KernelTermExport, MachineIntegerType as T, MachineOperandView as V};
     let _session = crate::kernel::VerificationSession::enter();
-    for (ty, term, expected) in [
-        (T::Int32, OldMachineTerm::var(Variable(994530)), true),
-        (T::Int32, OldMachineTerm::constant(3), true),
-        (T::UInt32, OldMachineTerm::uint32_constant(3), true),
-        (T::Int64, OldMachineTerm::int64_constant(3), true),
-        (T::UInt64, OldMachineTerm::uint64_constant(3), false),
+    for (ty, root, expected) in [
+        (T::Int32, int32_var(Variable(994530)), true),
+        (T::Int32, int32_literal(3), true),
+        (T::UInt32, uint32_literal(3), true),
+        (T::Int64, int64_literal(3), true),
+        (T::UInt64, uint64_literal(3), false),
         (
             T::Int32,
-            OldMachineTerm::written_binary(
-                T::Int32,
-                MachineBinaryOp::Add,
-                OldMachineTerm::constant(1),
-                OldMachineTerm::constant(2),
-            ),
+            binary_root!(Int32, Add, int32_literal(1), int32_literal(2)),
             false,
         ),
     ] {
-        let root = KernelTerm::retained_machine_operand(ty, V::Old(&term));
+        let term = &root;
         let offset = AddressOffset::int32_scaled(V::Shared(&root).retain(T::Int32), 4);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(plain_origin(&offset.clone()), expected, "{ty:?} {term:?}");

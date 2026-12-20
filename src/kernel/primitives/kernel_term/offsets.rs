@@ -6,7 +6,7 @@ mod written;
 pub use written::AddressOffset;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum KernelAddressOffset {
+pub enum KernelAddressOffset {
     Constant(i64),
     Variable(Variable),
     Add([SharedAddressOffset; 2]),
@@ -33,6 +33,10 @@ struct OffsetData {
     fingerprint: u64,
     node: KernelAddressOffset,
     constant: Option<i64>,
+    /// Whether a quantifier, match, fold or algebraic-pattern binder occurs
+    /// in this offset: from its variable or its children's own flags, so
+    /// computing it reads only this node.
+    mentions_binder: bool,
     /// A scaled node's written index carrier ([`AddressOffset`]): the one it
     /// was built from, else the one explicit output names, held so its
     /// identity never changes while the node is alive.
@@ -49,11 +53,21 @@ impl OffsetData {
     fn new(id: OffsetIdentity, node: KernelAddressOffset, constant: Option<i64>) -> Self {
         let mut hasher = crate::id_hash::FingerprintHasher::default();
         node.hash(&mut hasher);
+        let mentions_binder = match &node {
+            KernelAddressOffset::Constant(_) => false,
+            KernelAddressOffset::Variable(variable) => variable.is_binder(),
+            KernelAddressOffset::Add([left, right]) => {
+                left.mentions_binder() || right.mentions_binder()
+            }
+            KernelAddressOffset::Int32Scaled { value, .. }
+            | KernelAddressOffset::Int64Scaled { value, .. } => value.mentions_binder(),
+        };
         Self {
             id,
             fingerprint: hasher.finish(),
             node,
             constant,
+            mentions_binder,
             index: Default::default(),
             numeric_index: Default::default(),
             syntax_hash: Default::default(),
@@ -173,7 +187,7 @@ impl PartialOrd for SharedAddressOffset {
 /// One node of an offset tree, read the same way from either view of a
 /// handle ([`AddressOffset`] or [`SharedAddressOffset`]). Children are the
 /// same view as the parent, and a scaled index is its retained machine index.
-pub(crate) enum OffsetView<'a, T> {
+pub enum OffsetView<'a, T> {
     Constant(i64),
     Variable(Variable),
     Add(&'a T, &'a T),
@@ -194,7 +208,7 @@ pub(crate) enum OffsetView<'a, T> {
 /// these constructors as an [`AddressOffset`] wraps the handle built through
 /// them as a [`SharedAddressOffset`]. The folding sum is each view's own
 /// `add`, which fold alike.
-pub(crate) trait OffsetTree: Sized {
+pub trait OffsetTree: Sized {
     fn view(&self) -> OffsetView<'_, Self>;
     /// A constant byte displacement. It equals only a constant node of the
     /// same value, never a sum or scaled index that folds to that value.
@@ -295,7 +309,12 @@ struct OffsetInterner {
 }
 
 impl SharedAddressOffset {
-    pub(crate) fn node(&self) -> &KernelAddressOffset {
+    /// Whether a binder occurs in this offset ([`OffsetData`]).
+    pub(crate) fn mentions_binder(&self) -> bool {
+        self.0.mentions_binder
+    }
+
+    pub fn node(&self) -> &KernelAddressOffset {
         &self.0.node
     }
     /// The handle of `node`. A scaled node keeps `index`, the carrier it is
@@ -373,7 +392,7 @@ impl KernelAddressOffset {
         }
     }
 
-    pub(crate) fn into_shared(self) -> Result<SharedAddressOffset, &'static str> {
+    pub fn into_shared(self) -> Result<SharedAddressOffset, &'static str> {
         self.into_shared_with_index(None, true)
     }
 
@@ -426,7 +445,9 @@ impl KernelAddressOffset {
         Ok(SharedAddressOffset::intern(self, index, charge))
     }
 
-    /// The native offset index contract, shared by explicit output and storage keys.
+    /// Keep the producer and its carrier in the index key. The offset's
+    /// signedness controls interpretation independently. Numeric comparisons
+    /// select a read identity separately in `numeric_index`.
     pub(in crate::kernel) fn index_key(
         value: &KernelTerm,
     ) -> Result<SharedMachineIntegerTerm, &'static str> {
@@ -435,24 +456,15 @@ impl KernelAddressOffset {
         };
         let format =
             MachineIntegerType::from_program_type(*ty).ok_or("expected machine offset index")?;
-        if let Some(index) = value.retained_address_index(format) {
-            return Ok(index.clone());
-        }
-        if let Some(native) = value.retained_machine_input() {
-            return Ok(SharedMachineIntegerTerm::index(format, native.clone()));
-        }
-        if let Some(value) = SharedMachineIntegerTerm::from_shared(format, value.clone()) {
-            return Ok(value);
-        }
-        // Preserve the existing selected native reader for an opaque index.
-        KernelTermExport::machine(value)
-            .map(|native| SharedMachineIntegerTerm::index(format, native))
+        SharedMachineIntegerTerm::from_shared(format, value.clone())
+            .ok_or("expected shared machine offset index")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{int32_literal, shared_machine, uint64_literal};
 
     /// A key that dies and is interned again keeps one cleanup entry, and the
     /// queue holds no key the map has dropped: a queued key holds its
@@ -563,13 +575,16 @@ mod tests {
             AddressOffset::variable(Variable(994001)),
         ];
         for width in [0, -8, 4] {
-            values.push(AddressOffset::scaled_int32_node(
-                OldMachineTerm::var(Variable(994002)),
+            values.push(crate::kernel::test_terms::scaled_int32_root(
+                crate::kernel::test_terms::int32_var(Variable(994002)),
                 width,
             ));
             for unsigned in [false, true] {
-                values.push(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::var(Variable(994003)),
+                values.push(crate::kernel::test_terms::scaled_int64_root(
+                    crate::kernel::test_terms::machine_variable(
+                        crate::kernel::MachineIntegerType::Int64,
+                        Variable(994003),
+                    ),
                     width,
                     unsigned,
                 ));
@@ -591,13 +606,13 @@ mod tests {
             );
             assert_eq!(root.node().offset_children().len(), 2);
         }
-        let signed = AddressOffset::scaled_int64_node(
-            OldMachineTerm::literal_word(MachineIntegerType::Int64, u64::MAX as u128),
+        let signed = crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_literal(MachineIntegerType::Int64, u64::MAX as u128),
             1,
             false,
         );
-        let unsigned = AddressOffset::scaled_int64_node(
-            OldMachineTerm::literal_word(MachineIntegerType::Int64, u64::MAX as u128),
+        let unsigned = crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_literal(MachineIntegerType::Int64, u64::MAX as u128),
             1,
             true,
         );
@@ -608,15 +623,13 @@ mod tests {
     #[test]
     fn offset_payload_preserves_the_index_carrier_independently_of_interpretation() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
-            let value =
-                SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(994006)));
-            let source = if format.format().bits() == 32 {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
+            let value = SharedMachineIntegerTerm::from_shared(
+                format,
+                crate::kernel::test_terms::machine_variable(format, Variable(994006)),
+            )
+            .unwrap();
+            let source = if format.bits() == 32 {
                 AddressOffset::int32_scaled(value.clone(), 4)
             } else {
                 AddressOffset::int64_scaled(value.clone(), 8, false)
@@ -657,7 +670,11 @@ mod tests {
         for id in [994103, 994104] {
             for width in [1, 4, -8] {
                 let index = |format| {
-                    SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)))
+                    SharedMachineIntegerTerm::from_shared(
+                        format,
+                        crate::kernel::test_terms::machine_variable(format, Variable(id)),
+                    )
+                    .unwrap()
                 };
                 values.push(Reference::Int32Scaled {
                     value: index(MachineIntegerType::Int32),
@@ -709,31 +726,6 @@ mod tests {
         assert_eq!(output, sorted);
     }
 
-    /// Handles that differ only in an index annotation written equality
-    /// ignores are ordered apart, consistently with handle equality.
-    #[test]
-    fn annotation_distinct_offsets_order_consistently_with_handle_equality() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let roots: Vec<_> = [CScalarClass::Int, CScalarClass::Char]
-            .into_iter()
-            .map(|class| {
-                AddressOffset::scaled_int64_node(
-                    OldMachineTerm::IntegerAddress(
-                        Box::new(Address::symbolic(Variable(994105))),
-                        crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    ),
-                    1,
-                    true,
-                )
-                .into_shared()
-            })
-            .collect();
-        assert_ne!(roots[0], roots[1]);
-        assert_ne!(roots[0].cmp(&roots[1]), std::cmp::Ordering::Equal);
-        assert_eq!(roots[0].cmp(&roots[1]), roots[1].cmp(&roots[0]).reverse());
-    }
-
     fn hash_of(offset: &impl Hash) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         offset.hash(&mut hasher);
@@ -772,54 +764,22 @@ mod tests {
         }
     }
 
-    /// Handles that differ only in an index annotation written equality
-    /// ignores are one written offset: equal, hashed alike and unordered.
-    #[test]
-    fn annotation_distinct_handles_are_one_written_offset() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let written: Vec<_> = [CScalarClass::Int, CScalarClass::Char]
-            .into_iter()
-            .map(|class| {
-                AddressOffset::raw_add(
-                    AddressOffset::variable(Variable(994106)),
-                    AddressOffset::scaled_int64_node(
-                        OldMachineTerm::IntegerAddress(
-                            Box::new(Address::symbolic(Variable(994107))),
-                            crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(
-                                class,
-                            ))),
-                        ),
-                        1,
-                        true,
-                    ),
-                )
-            })
-            .collect();
-        assert_ne!(written[0].shared(), written[1].shared());
-        assert_eq!(written[0], written[1]);
-        assert_eq!(hash_of(&written[0]), hash_of(&written[1]));
-        assert_eq!(written[0].cmp(&written[1]), std::cmp::Ordering::Equal);
-        let other = AddressOffset::raw_add(
-            AddressOffset::variable(Variable(994106)),
-            AddressOffset::constant(0),
-        );
-        assert_eq!(
-            written[0].cmp(&other),
-            Reference::of(&written[0]).cmp(&Reference::of(&other))
-        );
-    }
-
     /// The written constant fold and the folding sum.
     #[test]
     fn written_offsets_fold_constants_and_trailing_displacements() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = AddressOffset::variable(Variable(994108));
-        let scaled = AddressOffset::scaled_int32_node(OldMachineTerm::constant(3), 4);
+        let scaled = crate::kernel::test_terms::scaled_int32_root(
+            crate::kernel::test_terms::int32_literal(3),
+            4,
+        );
         assert_eq!(scaled.as_const(), Some(12));
         assert!(matches!(scaled.view(), OffsetView::Int32Scaled { .. }));
-        let wide = AddressOffset::scaled_int64_node(
-            OldMachineTerm::literal_word(MachineIntegerType::UInt64, u64::MAX as u128),
+        let wide = crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_literal(
+                MachineIntegerType::UInt64,
+                u64::MAX as u128,
+            ),
             1,
             true,
         );
@@ -847,47 +807,17 @@ mod tests {
             AddressOffset::raw_add(variable, AddressOffset::constant(8))
         );
         assert_eq!(
-            AddressOffset::scale_int32(OldMachineTerm::constant(u32::MAX), 8),
+            crate::kernel::test_terms::scale_int32_root(
+                crate::kernel::test_terms::int32_literal(u32::MAX),
+                8
+            ),
             AddressOffset::constant(-8)
         );
-        let index = OldMachineTerm::var(Variable(994109));
+        let index = crate::kernel::test_terms::int32_var(Variable(994109));
         assert_eq!(
-            AddressOffset::scale_int32(index.clone(), 8),
-            AddressOffset::scaled_int32_node(index, 8)
+            crate::kernel::test_terms::scale_int32_root(index.clone(), 8),
+            crate::kernel::test_terms::scaled_int32_root(index, 8)
         );
-    }
-
-    #[test]
-    fn offset_payload_keeps_exact_opaque_index_annotations() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let mut roots = Vec::new();
-        let mut written = Vec::new();
-        for class in [CScalarClass::Int, CScalarClass::Char] {
-            let expected = Some(CAccessClass::Scalar(class));
-            let source = AddressOffset::scaled_int64_node(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(Variable(994004))),
-                    crate::kernel::AddressObjectClass::new(expected.clone()),
-                ),
-                1,
-                true,
-            );
-            let root = source.shared().clone();
-            let output = AddressOffset::try_from_shared(root.clone()).unwrap();
-            assert_eq!(source, output);
-            let OffsetView::Int64Scaled { index, .. } = output.view() else {
-                panic!("scaled index")
-            };
-            let OldMachineTerm::IntegerAddress(_, annotation) = index.structural_value() else {
-                panic!("exact address input")
-            };
-            assert_eq!(annotation.class(), expected);
-            roots.push(root);
-            written.push(source);
-        }
-        assert_eq!(written[0], written[1]);
-        assert_ne!(roots[0], roots[1]);
     }
 
     /// Each [`OffsetTree`] constructor, and each view's folding `add`, builds
@@ -897,19 +827,18 @@ mod tests {
     #[test]
     fn offset_constructors_build_the_same_handle_in_both_views() {
         let _session = crate::kernel::VerificationSession::enter();
-        let index =
-            |format, id| SharedMachineIntegerTerm::index(format, OldMachineTerm::var(Variable(id)));
+        let index = |format, id| {
+            SharedMachineIntegerTerm::from_shared(
+                format,
+                crate::kernel::test_terms::machine_variable(format, Variable(id)),
+            )
+            .unwrap()
+        };
         let indices = [
             index(MachineIntegerType::Int32, 994201),
             index(MachineIntegerType::UInt32, 994202),
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(3),
-            ),
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(u32::MAX),
-            ),
+            shared_machine(MachineIntegerType::Int32, int32_literal(3)),
+            shared_machine(MachineIntegerType::Int32, int32_literal(u32::MAX)),
         ];
         let mut values = Vec::new();
         for value in [i64::MIN, -4, 0, 4, i64::MAX] {
@@ -925,17 +854,17 @@ mod tests {
             );
             values.push(written);
         }
-        values.push(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(Variable(994204)),
+        values.push(crate::kernel::test_terms::scaled_int64_root(
+            crate::kernel::test_terms::machine_variable(
+                crate::kernel::MachineIntegerType::Int64,
+                Variable(994204),
+            ),
             8,
             true,
         ));
         let wide_indices = [
             index(MachineIntegerType::UInt64, 994206),
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::UInt64,
-                OldMachineTerm::literal_word(MachineIntegerType::UInt64, u64::MAX as u128),
-            ),
+            shared_machine(MachineIntegerType::UInt64, uint64_literal(u64::MAX)),
         ];
         for index in &wide_indices {
             for width in [1, -8] {
@@ -1007,10 +936,7 @@ mod tests {
         let (left, right) = sum.shared().clone().into_add().unwrap();
         assert_eq!((&left, &right), (variable.shared(), zero.shared()));
         let scaled = AddressOffset::int32_scaled(
-            SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(3),
-            ),
+            shared_machine(MachineIntegerType::Int32, int32_literal(3)),
             4,
         );
         for leaf in [variable, zero, scaled] {

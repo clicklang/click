@@ -345,126 +345,18 @@ pub(super) fn instantiate_algebraic_type(
     })
 }
 
-/// The instances of Click library primitive types the kernel has been
-/// given, by their kernel name: each is a rigid kernel type, and this is how
-/// its kernel name reads back as the Surface application `Vec<uint32>`.
-/// Each name is a function of its parts alone, so one table serves the
-/// whole process.
-static PRIMITIVE_INSTANCES: std::sync::LazyLock<
-    std::sync::RwLock<BTreeMap<String, (String, Vec<AlgebraicValueType>)>>,
-> = std::sync::LazyLock::new(Default::default);
-
-/// The kernel type of an instance of a Click library primitive type,
-/// `Vec<uint32>`: a rigid type named by `primitive_kernel_type_name`,
-/// recorded so the name reads back as its Surface application.
-pub(crate) fn primitive_instance_type(
-    name: &str,
-    arguments: &[AlgebraicValueType],
-) -> crate::kernel::AlgebraicType {
-    let kernel_name = primitive_kernel_type_name(name, arguments);
-    let known = PRIMITIVE_INSTANCES
-        .read()
-        .expect("primitive instance table")
-        .contains_key(&kernel_name);
-    if !known {
-        PRIMITIVE_INSTANCES
-            .write()
-            .expect("primitive instance table")
-            .insert(kernel_name.clone(), (name.to_string(), arguments.to_vec()));
-        crate::kernel::TypeParameterName::declare_library_instance(&kernel_name);
-    }
-    crate::kernel::AlgebraicType::parameter(kernel_name)
-}
-
-/// The kernel's name for an instance of a Click library primitive type,
-/// `Vec<uint32>`. The kernel reads each instance as a rigid type of its own:
-/// it has no constructors to case on and no structure to induct over, and
-/// two instances are one type exactly when their arguments are equal.
-fn primitive_kernel_type_name(name: &str, arguments: &[AlgebraicValueType]) -> String {
-    fn argument_name(argument: &AlgebraicValueType) -> String {
-        match argument {
-            AlgebraicValueType::Algebraic { name, arguments } if !arguments.is_empty() => {
-                primitive_kernel_type_name(name, arguments)
-            }
-            AlgebraicValueType::Algebraic { name, .. } => name.clone(),
-            AlgebraicValueType::Parameter(name) => format!("[rigid {name}]"),
-            AlgebraicValueType::Integer => "Integer".to_string(),
-            AlgebraicValueType::Program(interface_type) => validation::describe_click_type(
-                &ClickType::Program(InterfaceType::from(*interface_type)),
-            ),
-            AlgebraicValueType::ObjectPointer(interface_type, class) => {
-                format!("{interface_type:?} [{class:?}]")
-            }
-        }
-    }
-    format!(
-        "{name}<{}>",
-        arguments
-            .iter()
-            .map(argument_name)
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
-}
-
-/// The primitive type and arguments the kernel type `kernel_name` is an
-/// instance of, `("Vec", [uint32])`.
-pub(crate) fn primitive_instance_of(
-    kernel_name: &str,
-) -> Option<(String, Vec<AlgebraicValueType>)> {
-    PRIMITIVE_INSTANCES
-        .read()
-        .expect("primitive instance table")
-        .get(kernel_name)
-        .cloned()
-}
-
-/// The Surface type of a value whose type names an instance of a
-/// primitive type: a C value of the kernel's rigid `Vec<uint32>`, or the
-/// rigid type itself, is `Vec<uint32>`.
+/// A primitive held in a program carrier raises to its declared application.
 pub(super) fn primitive_instance_value_type(click_type: &ClickType) -> Option<ClickType> {
-    let kernel_name = match click_type {
-        ClickType::Program(InterfaceType::Parameter(name)) => name.name(),
-        ClickType::Algebraic(application) if application.rigid => application.name.as_str(),
-        _ => return None,
+    let ClickType::Program(InterfaceType::Parameter(name)) = click_type else {
+        return None;
     };
-    primitive_instance_of(kernel_name)?;
+    let instance = name.primitive_instance()?;
     Some(click_type_from_algebraic_value_type(
-        &AlgebraicValueType::Parameter(kernel_name.to_string()),
+        &AlgebraicValueType::Application(instance.clone()),
     ))
 }
 
-/// Whether the kernel type `kernel_name` is the instance of a Click library
-/// primitive type that `expected` writes.
-pub(super) fn is_primitive_instance(
-    kernel_name: &str,
-    expected: &AlgebraicTypeApplication,
-) -> bool {
-    !expected.rigid
-        && click_type_from_algebraic_value_type(&AlgebraicValueType::Parameter(
-            kernel_name.to_string(),
-        )) == ClickType::Algebraic(expected.clone())
-}
-
 pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueType) -> ClickType {
-    let primitive = match value_type {
-        AlgebraicValueType::Parameter(name) => PRIMITIVE_INSTANCES
-            .read()
-            .expect("primitive instance table")
-            .get(name)
-            .cloned(),
-        _ => None,
-    };
-    if let Some((name, arguments)) = primitive {
-        return ClickType::Algebraic(AlgebraicTypeApplication {
-            rigid: false,
-            name,
-            arguments: arguments
-                .iter()
-                .map(click_type_from_algebraic_value_type)
-                .collect(),
-        });
-    }
     match value_type {
         AlgebraicValueType::Parameter(name) => ClickType::Algebraic(AlgebraicTypeApplication {
             rigid: true,
@@ -478,16 +370,15 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
             ClickType::Program(InterfaceType::from(*interface_type))
         }
         AlgebraicValueType::Integer => ClickType::Integer,
-        AlgebraicValueType::Algebraic { name, arguments } => {
-            ClickType::Algebraic(AlgebraicTypeApplication {
-                rigid: false,
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(click_type_from_algebraic_value_type)
-                    .collect(),
-            })
-        }
+        AlgebraicValueType::Application(app) => ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: false,
+            name: app.name().to_owned(),
+            arguments: app
+                .arguments()
+                .iter()
+                .map(click_type_from_algebraic_value_type)
+                .collect(),
+        }),
     }
 }
 
@@ -562,6 +453,34 @@ pub(super) fn instantiate_function(
     })
 }
 
+fn infer_surface_call(
+    kind: &str,
+    name: &str,
+    type_parameters: &[String],
+    parameters: &[FunctionParameter],
+    arguments: &[SyntaxTerm],
+    variables: &BTreeMap<String, ClickType>,
+) -> Result<TypeSubstitution, String> {
+    let argument_types = parameters
+        .iter()
+        .zip(arguments)
+        .map(|(parameter, argument)| match parameter.click_type() {
+            ClickType::Program(ty) if ty.element_parameter().is_none() => {
+                Some(parameter.click_type().clone())
+            }
+            _ => syntactic_expression_type(argument, variables),
+        });
+    infer_type_substitution(
+        kind,
+        name,
+        type_parameters,
+        parameters
+            .iter()
+            .map(|parameter| parameter.click_type().clone()),
+        argument_types,
+    )
+}
+
 pub(super) fn instantiate_function_for_surface_call_with_variables(
     definition: &ClickFunctionDefinition,
     arguments: &[SyntaxTerm],
@@ -570,26 +489,13 @@ pub(super) fn instantiate_function_for_surface_call_with_variables(
     if definition.type_parameters().is_empty() {
         return Ok(definition.clone());
     }
-    let argument_types = definition
-        .parameters()
-        .iter()
-        .zip(arguments)
-        .map(|(parameter, argument)| match parameter.click_type() {
-            ClickType::Program(ty) if ty.element_parameter().is_none() => {
-                Some(parameter.click_type().clone())
-            }
-            _ => syntactic_expression_type(argument, variables),
-        })
-        .collect::<Vec<_>>();
-    let substitution = infer_type_substitution(
+    let substitution = infer_surface_call(
         "function",
         definition.name(),
         definition.type_parameters(),
-        definition
-            .parameters()
-            .iter()
-            .map(|parameter| parameter.click_type().clone()),
-        argument_types,
+        definition.parameters(),
+        arguments,
+        variables,
     )?;
     instantiate_function(definition, &substitution)
 }
@@ -727,26 +633,13 @@ pub(super) fn instantiate_predicate_for_surface_call(
     if definition.type_parameters().is_empty() {
         return Ok(definition.clone());
     }
-    let argument_types = definition
-        .parameters()
-        .iter()
-        .zip(arguments)
-        .map(|(parameter, argument)| match parameter.click_type() {
-            ClickType::Program(ty) if ty.element_parameter().is_none() => {
-                Some(parameter.click_type().clone())
-            }
-            _ => syntactic_expression_type(argument, variables),
-        })
-        .collect::<Vec<_>>();
-    let substitution = infer_type_substitution(
+    let substitution = infer_surface_call(
         "predicate",
         definition.name(),
         definition.type_parameters(),
-        definition
-            .parameters()
-            .iter()
-            .map(|parameter| parameter.click_type().clone()),
-        argument_types,
+        definition.parameters(),
+        arguments,
+        variables,
     )?;
     instantiate_predicate(definition, &substitution)
 }
@@ -829,6 +722,42 @@ fn instantiate_theorem_with_proof(
             ))
         })
         .collect::<BTreeMap<_, _>>();
+    instantiate_theorem_body(
+        definition,
+        substitution,
+        include_proof,
+        parameters,
+        algebraic_parameters,
+        instance_name(
+            definition.name(),
+            definition.type_parameters(),
+            substitution,
+        )?,
+    )
+}
+
+pub(super) fn bind_theorem_callbacks(
+    definition: &TheoremDefinition,
+    bindings: BTreeMap<String, SyntaxTerm>,
+) -> Result<TheoremDefinition, String> {
+    instantiate_theorem_body(
+        definition,
+        &TypeSubstitution::default(),
+        true,
+        definition.parameters().to_vec(),
+        bindings,
+        definition.name().to_owned(),
+    )
+}
+
+fn instantiate_theorem_body(
+    definition: &TheoremDefinition,
+    substitution: &TypeSubstitution,
+    include_proof: bool,
+    parameters: Vec<FunctionParameter>,
+    algebraic_parameters: BTreeMap<String, SyntaxTerm>,
+    name: String,
+) -> Result<TheoremDefinition, String> {
     Ok(TheoremDefinition {
         kind: definition.kind,
         generic_pointer_parameters: definition.generic_pointer_parameters.clone(),
@@ -838,11 +767,7 @@ fn instantiate_theorem_with_proof(
             parser::DeclarationBody::default()
         },
         executes: definition.executes.clone(),
-        name: instance_name(
-            definition.name(),
-            definition.type_parameters(),
-            substitution,
-        )?,
+        name,
         type_parameters: Vec::new(),
         parameters,
         requires: definition
@@ -1057,6 +982,7 @@ fn instantiate_proof_tactic(
             body: instantiate_proof_tactics(body, substitution, algebraic_parameters)?,
         },
         ProofTactic::Have(have) => ProofTactic::Have(ProofHave {
+            name: have.name.clone(),
             proposition: proposition(&have.proposition)?,
             proof: instantiate_source_proof(&have.proof, substitution, algebraic_parameters)?,
         }),
@@ -1096,6 +1022,7 @@ fn instantiate_proof_tactic(
                             Ok(StepRequirement {
                                 label: entry.label.clone(),
                                 have: ProofHave {
+                                    name: None,
                                     proposition: proposition(&entry.have.proposition)?,
                                     proof: instantiate_source_proof(
                                         &entry.have.proof,
@@ -1308,6 +1235,11 @@ fn instantiate_expression(
             SyntaxTerm::Index(Box::new(recurse(left)?), Box::new(recurse(right)?))
         }
         SyntaxTerm::BitwiseNot(inner) => SyntaxTerm::BitwiseNot(Box::new(recurse(inner)?)),
+        // Expanded rewrites may cast a conditional whose guard uses T.
+        SyntaxTerm::CUnary { operand, op } => SyntaxTerm::CUnary {
+            operand: Box::new(recurse(operand)?),
+            op: op.clone(),
+        },
         SyntaxTerm::If {
             condition,
             then_branch,

@@ -276,9 +276,9 @@ fn existential_binding_retains_the_recorded_word_origin() {
                 "existential_return".into(),
                 vec![
                     crate::kernel::test_terms::int32_pointer(pointer),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                        OldMachineTerm::integer_address(hidden.clone()),
-                    )),
+                    crate::kernel::test_terms::uint64_value(
+                        crate::kernel::test_terms::integer_address(&hidden),
+                    ),
                 ],
             ),
             ReturnOwnershipOrigin::Description,

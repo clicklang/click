@@ -4,18 +4,19 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
     let left = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_011));
     let right = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_012));
     let product = IntegerTerm::multiply(
-        IntegerTerm::from_machine(
-            MachineIntegerType::Int128,
-            program_value_bitvector_term(&left).unwrap(),
-        )
-        .unwrap(),
-        IntegerTerm::from_machine(
-            MachineIntegerType::Int128,
-            program_value_bitvector_term(&right).unwrap(),
-        )
-        .unwrap(),
+        left.written_integer_operand()
+            .unwrap()
+            .1
+            .observe(MachineIntegerType::Int128)
+            .unwrap(),
+        right
+            .written_integer_operand()
+            .unwrap()
+            .1
+            .observe(MachineIntegerType::Int128)
+            .unwrap(),
     );
-    let (min, max) = MachineIntegerType::Int128.format().bounds();
+    let (min, max) = MachineIntegerType::Int128.bounds();
     let bounds = [
         crate::kernel::IntegerComparisonOperator::GreaterEqual
             .condition(product.clone(), IntegerTerm::constant(min)),
@@ -102,7 +103,7 @@ fn wide_scalar_integer_conversion_checks_bounds_and_keeps_symbolic_obligations()
                 &mut SpecEvaluation::logical(&mut ExecutionBudget::default()),
             )
         };
-        let (min, max) = destination.format().bounds();
+        let (min, max) = destination.bounds();
         for integer in [min.clone(), max.clone()] {
             let paths = convert(IntegerTerm::constant(integer.clone())).unwrap();
             assert_eq!(paths.len(), 1);

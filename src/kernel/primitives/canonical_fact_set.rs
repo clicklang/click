@@ -4,7 +4,7 @@
 //! equal, by walking both fact lists: a context rebuilt with the facts it
 //! started from (a call takes the caller's ownership and hands it back) is
 //! equal to the one it was rebuilt from, and every fact set that met both
-//! paid a walk of the whole context (`roadmap/scaling.md`). This set's shape
+//! paid a walk of the whole context. This set's shape
 //! is a function of its contents alone, and its nodes are interned, so two
 //! sets with the same facts share one root and compare by pointer.
 //!
@@ -57,7 +57,7 @@ pub(in crate::kernel) type SyntaxCeiling = (Option<Variable>, bool);
 
 type Key = (u64, u32, usize, usize);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Sets walked fact by fact, for the scaling regression.
     static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -225,11 +225,11 @@ impl CanonicalFactSet {
     /// cached footprint; queries never force this construction.
     pub(in crate::kernel) fn prepare_footprint(&self) {
         fn prepare(node: &Arc<Node>) -> super::Resource {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             FOOTPRINT_VISITS.with(|visits| visits.set(visits.get() + 1));
             node.footprint
                 .get_or_init(|| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     FOOTPRINT_BUILDS.with(|builds| builds.set(builds.get() + 1));
                     let combine = |a, b| match (a, b) {
                         (super::Resource::Emp, b) => b,
@@ -347,7 +347,8 @@ impl CanonicalFactSet {
             // Uncharged: a node fills its cache at most once, and every node
             // was made by an insertion that its context already paid for.
             *node.ceiling.get_or_init(|| {
-                let (variable, retained_state) = fact_ceiling(&node.fact);
+                let (variable, retained_state) =
+                    crate::instrumentation::without_charging(|| fact_ceiling(&node.fact));
                 let (left, left_state) = subtree(&node.left, fact_ceiling);
                 let (right, right_state) = subtree(&node.right, fact_ceiling);
                 (
@@ -361,7 +362,7 @@ impl CanonicalFactSet {
 
     /// The facts in fact order, each as often as it is held.
     fn sorted(&self) -> Sorted<'_> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         WALKS.with(|walks| walks.set(walks.get() + 1));
         let mut sorted = Sorted {
             stack: Vec::new(),

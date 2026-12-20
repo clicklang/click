@@ -1,15 +1,20 @@
 //! Experimental safe Rust imports, compiler-owned extraction and direct kernel lowering.
 pub mod borrow_frontiers;
+mod cargo;
 mod charon;
 mod crate_inputs;
 mod import;
 pub(crate) mod lowering;
 pub mod names;
 mod profile;
+mod registry;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+pub(crate) use registry::{CargoUnit, manifest_source};
 mod runtime;
 pub mod schema;
-pub(crate) mod source_statements;
-pub(crate) mod standard_library;
+pub mod source_statements;
+pub mod standard_library;
 pub(crate) use crate_inputs::CrateConfig;
 pub use import::PreparedRustImport;
 pub(crate) use import::{UnitConfig, load_unit, prepare_unit};
@@ -18,8 +23,11 @@ pub(crate) use import::{UnitConfig, load_unit, prepare_unit};
 pub(crate) fn prepare_execution(
     import: &PreparedRustImport,
 ) -> Result<std::sync::Arc<crate::languages::PreparedExecution>, String> {
-    let (functions, layouts) =
+    let (mut functions, layouts) =
         lowering::lower_with_identity(import.export(), Some(import.identity()))?;
+    for function in &mut functions {
+        function.interface_only = import.assumes(function.source_name());
+    }
     let (contracts, library_models) = standard_library::contracts(import.export());
     Ok(std::sync::Arc::new(crate::languages::PreparedExecution {
         functions,

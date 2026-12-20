@@ -40,13 +40,21 @@ enum OffsetNode<'a> {
 /// a shared offset's index operand borrows from the offset.
 enum ScaledIndex<'a> {
     Native(crate::kernel::SharedMachineIntegerTerm),
-    Shared(Operand<'a>),
+    Shared(&'a KernelTerm),
 }
 impl ScaledIndex<'_> {
-    fn operand(&self) -> Operand<'_> {
+    /// Opaque index spellings require structural certification even when
+    /// both pointers carry the same interned index.
+    fn operand(&self) -> (Operand<'_>, bool) {
         match self {
-            Self::Native(index) => index.operand_view(),
-            Self::Shared(operand) => *operand,
+            Self::Native(index) => (index.operand_view(), false),
+            Self::Shared(value) => (
+                Operand::Shared(value),
+                matches!(
+                    value.node(),
+                    N::WrittenMachine(_) | N::MachineObservationInput { .. }
+                ),
+            ),
         }
     }
 }
@@ -59,14 +67,7 @@ impl<'a> Offset<'a> {
                 return None;
             };
             let ty = MachineIntegerType::from_program_type(*ty)?;
-            // The native offset exporter preserves opaque index payloads as
-            // native operands. Do not grant them shared-root identity here.
-            let operand = if let Some(native) = value.retained_machine_input() {
-                Operand::Old(native)
-            } else {
-                Operand::Shared(value)
-            };
-            Some((ty, operand))
+            Some((ty, value))
         };
         Some(match self {
             Self::Native(offset) => match offset.view() {
@@ -133,9 +134,9 @@ enum Value<'a> {
 impl<'a> Value<'a> {
     fn argument(argument: CallArgument<'a>) -> Option<Self> {
         match argument {
-            CallArgument::Native(A::Value(ProgramValue::Pointer(value))) => {
-                Some(Self::Native(value))
-            }
+            CallArgument::Native(
+                crate::kernel::program_argument!(ProgramValue::Pointer(value)),
+            ) => Some(Self::Native(value)),
             CallArgument::Shared(root) => root.pointer_payload().map(Self::Shared),
             _ => None,
         }
@@ -166,7 +167,10 @@ impl<'a> Value<'a> {
     }
     fn count(self) -> Option<Operand<'a>> {
         match self {
-            Self::Native(value) => value.shared().element_count_operand(),
+            Self::Native(value) => value
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared),
             Self::Shared(value) => value.len().map(Operand::Shared),
         }
     }
@@ -175,7 +179,7 @@ impl<'a> Value<'a> {
             Self::Native(value) => value.bounds().map(|bounds| {
                 (
                     BorrowedAddress::Native(bounds.start()),
-                    Operand::Old(bounds.width()),
+                    Operand::Shared(bounds.width()),
                 )
             }),
             Self::Shared(value) => value.node().array.bounds().map(|bounds| {
@@ -207,17 +211,12 @@ impl<'a> Array<'a> {
                 pointer: Value::Native(pointer),
             }),
             CallArgument::Shared(root) => {
-                let N::ArrayReference {
-                    point,
-                    pointer,
-                    element_type,
-                } = root.node()
-                else {
+                let N::ArrayReference { point, pointer } = root.node() else {
                     return None;
                 };
                 Some(Self {
                     memory: point.as_ref().map(ProgramPoint::read_key),
-                    element_type: *element_type,
+                    element_type: root.ty().array_reference_element()?,
                     pointer: Value::Shared(pointer.pointer_payload()?),
                 })
             }
@@ -334,7 +333,9 @@ impl Comparison {
                         value: bv,
                     }),
                 ) if (aw, au, ab, at) == (bw, bu, bb, bt) => {
-                    if !self.machine(av.operand(), bv.operand()) {
+                    let (a, stored_a) = av.operand();
+                    let (b, stored_b) = bv.operand();
+                    if !self.machine_operands_at_boundary(a, b, false, [stored_a, stored_b]) {
                         return false;
                     }
                 }

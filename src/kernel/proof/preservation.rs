@@ -1,11 +1,56 @@
 //! Preserve one selected observation across an explicitly separated footprint.
 //! No history, read reconstruction, or premise discovery belongs here.
 use super::fact_reasoning::mirrored_equality_leaf;
-use crate::kernel::eval::typed_reads::{self, ReadType, SharedAddressMiss};
+use crate::kernel::eval::typed_reads::{self, ReadType};
 use crate::kernel::prelude::*;
-use crate::kernel::{IntegerComparisonOperator, KernelTerm, KernelTermImport, StoredConditionTerm};
+use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
 
-pub(crate) fn apply(
+pub fn observation_resource(
+    fp: &Resource,
+    result: &Proposition,
+    field: Option<typed_reads::FieldSelection>,
+) -> Option<Resource> {
+    let Resource::Footprint(fp) = fp else {
+        return None;
+    };
+    if let Some(f) = field {
+        return Some(Resource::Instance(
+            fp.before_resources.owned_instance(f.identity)?.clone(),
+        ));
+    }
+    let (address, width) = if let Proposition::MemoryReadDefined {
+        pointer,
+        value_type,
+        ..
+    } = result
+    {
+        (pointer.clone(), value_type.byte_width())
+    } else {
+        let comparison = read_type(result)?;
+        let kind = observation_type(comparison, u32::MAX, result)?;
+        let address = goal_cell(result, kind)?;
+        (address, kind.bytes())
+    };
+    Some(Resource::Memory(MemoryRange::from_bound_operands(
+        address,
+        0u32.into(),
+        1u32.into(),
+        width,
+        crate::kernel::RangeIndexKind::Int32,
+    )))
+}
+/// Index the actual access and the pointer recovered from its defining
+/// store. A wider contiguous span at the same start covers every narrower
+/// typed access. The proof rule still checks the original separation.
+pub(in crate::kernel) fn access_span(range: &MemoryRange) -> Option<(Address, Address, u32)> {
+    if range.has_holes() {
+        return None;
+    }
+    let (address, bytes) = observation_footprint(range)?;
+    Some((address.clone(), stored_address(address), bytes))
+}
+
+pub fn apply(
     separation: &Proposition,
     field: Option<typed_reads::FieldSelection>,
     result: &Proposition,
@@ -13,9 +58,7 @@ pub(crate) fn apply(
     available: impl Fn(&Proposition) -> bool,
 ) -> Result<(), String> {
     crate::instrumentation::record_deterministic_work(1);
-    // The public arguments select a resource and a region, so either written
-    // orientation of that exact separation is sufficient. Both keys come
-    // solely from those arguments; no fact or resource bucket is traversed.
+    // Check either orientation of the selected separation.
     let separation_available = available(separation)
         || if let Proposition::ResourceSeparate { left, right } = separation {
             crate::instrumentation::record_deterministic_work(1);
@@ -95,6 +138,13 @@ fn preserve_viewability(
         ),
         range.loadable_fact(after, after_point),
     ))
+}
+
+/// Whether the goal is an equality whose kind preservation compares: two
+/// integer, pointer, address, abstract or Boolean values. A term query; the
+/// goal's sides are not inspected further.
+pub fn compares_observations(result: &Proposition) -> bool {
+    read_type(result).is_some()
 }
 
 // The comparison determines the observation's type. The checked footprint
@@ -192,33 +242,23 @@ fn preserve_footprint(
         && !range.has_holes()
         && kind.bytes() <= bytes
         && let Some(equality) =
-            observation_equality(footprint, stored_address(start), kind, comparison)
+            observation_equality(footprint, stored_address(start), kind, comparison, result)
     {
         return Ok(equality);
     }
     let name = kind.describe();
-    let endpoint = |entry: bool| if entry { "entry" } else { "exit" };
-    let address = typed_reads::shared_address(&footprint.before_point, &footprint.after_point, kind)
-        .map_err(|miss| match miss {
-            SharedAddressMiss::Unread { entry } => format!(
-                "preserve requires the goal to read a {name} cell at the footprint {}, but it reads none there",
-                endpoint(entry)
-            ),
-            SharedAddressMiss::Ambiguous { entry } => format!(
-                "preserve requires the goal to read one {name} address at the footprint {}, but it reads more than one there",
-                endpoint(entry)
-            ),
-            SharedAddressMiss::Different => format!(
-                "preserve requires the goal to read the same {name} address at the footprint entry and exit"
-            ),
-        })?;
+    let address = goal_cell(result, kind).ok_or_else(|| {
+        format!("preserve requires the goal to compare two reads of one {name} cell")
+    })?;
     if !contains_observation(range, &address, kind.bytes(), available) {
         return Err(format!(
             "preserve requires the {name} cell the goal reads to lie within the separated range"
         ));
     }
-    observation_equality(footprint, address, kind, comparison).ok_or_else(|| {
-        format!("preserve requires the goal to read the {name} cell at both footprint endpoints")
+    observation_equality(footprint, address, kind, comparison, result).ok_or_else(|| {
+        format!(
+            "preserve requires the goal to compare the {name} cell's value at the footprint entry with its value at the exit"
+        )
     })
 }
 
@@ -229,8 +269,13 @@ fn contains_observation(
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let cell =
-        MemoryRange::new_with_element_width(address.clone(), 0u32.into(), 1u32.into(), bytes);
+    let cell = MemoryRange::from_bound_operands(
+        address.clone(),
+        0u32.into(),
+        1u32.into(),
+        bytes,
+        crate::kernel::RangeIndexKind::Int32,
+    );
     let containment = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(range.clone())),
         child: Box::new(Resource::Memory(cell)),
@@ -360,54 +405,25 @@ fn preserve_field(
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(b)),
         ) => StoredConditionTerm::logical_pointer_equal(a, b),
         (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(b)),
-        ) => integer_equality(
-            MachineIntegerType::Int32,
-            a.export_written_word()?,
-            b.export_written_word()?,
-        )?,
-        // The byte equality uses the written unsigned carrier.
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(b)),
-        ) => integer_equality(
-            MachineIntegerType::UInt8,
-            a.export_written_word()?,
-            b.export_written_word()?,
-        )?,
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(b)),
-        ) => integer_equality(
-            MachineIntegerType::UInt32,
-            a.export_written_word()?,
-            b.export_written_word()?,
-        )?,
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(b)),
-        ) => integer_equality(
-            MachineIntegerType::Int64,
-            crate::kernel::MachineOperandView::Shared(a.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-            crate::kernel::MachineOperandView::Shared(b.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-        )?,
-        (
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(a)),
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(b)),
-        ) => integer_equality(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineOperandView::Shared(a.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-            crate::kernel::MachineOperandView::Shared(b.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-        )?,
+            crate::kernel::ResourceFieldValue::Program(a),
+            crate::kernel::ResourceFieldValue::Program(b),
+        ) => {
+            let (format, left) = a.written_integer_root()?;
+            let (other, right) = b.written_integer_root()?;
+            if format != other
+                || !matches!(
+                    format,
+                    MachineIntegerType::Int32
+                        | MachineIntegerType::UInt8
+                        | MachineIntegerType::UInt32
+                        | MachineIntegerType::Int64
+                        | MachineIntegerType::UInt64
+                )
+            {
+                return None;
+            }
+            integer_equality(format, [left, right])?
+        }
         _ => return None,
     };
     Some(Proposition::condition_is(condition, true))
@@ -442,93 +458,287 @@ fn int32_observation(result: &Proposition) -> Option<ReadType> {
     }
 }
 
+/// One side of the goal: a read of `cell` anchored at `anchor`, the point
+/// whose value of the cell it names.
+struct GoalRead<'a> {
+    /// The read's version and cell; `None` for an integer side that is not a
+    /// read, such as a value the memory stores for the cell.
+    anchor: Option<ProgramPoint>,
+    cell: Option<Address>,
+    operand: Option<MachineOperandView<'a>>,
+    algebraic: Option<&'a AlgebraicTerm>,
+    truth: Option<&'a KernelTerm>,
+}
+
+/// The goal's two sides as reads, in written order: integer operands (the
+/// narrow reads inside a promoted comparison), loaded pointers, or loaded
+/// addresses. Read from the term; nothing is evaluated.
+fn goal_reads(result: &Proposition, kind: ReadType) -> Option<[GoalRead<'_>; 2]> {
+    fn algebraic(term: &AlgebraicTerm) -> Option<GoalRead<'_>> {
+        let AlgebraicTermNode::MemoryLoad { point, pointer } = &term.node else {
+            return None;
+        };
+        Some(GoalRead {
+            anchor: Some(point.clone()),
+            cell: Some(pointer.as_ref().clone()),
+            operand: None,
+            algebraic: Some(term),
+            truth: None,
+        })
+    }
+    if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = result {
+        return Some([algebraic(left.old_form())?, algebraic(right.old_form())?]);
+    }
+    let Proposition::ConditionIs(condition, true) = result else {
+        return None;
+    };
+    let view = condition.operand_view();
+    let loaded = |address: &Address| {
+        let read = address.as_loaded_value()?;
+        matches!(read.displacement.view(), OffsetView::Constant(0)).then(|| GoalRead {
+            anchor: Some(read.point),
+            cell: Some(read.defining_address),
+            operand: None,
+            algebraic: None,
+            truth: None,
+        })
+    };
+    match kind {
+        ReadType::Integer(format) => {
+            let operands = match view.comparison() {
+                Some((_, CompareRelation::Equal, operands)) => operands,
+                Some(_) => return None,
+                // A 128-bit equality compares the Integer observations of
+                // its two machine reads.
+                None => {
+                    let (IntegerComparisonOperator::Equal, roots) =
+                        crate::kernel::machine_integer::comparison::written_integer_comparison_roots(
+                            view,
+                        )?
+                    else {
+                        return None;
+                    };
+                    roots.map(|root| match root.node() {
+                        crate::kernel::KernelTermNode::MachineObservation { operand, .. } => {
+                            MachineOperandView::Shared(operand)
+                        }
+                        _ => MachineOperandView::Shared(root),
+                    })
+                }
+            };
+            fn read(
+                operand: MachineOperandView<'_>,
+                format: MachineIntegerType,
+            ) -> Option<GoalRead<'_>> {
+                let operand = match operand.narrow_widening32_operand() {
+                    Some((source, inner)) if source == format => inner,
+                    _ => operand,
+                };
+                let read = operand.written_read_point();
+                Some(GoalRead {
+                    anchor: read.as_ref().map(|(anchor, _, _)| (*anchor).clone()),
+                    cell: read.map(|(_, cell, _)| cell),
+                    operand: Some(operand),
+                    algebraic: None,
+                    truth: None,
+                })
+            }
+            let [left, right] = operands;
+            Some([read(left, format)?, read(right, format)?])
+        }
+        ReadType::Pointer(_) => {
+            let [left, right] = view.written_pointer_values()?;
+            Some([loaded(left.address())?, loaded(right.address())?])
+        }
+        ReadType::IntegerAddress => {
+            let [left, right] = view.written_address_operands()?;
+            Some([loaded(left)?, loaded(right)?])
+        }
+        ReadType::Abstract => {
+            let [left, right] = view.written_algebraic_equality()?;
+            Some([algebraic(left)?, algebraic(right)?])
+        }
+        ReadType::Boolean => {
+            // A Boolean cell read is the truth of its byte: exactly the term
+            // `boolean_cell_read` builds for the byte's anchor and cell.
+            fn read(side: crate::kernel::BooleanOperandView<'_>) -> Option<GoalRead<'_>> {
+                let [guard, _, _] = side.conditional()?;
+                let (MachineIntegerType::UInt8, CompareRelation::Equal, [word, _]) =
+                    guard.comparison()?
+                else {
+                    return None;
+                };
+                let (anchor, cell, _) = word.written_read_point()?;
+                let built = StoredConditionTerm::boolean_cell_read(anchor.clone(), cell.clone());
+                (built.root() == Some(side.root())).then(|| GoalRead {
+                    anchor: Some(anchor.clone()),
+                    cell: Some(cell),
+                    operand: None,
+                    algebraic: None,
+                    truth: Some(side.root()),
+                })
+            }
+            let [left, right] = view.equality()?;
+            Some([read(left)?, read(right)?])
+        }
+    }
+}
+
+/// The one cell both sides of the goal read.
+fn goal_cell(result: &Proposition, kind: ReadType) -> Option<Address> {
+    let [left, right] = goal_reads(result, kind)?;
+    match (left.cell, right.cell) {
+        (Some(left), Some(right)) => {
+            (stored_address(left.clone()) == stored_address(right)).then_some(left)
+        }
+        (Some(cell), None) | (None, Some(cell)) => Some(cell),
+        (None, None) => None,
+    }
+}
+
+/// Whether a read anchored at `anchor` names the cell's value at `point`:
+/// it is anchored there, at a point holding the same memory, or at a version
+/// the point's indexes select for the cell: its last change, or the version
+/// an ordinary or pointer read takes there. Each is a key comparison after
+/// one indexed lookup; no history is walked.
+fn names_value_at(
+    anchor: &ProgramPoint,
+    cell: &Address,
+    kind: ReadType,
+    algebraic: Option<&AlgebraicTerm>,
+    point: &ProgramPoint,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let Some(key) = anchor.selected_read_key() else {
+        return false;
+    };
+    let names = |version: Option<ProgramPoint>| {
+        version.is_some_and(|version| version.selected_read_key() == Some(key))
+    };
+    if point.clone().for_exact_read().selected_read_key() == Some(key)
+        || anchor.sees_the_memory_of(point)
+        || names(point.unchanged_since(cell, kind.bytes()))
+        || names(held_read_point(point, cell))
+    {
+        return true;
+    }
+    let value_type = match (kind, algebraic) {
+        (ReadType::Integer(format), _) => format.program_type(),
+        (ReadType::Pointer(ty), _) => ty,
+        (ReadType::IntegerAddress, _) => return names(Some(point.pointer_read_point(cell))),
+        (ReadType::Abstract, Some(term)) => {
+            ProgramType::Parameter(crate::kernel::TypeParameterName::of(&term.algebraic_type))
+        }
+        (ReadType::Boolean, _) => ProgramType::Bool,
+        (ReadType::Abstract, None) => return false,
+    };
+    names(point.ordinary_typed_version(cell, value_type))
+        || names(point.place_read_version(cell, value_type))
+        || LoadKind::of_type(value_type).is_some_and(|load| names(point.point_for_read(cell, load)))
+}
+
+/// The point of the pointer read that `point`'s memory states `cell` holds:
+/// that read's value is the cell's value at `point`.
+fn held_read_point(point: &ProgramPoint, cell: &Address) -> Option<ProgramPoint> {
+    ProgramPoint::materialized_self_read(point, cell)
+}
+
+/// Whether `point`'s memory states that `cell` holds exactly the integer
+/// term `operand`, as when the program stored it there or a loop view kept
+/// the value it read on entry. One cell lookup.
+fn holds_operand(
+    point: &ProgramPoint,
+    cell: &Address,
+    operand: Option<MachineOperandView<'_>>,
+) -> bool {
+    let Some(operand) = operand else {
+        return false;
+    };
+    let Some(held) = point.seen_memory().memory().known_value(cell) else {
+        return false;
+    };
+    held.numeric_value()
+        .written_integer_root()
+        .is_some_and(|(_, root)| root == operand.root())
+}
+
+/// The equality of the cell's values at the footprint's two endpoints, built
+/// from the goal's reads when one names the value at the exit and the other
+/// the value at the entry.
 fn observation_equality(
     footprint: &crate::kernel::RegionFootprint,
     address: Address,
     kind: ReadType,
     comparison: ReadType,
+    result: &Proposition,
 ) -> Option<Proposition> {
-    let after = typed_reads::get_at(&footprint.after_point, &address, kind)?;
-    let before = typed_reads::get_at(&footprint.before_point, &address, kind)?;
-    if let ReadType::Integer(format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64)) =
-        kind
-        && comparison == kind
-        && (after.value().shared().is_some() || before.value().shared().is_some())
-        && let (Some((after_format, after_word)), Some((before_format, before_word))) =
-            (after.value().machine(), before.value().machine())
-        && after_format.format().bits() == 64
-        && before_format.format().bits() == 64
-    {
-        let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
-            format,
-            CompareRelation::Equal,
-            [after_word, before_word],
-            false,
-        );
-        return Some(Proposition::condition_is(condition, true));
+    let [left, right] = goal_reads(result, kind)?;
+    let cell = stored_address(address.clone());
+    if [&left, &right].iter().any(|read| {
+        read.cell
+            .as_ref()
+            .is_some_and(|read| stored_address(read.clone()) != cell)
+    }) {
+        return None;
     }
-    let [after, before] = [after.old_form(), before.old_form()];
-    // A promoted comparison compares the narrow reads' widenings.
-    if let (ReadType::Integer(narrow), ReadType::Integer(MachineIntegerType::Int32)) =
-        (kind, comparison)
-        && narrow != MachineIntegerType::Int32
-    {
-        let comparison = MachineIntegerType::Int32;
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [integer_bits(after.clone())?, integer_bits(before.clone())?].map(|word| {
-            import
-                .machine(narrow, &word)
-                .promote_narrow_to_int32(narrow)
-        });
-        return Some(Proposition::condition_is(
-            stored_word_equality(comparison, operands),
-            true,
-        ));
-    }
-    let condition = match (kind, after, before) {
-        (ReadType::Boolean, ProgramValue::Bool(a), ProgramValue::Bool(b)) => {
-            let root = KernelTerm::boolean_equal([a.truth(), b.truth()]);
-            StoredConditionTerm::from_root(root).expect("Boolean equality")
+    let at = |read: &GoalRead<'_>, point: &ProgramPoint| {
+        let cell = read.cell.as_ref().unwrap_or(&address);
+        holds_operand(point, cell, read.operand)
+            || read
+                .anchor
+                .as_ref()
+                .is_some_and(|anchor| names_value_at(anchor, cell, kind, read.algebraic, point))
+    };
+    let (after, before) =
+        if at(&left, &footprint.after_point) && at(&right, &footprint.before_point) {
+            (left, right)
+        } else if at(&left, &footprint.before_point) && at(&right, &footprint.after_point) {
+            (right, left)
+        } else {
+            return None;
+        };
+    let condition = match kind {
+        ReadType::Integer(format) => {
+            let operands = [after.operand?.root(), before.operand?.root()];
+            if comparison == ReadType::Integer(MachineIntegerType::Int32)
+                && format != MachineIntegerType::Int32
+            {
+                stored_word_equality(
+                    MachineIntegerType::Int32,
+                    operands.map(|word| {
+                        word.with_machine_observation_type(format)
+                            .promote_narrow_to_int32(format)
+                    }),
+                )
+            } else {
+                integer_equality(format, operands)?
+            }
         }
-        (ReadType::Pointer(_), ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
-            StoredConditionTerm::logical_pointer_equal(a, b)
+        ReadType::Pointer(ty) => {
+            let [a, b] = [after, before]
+                .map(|read| Some(Pointer::from_point_read(read.anchor?, ty, &read.cell?)));
+            StoredConditionTerm::logical_pointer_equal(&a?, &b?)
         }
-        (ReadType::IntegerAddress, ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
-            StoredConditionTerm::address_equal(a.address(), b.address())
+        ReadType::IntegerAddress => {
+            let [a, b] = [after, before]
+                .map(|read| Some(crate::kernel::Load::at(read.anchor?, &read.cell?).address()));
+            StoredConditionTerm::address_equal(&a?, &b?)
         }
-        (ReadType::Abstract, ProgramValue::Parameter(a), ProgramValue::Parameter(b))
-            if a.algebraic_type == b.algebraic_type =>
-        {
-            StoredConditionTerm::algebraic_equal(a, b)
+        ReadType::Abstract => {
+            if let Proposition::Equal(..) = result {
+                return Some(Proposition::Equal(
+                    Term::Algebraic(after.algebraic?.clone().into()),
+                    Term::Algebraic(before.algebraic?.clone().into()),
+                ));
+            }
+            StoredConditionTerm::algebraic_equal(after.algebraic?, before.algebraic?)
         }
-        (ReadType::Integer(format), a, b) => {
-            integer_equality(format, integer_bits(a.clone())?, integer_bits(b.clone())?)?
-        }
-        _ => return None,
+        ReadType::Boolean => StoredConditionTerm::from_root(KernelTerm::boolean_equal([
+            after.truth?.clone(),
+            before.truth?.clone(),
+        ]))?,
     };
     Some(Proposition::condition_is(condition, true))
-}
-
-fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
-    match value {
-        ProgramValue::Int32(word) => word.export_written_word(),
-        ProgramValue::UInt32(word) => word.export_written_word(),
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => Some(
-            value
-                .written_integer_operand()?
-                .1
-                .written_predicate_operand()
-                .into_owned(),
-        ),
-        _ => None,
-    }
 }
 
 fn stored_word_equality(
@@ -541,8 +751,7 @@ fn stored_word_equality(
 
 fn integer_equality(
     format: MachineIntegerType,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    operands: [&KernelTerm; 2],
 ) -> Option<StoredConditionTerm> {
     Some(match format {
         MachineIntegerType::Int8
@@ -550,22 +759,20 @@ fn integer_equality(
         | MachineIntegerType::Int16
         | MachineIntegerType::UInt16
         | MachineIntegerType::Int32
-        | MachineIntegerType::UInt32 => {
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            stored_word_equality(
+        | MachineIntegerType::UInt32 => stored_word_equality(
+            format,
+            operands.map(|word| word.with_machine_observation_type(format)),
+        ),
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
+            crate::kernel::machine_integer::comparison::stored_logical_comparison(
                 format,
-                [
-                    import.machine(format, &left),
-                    import.machine(format, &right),
-                ],
+                crate::kernel::CompareRelation::Equal,
+                operands.map(MachineOperandView::Shared),
+                false,
             )
         }
-        MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-            // The produced equality must have the same shape as its logical
-            // goal, including reflexive variables and closed literal operands.
-            StoredConditionTerm::logical_word64_equality(format, left, right, false)
-        }
         MachineIntegerType::Int128 | MachineIntegerType::UInt128 => {
+            let [left, right] = operands.map(MachineOperandView::Shared);
             StoredConditionTerm::integer_comparison(
                 IntegerComparisonOperator::Equal,
                 IntegerTerm::from_machine(format, left)?.into(),
@@ -581,11 +788,11 @@ mod tests {
 
     #[test]
     fn preserved_wide_integer_equalities_keep_the_observation_format() {
-        use crate::kernel::{IntegerComparisonOperator, KernelTermNode, MachineIntegerConstant};
+        use crate::kernel::{IntegerComparisonOperator, KernelTermNode};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-            let word = OldMachineTerm::var(Variable(983424));
-            let symbolic = integer_equality(format, word.clone(), word.clone()).unwrap();
+            let word = crate::kernel::test_terms::machine_variable(format, Variable(983424));
+            let symbolic = integer_equality(format, [&word, &word]).unwrap();
             let root = symbolic.root().unwrap();
             assert!(!root.has_cached_native_argument());
             let KernelTermNode::IntegerCompare {
@@ -599,17 +806,19 @@ mod tests {
             assert!(
                 matches!(arguments[0].node(), KernelTermNode::MachineObservation { format: ty, .. } if *ty == format)
             );
-            let literal = |bits| {
-                OldMachineTerm::machine_constant(
-                    MachineIntegerConstant::from_bits(format.format(), bits).unwrap(),
-                )
-            };
+            let literal = |bits| crate::kernel::test_terms::machine_literal(format, bits);
             for (right, expected) in [(1u128 << 127, true), (0, false)] {
                 let folded =
-                    integer_equality(format, literal(1u128 << 127), literal(right)).unwrap();
+                    integer_equality(format, [&literal(1u128 << 127), &literal(right)]).unwrap();
                 assert_eq!(folded.operand_view().constant(), Some(expected));
             }
-            assert!(integer_equality(format, word, OldMachineTerm::constant(0)).is_none());
+            assert!(
+                integer_equality(
+                    format,
+                    [&word, &crate::kernel::test_terms::int32_literal(0)]
+                )
+                .is_none()
+            );
         }
     }
 
@@ -618,15 +827,24 @@ mod tests {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         let widen = |source, variable| {
-            OldMachineTerm::machine_integer_cast(source, T::Int32, OldMachineTerm::var(variable))
+            crate::kernel::test_terms::machine_cast(
+                source,
+                T::Int32,
+                crate::kernel::test_terms::machine_variable(source, variable),
+            )
         };
         for (right_type, expected) in [
             (T::UInt8, Some(ReadType::Integer(T::UInt8))),
             (T::Int8, None),
         ] {
-            let written = StoredConditionTerm::int32_equal(
-                widen(T::UInt8, Variable(983411)),
-                widen(right_type, Variable(983412)),
+            let written = StoredConditionTerm::machine_compare(
+                T::Int32,
+                crate::kernel::CompareRelation::Equal,
+                [
+                    &widen(T::UInt8, Variable(983411)),
+                    &widen(right_type, Variable(983412)),
+                ]
+                .map(MachineOperandView::Shared),
             );
             let root = written.kernel_operand();
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
@@ -657,7 +875,7 @@ mod tests {
             .with_local("selected", int32(5))
             .with_memory(SymbolicMemory::new().with_block("local:selected", 4));
         let local = state.locals().slot("selected").unwrap().clone();
-        let range = MemoryRange::new(local.clone(), 0u32.into(), 4u32.into());
+        let range = crate::kernel::test_terms::int32_literal_range(local.clone(), 0, 4);
         let footprint = crate::kernel::RegionFootprint::statement_transition(
             "return".into(),
             &crate::kernel::program_return(ProgramExpression::value(int32(0))),
@@ -726,18 +944,20 @@ mod tests {
         let before = ExecutionState::new().with_memory(memory.clone());
         let after = ExecutionState::new().with_memory(memory.store(
             Address::symbolic(Variable(8_430_000)),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let footprint =
             crate::kernel::RegionFootprint::transition("selected".into(), &before, &after);
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Footprint(footprint)),
-            right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                pointer.clone(),
-                0u32.into(),
-                1u32.into(),
-                ty.byte_width(),
-            ))),
+            right: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_width_range(
+                    pointer.clone(),
+                    0,
+                    1,
+                    ty.byte_width(),
+                ),
+            )),
         };
         let old = Proposition::MemoryReadDefined {
             point: Default::default(),
@@ -777,10 +997,10 @@ mod tests {
             (i32::MAX, i32::MIN, 4, None),
             (i32::MIN, i32::MAX, 4, None),
         ] {
-            let range = MemoryRange::new_with_element_width(
+            let range = crate::kernel::test_terms::int32_width_range(
                 Address::symbolic(Variable(8_499_100)),
-                OldMachineTerm::constant(start as u32),
-                OldMachineTerm::constant(end as u32),
+                start as u32,
+                end as u32,
                 width,
             );
             assert_eq!(
@@ -858,19 +1078,20 @@ mod tests {
     }
 
     pub(super) fn resource_fixture(size: u64) -> (Preservation, Proposition) {
+        let format = MachineIntegerType::Int32;
         resource_fixture_with_values(
             size,
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(8_390_901)),
-            OldMachineTerm::var(Variable(8_390_902)),
+            format,
+            format.symbolic_value(Variable(8_390_901)),
+            format.symbolic_value(Variable(8_390_902)),
         )
     }
 
     pub(super) fn resource_fixture_with_values(
         size: u64,
         format: MachineIntegerType,
-        before_value: OldMachineTerm,
-        after_value: OldMachineTerm,
+        before_value: ProgramValue,
+        after_value: ProgramValue,
     ) -> (Preservation, Proposition) {
         let schema = ResourceFieldSchema::new(vec![(
             "value".into(),
@@ -883,21 +1104,18 @@ mod tests {
                 "model".into(),
                 vec![].into(),
                 schema.clone(),
-                vec![AlgebraicValue::Program(
-                    format
-                        .value_from_term(value)
-                        .expect("test value admits its written operand"),
-                )]
-                .into(),
+                vec![AlgebraicValue::Program(value)].into(),
             )
             .unwrap()
         };
         let kept = instance(8_390_900, before_value.clone());
         let mut resources = ResourceContext::new();
         for i in 0..size {
-            resources = resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(
-                instance(9_000_000 + i, OldMachineTerm::var(Variable(10_000_000 + i))),
-            )));
+            resources =
+                resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
+                    9_000_000 + i,
+                    format.symbolic_value(Variable(10_000_000 + i)),
+                ))));
         }
         let before = ExecutionState::new().with_resource_context(
             resources
@@ -916,19 +1134,26 @@ mod tests {
             left: Box::new(Resource::Footprint(footprint)),
             right: Box::new(Resource::Instance(kept)),
         };
-        let goal = Proposition::condition_is(
-            match format {
-                MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int64,
-                        CompareRelation::Equal,
-                        [&after_value, &before_value],
-                    )
-                }
-                _ => StoredConditionTerm::int32_equal(after_value, before_value),
-            },
-            true,
-        );
+        let endpoints = [&after_value, &before_value].map(|value| {
+            let (ty, operand) = value.written_integer_operand().expect("integer field");
+            assert_eq!(ty, format);
+            operand
+        });
+        let equality = match format {
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
+                StoredConditionTerm::written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    endpoints,
+                )
+            }
+            _ => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                endpoints,
+            ),
+        };
+        let goal = Proposition::condition_is(equality, true);
         (
             Preservation {
                 separation,
@@ -946,16 +1171,15 @@ mod tests {
     fn wide_resource_field_equalities_retain_their_selected_endpoints() {
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let variable = OldMachineTerm::var(Variable(8_390_901));
-            let literal = if format == MachineIntegerType::Int64 {
-                OldMachineTerm::int64_constant(7)
-            } else {
-                OldMachineTerm::uint64_constant(7)
-            };
+            let variable = format.symbolic_value(Variable(8_390_901));
+            let literal = crate::kernel::test_terms::machine_value(
+                format,
+                crate::kernel::test_terms::machine_literal(format, 7),
+            );
             for (before, after) in [
                 (variable.clone(), variable.clone()),
                 (literal.clone(), literal.clone()),
-                (variable.clone(), OldMachineTerm::var(Variable(8_390_902))),
+                (variable.clone(), format.symbolic_value(Variable(8_390_902))),
                 (literal, variable),
             ] {
                 let (mut preservation, goal) =
@@ -965,12 +1189,19 @@ mod tests {
                 assert!(preservation.apply(|_| false).is_err());
                 let (written_format, relation, [_, right], truth) = preservation
                     .result
-                    .written_machine_comparison()
+                    .machine_comparison_operands()
                     .expect("wide equality");
-                let changed = StoredConditionTerm::from_written_machine_comparison(
+                let replacement = crate::kernel::test_terms::machine_variable(
+                    written_format,
+                    Variable(8_390_999),
+                );
+                let changed = StoredConditionTerm::written_machine_comparison(
                     written_format,
                     relation,
-                    [&OldMachineTerm::var(Variable(8_390_999)), right],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&replacement),
+                        right,
+                    ],
                 );
                 preservation.result = Proposition::condition_is(changed, truth);
                 assert!(preservation.apply(|p| p == &separation).is_err());
@@ -1034,9 +1265,9 @@ mod tests {
         let (mut preservation, _) = resource_fixture(8);
         let result = &mut preservation.result;
         *result = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(8_390_902)),
-                99u32.into(),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(8_390_902)),
+                crate::kernel::test_terms::int32_literal(99),
             ),
             true,
         );
@@ -1073,9 +1304,7 @@ mod tests {
         address: &Address,
         ty: ProgramType,
     ) -> ProgramValue {
-        let value = observe(point.seen_memory().memory(), address, ty);
-        typed_reads::record_at(point, address, &value);
-        value
+        observe(point.seen_memory().memory(), address, ty)
     }
 
     pub(super) fn fixture(history: u64, cached: bool) -> (Preservation, Proposition) {
@@ -1105,12 +1334,9 @@ mod tests {
                 crate::kernel::test_terms::int32_literal_value(1),
             );
         let resource = |p, bytes| {
-            Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                p,
-                0u32.into(),
-                1u32.into(),
-                bytes,
-            )))
+            Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_width_range(p, 0, 1, bytes),
+            ))
         };
         let entry = ExecutionState::new().with_memory(before.clone());
         let exit = entry.clone().with_memory(after.clone());
@@ -1165,9 +1391,8 @@ mod tests {
     }
 
     #[test]
-    fn boolean_preservation_compares_the_truth_of_each_recorded_word() {
+    fn boolean_preservation_compares_the_truth_of_each_endpoint_read() {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (preservation, _) = fixture(0, false);
         let Proposition::ResourceSeparate { left, .. } = &preservation.separation else {
             unreachable!()
@@ -1176,69 +1401,59 @@ mod tests {
             unreachable!()
         };
         let address = Address::symbolic(Variable(983421));
-        let word = OldMachineTerm::var(Variable(983422));
-        let cast = OldMachineTerm::bool_cast_stored(
-            MachineIntegerType::UInt8,
-            crate::kernel::StoredConditionTerm::variable(Variable(983423)),
+        let other = Address::symbolic(Variable(983422));
+        let read = |point: &ProgramPoint, cell: &Address| {
+            StoredConditionTerm::boolean_cell_read(point.clone().for_exact_read(), cell.clone())
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let goal = |after: &Address, before: &Address| {
+            Proposition::condition_is(
+                StoredConditionTerm::from_root(KernelTerm::boolean_equal([
+                    read(&footprint.after_point, after),
+                    read(&footprint.before_point, before),
+                ]))
+                .unwrap(),
+                true,
+            )
+        };
+        let kind = ReadType::Boolean;
+        let expected = goal(&address, &address);
+        assert_eq!(
+            observation_equality(footprint, address.clone(), kind, kind, &expected),
+            Some(expected)
         );
-        for before in [cast, word.clone()] {
-            typed_reads::record_at(
-                &footprint.before_point,
-                &address,
-                &ProgramValue::from_written_bool(before.clone()),
-            );
-            typed_reads::record_at(
-                &footprint.after_point,
-                &address,
-                &ProgramValue::from_written_bool(word.clone()),
-            );
-            let kind = ReadType::Boolean;
-            let Some(Proposition::ConditionIs(condition, true)) =
-                observation_equality(footprint, address.clone(), kind, kind)
-            else {
-                panic!("expected Boolean observation equality");
-            };
-            let [left, right] = [&word, &before].map(StoredConditionTerm::truth_of_bool_word);
-            let expected = if left == right {
-                StoredConditionTerm::constant(true)
-            } else {
-                StoredConditionTerm::boolean_equal_raw(left, right)
-            };
-            assert_eq!(condition, expected);
-            assert!(!condition.root().unwrap().has_cached_native_argument());
-        }
+        let mismatched = goal(&address, &other);
+        assert!(observation_equality(footprint, address, kind, kind, &mismatched).is_none());
     }
 
     #[test]
-    fn abstract_memory_preservation_uses_recorded_typed_values() {
+    fn abstract_memory_preservation_compares_the_goal_reads() {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (mut preservation, goal) = abstract_fixture(8);
         assert_eq!(preservation.apply(|_| true).unwrap(), goal);
         let result = &mut preservation.result;
         let Proposition::Equal(Term::Algebraic(new), Term::Algebraic(old)) = result else {
             unreachable!()
         };
-        let new = new.old_form().clone();
-        let mut old = old.old_form().clone();
-        old.algebraic_type = TypeParameterName::intern("WrongTransportValue").algebraic_type();
-        *result = Proposition::condition_is(StoredConditionTerm::algebraic_equal(&new, &old), true);
+        // Corrupt the recorded annotation directly. Ordinary equality
+        // formation refuses the mixed domains before preservation runs.
+        let mut wrong = old.old_form().clone();
+        wrong.algebraic_type = TypeParameterName::intern("WrongTransportValue").algebraic_type();
+        *old = wrong.into();
+        assert!(
+            KernelTerm::try_algebraic_equal([new.kernel_operand(), old.kernel_operand()]).is_err()
+        );
         assert!(
             preservation.apply(|_| true).is_err(),
             "abstract types must agree"
-        );
-        let (preservation, _) = abstract_fixture(8);
-        let _empty_reads = typed_reads::ReadScope::enter();
-        assert!(
-            preservation.apply(|_| true).is_err(),
-            "no reconstruction when observations are absent"
         );
     }
 
     #[test]
     fn preserve_constructs_its_result_independently_of_the_annotation() {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (mut preservation, goal) = fixture(8, false);
         assert_eq!(
             preserve_footprint(
@@ -1272,35 +1487,8 @@ mod tests {
             ),
             true,
         );
-        assert!(
-            preservation
-                .apply(|_| true)
-                .unwrap_err()
-                .contains("constructed result")
-        );
-    }
-
-    #[test]
-    fn an_observation_does_not_transfer_to_an_equal_memory_at_another_point() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = SymbolicMemory::new();
-        let first = ExecutionState::new().with_memory(memory.clone());
-        let second = ExecutionState::new().with_memory(memory);
-        assert_eq!(first.memory(), second.memory());
-        assert_ne!(first.program_point_id(), second.program_point_id());
-        let address = Address::symbolic(Variable(8_399_011));
-        let read = ProgramValue::bool_constant(true);
-        let _scope = typed_reads::ReadScope::enter();
-        typed_reads::record_at(&first.program_point(), &address, &read);
-        assert_eq!(
-            typed_reads::get_at(&first.program_point(), &address, ReadType::Boolean)
-                .as_ref()
-                .map(crate::kernel::RetainedProgramValue::old_form),
-            Some(&read)
-        );
-        assert!(
-            typed_reads::get_at(&second.program_point(), &address, ReadType::Boolean).is_none()
-        );
+        let error = preservation.apply(|_| true).unwrap_err();
+        assert!(error.contains("compare two reads of one"), "{error}");
     }
 
     #[test]
@@ -1311,8 +1499,7 @@ mod tests {
         ] {
             let value = format
                 .constant_value(
-                    crate::kernel::MachineIntegerConstant::from_bits(format.format(), 1u128 << 127)
-                        .unwrap(),
+                    crate::kernel::MachineIntegerConstant::from_bits(format, 1u128 << 127).unwrap(),
                 )
                 .unwrap();
             check_indexed_preservation(kind, format, 16, value);
@@ -1333,41 +1520,31 @@ mod tests {
             LoadKind::UInt32,
             MachineIntegerType::UInt32,
             4,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(0x8000_0000),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0x8000_0000)),
         );
         check_indexed_preservation(
             LoadKind::Int16,
             MachineIntegerType::Int16,
             2,
-            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::Int16, 0x8000),
-            )),
+            ProgramValue::Int16(crate::kernel::RetainedInt16::literal(0x8000)),
         );
         check_indexed_preservation(
             LoadKind::UInt16,
             MachineIntegerType::UInt16,
             2,
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, 0x8000),
-            )),
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::literal(0x8000)),
         );
         check_indexed_preservation(
             LoadKind::Int8,
             MachineIntegerType::Int8,
             1,
-            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::Int8, 0x80),
-            )),
+            ProgramValue::Int8(crate::kernel::RetainedInt8::literal(0x80)),
         );
         check_indexed_preservation(
             LoadKind::UInt8,
             MachineIntegerType::UInt8,
             1,
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0x80),
-            )),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(0x80)),
         );
     }
 
@@ -1378,7 +1555,6 @@ mod tests {
         stored: ProgramValue,
     ) {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let address = |name: &str| {
             Address::new(
                 AddressBase::Concrete(name.into()),
@@ -1417,8 +1593,13 @@ mod tests {
             let ExpressionOutcome::Value(value) = path.outcome else {
                 panic!("expected a typed integer read");
             };
-            typed_reads::record_at(&state.program_point(), &slot, &value);
-            integer_bits(value).unwrap()
+            let (actual, root) = value.written_integer_root().unwrap();
+            if load_kind == LoadKind::Bits64 {
+                assert_eq!(actual.bits(), 64);
+            } else {
+                assert_eq!(actual, format);
+            }
+            root.clone()
         };
         let before_read = read(&before);
         let after_read = read(&after);
@@ -1431,31 +1612,55 @@ mod tests {
             _ => format,
         };
         let comparison_type = ReadType::Integer(comparison);
-        let operand = |bits| OldMachineTerm::machine_integer_cast(format, comparison, bits);
+        let inputs = [&after_read, &before_read];
         let condition = match bytes {
             16 => crate::kernel::IntegerComparisonOperator::Equal.condition(
-                IntegerTerm::from_machine(format, after_read.clone()).unwrap(),
-                IntegerTerm::from_machine(format, before_read.clone()).unwrap(),
+                IntegerTerm::from_machine(format, MachineOperandView::Shared(&after_read)).unwrap(),
+                IntegerTerm::from_machine(format, MachineOperandView::Shared(&before_read))
+                    .unwrap(),
             ),
-            8 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                comparison,
-                CompareRelation::Equal,
-                [&after_read, &before_read],
-            ),
-            _ => StoredConditionTerm::machine_compare(
-                comparison,
-                CompareRelation::Equal,
-                operand(after_read.clone()),
-                operand(before_read.clone()),
-            ),
+            8 => {
+                let observed = inputs.map(|root| root.with_machine_observation_type(comparison));
+                StoredConditionTerm::written_machine_comparison(
+                    comparison,
+                    CompareRelation::Equal,
+                    observed.each_ref().map(MachineOperandView::Shared),
+                )
+            }
+            _ => {
+                let observed = inputs.map(|root| {
+                    if format == comparison {
+                        root.clone()
+                    } else {
+                        crate::kernel::test_terms::machine_cast(format, comparison, root.clone())
+                    }
+                });
+                StoredConditionTerm::machine_compare(
+                    comparison,
+                    CompareRelation::Equal,
+                    observed.each_ref().map(MachineOperandView::Shared),
+                )
+            }
         };
         let expected = Proposition::condition_is(condition, true);
         let observed = observation_type(comparison_type, bytes, &expected).unwrap();
         let observed_format = if bytes == 8 { comparison } else { format };
         assert_eq!(observed, ReadType::Integer(observed_format));
         if bytes <= 8 {
-            let derived =
-                observation_equality(&footprint, slot.clone(), observed, comparison_type).unwrap();
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let derived = observation_equality(
+                &footprint,
+                slot.clone(),
+                observed,
+                comparison_type,
+                &expected,
+            )
+            .unwrap();
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports,
+                "{format:?}"
+            );
             let Proposition::ConditionIs(stored, true) = &derived else {
                 panic!("expected stored word equality");
             };
@@ -1464,12 +1669,9 @@ mod tests {
         }
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Footprint(footprint)),
-            right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                slot,
-                0u32.into(),
-                1u32.into(),
-                bytes,
-            ))),
+            right: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_width_range(slot, 0, 1, bytes),
+            )),
         };
         assert_eq!(
             apply(&separation, None, &expected, None, |fact| fact
@@ -1485,9 +1687,18 @@ mod tests {
                 _ => unreachable!("narrow test format"),
             };
             let mixed = Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    operand(after_read),
-                    OldMachineTerm::machine_integer_cast(other_format, comparison, before_read),
+                StoredConditionTerm::machine_compare(
+                    comparison,
+                    CompareRelation::Equal,
+                    [
+                        &crate::kernel::test_terms::machine_cast(format, comparison, after_read),
+                        &crate::kernel::test_terms::machine_cast(
+                            other_format,
+                            comparison,
+                            before_read.with_machine_observation_type(other_format),
+                        ),
+                    ]
+                    .map(MachineOperandView::Shared),
                 ),
                 true,
             );
@@ -1499,7 +1710,6 @@ mod tests {
     #[test]
     fn preserve_checks_exact_footprint_endpoints_and_available_evidence() {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         for cached in [false, true] {
             let (preservation, goal) = fixture(8, cached);
             assert_eq!(preservation.apply(|_| true).unwrap(), goal);
@@ -1511,12 +1721,9 @@ mod tests {
             let Resource::Memory(range) = right.as_ref() else {
                 unreachable!()
             };
-            let (address, _) = range.byte_footprint();
-            **right = Resource::Memory(MemoryRange::new_with_element_width(
-                address,
-                0u32.into(),
-                1u32.into(),
-                1,
+            let address = range.start_pointer();
+            **right = Resource::Memory(crate::kernel::test_terms::int32_width_range(
+                address, 0, 1, 1,
             ));
             assert!(partial.apply(|fact| fact == &partial.separation).is_err());
             for corruption in 0..3 {
@@ -1525,10 +1732,10 @@ mod tests {
                     unreachable!()
                 };
                 if corruption == 0 {
-                    **right = Resource::Memory(MemoryRange::new_with_element_width(
+                    **right = Resource::Memory(crate::kernel::test_terms::int32_width_range(
                         Address::symbolic(Variable(8_310_099)),
-                        0u32.into(),
-                        1u32.into(),
+                        0,
+                        1,
                         C_POINTER_BYTE_WIDTH,
                     ));
                 } else {

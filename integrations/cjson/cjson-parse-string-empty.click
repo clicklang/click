@@ -60,7 +60,7 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
             have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }
             apply(separation::viewable_offset_nonnull(input_buffer->content, 0u64, input_buffer->length, input_buffer->offset + 1u64));
             have program::input_pointer != 0 by { close(); }
-            have same_allocation(program::input_pointer, input_buffer->content) by { close(); }
+            have same_allocation(program::input_pointer, old(input_buffer->content)) by { close(); }
             step_until(function.exit);
         }
         false => {
@@ -73,19 +73,19 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have separate(memory(output[0..1]), memory(input_buffer->content)) by { close(); }
     have separate(statement(8).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(8).entry, input_buffer->content) by {
-        preserve(memory(input_buffer->content), statement(8));
+        close();
     }
     step();
     have separate(memory((&item->type)[0..1]), memory(input_buffer->content)) by { close(); }
     have separate(statement(9).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(9).entry, input_buffer->content) by {
-        preserve(memory(input_buffer->content), statement(9));
+        close();
     }
     step();
     have separate(memory(item->valuestring), memory(input_buffer->content)) by { close(); }
     have separate(statement(10).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(10).entry, input_buffer->content) by {
-        preserve(memory(input_buffer->content), statement(10));
+        close();
     }
     have same_allocation(program::input_end, input_buffer->content) by { close(); }
     have address(program::input_end) == ((address(old(input_buffer->content)) + (old(input_buffer->offset) + 1u64) * 1u64) as uint64) by { close(); }
@@ -101,8 +101,12 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have input_buffer->offset == (((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) as uint64 by { close(); }
     have to_integer(old(input_buffer->offset) + 1u64) == to_integer(old(input_buffer->offset)) + 1 by { close(); }
     have to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) == to_integer(old(input_buffer->offset)) + 1 by { close(); }
-    have -9223372036854775808 <= to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) by { close(); }
-    have to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) <= 9223372036854775807 by { close(); }
+    have 0 <= to_integer(old(input_buffer->offset)) by close();
+    have -9223372036854775808 <= to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) by {
+        rewrite(to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64), to_integer(old(input_buffer->offset)) + 1);
+        deduce(0 <= to_integer(old(input_buffer->offset)));
+    }
+    have to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) <= 9223372036854775807 by { rewrite(to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64), to_integer(old(input_buffer->offset)) + 1); close(); }
     have to_integer(((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) == to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) by { close(); }
     have 0 <= to_integer(((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) by { close(); }
     have to_integer(((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) <= 18446744073709551615 by { close(); }

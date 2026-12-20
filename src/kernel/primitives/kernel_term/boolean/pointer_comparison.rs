@@ -34,7 +34,7 @@ impl KernelTerm {
     /// order. A `rewrite` equality's direction is the order its tactic wrote:
     /// `rewrite(parent, n->next)` replaces `parent`, even when `parent` is
     /// null and the comparison would otherwise state null on the right.
-    pub(crate) fn with_written_address_order<R>(lower: impl FnOnce() -> R) -> R {
+    pub fn with_written_address_order<R>(lower: impl FnOnce() -> R) -> R {
         struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -45,7 +45,7 @@ impl KernelTerm {
         lower()
     }
 
-    pub(crate) fn address_equal_raw(arguments: [SharedAddress; 2]) -> Self {
+    pub fn address_equal_raw(arguments: [SharedAddress; 2]) -> Self {
         let block_payloads = arguments.each_ref().map(|a| a.atom().block_payload());
         Self::intern(
             KernelType::Bool,
@@ -103,12 +103,14 @@ mod tests {
                 &memory,
                 &crate::kernel::SymbolicMemory::global_pointer("raw-pointer"),
             ),
-            Address::from_integer_address(OldMachineTerm::var(Variable(999002)))
-                .expect("test value reconstructs a numeric address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Shared(
+                &crate::kernel::test_terms::uint64_var(Variable(999002)),
+            ))
+            .expect("test value reconstructs a numeric address"),
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                     "raw_pointer_call".into(),
-                    vec![PureFunctionArgument::Value(
+                    vec![PureFunctionArgument::from(
                         crate::kernel::test_terms::int32_variable_value(999002),
                     )],
                 )),
@@ -119,7 +121,7 @@ mod tests {
         for pointer in base {
             values.push(pointer.with_offset(AddressOffset::raw_add(
                 AddressOffset::constant(0),
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999002)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(999002), 4),
             )));
         }
         values
@@ -169,7 +171,7 @@ mod tests {
                 };
                 let root =
                     wrap(KernelTermImport::for_exact_field_inputs().stored_condition(&source));
-                let bits = OldMachineTerm::constant(3);
+                let bits = crate::kernel::test_terms::int32_literal(3);
                 let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                     &source,
                     Variable(999002),
@@ -242,12 +244,13 @@ mod tests {
         let roots = [CScalarClass::Int, CScalarClass::Char].map(|class| {
             let block = AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                 "raw_pointer_metadata".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::IntegerAddress(
-                        Box::new(Address::symbolic(Variable(999020))),
+                vec![PureFunctionArgument::from(
+                    crate::kernel::test_terms::uint64_value(KernelTerm::numeric_address_term(
+                        MachineIntegerType::UInt64,
+                        &Address::symbolic(Variable(999020)),
                         AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
                     )),
-                ))],
+                )],
             ));
             let source = StoredConditionTerm::written_address_equal(
                 &Address::new(block, AddressOffset::constant(0)),
@@ -260,10 +263,8 @@ mod tests {
             BooleanOperandView::Shared(&roots[0])
                 .syntax_equal(BooleanOperandView::Shared(&roots[1]))
         );
-        let one = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
-        let zero = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(0));
+        let one = KernelTerm::int32_literal(1);
+        let zero = KernelTerm::int32_literal(0);
         let observations = roots.map(|guard| {
             SharedMachineIntegerTerm::observe_shared(
                 MachineIntegerType::Int32,
@@ -290,7 +291,12 @@ mod tests {
         let memory_b = crate::kernel::intern_memory(after);
         for wide in [false, true] {
             let condition = |memory| {
-                let value = OldMachineTerm::read_named(
+                let value = crate::kernel::test_terms::read_root(
+                    if wide {
+                        crate::kernel::MachineIntegerType::Int64
+                    } else {
+                        crate::kernel::MachineIntegerType::Int32
+                    },
                     memory,
                     Box::new(crate::kernel::SymbolicMemory::global_pointer(
                         "offset-condition",
@@ -302,9 +308,9 @@ mod tests {
                     },
                 );
                 let offset = if wide {
-                    AddressOffset::scaled_int64_node(value, 8, false)
+                    crate::kernel::test_terms::scaled_int64_root(value, 8, false)
                 } else {
-                    AddressOffset::scaled_int32_node(value, 4)
+                    crate::kernel::test_terms::scaled_int32_root(value, 4)
                 };
                 StoredConditionTerm::written_address_equal(
                     &Address::new(AddressBase::Symbolic(Variable(999030)), offset),

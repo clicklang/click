@@ -25,10 +25,10 @@ void keep(uint8* p) {
         deduce(separate(memory(*p), m));
     }
     have at(statement(0).exit, m.value) == at(statement(0).entry, m.value) by {
-        preserve(m, statement(0));
+        close();
     }
     have m.value == at(statement(1).entry, m.value) by {
-        preserve(m, statement(1));
+        close();
     }
     have m.value == at(statement(0).entry, m.value) by { close(); }
     step();

@@ -37,6 +37,24 @@ commands:\n  \
   remove   remove a language front end\n  \
   version  add, use, list, or remove installed Click versions";
 
+/// Resolve installation utilities without an implicit or relative lookup in
+/// the checkout (including the platform's default executable search).
+fn installed_tool(name: &str) -> Result<std::process::Command, String> {
+    let file = format!("{name}{}", env::consts::EXE_SUFFIX);
+    let path = env::var_os("PATH").unwrap_or_default();
+    let dirs = env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .collect::<Vec<_>>();
+    let executable = dirs
+        .iter()
+        .map(|dir| dir.join(&file))
+        .find(|p| p.is_file())
+        .ok_or_else(|| format!("could not find {name} in an absolute PATH directory"))?;
+    let mut command = std::process::Command::new(executable);
+    command.env("PATH", env::join_paths(dirs).map_err(|e| e.to_string())?);
+    Ok(command)
+}
+
 fn main() {
     click::cli::enable_process_crash_containment();
     let arguments = env::args().skip(1).collect::<Vec<_>>();
@@ -96,8 +114,7 @@ fn entry(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod claim_support {
     use std::fs;
 
     /// The line and column of `text`, which must occur exactly once in
@@ -121,7 +138,7 @@ mod tests {
     /// `FILE:LINE:COLUMN` at `text`, unique in the file at `path`: the
     /// `--claim` argument that selects the claim written there.
     #[track_caller]
-    fn claim_location(path: &std::path::Path, text: &str) -> String {
+    pub(super) fn claim_location(path: &std::path::Path, text: &str) -> String {
         let source = fs::read_to_string(path).unwrap();
         let (line, column) = unique_position(&source, text);
         format!("{}:{line}:{column}", path.display())
@@ -130,7 +147,7 @@ mod tests {
     /// The claim written at `text`, unique in `source`, selected as
     /// `--claim FILE:LINE:COLUMN` selects it.
     #[track_caller]
-    fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+    pub(super) fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
         let (line, column) = unique_position(source, text);
         click::surface::claim_at(
             None,
@@ -145,6 +162,13 @@ mod tests {
         .as_str()
         .to_string()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::claim_support::{claim, claim_location};
+    use super::*;
+    use std::fs;
 
     #[test]
     fn rejects_unknown_subcommands() {
@@ -1739,8 +1763,8 @@ int32 check(struct link* node) {
             ),
             (
                 "refold_rechecks_the_opened_witness_fact.md",
-                "internal error",
-                "Click could not express the requirement for implicit proof search",
+                "unsuccessful search",
+                "fact 1 of 1 of the resource body is not established",
             ),
             (
                 "a_resource_on_a_variable_itself_is_a_contract_error.md",
@@ -1879,7 +1903,7 @@ void recolor(struct rb_node* gparent) {
     owns gparent->rb_left->__rb_parent_color;
 } by {
     step(); step();
-    let before_store = statement(2).entry;
+    let before_store = statement(1).entry;
     step();
     have parent->__rb_parent_color == at(before_store, parent->__rb_parent_color) by {
         close();
@@ -3033,7 +3057,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
     }
 
     #[test]
-    fn symbolic_pointer_conditional_reports_unsupported_in_a_requirement() {
+    fn symbolic_pointer_conditional_comparisons_in_a_requirement() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             directory.path().join("f.c"),
@@ -3053,14 +3077,9 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         };
 
         let conditional = "(if flag == 0 { p } else { q }) != 0";
-        let error = verify(conditional).unwrap_err();
-        assert!(error.starts_with("unsupported:\n"), "{error}");
-        assert!(
-            error.contains("symbolic choice between distinct pointers"),
-            "{error}"
-        );
-        assert!(error.contains("using `or`"), "{error}");
-        assert!(error.contains(conditional), "{error}");
+        verify(conditional).unwrap();
+        verify("(if flag == 0 { 0 } else { q }) == p").unwrap();
+        verify("q != (if flag == 0 { p } else { 0 })").unwrap();
         verify("(flag == 0 and p != 0) or (flag != 0 and q != 0)").unwrap();
         verify(&format!("true or {conditional}")).unwrap();
     }

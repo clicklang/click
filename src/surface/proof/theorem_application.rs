@@ -280,7 +280,67 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     .map_err(|message| theorem_application_error(claim_label, path_index, tactic_index, message))?;
     // The theorem's native parameters, at the types it declares them.
     let theorem_parameter_types = super::pure_theorems::theorem_native_parameter_types(&theorem);
+    // The caller's lambda may capture a variable with the same spelling
+    // as a formal. Keep the caller's scope and bind evaluated native values
+    // under private names. In particular defined(x) must never claim the
+    // domain of the operation the caller used to compute x.
+    let callback_scope = theorem
+        .parameters()
+        .iter()
+        .any(|p| matches!(p.click_type(), ClickType::Function { .. }))
+        .then(|| {
+            let mut bindings = BTreeMap::new();
+            let mut locals = ProgramValueBindings::new();
+            let mut types = BTreeMap::new();
+            let mut pre = context.pre_state.clone();
+            let mut post = context.post_state.clone();
+            for (parameter, argument) in theorem.parameters().iter().zip(&application.arguments) {
+                let name = parameter.name();
+                let term = if let Some(value) = values.get_retained(name) {
+                    let local = format!("#argument#{name}");
+                    locals.insert_retained(local.clone(), value.clone());
+                    pre = pre.with_logical_local(local.clone(), value.value().clone());
+                    post = post.with_logical_local(local.clone(), value.value().clone());
+                    if let Some(ty) = theorem_parameter_types.get(name) {
+                        types.insert(local.clone(), ty.clone());
+                    }
+                    SyntaxTerm::Binding(local)
+                } else {
+                    for capture in contract_expression_referenced_names(argument) {
+                        if let Some(value) = context.values.get_retained(&capture) {
+                            locals.insert_retained(capture, value.clone());
+                        }
+                    }
+                    if parameter.click_type() == &ClickType::Integer {
+                        crate::surface::proof::surface_synthesis::integer_typed_expression(
+                            argument.clone(),
+                        )
+                    } else {
+                        argument.clone()
+                    }
+                };
+                bindings.insert(name.to_owned(), term);
+            }
+            (bindings, locals, types, pre, post)
+        });
     let lower = |proposition: &SyntaxProposition| {
+        if let Some((bindings, locals, types, pre, post)) = &callback_scope {
+            let instantiated = substitute_click_proposition(proposition, bindings)?;
+            return lower_fixed_state_proposition_through_kernel_with(
+                &instantiated,
+                lowering_assumptions,
+                ContractEnvironment::new(locals, context.array_refs)
+                    .with_parameters(context.parameters)
+                    .with_click_parameter_types(types),
+                FixedStateFrame::from_result(pre, post, context.result, context.recorded_states),
+                spec_definitions,
+                FixedStateLoweringOptions {
+                    algebraic_values: Some(context.algebraic_values),
+                    integer_values: Some(context.integer_values),
+                    ..Default::default()
+                },
+            );
+        }
         lower_fixed_state_proposition_through_kernel_with(
             proposition,
             lowering_assumptions,
@@ -466,22 +526,28 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         // from the requirements checked above. Instantiating that conclusion
         // reconstructs its term; it must not demand a second proof during
         // lowering. Argument evaluation retains its own use-site checks.
-        let conclusion = lower_fixed_state_proposition_retaining_requirements(
-            conclusion,
-            lowering_assumptions,
-            ContractEnvironment::new(&values, &array_refs)
-                .with_click_parameter_types(&theorem_parameter_types),
-            FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
-            spec_definitions,
-            FixedStateLoweringOptions {
-                algebraic_values: Some(&algebraic_values),
-                integer_values: Some(&integer_values),
-                resource_values: Some(&resource_bindings),
-                bound_array_memories: Some(&bound_array_memories),
-                ..Default::default()
-            },
-        )
-        .map(|(proposition, _, _, _)| proposition)
+        // A callback body, however, was unknown to the proof. Check the
+        // instantiated clause with the ordinary evaluation obligations.
+        let conclusion = if callback_scope.is_some() {
+            lower(conclusion)
+        } else {
+            lower_fixed_state_proposition_retaining_requirements(
+                conclusion,
+                lowering_assumptions,
+                ContractEnvironment::new(&values, &array_refs)
+                    .with_click_parameter_types(&theorem_parameter_types),
+                FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
+                spec_definitions,
+                FixedStateLoweringOptions {
+                    algebraic_values: Some(&algebraic_values),
+                    integer_values: Some(&integer_values),
+                    resource_values: Some(&resource_bindings),
+                    bound_array_memories: Some(&bound_array_memories),
+                    ..Default::default()
+                },
+            )
+            .map(|(proposition, _, _, _)| proposition)
+        }
         .map_err(|error| {
             theorem_application_error(
                 claim_label,
@@ -631,19 +697,25 @@ fn instantiate_integer_range_fold_theorem_application(
             "could not capture Integer fold argument: {message}"
         ))
     })?;
-    let crate::kernel::IntegerTerm::RangeFold {
-        index,
-        initial,
-        accumulator,
-        item,
-        body,
-    } = fold
-    else {
+    let node = fold.node();
+    let crate::kernel::IntegerNode::Fold(fold) = &node else {
         return Err(error(format!(
             "theorem `{}` requires one Integer range-fold argument",
             application.name
         )));
     };
+    let crate::kernel::IntegerFoldNode {
+        index,
+        initial,
+        accumulator,
+        item,
+        body,
+    } = fold.integer_parts().map_err(|reason| {
+        error(format!(
+            "theorem `{}` could not read its Integer range-fold argument: {reason}",
+            application.name
+        ))
+    })?;
 
     let theorem = match application.name.as_str() {
         "integer_range_fold_empty" => {
@@ -694,6 +766,22 @@ fn instantiate_integer_range_fold_theorem_application(
     Ok(vec![conclusion.as_ref().clone()])
 }
 
+pub(in crate::surface::proof) fn empty_population_premise(
+    member: &ResourceClause,
+) -> SyntaxProposition {
+    let mut population = member.clone();
+    if let ResourceClause::Declared { arguments, .. } = &mut population {
+        for argument in arguments.iter_mut().skip(1) {
+            *argument = SyntaxTerm::ResourceWildcard;
+        }
+    }
+    SyntaxProposition::Comparison {
+        left: SyntaxTerm::ResourceCount(Box::new(population)),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::IntegerLiteral("0".into()),
+    }
+}
+
 /// The checked step a bare `apply(population_member_count_zero(count(R(a, k))))`
 /// stands for: its one premise is the written population count,
 /// `count(R(a, _)) == 0`. `None` for any other application.
@@ -704,19 +792,7 @@ pub(in crate::surface::proof) fn population_member_count_zero_step(
         return None;
     }
     let premises = match application.arguments.as_slice() {
-        [SyntaxTerm::ResourceCount(resource)] => {
-            let mut population = resource.as_ref().clone();
-            if let ResourceClause::Declared { arguments, .. } = &mut population {
-                for argument in arguments.iter_mut().skip(1) {
-                    *argument = SyntaxTerm::ResourceWildcard;
-                }
-            }
-            vec![SyntaxProposition::Comparison {
-                left: SyntaxTerm::ResourceCount(Box::new(population)),
-                operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::IntegerLiteral("0".to_string()),
-            }]
-        }
+        [SyntaxTerm::ResourceCount(resource)] => vec![empty_population_premise(resource)],
         // The checked application names the expected shape.
         _ => Vec::new(),
     };
@@ -813,17 +889,7 @@ fn instantiate_population_member_count_zero(
     };
     note_bare_replay_requirement(guard.as_ref().clone());
     if preparing_application() {
-        let mut population = resource.as_ref().clone();
-        if let ResourceClause::Declared { arguments, .. } = &mut population {
-            for argument in arguments.iter_mut().skip(1) {
-                *argument = SyntaxTerm::ResourceWildcard;
-            }
-        }
-        let surface = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ResourceCount(Box::new(population)),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::IntegerLiteral("0".into()),
-        };
+        let surface = empty_population_premise(resource);
         crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
             ClickError::new("population theorem has a premise obligation")
                 .with_spelled_requirement(
@@ -832,7 +898,9 @@ fn instantiate_population_member_count_zero(
                     "empty population".into(),
                 ),
         )?;
-    } else if !exact_fact_is_available(guard, available) {
+    } else if !crate::kernel::listed_premise_holds(guard, |premise| {
+        listed_comparison_fact_is_available(premise, available)
+    }) {
         return Err(error(format!(
             "required exact fact is unavailable: the population's count is zero ({})",
             describe_pure_fact(guard, ParameterBinding::default())
@@ -949,6 +1017,12 @@ fn theorem_application_argument_type(
     context: &TheoremApplicationContext<'_>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Option<ClickType>, String> {
+    if let SyntaxTerm::Lambda {
+        parameters, result, ..
+    } = argument
+    {
+        return Ok(Some(lambdas::signature(parameters, result)));
+    }
     if let Some(cast_type) = generics::explicit_cast_click_type(argument) {
         return Ok(Some(cast_type));
     }
@@ -1135,6 +1209,16 @@ pub(super) fn theorem_argument_bindings<'p>(
     // parameter can capture a later argument with the same spelling.
     let mut integer_values = PersistentBinderMap::default();
     for (parameter, argument) in arguments {
+        if matches!(parameter.click_type(), ClickType::Function { .. }) {
+            lambdas::check_callback("theorem", theorem_name, parameter, argument)?;
+            validation::validate_theorem_callback(
+                argument,
+                context.values,
+                context.integer_values,
+                spec_definitions.functions,
+            )?;
+            continue;
+        }
         if parameter.click_type() == &ClickType::Resource {
             if !matches!(argument, SyntaxTerm::Resource(_)) {
                 return Err(format!(
@@ -1223,10 +1307,7 @@ pub(super) fn theorem_argument_bindings<'p>(
                     (
                         ClickType::Algebraic(expected),
                         crate::kernel::AlgebraicValueType::Parameter(name),
-                    ) => {
-                        (expected.rigid && expected.name == *name)
-                            || generics::is_primitive_instance(name, expected)
-                    }
+                    ) => expected.rigid && expected.name == *name,
                     (
                         expected @ ClickType::Program(interface_type),
                         crate::kernel::AlgebraicValueType::ObjectPointer(actual, class),
@@ -1240,42 +1321,42 @@ pub(super) fn theorem_argument_bindings<'p>(
                     ) => expected.to_kernel_type() == *actual,
                     (
                         ClickType::Algebraic(expected),
-                        crate::kernel::AlgebraicValueType::Algebraic { name, arguments },
-                    ) => {
-                        !expected.rigid
-                            && expected.name == *name
-                            && expected.arguments.len() == arguments.len()
-                            && expected
-                                .arguments
-                                .iter()
-                                .zip(arguments)
-                                .all(|(expected, actual)| {
-                                    click_type_matches_algebraic_value_type(expected, actual)
-                                })
-                    }
+                        crate::kernel::AlgebraicValueType::Application(app),
+                    ) => application_matches(expected, app),
                     _ => false,
                 }
             }
-            let primitive_matches = value.algebraic_type.rigid
-                && generics::is_primitive_instance(&value.algebraic_type.name, expected_type);
-            let type_matches = primitive_matches
-                || value.algebraic_type.rigid == expected_type.rigid
-                    && value.algebraic_type.name == expected_type.name
-                    && value.algebraic_type.arguments.len() == expected_type.arguments.len()
-                    && expected_type
+            fn application_matches(
+                expected: &crate::surface::AlgebraicTypeApplication,
+                app: &crate::kernel::TypeApplication,
+            ) -> bool {
+                !expected.rigid
+                    && expected.name == app.name()
+                    && expected.arguments.len() == app.arguments().len()
+                    && expected
                         .arguments
                         .iter()
-                        .zip(&value.algebraic_type.arguments)
+                        .zip(app.arguments())
                         .all(|(expected, actual)| {
                             click_type_matches_algebraic_value_type(expected, actual)
-                        });
+                        })
+            }
+            let type_matches = match value.algebraic_type.value_type() {
+                crate::kernel::AlgebraicValueType::Parameter(name) => {
+                    expected_type.rigid && expected_type.name == name
+                }
+                crate::kernel::AlgebraicValueType::Application(app) => {
+                    application_matches(expected_type, &app)
+                }
+                _ => false,
+            };
             if !type_matches {
                 return Err(format!(
                     "theorem `{}` parameter `{}` expects algebraic type `{}`, got `{}`",
                     theorem_name,
                     parameter.name(),
                     expected_type.name,
-                    value.algebraic_type.name
+                    value.algebraic_type.name()
                 ));
             }
             if collecting_bare_replay_requirements() {
@@ -1764,12 +1845,8 @@ mod observed_integer_argument_tests {
             );
             verify_c_sources(&source, &[])
                 .unwrap_or_else(|error| panic!("{ty}: {}", error.message()));
-            let expanded = expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures to_integer("),
-            )
-            .unwrap();
+            let expanded =
+                crate::surface::claim_labels::expand_claim(&source, &[], "ensures to_integer(");
             verify_c_sources(&expanded, &[]).unwrap();
             if ty != "int128" {
                 let apply_start = expanded.find("apply(reflexive(").unwrap();

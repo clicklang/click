@@ -5,9 +5,10 @@
 //! 2b-iii-c-i are.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::*;
 
-fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn count(id: u64) -> KernelTerm {
+    uint64_var(Variable(id))
 }
 
 fn thin_of(id: u64, program_type: ProgramType) -> Pointer {
@@ -20,6 +21,23 @@ fn thin(id: u64) -> Pointer {
 
 fn named_slice(id: u64) -> ProgramValue {
     crate::kernel::symbolic_call_result(ProgramType::UInt8.slice().ptr(), Variable(id))
+}
+
+#[test]
+fn pointer_predicate_selector_keeps_the_wide_type_and_abstracts_the_value() {
+    let _session = VerificationSession::enter();
+    let selector = |value: ProgramValue| {
+        crate::kernel::proof::fact_keys::pointer_predicate_selector(&Proposition::Predicate {
+            name: "observe".into(),
+            arguments: vec![Term::ProgramValue(value.into())],
+        })
+        .unwrap()
+    };
+    let bytes = selector(named_slice(975_100));
+    assert_eq!(bytes, selector(named_slice(975_101)));
+    assert_ne!(bytes, selector(ProgramValue::Pointer(thin(975_100))));
+    let text = crate::kernel::symbolic_call_result(ProgramType::Str.ptr(), Variable(975_100));
+    assert_ne!(bytes, selector(text));
 }
 
 fn value(value: ProgramValue) -> Box<ProgramExpression> {
@@ -69,7 +87,7 @@ fn a_constructed_slice_has_its_parts_as_components() {
     let built = from_raw_parts(
         pointer(&thin(975_000)),
         value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(count(975_001)),
+            crate::kernel::RetainedUInt64::from_test_root(count(975_001)),
         )),
     );
     let ProgramValue::Pointer(slice) = evaluated_value(&built) else {
@@ -78,7 +96,7 @@ fn a_constructed_slice_has_its_parts_as_components() {
     assert_eq!(slice, thin(975_000).with_element_count(count(975_001)));
     assert_eq!(
         evaluated_value(&ProgramExpression::SliceLength(Box::new(built.clone()))),
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(count(
             975_001
         )))
     );
@@ -97,7 +115,7 @@ fn slice_construction_and_length_keep_the_written_match_count() {
     for program_type in [ProgramType::UInt64, ProgramType::Int64] {
         let ty = KernelType::Program(program_type);
         let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             ty.clone(),
             scrutinee,
             vec![(
@@ -181,7 +199,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     );
     assert_eq!(
         evaluated(&ProgramExpression::SliceData(value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(count(975_021))
+            crate::kernel::RetainedUInt64::from_test_root(count(975_021))
         )))),
         ExpressionOutcome::RuntimeError(RuntimeError::SliceTypeMismatch {
             operation: "`.as_ptr()`"
@@ -191,7 +209,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
         evaluated(&from_raw_parts(
             value(named_slice(975_022)),
             value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(count(975_023))
+                crate::kernel::RetainedUInt64::from_test_root(count(975_023))
             ))
         )),
         ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
@@ -202,7 +220,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
         evaluated(&from_raw_parts(
             pointer(&thin_of(975_024, ProgramType::Void.ptr())),
             value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(count(975_025))
+                crate::kernel::RetainedUInt64::from_test_root(count(975_025))
             ))
         )),
         ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
@@ -210,7 +228,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&from_raw_parts(
             pointer(&thin(975_026)),
-            value(crate::kernel::int32(count(975_027)))
+            value(int32_value(int32_var(Variable(975_027))))
         )),
         ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
     );
@@ -235,7 +253,7 @@ fn a_slice_data_pointer_steps_by_its_element() {
         Box::new(ProgramExpression::SliceData(Box::new(from_raw_parts(
             pointer(&data),
             value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(count(975_031)),
+                crate::kernel::RetainedUInt64::from_test_root(count(975_031)),
             )),
         )))),
         one.clone(),
@@ -276,14 +294,14 @@ fn program_expression_walks_reach_slice_operands() {
         crate::kernel::reasoning::substitute_bitvector_variable_in_program_expression(
             &ProgramExpression::SliceLength(Box::new(expression)),
             Variable(975_041),
-            &OldMachineTerm::uint64_constant(5),
+            &uint64_literal(5),
         )
     };
     assert_eq!(
         substituted(from_raw_parts(
             pointer(&thin(975_040)),
             value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(count(975_041))
+                crate::kernel::RetainedUInt64::from_test_root(count(975_041))
             ))
         )),
         ProgramExpression::SliceLength(Box::new(from_raw_parts(

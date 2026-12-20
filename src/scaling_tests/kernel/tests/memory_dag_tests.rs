@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 /// The justification the step rule gives for crossing `edge`'s own derivation
 /// with a `bytes`-wide read at `pointer`, which the edge must not write.
@@ -216,7 +217,7 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
     let input = |name| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(name), 4),
         )
     };
     let base = input(979_000);
@@ -368,11 +369,11 @@ fn stored_field_value_uses_indexed_base_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
     let left = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_001)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(105_001), 4),
     );
     let right = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_002)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(105_002), 4),
     );
     let write = left.offset_by_bytes(16);
     let read = right.offset_by_bytes(16);
@@ -420,7 +421,7 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(id), 4),
         )
     };
     let left = base(106_001);
@@ -544,7 +545,7 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(id), 4),
         )
     };
     let write_base = base(160_001);
@@ -555,14 +556,8 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     let read_bridge = Address::symbolic(Variable(160_006));
     let write = write_base.offset_by_bytes(8);
     let read = read_base.offset_by_bytes(8);
-    let range = |base: &Address, end| {
-        MemoryRange::new_with_element_width(
-            base.clone(),
-            OldMachineTerm::constant(8),
-            OldMachineTerm::constant(end),
-            1,
-        )
-    };
+    let range =
+        |base: &Address, end| crate::kernel::test_terms::int32_width_range(base.clone(), 8, end, 1);
     let separation = |end| Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(range(&write_model, end))),
         right: Box::new(Resource::Memory(range(&read_model, end))),
@@ -639,9 +634,9 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
         crate::kernel::eval::clear_load_variable_registry();
         let retired = SymbolicMemory::frame_local_pointer(u64::from(count), "span");
         let read = Address::symbolic(Variable(140_000 + u64::from(count)));
-        let bytes = |base, end| MemoryRange::new_with_element_width(base, 0u32.into(), end, 1);
-        let retired_range = bytes(retired.clone(), 16u32.into());
-        let read_range = bytes(read.clone(), 8u32.into());
+        let bytes = |base, end: u32| crate::kernel::test_terms::int32_width_range(base, 0, end, 1);
+        let retired_range = bytes(retired.clone(), 16u32);
+        let read_range = bytes(read.clone(), 8u32);
         let mut memory = SymbolicMemory::new()
             .with_block(retired.base.clone(), 16)
             .with_block(read.base.clone(), 16);
@@ -653,7 +648,7 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
                 SymbolicMemory::frame_local_pointer(u64::from(count + index + 1), "unrelated");
             memory = memory.with_block(other.base.clone(), 16);
             resources =
-                resources.unchecked_with_fact(ResourceFact::own_memory(bytes(other, 16u32.into())));
+                resources.unchecked_with_fact(ResourceFact::own_memory(bytes(other, 16u32)));
         }
         let assumptions =
             PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
@@ -692,12 +687,9 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
             let partial = ResourceContext::new()
                 .unchecked_with_fact(ResourceFact::own_memory(bytes(
                     retired.clone(),
-                    retired_bytes.into(),
+                    retired_bytes,
                 )))
-                .unchecked_with_fact(ResourceFact::own_memory(bytes(
-                    read.clone(),
-                    read_bytes.into(),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(bytes(read.clone(), read_bytes)));
             let partial = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(partial));
             // Owning fewer bytes than the read or the ended block covers
@@ -724,7 +716,8 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory_ref(&SymbolicMemory::new());
     let index = |slot: i64| {
-        OldMachineTerm::read_named(
+        crate::kernel::test_terms::read_root(
+            crate::kernel::MachineIntegerType::Int32,
             ProgramPoint::at(&memory),
             Box::new(Address::new(
                 "byte-gap-index".into(),
@@ -736,23 +729,26 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
     let middle = index(2);
     let left_index = index(0);
     let right_index = index(1);
-    let at = |index: &OldMachineTerm| {
+    let at = |index: &crate::kernel::KernelTerm| {
         Address::new(
             "byte-gap-data".into(),
-            AddressOffset::scale_int32(index.clone(), 4),
+            crate::kernel::test_terms::scale_int32_root(index.clone(), 4),
         )
     };
     let left = at(&left_index);
     let right = at(&right_index);
-    let order = StoredConditionTerm::signed_less_than(left_index.clone(), right_index.clone());
+    let order = crate::kernel::test_terms::root_condition::signed_less_than(
+        left_index.clone(),
+        right_index.clone(),
+    );
     let mut baseline_work = None;
     for size in [0u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
         for extra in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(97_400 + extra)),
-                    (extra as u32).into(),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(97_400 + extra)),
+                    crate::kernel::test_terms::int32_literal(extra as u32),
                 ),
                 true,
             );
@@ -760,11 +756,17 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
         let ordered = context.clone().assume_condition_field(order.clone(), true);
         let reversed = context.clone().assume_condition_field(order.clone(), false);
         let first_edge = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(left_index.clone(), middle.clone()),
+            crate::kernel::test_terms::root_condition::signed_less_than(
+                left_index.clone(),
+                middle.clone(),
+            ),
             true,
         );
         let second_edge = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(middle.clone(), right_index.clone()),
+            crate::kernel::test_terms::root_condition::signed_less_equal(
+                middle.clone(),
+                right_index.clone(),
+            ),
             true,
         );
         let chained = context
@@ -861,10 +863,7 @@ fn numeric_byte_geometry_ignores_unrelated_address_classes() {
     };
     let numeric_alias = |p: Address, q: Address| {
         Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(p),
-                OldMachineTerm::integer_address(q),
-            ),
+            roots::conditions::uint64_equal(roots::integer_address(&p), roots::integer_address(&q)),
             true,
         )
     };
@@ -912,9 +911,7 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         for index in 0..size {
             memory = memory.store(
                 SymbolicMemory::local_pointer("empty-frame-counter").offset_by_bytes(index * 4),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    index.into(),
-                )),
+                roots::int32_literal_value(index),
             );
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);
@@ -925,7 +922,8 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
             C_POINTER_BYTE_WIDTH,
             &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         );
-        let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
+        let pointer =
+            Address::loaded_from_operand(roots::view(&roots::uint64_var(variable))).unwrap();
         context.register_pointer_read(&pointer, &retained_state, &field);
         let ranges = ResourceContext::new_with_equalities(&context).unchecked_with_facts(
             (0..size).map(|index| view_memory_fact(field.clone(), index, index + 1)),

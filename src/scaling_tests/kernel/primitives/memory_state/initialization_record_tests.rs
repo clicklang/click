@@ -15,7 +15,7 @@ fn indexed_integer_reads_keep_symbolic_payloads_cold() {
             "indexed_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
+                    PureFunctionArgument::from(crate::kernel::test_terms::int32_literal_value(
                         index,
                     ))
                 })
@@ -126,10 +126,10 @@ fn a_covering_query_scales_with_the_cells_it_crosses() {
                 crate::kernel::test_terms::int32_literal_value(1),
             );
         }
-        let index = OldMachineTerm::var(Variable(924_008));
+        let index = crate::kernel::test_terms::int32_var(Variable(924_008));
         let read = Address::new(
             AddressBase::from(block.as_str()),
-            AddressOffset::scale_int32(index.clone(), 4),
+            crate::kernel::test_terms::scale_int32(index.clone(), 4),
         );
         let assumptions = index_between(&index, 7, 8);
         let (covered, work) = crate::instrumentation::measure_deterministic_work(|| {

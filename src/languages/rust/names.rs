@@ -29,20 +29,20 @@ const PREFIX: &str = "__rust_q";
 
 /// Appends one path segment to an importer name: `_I`, its length, `_`,
 /// and the segment.
-pub(crate) fn push_path_segment(encoded: &mut String, segment: &str) {
+pub fn push_path_segment(encoded: &mut String, segment: &str) {
     encoded.push_str(&format!("_I{}_{segment}", segment.len()));
 }
 
 /// Appends a type argument of the segment before it, a generic trait's
 /// instance `Scale<i32>`: `_A`, its length, `_`, and its Rust spelling.
-pub(crate) fn push_type_argument(encoded: &mut String, argument: &str) {
+pub fn push_type_argument(encoded: &mut String, argument: &str) {
     encoded.push_str(&format!("_A{}_{argument}", argument.len()));
 }
 
 /// A name with type arguments at its end, a generic trait's instance
 /// `traits::Scale<i32>`, as the name before them and the arguments:
 /// `traits::Scale` and `[i32]`. A name without them is itself, with none.
-pub(crate) fn split_type_arguments(name: &str) -> (String, Vec<String>) {
+pub fn split_type_arguments(name: &str) -> (String, Vec<String>) {
     let unsplit = || (name.to_string(), Vec::new());
     let Some(mut rest) = name.strip_prefix(PREFIX) else {
         return unsplit();
@@ -93,7 +93,7 @@ pub(crate) fn split_type_arguments(name: &str) -> (String, Vec<String>) {
 /// The type arguments of `instance`, the name of generic function
 /// `generic`'s instance, `pick<i32>`: each argument `push_type_argument`
 /// appended. `None` for a name that is not one.
-pub(crate) fn instance_type_arguments(instance: &str, generic: &str) -> Option<Vec<String>> {
+pub fn instance_type_arguments(instance: &str, generic: &str) -> Option<Vec<String>> {
     let mut rest = instance.strip_prefix(generic)?;
     let mut arguments = Vec::new();
     while !rest.is_empty() {
@@ -110,10 +110,7 @@ pub(crate) fn instance_type_arguments(instance: &str, generic: &str) -> Option<V
 /// The generic struct and type arguments of `instance`, the name of an
 /// instance of generic struct method `generic`: `<impl Cell<i32>>::get` of
 /// `<impl Cell<T>>::get` is `Cell` at `[i32]`. `None` for any other pair.
-pub(crate) fn impl_instance_arguments(
-    instance: &str,
-    generic: &str,
-) -> Option<(String, Vec<String>)> {
+pub fn impl_instance_arguments(instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
     // The one `_T` segment, the `impl` type, that differs; the rest agree.
     let segment = |name: &str, at: usize| -> Option<(String, usize)> {
         let tail = name.get(at..)?.strip_prefix("_T")?;
@@ -149,7 +146,7 @@ pub(crate) fn impl_instance_arguments(
 /// The generic crate trait instance whose method's interface function
 /// `name` is, `traits::Scale<i32>::scale`: the trait's importer name and its
 /// type arguments. `None` for any other name.
-pub(crate) fn interface_instance(name: &str) -> Option<(String, Vec<String>)> {
+pub fn interface_instance(name: &str) -> Option<(String, Vec<String>)> {
     let mut rest = name.strip_prefix(PREFIX)?;
     let mut trait_name = PREFIX.to_string();
     let mut arguments = Vec::new();
@@ -181,7 +178,7 @@ pub(crate) fn push_impl_type(encoded: &mut String, type_name: &str) {
 /// the type named `type_name`: the type, the trait, and the method,
 /// `<traits::Square as traits::Shape>::area`. A type implements a trait
 /// once, so the `impl` block's module is not needed.
-pub(crate) fn trait_method_name(type_name: &str, trait_name: &str, method: &str) -> String {
+pub fn trait_method_name(type_name: &str, trait_name: &str, method: &str) -> String {
     let mut encoded = PREFIX.to_string();
     push_impl_type(&mut encoded, type_name);
     encoded.push_str(&format!("_R{}_{trait_name}", trait_name.len()));
@@ -190,19 +187,19 @@ pub(crate) fn trait_method_name(type_name: &str, trait_name: &str, method: &str)
 }
 
 /// Whether `name` is a Rust importer name.
-pub(crate) fn is_rust_name(name: &str) -> bool {
+pub fn is_rust_name(name: &str) -> bool {
     name.starts_with(PREFIX)
 }
 
 /// The compiler-provided destructor of a particular checked record type.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) struct RustDestructor {
+pub struct RustDestructor {
     pub record: String,
 }
 
 impl RustDestructor {
     /// Adapt the typed target to the shared named-function and contract tables.
-    pub(crate) fn contract_name(&self) -> String {
+    pub fn contract_name(&self) -> String {
         format!("<{} as Destruct>::drop_glue", self.record)
     }
 }
@@ -210,7 +207,7 @@ impl RustDestructor {
 /// The importer name of the item at a path, `quad::walk` or
 /// `adler2::algo::U32X4`: the prefix and each segment
 /// (`__rust_q_I4_quad_I4_walk`).
-pub(crate) fn qualified_name<'s>(segments: impl IntoIterator<Item = &'s str>) -> String {
+pub fn qualified_name<'s>(segments: impl IntoIterator<Item = &'s str>) -> String {
     let mut encoded = PREFIX.to_string();
     for segment in segments {
         push_path_segment(&mut encoded, segment);
@@ -220,7 +217,7 @@ pub(crate) fn qualified_name<'s>(segments: impl IntoIterator<Item = &'s str>) ->
 
 /// The importer's name for the type Rust `Option<argument>`, the library's
 /// `spec enum Option<T>` at `argument`, which a sidecar names `Option<argument>`.
-pub(crate) fn option_type_name(argument: &str) -> String {
+pub fn option_type_name(argument: &str) -> String {
     let mut name = qualified_name(["core", "option", "Option"]);
     // `u64` and `usize`, and `i64` and `isize`, are the same values on the
     // pinned target, which the kernel does not tell apart: an `Option` of
@@ -237,7 +234,7 @@ pub(crate) fn option_type_name(argument: &str) -> String {
 /// The importer's name for the type Rust `Result<ok, err>`, the library's
 /// `spec enum Result<T, E>` at `ok` and `err`, which a sidecar names
 /// `Result<ok, err>`.
-pub(crate) fn result_type_name(ok: &str, err: &str) -> String {
+pub fn result_type_name(ok: &str, err: &str) -> String {
     let mut name = qualified_name(["core", "result", "Result"]);
     for argument in [ok, err] {
         // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
@@ -254,7 +251,7 @@ pub(crate) fn result_type_name(ok: &str, err: &str) -> String {
 
 /// The importer's name for the type Rust `Vec<element>`, the library's
 /// primitive `Vec<T>` at `element`, which a sidecar names `Vec<element>`.
-pub(crate) fn vec_type_name(element: &str) -> String {
+pub fn vec_type_name(element: &str) -> String {
     let mut name = qualified_name(["alloc", "vec", "Vec"]);
     // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
     // kernel type.
@@ -268,23 +265,23 @@ pub(crate) fn vec_type_name(element: &str) -> String {
 }
 
 /// Whether a sidecar path names Rust's `Vec`, `Vec` or its full path.
-pub(crate) fn is_vec_path(segments: &[&str]) -> bool {
+pub fn is_vec_path(segments: &[&str]) -> bool {
     matches!(segments, ["Vec"] | ["alloc" | "std", "vec", "Vec"])
 }
 
 /// Whether a sidecar path names Rust's `Result`, `Result` or its full path.
-pub(crate) fn is_result_path(segments: &[&str]) -> bool {
+pub fn is_result_path(segments: &[&str]) -> bool {
     matches!(segments, ["Result"] | ["core" | "std", "result", "Result"])
 }
 
 /// Whether a sidecar path names Rust's `Option`, `Option` or its full path.
-pub(crate) fn is_option_path(segments: &[&str]) -> bool {
+pub fn is_option_path(segments: &[&str]) -> bool {
     matches!(segments, ["Option"] | ["core" | "std", "option", "Option"])
 }
 
 /// The name a sidecar's path of segments denotes: a single segment is the
 /// name itself, a longer path its [`qualified_name`].
-pub(crate) fn path_name(segments: &[&str]) -> String {
+pub fn path_name(segments: &[&str]) -> String {
     match segments {
         [name] => (*name).to_string(),
         _ => qualified_name(segments.iter().copied()),
@@ -295,11 +292,7 @@ pub(crate) fn path_name(segments: &[&str]) -> String {
 /// `impl` block is in the type's own module. A type named by a path has
 /// the importer's qualified method name, its module, then the `impl` type,
 /// then the method; any other is `Type_method`.
-pub(crate) fn inherent_method_name(
-    impl_module: Option<&str>,
-    impl_type: &str,
-    method: &str,
-) -> String {
+pub fn inherent_method_name(impl_module: Option<&str>, impl_type: &str, method: &str) -> String {
     // An item inside the method, `compute::LIMIT`, arrives with its path
     // segments already written after the method's own name
     // ([`method_path_name`]); the length the importer writes is the
@@ -319,7 +312,7 @@ pub(crate) fn inherent_method_name(
 
 /// The encoded receiver and method of a qualified impl item, after the
 /// module's path segments. An inherent method lookup includes the receiver.
-pub(crate) fn impl_item_suffix(name: &str) -> Option<&str> {
+pub fn impl_item_suffix(name: &str) -> Option<&str> {
     let mut rest = name.strip_prefix(PREFIX)?;
     while let Some(segment) = rest.strip_prefix("_I") {
         let (length, tail) = segment.split_once('_')?;
@@ -331,7 +324,7 @@ pub(crate) fn impl_item_suffix(name: &str) -> Option<&str> {
 /// A method's name as written in an `impl` block, `compute` or
 /// `compute::LIMIT`: the method's own name, then each further segment as
 /// the importer writes a path segment.
-pub(crate) fn method_path_name(path: &[&str]) -> String {
+pub fn method_path_name(path: &[&str]) -> String {
     let mut name = path[0].to_string();
     for segment in &path[1..] {
         push_path_segment(&mut name, segment);
@@ -564,7 +557,7 @@ fn display_resource_instances(text: &str) -> Cow<'_, str> {
 /// The sidecar spelling of `name` when it is a generic resource's instance
 /// whose every type argument is a Rust item or another such instance:
 /// `Box<box_fields::Cell>` for `Box_A31___rust_q_I10_box_fields_I4_Cell`.
-pub(crate) fn resource_instance_display(name: &str) -> Option<String> {
+pub fn resource_instance_display(name: &str) -> Option<String> {
     if name.starts_with(PREFIX) {
         return None;
     }
@@ -607,31 +600,12 @@ pub fn display_rust_names(text: &str) -> Cow<'_, str> {
     if let Cow::Owned(instances) = display_resource_instances(text) {
         return Cow::Owned(display_rust_names(&instances).into_owned());
     }
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(PREFIX) {
-        let preceded_by_identifier = rest[..start]
-            .bytes()
-            .last()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-        output.push_str(&rest[..start]);
-        let candidate = &rest[start..];
-        let end = candidate
-            .bytes()
-            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-            .unwrap_or(candidate.len());
-        let identifier = &candidate[..end];
-        match (!preceded_by_identifier)
-            .then(|| rust_display_name(identifier))
-            .flatten()
-        {
-            Some(path) => output.push_str(&path),
-            None => output.push_str(identifier),
-        }
-        rest = &candidate[end..];
-    }
-    output.push_str(rest);
-    Cow::Owned(output)
+    Cow::Owned(crate::languages::render_importer_names(
+        text,
+        PREFIX,
+        rust_display_name,
+        || {},
+    ))
 }
 
 #[cfg(test)]

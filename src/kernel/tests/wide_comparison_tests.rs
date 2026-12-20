@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::*;
 use num_bigint::BigInt;
 
 const LEFT: Variable = Variable(166_001);
@@ -28,8 +29,8 @@ fn compare(
 }
 
 fn condition(operator: ComparisonOperator, ty: MachineIntegerType) -> StoredConditionTerm {
-    let a = IntegerTerm::from_machine(ty, OldMachineTerm::var(LEFT)).unwrap();
-    let b = IntegerTerm::from_machine(ty, OldMachineTerm::var(RIGHT)).unwrap();
+    let a = IntegerTerm::from_machine(ty, view(&machine_variable(ty, LEFT))).unwrap();
+    let b = IntegerTerm::from_machine(ty, view(&machine_variable(ty, RIGHT))).unwrap();
     match operator {
         ComparisonOperator::Equal => {
             crate::kernel::IntegerComparisonOperator::Equal.condition(a, b)
@@ -93,8 +94,6 @@ fn outcome(expression: ProgramExpression) -> ExpressionOutcome {
     let Proposition::ProgramExpressionEvaluates { outcome, .. } = theorem.proposition() else {
         unreachable!()
     };
-    let native_outcome = outcome.old_form();
-    let outcome = &native_outcome;
     outcome.clone().map_value(Into::into)
 }
 
@@ -127,10 +126,8 @@ fn wide_comparison_constants_match_full_width_ordering_oracle() {
     ] {
         let literal = |value: &BigInt| {
             ProgramExpression::value(
-                ty.constant_value(
-                    MachineIntegerConstant::from_integer(ty.format(), value).unwrap(),
-                )
-                .unwrap(),
+                ty.constant_value(MachineIntegerConstant::from_integer(ty, value).unwrap())
+                    .unwrap(),
             )
         };
         for a in &values {
@@ -146,7 +143,7 @@ fn wide_comparison_constants_match_full_width_ordering_oracle() {
                     };
                     assert_eq!(
                         outcome(compare(operator, literal(a), literal(b))),
-                        ExpressionOutcome::Value(int32(u32::from(expected))),
+                        ExpressionOutcome::Value(int32_value(u32::from(expected))),
                         "{ty:?} {a} {operator:?} {b}"
                     );
                 }
@@ -166,7 +163,7 @@ fn wide_comparison_symbolic_paths_retain_exact_true_and_false_guards() {
             for (path, truth) in output.iter().zip([true, false]) {
                 assert_eq!(
                     path.outcome,
-                    ExpressionOutcome::Value(int32(u32::from(truth)))
+                    ExpressionOutcome::Value(int32_value(u32::from(truth)))
                 );
                 assert!(
                     path.facts.iter().any(|fact| fact.proposition()
@@ -184,7 +181,7 @@ fn wide_comparison_symbolic_paths_retain_exact_true_and_false_guards() {
                 assert_eq!(known.len(), 1);
                 assert_eq!(
                     known[0].outcome,
-                    ExpressionOutcome::Value(int32(u32::from(truth)))
+                    ExpressionOutcome::Value(int32_value(u32::from(truth)))
                 );
             }
             assert!(
@@ -230,7 +227,7 @@ fn wide_comparison_requires_explicit_promotions_and_preserves_operand_failures()
                 converted,
                 crate::kernel::program_expression::uint128_literal(7)
             )),
-            ExpressionOutcome::Value(int32(1))
+            ExpressionOutcome::Value(int32_value(1))
         );
         for on_left in [false, true] {
             for (bad, expected) in [

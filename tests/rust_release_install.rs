@@ -1,12 +1,14 @@
 //! Dedicated release packaging check; intentionally outside the normal gate.
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#![cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+
 #[path = "support/rust_frontend.rs"]
 mod examples;
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[path = "support/release_assets.rs"]
 mod release_assets;
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[test]
 #[ignore = "release packaging: requires CLICK_RUST_FRONTEND_ARCHIVE from a release Charon build"]
 fn rust_release_archive_installs_and_verifies() {
@@ -14,7 +16,11 @@ fn rust_release_archive_installs_and_verifies() {
     use std::{fs, path::PathBuf, process::Command};
     let archive = fs::canonicalize(PathBuf::from(std::env::var_os("CLICK_RUST_FRONTEND_ARCHIVE")
         .expect("set CLICK_RUST_FRONTEND_ARCHIVE to the release archive; no development-bundle fallback"))).unwrap();
-    let name = "click-rust-frontend-x86_64-unknown-linux-gnu.tar.gz";
+    let name = if cfg!(target_os = "macos") {
+        "click-rust-frontend-aarch64-apple-darwin.tar.gz"
+    } else {
+        "click-rust-frontend-x86_64-unknown-linux-gnu.tar.gz"
+    };
     assert_eq!(archive.file_name().unwrap(), name);
     let checksum = archive.with_file_name(format!("{name}.sha256"));
     assert!(
@@ -91,6 +97,17 @@ fn rust_release_archive_installs_and_verifies() {
         profile["extractor_version"].as_str().unwrap()
     )));
     success(cli(&binary, &relocated, t.path(), &["add", "rust"]));
+
+    let helper = Command::new(relocated.join("bin/cargo-click"))
+        .arg("--version")
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&helper.stdout).trim(),
+        format!("cargo-click {version}")
+    );
+    success(helper);
 
     let basic = t.path().join("basic");
     examples::committed_project(&basic, "examples/basic-rust");

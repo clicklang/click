@@ -811,11 +811,7 @@ fn contradiction_closes_an_impossible_concrete_outcome() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_04")]
 fn flat_function_proof_stays_on_proof_through_claim_acceptance() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -837,11 +833,7 @@ fn flat_function_proof_stays_on_proof_through_claim_acceptance() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_04")]
 fn individual_linear_open_proof_stays_on_proof_through_claim_acceptance() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             resource marker(x: int32) {
                 fact x == x;
@@ -1357,11 +1349,7 @@ fn token_quantity_entry_completes_without_a_body_rerun() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_06")]
 fn grouped_flat_function_proof_stays_on_one_proof_through_claim_acceptance() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -1975,11 +1963,7 @@ fn grouped_sequential_top_level_scopes_stay_on_one_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_07")]
 fn grouped_predicate_contracts_stay_on_one_proof() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -2342,11 +2326,7 @@ fn grouped_owned_outcome_resources_stay_on_one_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_08")]
 fn flat_function_expansion_rewrites_and_rejects_tampering() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -2410,11 +2390,7 @@ fn post_execution_frame_using_relowers_a_preceding_have_fact() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_09")]
 fn ordinary_verification_stops_at_the_tactic_work_budget() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -2482,16 +2458,7 @@ fn verifies_omitted_proof_with_default_prover() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_09")]
 fn solve_rejects_loop_backed_claims() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
@@ -2802,15 +2769,10 @@ fn grouped_outcome_fold_is_local_to_the_returning_branch() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn aggregate_return_claims_retain_checked_completions() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/struct_aggregate_return_postcondition.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/struct_aggregate_return_postcondition.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, body)| (name.as_str(), body.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let verified = verify_c_sources(source, &sources).unwrap();
     assert_eq!(verified.len(), 4);
     assert!(
@@ -3501,10 +3463,7 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
 /// written form contains `needle`.
 fn loadability_audit_lines(mdtest: &str, needle: &str) -> Vec<String> {
     let (source, programs) = super::expansion_tests::mdtest_sources(mdtest);
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         let _ = verify_c_sources(&source, &programs);
     });
@@ -3583,10 +3542,7 @@ fn a_narrow_named_range_still_raises_as_written() {
 fn an_existential_range_guard_is_owed_once_when_lowered_again() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/cstr_dynamic_choose_extract.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3618,10 +3574,7 @@ fn an_is_a_fact_raises_from_the_class_its_predicate_names() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_pointer_equality_rewrites_the_argument_of_is_a.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3657,10 +3610,7 @@ fn a_prepared_parameter_field_raises_without_old() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_by_value_struct_argument_is_spelled_by_its_call_parameter.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3688,10 +3638,7 @@ fn a_prepared_parameter_field_raises_without_old() {
 fn a_member_entry_count_raises_with_its_arguments() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/an_empty_population_counts_no_member.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3720,10 +3667,7 @@ fn a_member_entry_count_raises_with_its_arguments() {
 fn a_generic_predicate_instance_raises_by_its_source_name() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/algebraic_generic_functions.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3756,10 +3700,7 @@ fn a_generic_predicate_instance_raises_by_its_source_name() {
 fn a_loop_exit_model_does_not_raise_as_a_later_case_binder() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/do_while_rejects_wrong_output_model.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         let _ = verify_c_sources(&source, &programs);
     });
@@ -3788,10 +3729,7 @@ fn a_loop_exit_model_does_not_raise_as_a_later_case_binder() {
 fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/copy_n_segment_invariant.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3817,10 +3755,7 @@ fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
 fn a_thrown_value_raises_as_exception() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/exceptional_terminal_call.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3846,10 +3781,7 @@ fn a_thrown_value_raises_as_exception() {
 fn a_thrown_value_keeps_its_arm_binder() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/outcomes_payload_bindings.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3873,10 +3805,7 @@ fn a_thrown_value_keeps_its_arm_binder() {
 fn an_integer_model_field_raises_as_its_field() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/integer_resource_fields.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -3945,10 +3874,7 @@ fn indexed_reads_through_pointer_calls_round_trip() {
 
 fn mdtest_audit_lines(fixture: &str) -> Vec<String> {
     let (source, programs) = super::expansion_tests::mdtest_sources(fixture);
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     })
@@ -3978,10 +3904,7 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_formatted_length_with_empty_pieces_round_trips.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4015,10 +3938,7 @@ fn a_generic_call_on_a_raised_parameter_infers_its_type_argument() {
         "mdtests/marked_pointer_valued_calls_keep_their_element_width.md",
     ] {
         let (source, programs) = super::expansion_tests::mdtest_sources(path);
-        let programs = programs
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let programs = crate::source::source_refs(&programs);
         let lines = crate::surface::proof::capture_raise_lower_audit(|| {
             // The first file expects a refused step; only its audit matters.
             let _ = verify_c_sources(&source, &programs);
@@ -4045,10 +3965,7 @@ fn a_generic_call_on_a_raised_parameter_infers_its_type_argument() {
 fn a_cast_void_pointer_parameter_raises_through_its_declared_cast() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/fork_join_worker_direct_contract.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4074,10 +3991,7 @@ fn an_automatic_array_raises_by_its_name() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/predicate_automatic_array_ref_keeps_version.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4107,10 +4021,7 @@ fn an_automatic_array_raises_by_its_name() {
 fn an_unfolded_body_viewability_round_trips() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/c_nested_resource_pointer_body_unfold.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4136,10 +4047,7 @@ fn a_call_ensured_count_predicate_round_trips() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/resource_pattern_counts_cross_contracts.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4174,10 +4082,7 @@ fn an_unsigned_long_equality_with_a_named_value_raises_unsigned() {
         "mdtests/ordinary_wide_integer_read_at_a_local_store.md",
     ] {
         let (source, programs) = super::expansion_tests::mdtest_sources(path);
-        let programs = programs
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let programs = crate::source::source_refs(&programs);
         let lines = crate::surface::proof::capture_raise_lower_audit(|| {
             verify_c_sources(&source, &programs).unwrap();
         });
@@ -4202,10 +4107,7 @@ fn a_guard_over_a_stored_cell_keeps_its_read() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_guard_over_a_stored_cell_keeps_its_read.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4233,10 +4135,7 @@ fn a_let_bound_resource_instance_raises_as_its_binder() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_let_bound_resource_instance_raises_as_its_binder.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4268,10 +4167,7 @@ fn the_hosted_stdout_stream_at_entry_raises_as_its_contract_binder() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/hosted_stdout_stream_follows_file_pointer_alias.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4316,10 +4212,7 @@ fn a_consumed_unminted_instance_in_a_footprint_raises_at_its_region_entry() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/c_decreases_binder_avoids_recursive_loop.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4353,10 +4246,7 @@ fn a_consumed_unminted_instance_in_a_footprint_raises_at_its_region_entry() {
 
 fn assert_authority_facts_round_trip(path: &str, spelling: &str) {
     let (source, programs) = super::expansion_tests::mdtest_sources(path);
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4411,10 +4301,7 @@ fn a_named_function_step_argument_raises_by_its_program_name() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_named_function_step_argument_is_spelled_by_its_program_name.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4443,10 +4330,7 @@ fn a_mutex_step_argument_raises_by_its_program_name() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_mutex_step_argument_is_spelled_by_its_program_name.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4476,10 +4360,7 @@ fn a_rewritten_native_goal_stays_native() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/shared_conditional_match_identity_refusal.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap_err();
     });
@@ -4606,10 +4487,7 @@ fn a_value_read_at_an_earlier_point_raises_by_its_path_origin() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/resource_child_pure_arguments_write_footprint.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap_err();
     });
@@ -4642,10 +4520,7 @@ fn a_rewritten_integer_comparison_leaf_is_built_as_lowering_spells_it() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/named_contract_value_parameter_refinement_theorem_rejects_another_value.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap_err();
     });
@@ -4678,10 +4553,7 @@ fn a_renamed_contract_binder_spells_its_fields_by_the_proof_name() {
     // minted there is spelled `k.revision`, never the contract's `cell`.
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/c_contract_executes_counter.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4708,10 +4580,7 @@ fn a_renamed_contract_binder_spells_its_fields_by_the_proof_name() {
 fn an_allocation_carried_range_raises_through_its_byte_view() {
     let (source, programs) =
         super::expansion_tests::mdtest_sources("mdtests/contract_object_pointer_casts.md");
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4744,10 +4613,9 @@ fn an_allocation_carried_range_raises_through_its_byte_view() {
 #[test]
 #[ignore = "nightly: 2.0s in the parallel gate"]
 fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/cpp_class_object_state_named_in_a_proof.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
-    let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+    let path = crate::workspace_root().join("mdtests/cpp_class_object_state_named_in_a_proof.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
+    let inputs = crate::inputs::prepare_mdtest_inputs(&fixture).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     let project = crate::surface::ClickProject::new(
         "proof.click",
@@ -4800,10 +4668,7 @@ fn a_resolved_thread_create_memory_raises_at_the_resolving_statement() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/modeled_pthread_composite_resource_transfer.md",
     );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let programs = crate::source::source_refs(&programs);
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {
         verify_c_sources(&source, &programs).unwrap();
     });
@@ -4912,7 +4777,7 @@ fn byte_representation_copy_facts_round_trip() {
 #[test]
 #[ignore = "nightly: 2.7s in the parallel gate"]
 fn a_string_literal_byte_read_raises_as_a_load() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello-world");
+    let root = crate::workspace_root().join("examples/hello-world");
     let proof = std::fs::read_to_string(root.join("hello.click")).unwrap();
     let c = std::fs::read_to_string(root.join("hello.c")).unwrap();
     let lines = crate::surface::proof::capture_raise_lower_audit(|| {

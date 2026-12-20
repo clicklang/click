@@ -145,16 +145,14 @@ impl ScopedExistential {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{conditions, int32_literal, int32_var};
 
     fn equality(variable: Variable, value: u32) -> Proposition {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    &OldMachineTerm::var(variable),
-                    &OldMachineTerm::constant(value),
-                ],
+                [&int32_var(variable), &int32_literal(value)],
             ),
             true,
         )
@@ -180,14 +178,14 @@ mod tests {
         let domain = crate::kernel::quantifiers::test_forall(
             BinderName::written("i"),
             inner,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(Box::new(equality(inner, 0)), Box::new(equality(outer, 1))),
         );
         let body = equality(outer, 1);
         let scoped = ScopedExistential::new(
             "k".into(),
             outer,
-            Sort::ProgramInt32,
+            Sort::INT32,
             vec![path(body.clone(), domain.clone())],
         );
         assert_eq!(scoped.branches[0].proposition, body);
@@ -204,7 +202,7 @@ mod tests {
             crate::kernel::quantifiers::test_exists(
                 "k".into(),
                 outer,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::And(Box::new(domain), Box::new(body))
             )
         );
@@ -218,7 +216,7 @@ mod tests {
         let scoped = ScopedExistential::new(
             "k".into(),
             variable,
-            Sort::ProgramInt32,
+            Sort::INT32,
             vec![
                 path(equality(variable, 0), equality(variable, 1)),
                 path(equality(variable, 1), equality(variable, 0)),
@@ -232,7 +230,7 @@ mod tests {
             let instantiated = substitute_int32_variable_in_proposition(
                 &body,
                 *var,
-                OldMachineTerm::constant(witness),
+                crate::kernel::StoredMachineTerm::from(witness),
             );
             assert!(PureFactContext::new().proves_exact(&Proposition::Not(Box::new(instantiated))));
         }

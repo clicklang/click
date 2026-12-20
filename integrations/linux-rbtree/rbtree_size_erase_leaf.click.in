@@ -1,0 +1,43 @@
+// A red leaf needs no repair after propagation.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_propagate.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_erase_splice_leaf.click";
+
+void insert::rb_erase_augmented(struct rb_node* node, struct rb_root* root,
+                                const struct rb_augment_callbacks* augment) {
+    consumes before: sized_path_at(node, 0, 1);
+    owns root->rb_node;
+    requires root->rb_node == sized_path_root(before.model);
+    requires sized_context_parent(sized_path_context(before.model), 0) != 0;
+    views leaf_callbacks(augment);
+    owns node->__rb_parent_color;
+    owns node->rb_left;
+    owns node->rb_right;
+    owns victim: size_metadata(node);
+    requires node != 0;
+    requires node->rb_left == 0;
+    requires node->rb_right == 0;
+    requires victim.value == 1;
+    requires (node->__rb_parent_color & 1) == 0;
+    requires ((node->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(sized_path_context(before.model), 0);
+    requires rb_subtree_size(sized_shape(sized_plug(sized_path_context(before.model), SizedTree::Empty))) <= 2147483647;
+    ensures root->rb_node == old(root->rb_node);
+    produces whole: sized_result_at(0);
+    ensures victim.value == 1;
+    ensures sized_result_root(whole.model) == root->rb_node;
+    ensures sized_shape(sized_result_tree(whole.model)) == sized_shape(sized_plug(sized_path_context(old(before.model)), SizedTree::Empty));
+    ensures sized_counts_valid(sized_result_tree(whole.model)) == 1;
+} by {
+    step();
+    with(leaf_callbacks(augment)) {
+        have separate(before, memory(*augment)) by close();
+        have separate(victim, memory(*augment)) by close();
+    }
+    let { whole: whole } = step(insert::__rb_erase_augmented, { before: before, victim: victim });
+    reveal(repair_start(old(node->__rb_parent_color), sized_context_parent(sized_path_context(old(before.model)), 0)));
+    have repair_start(old(node->__rb_parent_color), sized_context_parent(sized_path_context(old(before.model)), 0)) == 0;
+    step_until(function.exit);
+    close();
+}

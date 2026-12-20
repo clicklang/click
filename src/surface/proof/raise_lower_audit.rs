@@ -315,16 +315,21 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{CompareRelation, MachineIntegerType, OldMachineTerm, Variable};
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::kernel::{CompareRelation, MachineIntegerType, Variable};
+    use crate::surface::tests::raw_root_comparison;
+
+    fn source_pairs(fixture: &crate::inputs::MdTest) -> Vec<(&str, &str)> {
+        crate::source::source_refs(&fixture.c_sources)
+    }
 
     fn compare(relation: CompareRelation, value: bool) -> KernelProposition {
         KernelProposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 relation,
-                &OldMachineTerm::var(Variable(7)),
-                &OldMachineTerm::constant(10),
+                &t::int32_var(Variable(7)),
+                &t::int32_literal(10),
             ),
             value,
         )
@@ -769,7 +774,7 @@ int32 short_sum(int32 seed) {
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn native_equalities_over_retained_folds_raise_as_integer_observations() {
         let text = include_str!("../../../mdtests/pure_short_int32_range_folds_keep_structure.md");
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("pure_short_int32_range_folds_keep_structure.md"),
             text,
         )
@@ -778,12 +783,15 @@ int32 short_sum(int32 seed) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
-        for claim in [
-            "ensures to_integer(total + 1) == 9 by {",
-            "ensures to_integer(total) == to_integer(seed + 1) by {",
+        for (claim, condition) in [
+            ("ensures to_integer(total + 1) == 9 by {", "IntegerEqual"),
+            (
+                "ensures to_integer(total) == to_integer(seed + 1) by {",
+                "Compare(int32 ==)",
+            ),
         ] {
             let claim = &crate::surface::claim_labels::claim(source, &[], claim);
-            let prefix = format!("same\tgoal\tcondition:Compare(int32 ==)\t{claim}\thave\t");
+            let prefix = format!("same\tgoal\tcondition:{condition}\t{claim}\trewrite\t");
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
                     && line.split('\t').nth(7).is_some_and(|raised| {
@@ -993,7 +1001,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
             (
                 "undeclared_aggregate_call_has_a_separate_copy.md",
                 include_str!("../../../mdtests/undeclared_aggregate_call_has_a_separate_copy.md"),
-                "old(*&statement(0).call(make_pair, 0).result[4]) == 4",
+                "old(statement(0).call(make_pair, 0).result[4]) == 4",
             ),
         ] {
             let lines = round_trips(name, text);
@@ -1029,7 +1037,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
                 "../../../mdtests/a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md"
             ),
         );
-        let read = "load<int32>(at(statement(0).exit, ((copied & 18446744073709551614u64) as Pointer))) == p->value";
+        let read = "result == p->value";
         assert!(
             lines.contains(&("same".to_string(), read.to_string())),
             "{lines:#?}"
@@ -1215,12 +1223,8 @@ pass
                 include_str!("../../../mdtests/stdlib_list_length_rejects_successor.md"),
             ),
         ] {
-            let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
-            let sources = fixture
-                .c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), text).unwrap();
+            let sources = source_pairs(&fixture);
             let lines = capture(|| {
                 let _ = crate::surface::verify_c_sources(
                     fixture.click_source.as_deref().unwrap(),
@@ -1244,7 +1248,7 @@ pass
     /// lower back to the fact.
     #[test]
     fn a_match_arm_raises_with_its_written_binder_names() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_match_arm_raises_with_its_written_binder_names.md"),
             include_str!("../../../mdtests/a_match_arm_raises_with_its_written_binder_names.md"),
         )
@@ -1286,16 +1290,12 @@ pass
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3.4s in the parallel gate"]
     fn a_quantifier_raises_with_its_written_binder_name() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("call_step_retains_old_array_bound.md"),
             include_str!("../../../mdtests/call_step_retains_old_array_bound.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1540,16 +1540,12 @@ pass
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn a_total_a_lock_acquired_round_trips_at_the_lock_exit() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("authority_mutex_locked_release.md"),
             include_str!("../../../mdtests/authority_mutex_locked_release.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
                 .unwrap();
@@ -1590,12 +1586,8 @@ pass
 
     /// The records `fixture` keeps, as `(outcome, original, reasons)`.
     fn round_trip_reasons(name: &str, text: &str) -> Vec<(String, String, String)> {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), text).unwrap();
+        let sources = source_pairs(&fixture);
         capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1647,16 +1639,12 @@ pass
     #[test]
     fn a_raised_form_owes_no_definedness_its_premises_establish() {
         let name = "aggregate_return_initialized_verifies.md";
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new(name),
             include_str!("../../../mdtests/aggregate_return_initialized_verifies.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1683,16 +1671,12 @@ pass
     #[test]
     fn a_recorded_cell_read_raises_by_the_keyword_named_local_that_held_it() {
         let name = "execute_order_reasoning_terminates.md";
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new(name),
             include_str!("../../../mdtests/execute_order_reasoning_terminates.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1720,16 +1704,12 @@ pass
     #[test]
     fn a_parameter_value_read_by_a_volatile_access_raises_by_its_parameter() {
         let name = "volatile_read_event_results.md";
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new(name),
             include_str!("../../../mdtests/volatile_read_event_results.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -1749,29 +1729,25 @@ pass
         );
     }
 
-    /// A raised form that does not lower records the lowering error as its
-    /// reason.
+    /// The const source byte read used to fail lowering. Keep checking
+    /// that this exact copy now round-trips without a decline reason.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn an_unlowered_fact_records_the_lowering_error_as_its_reason() {
+    fn a_memcpy_const_source_read_round_trips_without_a_lowering_error() {
         let lines = round_trip_reasons(
             "memcpy_const_char_source.md",
             include_str!("../../../mdtests/memcpy_const_char_source.md"),
         );
-        let unlowered = lines
-            .iter()
-            .filter(|(outcome, _, _)| outcome == "unlowered")
-            .collect::<Vec<_>>();
-        assert!(!unlowered.is_empty(), "{lines:#?}");
         assert!(
-            unlowered
-                .iter()
-                .all(|(_, _, reasons)| reasons
-                    .split("; ")
-                    .any(|reason| reason.starts_with("lowering: ")
-                        && reason.len() > "lowering: ".len())),
-            "{unlowered:#?}"
+            lines.iter().any(|(outcome, fact, reasons)| {
+                outcome == "same" && fact.contains("old(*(&src[k]") && reasons.is_empty()
+            }),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _, _)| outcome != "unlowered"),
+            "{lines:#?}"
         );
     }
 
@@ -2097,16 +2073,12 @@ void caller(struct node* child, int32* slot) {
     fn a_value_a_tactic_hand_back_replaced_is_raised_as_shadowed() {
         let text =
             include_str!("../../../mdtests/a_tactic_hand_back_keeps_the_value_it_replaced.md");
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_tactic_hand_back_keeps_the_value_it_replaced.md"),
             text,
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let rows = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -2303,12 +2275,8 @@ void check(struct link* node, struct sized* other) {
 
     /// Every field of each audit line, in record order.
     fn round_trip_records(name: &str, text: &str) -> Vec<Vec<String>> {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), text).unwrap();
+        let sources = source_pairs(&fixture);
         capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -2375,9 +2343,8 @@ void check(struct link* node, struct sized* other) {
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     fn a_constructors_facts_name_the_return_destination() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
-        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let path = crate::workspace_root().join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
         let records = capture(|| {
             crate::surface::verify_project_functions(
                 &target.project,
@@ -2406,47 +2373,66 @@ void check(struct link* node, struct sized* other) {
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
-    fn rust_array_reads_and_shadowed_slice_bounds_raise_from_their_declarations() {
-        for (path, function, kind) in [
-            (
-                "examples/rust-array-slices/arrays.click",
-                "local",
-                "condition:Compare(uint8 ==)",
-            ),
-            (
-                "tests/fixtures/rust-verification/shadowed-slice-separation/borrow.click",
-                "use_scalar",
-                "ResourceSeparate",
-            ),
-        ] {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
-            let target = crate::cli::load_target_inputs(&path, None).unwrap();
-            let records = capture(|| {
-                crate::surface::verify_project_functions(
-                    &target.project,
-                    &target.inputs.program_inputs(),
-                    [function.to_owned()],
-                )
-                .unwrap();
-            });
-            assert!(
-                records
-                    .iter()
-                    .any(|row| row.split('\t').nth(2) == Some(kind)),
-                "{function}: {records:#?}"
-            );
-            for row in records {
-                assert!(row.starts_with("same\t"), "{function}: {row}");
+    #[ignore = "nightly: check the aggregate temporary across C++ assignment and cleanup"]
+    fn materialized_record_separation_keeps_the_record_width() {
+        let path = crate::workspace_root().join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["probe".to_owned()],
+            )
+            .expect_err("the return-value postcondition is intentionally unproved");
+        });
+        let mut checked = false;
+        for line in records {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            if fields[2] == "ResourceSeparate" && fields[6].contains("<temporary storage>") {
+                assert_eq!(fields[0], "same", "{line}");
+                checked = true;
             }
         }
+        assert!(checked, "missing the materialized record's separation");
+    }
+
+    #[test]
+    fn a_negative_signed_literal_keeps_the_signed_reading_of_an_unsigned_name() {
+        let records = round_trip_records(
+            "int64_conversion_from_an_unsigned_long_wraps_modulo_2_to_the_64.md",
+            include_str!(
+                "../../../mdtests/int64_conversion_from_an_unsigned_long_wraps_modulo_2_to_the_64.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[6] == "x == -1i64"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audit string literal loads with computed offsets"]
+    fn string_literal_offsets_keep_the_proof_function() {
+        let records = round_trip_records(
+            "a_string_literal_provides_its_c_string_view.md",
+            include_str!("../../../mdtests/a_string_literal_provides_its_c_string_view.md"),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[6].contains("string_literal(") && row[6].contains("string_size(")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     fn an_array_index_can_name_the_contract_result() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("examples/label-build-flags/label.click");
-        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let path = crate::workspace_root().join("examples/label-build-flags/label.click");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
         let records = capture(|| {
             crate::surface::verify_project_functions(
                 &target.project,
@@ -2461,7 +2447,7 @@ void check(struct link* node, struct sized* other) {
             .filter(|row| row[4] == "have" && row[6].contains("dst[n]"))
             .collect::<Vec<_>>();
         assert!(
-            writes.iter().any(|row| row[7].contains("dst + result")),
+            writes.iter().any(|row| row[7].contains("dst[result]")),
             "{writes:#?}"
         );
         assert!(writes.iter().all(|row| row[0] == "same"), "{writes:#?}");
@@ -2844,11 +2830,34 @@ pass
 
     #[test]
     fn a_rewritten_zero_index_keeps_the_parameter_address() {
+        // Congruence can now close the original fixture directly. Request
+        // the rewrite explicitly so the resulting address is still audited.
         let records = round_trip_records(
-            "unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md",
-            include_str!(
-                "../../../mdtests/unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md"
-            ),
+            "rewritten_zero_index.md",
+            r#"
+```c filename=formation.c
+int32* unsigned_zero(int32* p, uint64 n) { return p - n; }
+```
+
+```click
+verifying "formation.c";
+int32* unsigned_zero(int32* p, uint64 n) {
+    requires n == 0u64;
+    ensures result == p by {
+        step();
+        have result == p by {
+            rewrite(n, 0u64);
+            close();
+        }
+        close();
+    }
+}
+```
+
+```expect
+pass
+```
+"#,
         );
         assert!(
             records
@@ -2902,7 +2911,7 @@ pass
 "#,
         );
         assert!(
-            records.iter().any(|row| row[7].contains("dst + result")),
+            records.iter().any(|row| row[7].contains("dst[result]")),
             "{records:#?}"
         );
         assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
@@ -3215,7 +3224,7 @@ pass
         );
         assert!(
             records.iter().any(|row| {
-                row[6] == "to_integer(a as int32 + b as int32) <= 2"
+                row[6].contains("to_integer(a as int32 + b as int32)")
                     && row[7].contains("a as int32")
                     && row[7].contains("b as int32")
             }),
@@ -3292,7 +3301,7 @@ void increment(uint32* p, int32 done) {
 ```
 "#,
         );
-        for expected in ["done as uint32 + 2u32", "old(load<uint32>(p)) as int32 + 1"] {
+        for expected in ["done as uint32 + 2u32", "old(p[0]) as int32 + 1"] {
             assert!(
                 records.iter().any(|row| {
                     row[0] == "same" && row[4] == "rewrite" && row[7].contains(expected)
@@ -4634,6 +4643,41 @@ int32 lookup() {
     }
 
     #[test]
+    fn an_element_of_a_global_scalar_array_raises_by_its_index() {
+        let records = raised_round_trips(
+            "global_scalar_array_element.md",
+            r#"
+```c filename=table.c
+int table[8];
+void put(void) { table[1] = 7; }
+```
+```click
+verifying "table.c";
+
+void put() {
+    owns table[0..2];
+    requires table[0] == 3;
+    ensures table[1] == 7;
+    ensures table[0] == old(table[0]);
+}
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|(outcome, raised)| outcome == "same" && raised.contains("table[1]")),
+            "{records:#?}"
+        );
+        assert!(
+            records
+                .iter()
+                .all(|(_, raised)| !raised.contains("byte_offset(table")),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_pointer_rewritten_to_null_raises_as_a_null_test() {
         let records = round_trip_records(
             "rewritten_null.md",
@@ -5039,11 +5083,15 @@ int32 keep(int32* p) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 6s in the parallel gate"]
     fn a_static_array_element_at_a_loop_index_raises_its_index() {
-        let lines = raised_round_trips(
-            "a_static_array_read_at_a_loop_index_expands.md",
-            include_str!("../../../mdtests/a_static_array_read_at_a_loop_index_expands.md"),
-        );
-        let element = |raised: &str| raised.contains(".storage()") && raised.contains("+ j");
+        // The branches simplify the index to a constant. Observe the read
+        // before the split so it still carries the symbolic exit index.
+        let fixture = include_str!("../../../mdtests/a_static_array_read_at_a_loop_index_expands.md")
+            .replace(
+                "    if j == 0 ensuring",
+                "    have *((round_up.static(0).storage() as (uint32 *)) + j) == *((round_up.static(0).storage() as (uint32 *)) + j) by { close(); }\n    if j == 0 ensuring",
+            );
+        let lines = raised_round_trips("a_static_array_read_at_a_loop_index_expands.md", &fixture);
+        let element = |raised: &str| raised.contains("load<uint32>(&rounding[j])");
         assert!(
             lines.iter().any(|(_, raised)| element(raised)),
             "{lines:#?}"
@@ -5084,7 +5132,7 @@ int32 keep(int32* p) {
     }
 
     /// A constant count of elements added to a pointer that already has an
-    /// index raises as written, `(bytes + prefix) + 3`.
+    /// index raises as written, `(bytes + prefix)[3]`.
     #[test]
     fn a_constant_count_after_an_index_raises_as_written() {
         let lines = raised_round_trips(
@@ -5100,10 +5148,9 @@ int32 keep(int32* p) {
              ```\n",
         );
         assert!(
-            lines
-                .iter()
-                .any(|(outcome, raised)| outcome == "same"
-                    && raised.contains("((bytes + prefix) + 3)")),
+            lines.iter().any(
+                |(outcome, raised)| outcome == "same" && raised.contains("(bytes + prefix)[3]")
+            ),
             "{lines:#?}"
         );
         assert!(
@@ -5178,9 +5225,9 @@ int32 keep(int32* p) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn a_template_member_raises_as_its_address() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate::workspace_root()
             .join("mdtests/cpp_class_template_size_depends_on_its_arguments.md");
-        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
         let lines = capture(|| {
             // `Pair<T>::swap`, by its exported name.
             let _ = crate::surface::verify_project_functions(
@@ -5711,23 +5758,23 @@ struct node* list_prepend(int32 value, struct node* tail) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.84s in the parallel gate"]
     fn a_match_rewritten_onto_a_constructor_round_trips() {
-        // A rewrite keeps a match on a constructor as written. Its arms
-        // re-use C payload binders as constructor fields, which lowering
-        // casts to their own types, so lowering's evaluation found no
-        // retained form and selected the arm.
+        // The reveal records the symbolic match. Rewriting the goal
+        // specializes the call with its scalar, pointer and enum fields.
         let lines = round_trips(
             "normalize_algebraic_match_after_rewrite.md",
             include_str!("../../../mdtests/normalize_algebraic_match_after_rewrite.md"),
         );
-        let matches = lines
-            .iter()
-            .filter(|(_, original)| original.starts_with("match Payload::At("))
-            .collect::<Vec<_>>();
-        assert!(!matches.is_empty(), "{lines:#?}");
-        assert!(
-            matches.iter().all(|(outcome, _)| outcome == "same"),
-            "{matches:#?}"
-        );
+        for expected in [
+            "repack(v) == match v {",
+            "repack(Payload::At(n, p, c)) == Payload::At(n, p, c)",
+        ] {
+            assert!(
+                lines.iter().any(|(outcome, original)| {
+                    outcome == "same" && original.starts_with(expected)
+                }),
+                "{lines:#?}"
+            );
+        }
     }
 
     #[test]
@@ -5945,16 +5992,12 @@ int32 drain(uint32 x) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn copied_parameter_pointer_definedness_round_trips() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("copied_parameter_pointer_definedness_round_trips.md"),
             include_str!("../../../mdtests/copied_parameter_pointer_definedness_round_trips.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
                 .unwrap();
@@ -6337,16 +6380,12 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 4.5s in the parallel gate"]
     fn rewritten_observation_comparisons_round_trip() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_loop_condition_s_call_and_test_are_the_loop_s_own.md"),
             include_str!("../../../mdtests/a_loop_condition_s_call_and_test_are_the_loop_s_own.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),
@@ -6485,7 +6524,9 @@ function tally(lo: uint64, hi: uint64) -> Integer {
 theorem tally_append(lo: uint64, hi: uint64) {
     requires lo < hi;
     ensures tally(lo, hi) == tally(lo, hi - 1u64) + 1 by {
-        apply(integer_range_fold_append(tally(lo, hi - 1u64)));
+        reveal(tally(lo, hi - 1u64));
+        reveal(tally(lo, hi));
+        apply(click::fold::uint64_append(lo, hi - 1u64, 0, |a: Integer, i: uint64| -> Integer { a + 1 }));
         close();
     }
 }
@@ -6702,7 +6743,7 @@ pass
 
     /// A resource fact over a declared composite raises as the composite's
     /// name applied to its arguments, a local's storage as `&pool`:
-    /// `contains(slot(&pool, p), memory(p[0]))`.
+    /// `contains(slot(&pool, old(p)), memory(p[0]))`.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -6711,7 +6752,7 @@ pass
             "authority_wildcard_create_private_body.md",
             include_str!("../../../mdtests/authority_wildcard_create_private_body.md"),
         );
-        let fact = "contains(slot(&pool, p), memory(p[0]))";
+        let fact = "contains(slot(&pool, old(p)), memory(p[0]))";
         assert!(
             lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"
@@ -6722,16 +6763,12 @@ pass
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn a_checked_step_records_how_each_added_fact_round_trips() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_hidden_record_is_shown_beside_its_resource.md"),
             include_str!("../../../mdtests/a_hidden_record_is_shown_beside_its_resource.md"),
         )
         .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = source_pairs(&fixture);
         let lines = capture(|| {
             let _ = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),

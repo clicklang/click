@@ -6,7 +6,7 @@ use super::*;
 /// A declaration supplies descriptions, not held-body expansion evidence:
 /// every written memory occurrence reaches admission, including duplicates.
 /// The admitted entry retains its original folded storage and occurrence IDs.
-pub(crate) fn admit_declared_entry_resources(
+pub fn admit_declared_entry_resources(
     descriptions: ResourceContext,
     written: &[CheckedResourceFact],
     state: &ExecutionState,
@@ -87,7 +87,7 @@ pub(crate) fn admit_declared_entry_resources(
                     CompareRelation::GreaterThan,
                     [
                         quantity.operand_view(),
-                        MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                        MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(1)),
                     ],
                 )
             });

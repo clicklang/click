@@ -9,7 +9,6 @@ use super::*;
 /// Constructing this view performs no version selection or registry lookup.
 #[derive(Clone, Copy)]
 pub(super) struct ScalarReadDescriptor<'a> {
-    input: Option<&'a OldMachineTerm>,
     point: &'a ProgramPoint,
     pointer: &'a Address,
     kind: LoadKind,
@@ -21,11 +20,7 @@ impl<'a> ScalarReadDescriptor<'a> {
     }
 
     pub(super) fn lookup_key(self) -> (Load, LoadKind) {
-        let load = match self.input {
-            Some(OldMachineTerm::MemoryLoad(_, cell, _)) => cell.load().clone(),
-            _ => Load::at(self.point.clone(), self.pointer),
-        };
-        (load, self.kind)
+        (Load::at(self.point.clone(), self.pointer), self.kind)
     }
 
     /// The read's own point.
@@ -50,32 +45,16 @@ impl<'a> ScalarReadDescriptor<'a> {
             point,
             pointer,
             kind,
-            input: None,
         }
     }
 
-    pub(super) fn from_term(term: &'a OldMachineTerm) -> Option<Self> {
-        let (point, pointer, kind) = crate::kernel::MachineOperandView::Old(term).read_point()?;
-        Some(Self {
-            input: Some(term),
-            ..Self::new(point, pointer, kind)
-        })
-    }
-
-    fn written(self) -> std::borrow::Cow<'a, OldMachineTerm> {
-        self.input.map_or_else(
-            || {
-                std::borrow::Cow::Owned(
-                    crate::kernel::KernelMemoryRead::at(self.point.clone(), self.pointer)
-                        .written_scalar(self.kind),
-                )
-            },
-            std::borrow::Cow::Borrowed,
-        )
+    fn read(self) -> WrittenMachineRead {
+        crate::kernel::KernelMemoryRead::at(self.point.clone(), self.pointer)
+            .written_read(self.kind)
     }
 
     fn holds_integer_arithmetic(self) -> bool {
-        use crate::kernel::{KernelTermNode, MachineOperandView};
+        use crate::kernel::KernelTermNode;
         let seen_memory = self.point.seen_memory();
         let Some((format, word)) = seen_memory
             .memory()
@@ -86,27 +65,19 @@ impl<'a> ScalarReadDescriptor<'a> {
         else {
             return false;
         };
-        if format.format().bits() > 64
-            || LoadKind::of_type(format.program_type()) != Some(self.kind)
-        {
+        if format.bits() > 64 || LoadKind::of_type(format.program_type()) != Some(self.kind) {
             return false;
         }
-        match word {
-            MachineOperandView::Old(term) => matches!(
-                term,
-                OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
-            ),
-            MachineOperandView::Shared(term) => matches!(
-                term.node(),
-                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-            ),
-        }
+        matches!(
+            word.node(),
+            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+        )
     }
 
     /// Only a read of this same cell, or a variable naming such a read, can
     /// select another version. Integer arithmetic keeps its operator when
     /// atomic loads are canonicalized, irrespective of its children.
-    fn comparison_source(self, bits: &OldMachineTerm) -> Option<WrittenMachineRead> {
+    fn comparison_source(self, read: &WrittenMachineRead) -> Option<WrittenMachineRead> {
         let original_pointer = self.address();
         let original_kind = self.kind;
         if !self.point.is_entry_read()
@@ -119,24 +90,32 @@ impl<'a> ScalarReadDescriptor<'a> {
         {
             return None;
         }
-        let canonical = crate::kernel::memory_history::canonicalize_atomic_loads(bits);
+        let canonical = crate::kernel::memory_history::structural_read_value(read);
         let same_cell = |candidate: &WrittenMachineRead| {
             let (_, address, kind) = candidate.written_read_parts();
             address == original_pointer && kind == original_kind
         };
-        if let Some(variable) = canonical.written_variable() {
+        if let Some(variable) = canonical
+            .as_ref()
+            .and_then(crate::kernel::memory_history::RootReadValue::as_variable)
+        {
             return registered_load_read_for_variable(variable).filter(same_cell);
         }
-        let canonical = WrittenMachineRead::from_word(canonical)
-            .ok()
-            .filter(same_cell)?;
+        let canonical = match &canonical {
+            Some(value) => value.as_read()?.into_owned(),
+            None => read.clone(),
+        };
+        let canonical = Some(canonical).filter(same_cell)?;
         let (point, address, _) = canonical.written_read_parts();
         point
             .seen_memory()
             .memory()
             .known_value(address)
-            .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
-            .and_then(|value| viewed_as_written_read(&value))
+            .and_then(|value| {
+                let operand =
+                    crate::kernel::spec::program_value_bitvector_input(value.numeric_value())?;
+                written_read_operand(operand)
+            })
             .filter(same_cell)
             .or(Some(canonical))
     }
@@ -184,16 +163,9 @@ pub(super) fn select_comparison_identity(
 ) -> (ScalarReadComparisonIdentity, Option<u32>) {
     let original_pointer = read.address();
     let narrow_bytes = read.narrow_bytes();
-    let bits = read.written();
-    let selected = read.comparison_source(&bits);
-    let (memory, pointer, kind) = selected.as_ref().map_or_else(
-        || {
-            MachineOperandView::Old(&bits)
-                .read_point()
-                .expect("selected scalar read")
-        },
-        WrittenMachineRead::written_read_parts,
-    );
+    let written = read.read();
+    let selected = read.comparison_source(&written);
+    let (memory, pointer, kind) = selected.as_ref().unwrap_or(&written).written_read_parts();
     let bytes = narrow_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
     let version = memory
         .unchanged_since(pointer, bytes)

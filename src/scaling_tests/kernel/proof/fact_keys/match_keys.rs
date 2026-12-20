@@ -4,17 +4,14 @@ use super::*;
 fn match_alpha_identity_work_scales_with_selected_arms() {
     let samples = [16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = selected_match(100, size);
-        let right = selected_match(200, size);
+        let left = selected_match(MachineIntegerType::Int32, 100, size);
+        let right = selected_match(MachineIntegerType::Int32, 200, size);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(key(&left), key(&right));
         });
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(*sw > 0);
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
@@ -22,25 +19,10 @@ fn match_alpha_identity_work_scales_with_selected_arms() {
 
 #[test]
 fn common_match_alpha_identity_keeps_shared_arm_body() {
-    use crate::kernel::{
-        KernelMatch, KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineBinaryOp,
-        MachineIntegerType,
-    };
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut left = KernelMatch::import_machine(
-            &mut KernelTermImport::default(),
-            MachineIntegerType::Int32,
-            &selected_match(100, 1),
-        )
-        .unwrap();
-        let mut right = KernelMatch::import_machine(
-            &mut KernelTermImport::default(),
-            MachineIntegerType::Int32,
-            &selected_match(200, 1),
-        )
-        .unwrap();
-        for (matched, id) in [(&mut left, 100), (&mut right, 200)] {
+        let [left, right] = [100, 200].map(|id| {
             let mut body =
                 KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
             for _ in 0..size {
@@ -50,8 +32,8 @@ fn common_match_alpha_identity_keeps_shared_arm_body() {
                     [body.clone(), body],
                 );
             }
-            matched.arguments[1] = body;
-        }
+            match_with_bodies(MachineIntegerType::Int32, id, vec![body])
+        });
         let exports = KernelTermExport::machine_export_count();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             retained_alpha_equivalent(&left, &right)
@@ -76,12 +58,44 @@ fn an_algebraic_match_key_is_linear_in_arms_and_nesting() {
             });
             (arms * depth, work)
         });
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(*sw > 0);
             assert!(lw * small <= sw * large * 2, "{samples:?}");
         }
+    }
+}
+
+#[test]
+fn shared_match_bodies_use_one_result_per_lexical_environment() {
+    use crate::kernel::primitives::structure::{Step, Visits};
+    let mut samples = Vec::new();
+    for depth in [16usize, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let [left, right] = [200, 300].map(|bound| {
+            let mut body = machine_variable(format, Variable(bound));
+            for _ in 0..depth {
+                body = match_with_bodies(format, bound, vec![body.clone(), body]).into_term();
+            }
+            body
+        });
+        let mut visits = 0;
+        left.visit_slots(Visits::Scoped, |_, _| {
+            visits += 1;
+            Ok(Step::Descend)
+        })
+        .unwrap();
+        assert_eq!(visits, 2 * depth + 1);
+        let key =
+            |root| typed::machine_match::<false>(root, &mut fold_keys::bindings(), &mut 0).unwrap();
+        let before = crate::omt_census::conversion_count();
+        let (equal, work) =
+            crate::instrumentation::measure_deterministic_work(|| key(&left) == key(&right));
+        assert!(equal);
+        assert_eq!(crate::omt_census::conversion_count(), before);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[0] > 0 && pair[1] <= 5 * pair[0] + 32, "{samples:?}");
     }
 }

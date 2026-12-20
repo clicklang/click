@@ -223,6 +223,10 @@ theorem compute_size_restores_subtree_size()
                                 let left = fold(sized_at(node->rb.rb_left), { model: SizedTree::Empty });
                                 unfold(r);
                                 let rm = fold(size_metadata(node->rb.rb_right), { value: rv });
+                                have (node->rb.rb_right->__rb_parent_color & 1) == color_bit(rc) by {
+                                    rewrite(node->rb.rb_right->__rb_parent_color, at(call(compute_size, 0).entry, node->rb.rb_right->__rb_parent_color));
+                                    close();
+                                }
                                 let right = fold(sized_at(node->rb.rb_right), { model: SizedTree::Node(rid, rp, rc, rv, rl, rr), metadata: rm, left: rleft, right: rright });
                                 have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                     rewrite(metadata.value, 1 + rv);
@@ -251,9 +255,14 @@ theorem compute_size_restores_subtree_size()
                                         reveal(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                                         close();
                                     }
-                                    rewrite(sized_value(checked.model), 1 + rv);
-                                    rewrite(sized_value(old(tree.model)), value);
-                                    deduce(result == 0 or 1 + rv == value);
+                                    cases {
+                                        result == 0 => { close(); }
+                                        1 + rv == value => {
+                                            rewrite(sized_value(old(tree.model)), value);
+                                            rewrite(value, 1 + rv);
+                                            close();
+                                        }
+                                    }
                                 }
                                 have sized_left(checked.model) == sized_left(old(tree.model)) by {
                                     rewrite(checked.model, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model));
@@ -321,6 +330,10 @@ theorem compute_size_restores_subtree_size()
                                 have metadata.value == 1 + lv by { close(); }
                                 unfold(l);
                                 let lm = fold(size_metadata(node->rb.rb_left), { value: lv });
+                                have (node->rb.rb_left->__rb_parent_color & 1) == color_bit(lc) by {
+                                    rewrite(node->rb.rb_left->__rb_parent_color, at(call(compute_size, 0).entry, node->rb.rb_left->__rb_parent_color));
+                                    close();
+                                }
                                 let left = fold(sized_at(node->rb.rb_left), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                 unfold(r);
                                 let right = fold(sized_at(node->rb.rb_right), { model: SizedTree::Empty });
@@ -358,9 +371,14 @@ theorem compute_size_restores_subtree_size()
                                         reveal(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                                         close();
                                     }
-                                    rewrite(sized_value(checked.model), 1 + lv);
-                                    rewrite(sized_value(old(tree.model)), value);
-                                    deduce(result == 0 or 1 + lv == value);
+                                    cases {
+                                        result == 0 => { close(); }
+                                        1 + lv == value => {
+                                            rewrite(sized_value(old(tree.model)), value);
+                                            rewrite(value, 1 + lv);
+                                            close();
+                                        }
+                                    }
                                 }
                                 have sized_left(checked.model) == sized_left(old(tree.model)) by {
                                     rewrite(checked.model, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model));
@@ -419,9 +437,17 @@ theorem compute_size_restores_subtree_size()
                                 }
                                 unfold(l);
                                 let lm = fold(size_metadata(node->rb.rb_left), { value: lv });
+                                have (node->rb.rb_left->__rb_parent_color & 1) == color_bit(lc) by {
+                                    rewrite(node->rb.rb_left->__rb_parent_color, at(call(compute_size, 0).entry, node->rb.rb_left->__rb_parent_color));
+                                    close();
+                                }
                                 let left = fold(sized_at(node->rb.rb_left), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                 unfold(r);
                                 let rm = fold(size_metadata(node->rb.rb_right), { value: rv });
+                                have (node->rb.rb_right->__rb_parent_color & 1) == color_bit(rc) by {
+                                    rewrite(node->rb.rb_right->__rb_parent_color, at(call(compute_size, 0).entry, node->rb.rb_right->__rb_parent_color));
+                                    close();
+                                }
                                 let right = fold(sized_at(node->rb.rb_right), { model: SizedTree::Node(rid, rp, rc, rv, rl, rr), metadata: rm, left: rleft, right: rright });
                                 have to_integer(1 + lv + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                     rewrite(left_model, SizedTree::Node(lid, lp, lc, lv, ll, lr));
@@ -457,9 +483,14 @@ theorem compute_size_restores_subtree_size()
                                         reveal(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                                         close();
                                     }
-                                    rewrite(sized_value(checked.model), 1 + lv + rv);
-                                    rewrite(sized_value(old(tree.model)), value);
-                                    deduce(result == 0 or 1 + lv + rv == value);
+                                    cases {
+                                        result == 0 => { close(); }
+                                        1 + lv + rv == value => {
+                                            rewrite(sized_value(old(tree.model)), value);
+                                            rewrite(value, 1 + lv + rv);
+                                            close();
+                                        }
+                                    }
                                 }
                                 have sized_left(checked.model) == sized_left(old(tree.model)) by {
                                     rewrite(checked.model, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model));

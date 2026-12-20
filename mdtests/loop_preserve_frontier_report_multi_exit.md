@@ -55,10 +55,10 @@ int32 scan(int32 n) {
 
         initialize by close();
         maintain by {
-            if i == 3 {
+            if i == 3 { finish();
                 step();
                 step();
-            } else {
+            } else { finish();
                 step();
             }
         }
@@ -69,5 +69,5 @@ int32 scan(int32 n) {
 ```
 
 ```expect
-fail: stopped inside the loop body: the frontier is at statement 5, `if ((i == 5))`, after tactic 1 `step`; still ahead on this path: the body's end and 1 `continue`. Already complete: 1 at a `break`
+fail: stopped inside the loop body: the frontier is at statement 5, `if ((i == 5))`, after tactic 2 `step`; still ahead on this path: the body's end and 1 `continue`. Already complete: 1 at a `break`
 ```

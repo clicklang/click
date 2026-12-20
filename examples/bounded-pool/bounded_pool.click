@@ -113,7 +113,7 @@ void pool_checkout(struct pool* pool, struct object* object) {
             deduce(separate(memory(pool->checked_out), memory(object->value)));
         }
         have object->value == at(statement(0).entry, object->value) by {
-            preserve(memory(object->value), statement(0));
+            close();
         }
         create(pool_object(pool, object));
         have pool->capacity == pool->checked_out + count(pool_slot(pool));
@@ -146,7 +146,7 @@ void pool_return(struct pool* pool, struct object* object) {
             deduce(separate(memory(pool->checked_out), memory(object->value)));
         }
         have object->value == at(statement(0).entry, object->value) by {
-            preserve(memory(object->value), statement(0));
+            close();
         }
         create(pool_slot(pool));
         have pool->capacity == pool->checked_out + count(pool_slot(pool));
@@ -195,7 +195,7 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
             deduce(separate(memory(second->value), memory(first->value)));
         }
         have first->value == at(statement(4).entry, first->value) by {
-            preserve(memory(first->value), statement(4));
+            close();
         }
         have first->value == 11 by {
             rewrite(first->value, at(statement(4).entry, first->value));
@@ -214,7 +214,7 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
         );
     }
     have first->value == at(statement(5).entry, first->value) by {
-        preserve(memory(first->value), statement(5));
+        close();
     }
     have first->value == 11 by {
         rewrite(first->value, at(statement(5).entry, first->value));
@@ -234,7 +234,7 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
     }
     have first->value == 11;
     have second->value == at(statement(6).entry, second->value) by {
-        preserve(memory(second->value), statement(6));
+        close();
     }
     have second->value == 22 by {
         rewrite(second->value, at(statement(6).entry, second->value));
@@ -270,7 +270,7 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
         );
     }
     have first->value == at(statement(7).entry, first->value) by {
-        preserve(memory(first->value), statement(7));
+        close();
     }
     have first->value == 11 by {
         rewrite(first->value, at(statement(7).entry, first->value));
@@ -284,7 +284,7 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
         );
     }
     have second->value == at(statement(7).entry, second->value) by {
-        preserve(memory(second->value), statement(7));
+        close();
     }
     have second->value == 22 by {
         rewrite(second->value, at(statement(7).entry, second->value));
@@ -400,19 +400,19 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
                 deduce(separate(memory(source->checked_out), memory(destination->checked_out)));
             }
             have destination->checked_out == at(statement(0).entry, destination->checked_out) by {
-                preserve(memory(destination->checked_out), statement(0));
+                close();
             }
             have separate(statement(0).footprint, memory(destination->capacity)) by {
                 deduce(separate(memory(source->checked_out), memory(destination->capacity)));
             }
             have destination->capacity == at(statement(0).entry, destination->capacity) by {
-                preserve(memory(destination->capacity), statement(0));
+                close();
             }
             have separate(statement(0).footprint, memory(object->value)) by {
                 deduce(separate(memory(source->checked_out), memory(object->value)));
             }
             have object->value == at(statement(0).entry, object->value) by {
-                preserve(memory(object->value), statement(0));
+                close();
             }
             have separate(memory(destination->checked_out), memory(destination->capacity));
             step();
@@ -420,7 +420,7 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
                 deduce(separate(memory(destination->checked_out), memory(destination->capacity)));
             }
             have destination->capacity == at(statement(1).entry, destination->capacity) by {
-                preserve(memory(destination->capacity), statement(1));
+                close();
             }
             have destination->capacity == at(statement(0).entry, destination->capacity) by {
                 close();
@@ -429,7 +429,7 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
                 deduce(separate(memory(destination->checked_out), memory(object->value)));
             }
             have object->value == at(statement(1).entry, object->value) by {
-                preserve(memory(object->value), statement(1));
+                close();
             }
             have object->value == old(object->value) by { close(); }
             create(pool_object(destination, object));

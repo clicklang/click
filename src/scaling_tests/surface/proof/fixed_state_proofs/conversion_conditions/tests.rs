@@ -1,4 +1,5 @@
-use crate::surface::tests::raw_machine_comparison;
+use crate::kernel::test_terms as t;
+use crate::surface::tests::raw_root_comparison;
 #[test]
 fn loadability_explanation_ignores_unrelated_objects() {
     let (values, state) = indexed_pointer_site();
@@ -8,14 +9,14 @@ fn loadability_explanation_ignores_unrelated_objects() {
         point: Default::default(),
         memory: state.memory().clone(),
         base: pointer_base(&values),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let covering = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: state.memory().clone(),
         base: pointer_base(&values),
-        bytes: (OldMachineTerm::constant(8)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(8),
         wide: false,
     };
     let mut samples = Vec::new();
@@ -29,7 +30,7 @@ fn loadability_explanation_ignores_unrelated_objects() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::new(AddressBase::Heap(index), AddressOffset::constant(0)),
-                bytes: (OldMachineTerm::constant(8)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(8),
                 wide: false,
             });
         }
@@ -49,10 +50,7 @@ fn loadability_explanation_ignores_unrelated_objects() {
         misses.iter().all(|work| *work == misses[0]),
         "miss work: {misses:?}"
     );
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 /// Probing a step's open obligations and returning what a presentation owes
@@ -74,11 +72,11 @@ fn check_obligation_collection_scaling(owing: bool) {
         let mut context = PureFactContext::new();
         for i in 0..ambient {
             context = context.assume_condition_field(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::var(Variable(780_000 + i)),
-                    &1000u32.into(),
+                    &t::int32_variable(780_000 + i),
+                    &t::int32_literal(1000),
                 ),
                 true,
             );
@@ -86,18 +84,18 @@ fn check_obligation_collection_scaling(owing: bool) {
         if related {
             for i in 0..ambient {
                 let condition = Proposition::condition_is(
-                    raw_machine_comparison(
+                    raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
-                        &OldMachineTerm::var(Variable(785_000 + i)),
-                        &OldMachineTerm::constant(i as u32),
+                        &t::int32_variable(785_000 + i),
+                        &t::int32_literal(i as u32),
                     ),
                     true,
                 );
                 context = context.assume_proposition(crate::kernel::quantifiers::test_forall(
                     crate::kernel::BinderName::written("other"),
                     Variable(785_000 + i),
-                    crate::kernel::Sort::ProgramInt32,
+                    crate::kernel::Sort::INT32,
                     Proposition::Implies(Box::new(condition.clone()), Box::new(condition)),
                 ));
             }
@@ -117,13 +115,15 @@ fn check_obligation_collection_scaling(owing: bool) {
                     crate::kernel::quantifiers::test_forall(
                         crate::kernel::BinderName::written("k"),
                         Variable(790_000 + i),
-                        crate::kernel::Sort::ProgramInt32,
+                        crate::kernel::Sort::ProgramInteger(
+                            crate::kernel::MachineIntegerType::Int32,
+                        ),
                         Proposition::condition_is(
-                            raw_machine_comparison(
+                            raw_root_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessThan,
-                                &OldMachineTerm::var(Variable(790_000 + i)),
-                                &255u32.into(),
+                                &t::int32_variable(790_000 + i),
+                                &t::int32_literal(255),
                             ),
                             true,
                         ),

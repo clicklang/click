@@ -222,7 +222,8 @@ impl EqualityGraph {
                 .pointer_alias_endpoints_by_object
                 .contains_key(&bucket)
             || parameter_partition_variable(&bucket).is_some_and(|variable| {
-                self.exact_uint64_equalities(MachineOperandView::Old(&OldMachineTerm::var(
+                self.exact_uint64_equalities(MachineOperandView::Shared(&KernelTerm::variable(
+                    KernelType::Program(ProgramType::UInt64),
                     variable,
                 )))
                 .next()
@@ -268,7 +269,10 @@ impl EqualityGraph {
                 if self.admitted.bitvector64_equality_facts.contains_key(
                     &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
                         MachineIntegerType::UInt64,
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                        crate::kernel::MachineOperandView::Shared(&KernelTerm::variable(
+                            KernelType::Program(ProgramType::UInt64),
+                            variable,
+                        )),
                     ),
                 ) {
                     return None;

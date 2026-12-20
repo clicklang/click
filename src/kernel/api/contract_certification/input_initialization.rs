@@ -35,23 +35,7 @@ pub(in crate::kernel) fn initialized_input_range_fact(
     };
     // Aggregate descriptors may include padding or several differently typed
     // fields. They do not denote an array of one complete scalar cell type.
-    let scalar = value_type.is_thin_pointer()
-        || matches!(
-            value_type,
-            ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Int128
-                | ProgramType::UInt128
-                | ProgramType::Float32
-                | ProgramType::Float64
-        );
+    let scalar = value_type.is_thin_pointer() || value_type.is_bool_or_numeric();
     if !scalar
         || value_type.byte_width() != range.element_width()
         || segment
@@ -78,11 +62,7 @@ pub(in crate::kernel) fn initialized_scalar_range_fact(
     let binder = crate::kernel::quantifiers::innermost_binder();
     let format = range.kind().machine_format();
     let wide = format == MachineIntegerType::UInt64;
-    let sort = if wide {
-        Sort::ProgramInteger(format)
-    } else {
-        Sort::ProgramInt32
-    };
+    let sort = Sort::ProgramInteger(format);
     let index = KernelTerm::variable(KernelType::Program(format.program_type()), *binder);
     let index_view = MachineOperandView::Shared(&index);
     let (lo, hi) = range.retained_bounds();
@@ -111,7 +91,7 @@ pub(in crate::kernel) fn initialized_scalar_range_fact(
         at: state.observation_point_id(),
         memory: state.memory().clone(),
         pointer: range.base().offset_by_typed_elements(
-            OldMachineTerm::var(*binder),
+            index_view,
             range.element_width(),
             wide,
             wide,
@@ -150,7 +130,7 @@ mod tests {
             vec![program_parameter("p", ProgramType::Int32.ptr())],
             program_return(crate::kernel::program_expression::int32_literal(0)),
         );
-        let range = MemoryRange::new(base, 0u32.into(), 8u32.into());
+        let range = crate::kernel::test_terms::int32_literal_range(base, 0, 8);
         (state, function, segment, range)
     }
 

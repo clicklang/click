@@ -142,7 +142,8 @@ fn loop_ranking_surfaces(
         .structural_clauses()
         .for_loop(loop_index)
         .into_iter()
-        .filter_map(|clause| clause.resolved().ok())
+        // Keep the written proof-local names when emitting back-edge
+        // proofs. Lowering resolves them in the loop's lexical scope.
         .find_map(|clause| {
             clause
                 .decreases()
@@ -168,6 +169,9 @@ fn record_loop_entry_invariants(
     invariant_surfaces
         .iter()
         .zip(preservation.invariant_propositions())
+        // A spelling that selects different propositions on different
+        // paths cannot name any one of them after the join.
+        .filter_map(|(surface, kernel)| kernel.as_ref().map(|kernel| (surface, kernel)))
         .map(|(surface, kernel)| {
             let anchored = surface_at_program_point(
                 surface,
@@ -182,209 +186,83 @@ fn record_loop_entry_invariants(
         .collect()
 }
 
-/// How a written `initialize by { ... }` script divides into the steps that
-/// belong to the whole phase and the steps that belong to one invariant.
-///
-/// A phase script has to establish every declared invariant, but only the
-/// `have` that names an invariant is that invariant's own proof. A step
-/// written beside them is a helper: it establishes one standalone fact the
-/// rest of the phase reads. Handing the whole script to the per-invariant
-/// planner made every sibling step part of every invariant's proof, so
-/// expansion printed each helper once per invariant and the duplicated
-/// script then failed round-trip validation.
-struct InitializeScriptLayout<'a> {
-    /// Leading `unfold`/`have` steps, with their absolute source indices.
-    /// They are planned once, in the order written, and their facts are
-    /// available to everything below.
-    helpers: Vec<(usize, &'a ProofTactic)>,
-    /// `Some` when the script names every declared invariant with its own
-    /// `have`, in declaration order: each entry holds, for one invariant,
-    /// the absolute source index and written body of each `have` naming it.
-    /// An invariant owes its side conditions as goals of their own beside
-    /// its body, so it may be named once, with a body run for each goal, or
-    /// once per goal it owes, in the order they are owed.
-    invariant_bodies: Option<Vec<Vec<(usize, &'a SourceProof)>>>,
-    /// The proof every invariant runs when the script does not name them
-    /// individually.
-    shared: SourceProof,
-    /// The absolute source index of each tactic of `shared`, when it is a
-    /// written script.
-    shared_source_indices: Vec<usize>,
-    /// Absolute source indices of the trailing `close()` closers: a smart
-    /// tactic that stands for the whole remaining phase rather than for one
-    /// invariant.
-    closers: Vec<usize>,
+/// Presentation for one member of the joint entry goal. Only the closer
+/// visits these members. Written steps run against the whole proposition.
+pub(in crate::surface::proof) struct LoopEntryMember {
+    pub(in crate::surface::proof) obligation: crate::kernel::ProofObligation,
+    pub(in crate::surface::proof) declaration: Option<SyntaxProposition>,
+    location: String,
+    written_iterator: Option<SyntaxProposition>,
 }
 
-impl InitializeScriptLayout<'_> {
-    fn whole_proof(proof: &SourceProof) -> InitializeScriptLayout<'_> {
-        InitializeScriptLayout {
-            helpers: Vec::new(),
-            invariant_bodies: None,
-            shared: proof.clone(),
-            shared_source_indices: Vec::new(),
-            closers: Vec::new(),
-        }
-    }
-
-    /// True when planning follows the historical shape exactly: no helper is
-    /// hoisted and every invariant runs the whole written script.
-    fn is_whole_proof(&self) -> bool {
-        self.helpers.is_empty() && self.invariant_bodies.is_none()
-    }
-}
-
-fn initialize_script_layout<'a>(
-    proof: &'a SourceProof,
-    invariant_items: &[&StructuralItem],
-    phase_start: usize,
-) -> InitializeScriptLayout<'a> {
-    let Some(tactics) = proof.tactics() else {
-        return InitializeScriptLayout::whole_proof(proof);
-    };
-    let mut next_source_index = phase_start;
-    let source_indices = tactics
-        .iter()
-        .map(|tactic| {
-            let at = next_source_index;
-            next_source_index += source_tactic_count(std::slice::from_ref(tactic));
-            at
-        })
-        .collect::<Vec<_>>();
-    let names_an_invariant = |tactic: &ProofTactic| {
-        matches!(tactic, ProofTactic::Have(have)
-            if invariant_items
-                .iter()
-                .any(|item| item.proposition() == &have.proposition))
-    };
-    let helper_end = tactics
-        .iter()
-        .position(|tactic| match tactic {
-            ProofTactic::Reveal(_) => false,
-            ProofTactic::Have(_) => names_an_invariant(tactic),
-            _ => true,
-        })
-        .unwrap_or(tactics.len());
-    let helpers = source_indices[..helper_end]
-        .iter()
-        .copied()
-        .zip(&tactics[..helper_end])
-        .collect::<Vec<_>>();
-    let rest = &tactics[helper_end..];
-    // One `have` per invariant, in declaration order, is read position by
-    // position: two invariants may state one proposition and each keeps its
-    // own body. Otherwise each invariant takes every consecutive `have`
-    // naming it, one per goal it owes.
-    let one_each = rest.len() >= invariant_items.len()
-        && rest.iter().zip(invariant_items).all(|(tactic, item)| {
-            matches!(tactic, ProofTactic::Have(have)
-                    if &have.proposition == item.proposition())
-        })
-        && rest[invariant_items.len()..].iter().all(|tactic| {
-            matches!(
-                tactic,
-                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
-            )
-        });
-    let mut grouped: Vec<Vec<(usize, &SourceProof)>> = Vec::new();
-    let mut consumed = 0;
-    for item in invariant_items {
-        let mut bodies = Vec::new();
-        while let Some(ProofTactic::Have(have)) = rest.get(consumed)
-            && &have.proposition == item.proposition()
-            && !(one_each && !bodies.is_empty())
-        {
-            bodies.push((source_indices[helper_end + consumed], &have.proof));
-            consumed += 1;
-        }
-        if bodies.is_empty() {
-            break;
-        }
-        grouped.push(bodies);
-    }
-    let names_every_invariant = grouped.len() == invariant_items.len()
-        && rest[consumed..].iter().all(|tactic| {
-            matches!(
-                tactic,
-                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
-            )
-        });
-    let invariant_bodies = names_every_invariant.then_some(grouped);
-    // A closing call that stands for the rest of the phase is a whole-phase
-    // closer. An earlier one belongs to an individual invariant proof.
-    let closer_start = if names_every_invariant {
-        helper_end + consumed
-    } else {
-        tactics.len().saturating_sub(1)
-    };
-    let closers = source_indices[closer_start.min(tactics.len())..]
-        .iter()
-        .copied()
-        .zip(&tactics[closer_start.min(tactics.len())..])
-        .filter(|(_, tactic)| matches!(tactic, ProofTactic::Close | ProofTactic::Solve))
-        .map(|(index, _)| index)
-        .collect();
-    InitializeScriptLayout {
-        helpers,
-        invariant_bodies,
-        shared: if helper_end == 0 {
-            proof.clone()
+impl LoopEntryMember {
+    fn report(&self, surface: &SyntaxProposition, error: ClickError) -> ClickError {
+        let owed = crate::surface::printing::source_click_proposition(surface);
+        let error = if let Some(written) = &self.written_iterator {
+            let written = crate::surface::printing::source_click_proposition(written);
+            error.with_rewritten_place(|reason| {
+                Some(format!("written invariant `{written}`: {reason}"))
+            })
         } else {
-            SourceProof::Script(rest.to_vec())
-        },
-        shared_source_indices: source_indices[helper_end..].to_vec(),
-        closers,
+            error
+        };
+        error.with_rewritten_place(|reason| {
+            Some(format!("{} entry, owing `{owed}`: {reason}", self.location))
+        })
     }
 }
 
-/// Source positions derived once with the verification layout. Expansion
-/// consumes retained evidence without interpreting the source layout again.
-struct InitializePhaseExpansion {
-    helpers: usize,
-    individual_bodies: bool,
-    sites: Vec<usize>,
-    /// The first tactic of the script every invariant runs.
-    shared_start: Option<usize>,
-}
-
-impl InitializePhaseExpansion {
-    fn new(layout: &InitializeScriptLayout<'_>, phase_start: usize) -> Self {
-        let mut sites = layout.closers.clone();
-        if layout.is_whole_proof() {
-            sites.push(phase_start);
+impl<'a> crate::surface::proof::driver::ProofDriver<'_, Proof<'a>> {
+    /// Establish missing members as ordinary facts. Earlier results are
+    /// available to later members. The kernel closes the original root
+    /// from those facts, including on checked-only replay.
+    pub(in crate::surface::proof) fn close_loop_entry(
+        &self,
+        members: &[LoopEntryMember],
+    ) -> Result<Proof<'a>, ClickError> {
+        let mut phase = self.proof.clone();
+        for member in members {
+            let goal = &member.obligation;
+            if phase.facts().contains(goal.proposition()) {
+                continue;
+            }
+            // A failed reading carries the actual refusal. Only a refuted
+            // path can close it, and that closes the entire conjunction.
+            if goal.is_impossible_goal()
+                && let Some(reason) = goal.context()
+            {
+                return phase
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)
+                    .map_err(|error| {
+                        error.with_rewritten_place(|detail| Some(format!("{reason}\n{detail}")))
+                    });
+            }
+            // Raise a generated condition only when the closer needs to
+            // publish it, in the context where its `have` will be printed.
+            let surface = member
+                .declaration
+                .clone()
+                .or_else(|| phase.structural_proposition_candidate(goal.proposition()))
+                .ok_or_else(|| {
+                    phase.step_error(format!(
+                        "could not express entry obligation for {}",
+                        member.location
+                    ))
+                })?;
+            let scope = phase.begin_have_of(
+                surface.clone(),
+                goal.proposition().clone(),
+                goal.introductions().cloned(),
+            )?;
+            let checked = scope
+                .body()
+                .driver()
+                .apply_close()
+                .map_err(|error| member.report(&surface, error))?;
+            phase = scope.join_with_completed_body(checked)?;
         }
-        Self {
-            helpers: layout.helpers.len(),
-            individual_bodies: layout.invariant_bodies.is_some(),
-            sites,
-            shared_start: layout.shared_source_indices.first().copied(),
-        }
-    }
-
-    /// The source index a closer's expansion replaces from. The expansion
-    /// is one step per invariant, each holding the whole shared script, so
-    /// it stands for every shared tactic written before the closer too.
-    fn replaces_from(&self, selected: usize) -> Option<usize> {
-        if self.individual_bodies || !self.sites.contains(&selected) {
-            return None;
-        }
-        self.shared_start.filter(|start| *start < selected)
-    }
-
-    fn expand(&self, selected: usize, certificate: &ProofCertificate) -> Option<Vec<ProofTactic>> {
-        if !self.sites.contains(&selected) {
-            return None;
-        }
-        if self.individual_bodies {
-            return Some(Vec::new());
-        }
-        Some(
-            certificate
-                .to_proof_tactics()
-                .into_iter()
-                .skip(self.helpers)
-                .collect(),
-        )
+        phase.driver().apply_step(ProofStep::CloseByFact)
     }
 }
 
@@ -399,9 +277,6 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
 ) -> Result<CheckedLoopInitialization, ClickError> {
     let source = environment.frontier_loop_source;
     let claim_label = source.claim_label.clone();
-    let initialize_source_index = source
-        .initialize_source_index
-        .unwrap_or(source.loop_source_index);
     let initialize_site = source.proof_site.as_ref();
     let mut recorded_states = context.recorded_states.clone();
     for label in environment
@@ -421,18 +296,6 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         context.state.clone(),
     );
     let invariant_items = clause.items().iter().collect::<Vec<_>>();
-    // Generated initialization steps belong to the explicit phase tactic when
-    // one exists, or to the enclosing `loop` keyword for an omitted phase.
-    // Computing the source statement is only worth it when timings are read.
-    let timings_enabled = crate::instrumentation::enabled();
-    let initialize_statement_index = if timings_enabled {
-        environment
-            .source_layout
-            .loop_body_entry(loop_index)
-            .unwrap_or(0)
-    } else {
-        0
-    };
     let entry_goals = crate::kernel::loop_entry_goals(
         &context.state,
         invariant_checks,
@@ -470,8 +333,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         ))
         .with_kind(ClickErrorKind::Internal));
     }
-    let layout = initialize_script_layout(proof, &invariant_items, initialize_source_index);
-    let mut phase = Proof::for_fixed_state_frontier_of_list(
+    let phase = Proof::for_fixed_state_frontier(
         &claim_label,
         0,
         &context.pure_facts,
@@ -491,273 +353,106 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
     .with_clause_scope(loop_clause_scope(environment, loop_index))
     .with_observation_environment(environment.function, environment.resource_environment)
     // The entry checks the invariants before the first pass.
-    .with_loop_iterations(&crate::kernel::IntegerTerm::constant(0.into()))
-    .with_nested_tactic_capture(
-        expansion_capture
-            .as_deref()
-            .and_then(|capture| capture.nested_for_site(initialize_site)),
-    );
-    let phase_site = phase.site().clone();
-    for (source_index, helper) in &layout.helpers {
-        // Address the helper, and so every tactic written in its body, by
-        // its source position, as the other phases address theirs.
-        phase = phase.at_source_tactic(*source_index);
-        let checkpoint = phase.checkpoint();
-        phase = if let ProofTactic::Have(have) = helper {
-            check_loop_phase_have(&phase, have, "initialization")?
-        } else {
-            let step = ProofStep::from_leaf_tactic(helper)
-                .expect("definition helpers have certificate steps");
-            phase.driver().apply_step(step)?
-        };
-        if let Some(site) = initialize_site
-            && capture_selects_source(expansion_capture.as_deref(), site, *source_index)
-        {
-            record_proof_site_tactic_expansion(
-                expansion_capture.as_deref_mut(),
-                site,
-                *source_index,
-                &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
-            );
-        }
-    }
-    // The invariant bodies are not the last helper's.
-    phase = phase.at_site(&phase_site);
-    let mut completions = Vec::new();
-    for (invariant_index, (item, goals)) in invariant_items
+    .with_loop_iterations(&crate::kernel::IntegerTerm::constant(0.into()));
+    let range_iterator = environment
+        .function_block
+        .signature()
+        .rust_loop_iterators()
+        .get(loop_index)
+        .and_then(Option::as_ref)
+        .is_some_and(|iterator| iterator.range_bounds.is_some());
+    let mut members = Vec::new();
+    for (index, (item, goals)) in invariant_items
         .iter()
         .zip(entry_goals.declarations())
         .enumerate()
     {
-        let own_bodies = layout
-            .invariant_bodies
-            .as_ref()
-            .and_then(|bodies| bodies.get(invariant_index));
-        if let Some(bodies) = own_bodies
-            && bodies.len() != 1
-            && bodies.len() != goals.len()
-        {
-            return Err(ClickError::new(format!(
-                "loop {loop_index} {} owes {} entry goals but the `initialize` script names it {} times; name it once, or once per goal",
-                item.title(invariant_index),
-                goals.len(),
-                bodies.len()
-            )).with_proof_refusal(ProofRefusal::Tactic).with_failed_tactic("loop"));
-        }
-        // With one body the invariant's goals all run it; the timing label
-        // below describes that first body either way.
-        let own_body = own_bodies.and_then(|bodies| bodies.first()).copied();
-        let invariant_proof = own_body.map_or(&layout.shared, |(_, body)| body);
-        let planned_step = timings_enabled.then(|| {
-            ProofTactic::Have(ProofHave {
-                proposition: item.proposition().clone(),
-                proof: invariant_proof.clone(),
-            })
-        });
-        let _timing = planned_step.as_ref().and_then(|step| {
-            TacticTiming::named_for_tactic(
-                claim_label.as_str(),
-                "plan_invariant_entry",
-                step,
-                invariant_index,
-                initialize_source_index,
-                initialize_statement_index,
-            )
-        });
-        for (goal_index, obligation) in goals.iter().enumerate() {
-            // The `have` written for this goal, when the invariant is named
-            // once per goal it owes.
-            let own_body = own_bodies
-                .and_then(|bodies| bodies.get(goal_index).or_else(|| bodies.first()))
-                .copied();
-            let invariant_proof = own_body.map_or(&layout.shared, |(_, body)| body);
-            let body_sites = invariant_proof.tactics().map(|tactics| match own_body {
-                Some((index, _)) => {
-                    let have_site = phase_site.at_source_tactic(index);
-                    (0..tactics.len())
-                        .map(|position| have_site.in_have_body(position))
-                        .collect::<Vec<_>>()
-                }
-                None => layout
-                    .shared_source_indices
-                    .iter()
-                    .map(|&index| phase_site.at_source_tactic(index))
-                    .collect(),
+        for goal in goals {
+            members.push(LoopEntryMember {
+                obligation: goal.obligation.clone(),
+                declaration: goal.uses_declaration.then(|| item.proposition().clone()),
+                location: format!("loop {loop_index} {}", item.title(index)),
+                written_iterator: range_iterator.then(|| item.proposition().clone()),
             });
-            let checkpoint = phase.checkpoint();
-            let scope = phase.begin_loop_entry_goal(item.proposition().clone(), obligation)?;
-            let body = check_loop_phase_goal(
-                &scope,
-                invariant_proof,
-                body_sites.as_deref(),
-                "initialization",
-            );
-            let checked = body.map_err(|error| {
-                // The kernel already refused this declaration and says why.
-                if obligation.is_impossible_goal()
-                    && let Some(reason) = obligation.context()
-                {
-                    return error
-                        .with_rewritten_place(|detail| Some(format!("{reason}\n{detail}")));
-                }
-                // Name the judgment that was compared: a declaration owes its
-                // side conditions as goals of their own beside its body, so
-                // "invariant N" alone does not say which one failed.
-                let owed =
-                    crate::surface::proof::surface_synthesis::synthesize_surface_proposition(
-                        obligation.proposition(),
-                        environment.parameter_binding(),
-                        &context.state,
-                    )
-                    .map(|surface| crate::surface::printing::source_click_proposition(&surface))
-                    .unwrap_or_else(|| {
-                        let (parameters, arguments) = phase.diagnostic_naming_tables();
-                        crate::surface::diagnostics::describe_stated_fact(
-                            obligation.proposition(),
-                            ParameterBinding::new(&parameters, &arguments),
-                        )
-                    });
-                let error = if environment
-                    .function_block
-                    .signature()
-                    .rust_loop_iterators()
-                    .get(loop_index)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|iterator| iterator.range_bounds.is_some())
-                {
-                    // The bound can hold the same value as a parameter at
-                    // entry. Keep the written accessor beside the lowered
-                    // obligation, where they may share a value spelling.
-                    let written =
-                        crate::surface::printing::source_click_proposition(item.proposition());
-                    error.with_rewritten_place(|reason| {
-                        Some(format!("written invariant `{written}`: {reason}"))
-                    })
-                } else {
-                    error
-                };
-                error.with_rewritten_place(|reason| {
-                    Some(format!(
-                        "loop {loop_index} {} entry, owing `{owed}`: {reason}",
-                        item.title(invariant_index)
-                    ))
-                })
-            })?;
-            completions.push(checked.completed_loop_entry_goal()?);
-            phase = checked.join()?;
-            if let Some((selected, _)) = own_body
-                && let Some(site) = initialize_site
-                && capture_selects_source(expansion_capture.as_deref(), site, selected)
-            {
+        }
+    }
+    let tactics = match proof.tactics() {
+        Some([]) | None => &[ProofTactic::Close][..],
+        Some(tactics) => tactics,
+    };
+    let root = phase.focus_loop_entry(&entry_goals, members)?;
+    let sites = match source.initialize_source_index {
+        Some(first) => {
+            crate::surface::proof::pure_theorems::claim_script_sites(&root, tactics, first)
+        }
+        // An omitted or empty initializer belongs to the loop. Its generated
+        // closer has no written occurrence or simple tactic budget of its own.
+        None => vec![root.site().at_source_tactic(usize::MAX); tactics.len()],
+    };
+    let recorder = if let (Some(capture), Some(site), Some(start)) = (
+        expansion_capture.as_deref(),
+        initialize_site,
+        source.initialize_source_index,
+    ) {
+        capture.proposition_script(site, start, tactics)
+    } else {
+        None
+    };
+    let root =
+        root.with_nested_tactic_capture(recorder.as_ref().map(|record| record.nested.clone()));
+    let _origin = proof
+        .uses_implicit_tail()
+        .then(|| crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit solve"));
+    let mut declined = None;
+    let mut pending = None;
+    let checked = root.driver().try_addressed_linear_script(
+        tactics,
+        &sites,
+        &mut declined,
+        Some(&mut pending),
+        true,
+    )?;
+    let checked = match (checked, declined, pending) {
+        (Some(done), _, _) => done,
+        // A checked-only script may end with facts that close the joint
+        // goal directly. Never use a declined tactic's nested goal here.
+        (None, None, Some(last)) => last.driver().apply_step(ProofStep::CloseByFact)?,
+        _ => {
+            return Err(root
+                .step_error(format!(
+                    "loop {loop_index} initialization did not close its goal"
+                ))
+                .with_proof_refusal(ProofRefusal::IncompleteProof));
+        }
+    };
+    if let (Some(recording), Some(site)) = (recorder, initialize_site) {
+        for (index, recorder) in recording.targets {
+            if let Some(result) = recorder.result() {
+                let steps = result.map_err(ClickError::new)?;
                 record_proof_site_tactic_expansion(
                     expansion_capture.as_deref_mut(),
                     site,
-                    selected,
-                    &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
+                    index,
+                    &steps,
                 );
             }
         }
     }
     Ok(CheckedLoopInitialization {
-        expansion: InitializePhaseExpansion::new(&layout, initialize_source_index),
-        certificate: phase.certificate(),
-        entry_goals,
-        completions,
+        certificate: checked.certificate(),
+        completion: checked.completed_proposition()?,
     })
-}
-
-fn check_loop_phase_have<'a>(
-    phase: &Proof<'a>,
-    have: &ProofHave,
-    phase_name: &str,
-) -> Result<Proof<'a>, ClickError> {
-    let scope = phase.driver().open_have(have.proposition.clone())?;
-    check_loop_phase_goal(&scope, &have.checking_proof(), None, phase_name)?.join()
-}
-
-/// Source execution and smart planning share the checked scope. An explicit
-/// failure is final; no other phase body or certificate checker is tried.
-/// `sites`, when given, addresses each tactic of a written script.
-fn check_loop_phase_goal<'a>(
-    scope: &proof_object::ProofScope<'a>,
-    source: &SourceProof,
-    sites: Option<&[ProofStepSite]>,
-    phase_name: &str,
-) -> Result<proof_object::ProofScope<'a>, ClickError> {
-    let _origin = source
-        .uses_implicit_tail()
-        .then(|| crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit solve"));
-    let did_search = !matches!(source, SourceProof::Script(_));
-    let checked = match source {
-        SourceProof::Tactic(SmartTactic::ImplicitTail) => scope.driver().try_solve_closure()?,
-        SourceProof::Default | SourceProof::Tactic(SmartTactic::Solve) => {
-            (scope).driver().try_solve_closure()?
-        }
-        SourceProof::Script(tactics) => match sites {
-            Some(sites) => scope
-                .driver()
-                .try_addressed_linear_script(tactics, sites, true)?,
-            None => scope
-                .driver()
-                .try_authoritative_linear_script_reporting(tactics, &mut None, &mut None, true)?,
-        },
-    }
-    .ok_or_else(|| {
-        let reason = format!("loop {phase_name} body did not close its goal");
-        if did_search {
-            scope.body().solve_failure().with_context(reason)
-        } else {
-            ClickError::new(reason)
-        }
-    })?;
-    if !checked.is_complete() {
-        return Err(ClickError::new(format!(
-            "loop {phase_name} body retained an open goal"
-        )));
-    }
-    Ok(checked)
 }
 
 pub(in crate::surface::proof) struct CheckedLoopInitialization {
     pub(in crate::surface::proof) certificate: ProofCertificate,
-    entry_goals: crate::kernel::LoopEntryGoals,
-    expansion: InitializePhaseExpansion,
-    completions: Vec<crate::kernel::proof::CheckedProposition>,
-}
-
-impl CheckedLoopInitialization {
-    pub(in crate::surface::proof) fn phase_closer_expansion(
-        &self,
-        selected: usize,
-        certificate: &ProofCertificate,
-    ) -> Option<Vec<ProofTactic>> {
-        let expansion = self.expansion.expand(selected, certificate)?;
-        if let Some(from) = self.expansion.replaces_from(selected) {
-            crate::surface::expansion::note_expansion_replaces_from(from);
-        }
-        Some(expansion)
-    }
-
-    pub(in crate::surface::proof) fn is_complete(&self) -> bool {
-        let mut completions = self.completions.iter();
-        let matched = self
-            .entry_goals
-            .declarations()
-            .iter()
-            .flatten()
-            .all(|goal| {
-                completions
-                    .next()
-                    .is_some_and(|completion| completion.proposition() == goal.proposition())
-            });
-        matched && completions.next().is_none()
-    }
+    pub(in crate::surface::proof) completion: crate::kernel::proof::CheckedProposition,
 }
 
 /// The written candidates are the loop's own proof statements. A nested
 /// loop has its own export boundary, and a have body proves its parent goal
 /// in a separate scope. A statement that reads a proof name bound inside the
-/// loop's proof, such as a `match` arm's field or a `choose` witness, is
+/// loop's proof, such as a `match` arm's field or a `obtain` witness, is
 /// about a value the outer scope does not have, so it is no candidate.
 fn loop_exit_claims(clause: &StructuralClause) -> Vec<&SyntaxProposition> {
     let mut claims = clause
@@ -877,7 +572,7 @@ fn loop_exit_scope<'a>(
     context: &'a PlanningExecutionContext,
     environment: &'a ExecutionProofEnvironment<'a>,
 ) -> Proof<'a> {
-    Proof::for_fixed_state_frontier_of_list(
+    Proof::for_fixed_state_frontier(
         &environment.frontier_loop_source.claim_label,
         0,
         facts,
@@ -984,7 +679,7 @@ pub(super) fn scoped_loop_exit_facts(
         };
         let lower = |scope: &Proof<'_>, claim| {
             without_open_obligation_probe(|| {
-                scope.lower_surface_proposition_direct(claim, "written loop exit fact")
+                scope.lower_surface_proposition(claim, "written loop exit fact")
             })
         };
         for claim in claims {
@@ -1017,7 +712,7 @@ pub(super) fn scoped_loop_exit_facts(
                 return false;
             };
             let lowered = without_open_obligation_probe(|| {
-                outer.lower_surface_proposition_direct(&spelling, "loop exit fact")
+                outer.lower_surface_proposition(&spelling, "loop exit fact")
             });
             lowered.is_ok_and(|lowered| raise_lower_audit::denotes_same_fact(proposition, &lowered))
         })
@@ -1035,7 +730,14 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     guard_points: Option<&RecordedRegionPoints>,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
-) -> Result<(crate::kernel::ExecutionFacts, ProofCertificate), ClickError> {
+) -> Result<
+    (
+        crate::kernel::ExecutionFacts,
+        ProofCertificate,
+        Option<crate::surface::proof::driver::branching::GuardTransfer>,
+    ),
+    ClickError,
+> {
     let source = environment.frontier_loop_source;
     let mut recorded_states = context.recorded_states.clone();
     record_code_region_program_state(
@@ -1050,7 +752,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     }
     let mut available = context.pure_facts.clone();
     available.extend(exit_facts.iter().map(|fact| fact.proposition().clone()));
-    let mut phase = Proof::for_fixed_state_frontier_of_list(
+    let phase = Proof::for_fixed_state_frontier(
         &source.claim_label,
         0,
         &available,
@@ -1076,38 +778,42 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     );
     let entry_facts = phase.facts().clone();
     let mut restated = Vec::new();
-    let mut index = source
-        .otherwise_source_index
-        .unwrap_or(source.loop_source_index);
-    for tactic in tactics {
-        phase = phase.at_source_tactic(index);
-        let selected = source
-            .proof_site
-            .as_ref()
-            .filter(|site| capture_selects_source(expansion_capture.as_deref(), site, index));
-        let checkpoint = selected.map(|_| phase.checkpoint());
-        phase = phase.driver().run_fixed_state_fact_step(tactic)?;
-        // An explicit have may restate an entry fact absent from the loop's
-        // ordinary exit facts. Preserve that written export as well.
-        if matches!(tactic, ProofTactic::Have(_)) {
-            restated.extend(
-                phase
-                    .last_checked_facts()
-                    .iter()
-                    .filter(|fact| entry_facts.contains_top_level(fact))
-                    .cloned(),
-            );
-        }
-        if let Some((site, checkpoint)) = selected.zip(checkpoint) {
-            record_proof_site_tactic_expansion(
-                expansion_capture.as_deref_mut(),
-                site,
-                index,
-                &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
-            );
-        }
-        index += source_tactic_count(std::slice::from_ref(tactic));
-    }
+    let (phase, transfer) = crate::surface::proof::driver::branching::interpret_guard_sequence(
+        phase,
+        tactics,
+        source
+            .otherwise_source_index
+            .unwrap_or(source.loop_source_index),
+        |mut phase, index, tactic| {
+            phase = phase.at_source_tactic(index);
+            let selected = source
+                .proof_site
+                .as_ref()
+                .filter(|site| capture_selects_source(expansion_capture.as_deref(), site, index));
+            let checkpoint = selected.map(|_| phase.checkpoint());
+            phase = phase.driver().run_fixed_state_fact_step(tactic)?;
+            // An explicit have may restate an entry fact absent from the loop's
+            // ordinary exit facts. Preserve that written export as well.
+            if matches!(tactic, ProofTactic::Have(_)) {
+                restated.extend(
+                    phase
+                        .last_checked_facts()
+                        .iter()
+                        .filter(|fact| entry_facts.contains_top_level(fact))
+                        .cloned(),
+                );
+            }
+            if let Some((site, checkpoint)) = selected.zip(checkpoint) {
+                record_proof_site_tactic_expansion(
+                    expansion_capture.as_deref_mut(),
+                    site,
+                    index,
+                    &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
+                );
+            }
+            Ok(phase)
+        },
+    )?;
     let facts = phase
         .facts()
         .introduced_since(&entry_facts)
@@ -1119,6 +825,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
             .map(ExecutionPureFact::new)
             .collect(),
         phase.certificate(),
+        transfer,
     ))
 }
 
@@ -1128,28 +835,21 @@ pub(in crate::surface::proof) struct AutomaticLoopBody {
     pub(in crate::surface::proof) certificate: ProofCertificate,
 }
 
-pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
+fn loop_preservation_frontier(
     loop_index: usize,
+    loop_body_statement_index: usize,
     preservation: &crate::kernel::LoopPreservationContext,
-    pure_facts: &PureFactList,
-    enclosing_states: &RecordedStates,
     body: &ProgramStatement,
-    update: Option<&Arc<ProgramStatement>>,
+    update: Option<&ProgramStatement>,
     test: Option<&crate::kernel::LoopTestRegion>,
-    environment: &ExecutionProofEnvironment<'_>,
-) -> Result<AutomaticLoopBody, ClickError> {
-    let claim_label = environment.frontier_loop_source.claim_label.clone();
-    let source_layout = environment.source_layout.clone();
-    let loop_body_statement_index = source_layout.loop_body_entry(loop_index).ok_or_else(|| {
-        ClickError::new(format!("`{claim_label}` has no source loop({loop_index})"))
-    })?;
-    let continuation =
-        crate::kernel::program_loop_continuation(update.map(|update| update.as_ref()), test);
-    let frontier = ExecutionFrontier {
+    source_layout: &SourceExecutionLayout,
+) -> ExecutionFrontier {
+    let continuation = crate::kernel::program_loop_continuation(update, test);
+    ExecutionFrontier {
         position: FrontierPosition::StatementEntry {
             remaining: Arc::new(crate::kernel::program_loop_preservation_pass(
                 body,
-                update.map(|update| update.as_ref()),
+                update,
                 test.expect("loop preservation owns its test"),
             )),
         },
@@ -1169,7 +869,33 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
         execution_start_state: Some(preservation.state().clone()),
         next_statement_index: loop_body_statement_index,
         ..ExecutionFrontier::default()
-    };
+    }
+}
+
+pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
+    loop_index: usize,
+    preservation: &crate::kernel::LoopPreservationContext,
+    pure_facts: &PureFactList,
+    enclosing_states: &RecordedStates,
+    body: &ProgramStatement,
+    update: Option<&Arc<ProgramStatement>>,
+    test: Option<&crate::kernel::LoopTestRegion>,
+    environment: &ExecutionProofEnvironment<'_>,
+) -> Result<AutomaticLoopBody, ClickError> {
+    let claim_label = environment.frontier_loop_source.claim_label.clone();
+    let source_layout = environment.source_layout.clone();
+    let loop_body_statement_index = source_layout.loop_body_entry(loop_index).ok_or_else(|| {
+        ClickError::new(format!("`{claim_label}` has no source loop({loop_index})"))
+    })?;
+    let frontier = loop_preservation_frontier(
+        loop_index,
+        loop_body_statement_index,
+        preservation,
+        body,
+        update.map(Arc::as_ref),
+        test,
+        &source_layout,
+    );
     // A preservation proof is nested in the enclosing execution proof.
     // Its points still name fixed states; share their persistent map prefix.
     let mut recorded_states = enclosing_states.clone();
@@ -1234,34 +960,18 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
     )
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_loop_iterations(preservation.iterations());
-    let completed = walk_loop_body(root)?;
-    let mut paths = Vec::new();
-    for leaf in completed {
+    let mut tree = IterationProof::new();
+    let completed = walk_loop_body(root, &mut tree, 0)?;
+    for leaf in &completed {
         let context_execution = leaf.execution_view()?.execution.clone();
         if let Some(blocker) = &context_execution.presentation.surface_record.blocker {
             return Err(ClickError::new(format!(
                 "`{claim_label}` automatic preservation could not lower a body step: {blocker}"
             )));
         }
-        let case_path = context_execution
-            .presentation
-            .case_assumptions
-            .iter()
-            .map(ProofCaseChoice::from)
-            .collect::<Vec<_>>();
-        let surface_tactics = leaf.path_certificate()?.to_proof_tactics();
-        let (certificate, selected_offsets) =
-            certificate_leaf_for_case_path(claim_label.printed(), &surface_tactics, &case_path)?;
-        let case_offsets = selected_offsets
-            .or_else(|| recorded_case_offsets(&context_execution.presentation, case_path.len()));
-        paths.push(PathCertificate {
-            case_path,
-            case_offsets,
-            certificate,
-        });
     }
     Ok(AutomaticLoopBody {
-        certificate: merge_phase_path_aligned_certificates(claim_label.printed(), paths)?,
+        certificate: tree.build(vec![Some(Vec::new()); completed.len()])?,
     })
 }
 
@@ -1275,13 +985,17 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
 /// one of the body's ends or function exit.
 pub(in crate::surface::proof) fn walk_loop_body<'a>(
     root: Proof<'a>,
+    tree: &mut IterationProof,
+    base: usize,
 ) -> Result<Vec<Proof<'a>>, ClickError> {
-    let mut pending = vec![root];
+    let mut pending = vec![(root, tree.cursor())];
     let mut completed = Vec::new();
     let mut steps = 0usize;
     let mut splits = 0usize;
-    while let Some(proof) = pending.pop() {
+    while let Some((proof, block)) = pending.pop() {
+        tree.focus(block);
         if proof.is_at_region_boundary() || proof.execution_view()?.frontier.is_at_function_exit() {
+            tree.leaf(&proof, base + completed.len())?;
             completed.push(proof);
             continue;
         }
@@ -1294,14 +1008,14 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
             .statement(view.frontier.next_statement_index)
             .is_some_and(|region| matches!(region.kind, SourceStatementKind::If { .. }));
         if !at_branch {
-            pending.extend(preservation_step_paths(&proof)?);
+            preservation_step_paths(&proof, tree, &mut pending)?;
             continue;
         }
         // A path may already know the condition, for example from assigning
         // a comparison to a Boolean local. Retain its checked branch step.
         let error = match preservation_smart_step(&proof) {
             Ok(stepped) => {
-                pending.push(stepped);
+                pending.push((stepped, tree.cursor()));
                 continue;
             }
             Err(error) => error,
@@ -1315,11 +1029,15 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
                 return Err(error);
             };
             let split = Arc::new(split);
-            let prepared = proof.prepare_execution_match(false, 0)?;
+            let prepared = proof.prepare_execution_match(0)?;
             let plan = prepared.plan_execution_match(&split)?;
             splits += 1;
-            for index in plan.live_cases() {
-                pending.push(prepared.enter_execution_match_arm(&plan, index)?);
+            let slots = tree.split(&prepared, IterationSplit::Match(split.clone()))?;
+            for index in 0..split.arms.len() {
+                let child = prepared.enter_execution_match_arm(&plan, index)?;
+                tree.enter(slots, index, &child)?;
+                tree.finish(&child)?;
+                pending.push((child, tree.cursor()));
             }
             continue;
         }
@@ -1340,8 +1058,17 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
         )?;
         let (split, ids) = proof.split_preservation_case(&condition, 0)?;
         splits += 1;
-        for id in ids.into_iter().flatten() {
-            pending.extend(preservation_step_paths(&split.focus_branch(id)?)?);
+        let slots = tree.split(
+            &proof,
+            IterationSplit::Logical(ProofCaseCondition::If(condition), None),
+        )?;
+        for (side, id) in ids.into_iter().enumerate() {
+            if let Some(id) = id {
+                let child = split.focus_branch(id)?;
+                tree.enter(slots, side, &child)?;
+                tree.finish(&child)?;
+                preservation_step_paths(&child, tree, &mut pending)?;
+            }
         }
     }
     Ok(completed)
@@ -1351,22 +1078,40 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
 /// path cases, such as a comparison assigned to a local, is first split on
 /// the condition that separates them, as the implicit tail splits it, and each
 /// case is stepped.
-fn preservation_step_paths<'a>(proof: &Proof<'a>) -> Result<Vec<Proof<'a>>, ClickError> {
+fn preservation_step_paths<'a>(
+    proof: &Proof<'a>,
+    tree: &mut IterationProof,
+    pending: &mut Vec<(Proof<'a>, usize)>,
+) -> Result<(), ClickError> {
     let error = match preservation_smart_step(proof) {
-        Ok(stepped) => return Ok(vec![stepped]),
+        Ok(stepped) => {
+            pending.push((stepped, tree.cursor()));
+            return Ok(());
+        }
         Err(error) => error,
     };
     let Some(condition) = error.path_case_condition() else {
         return Err(error);
     };
     let (split, ids) = proof.split_preservation_case(condition, 0)?;
-    ids.into_iter()
-        .flatten()
-        .map(|id| preservation_smart_step(&split.focus_branch(id)?))
-        .collect()
+    let slots = tree.split(
+        proof,
+        IterationSplit::Logical(ProofCaseCondition::If(condition.clone()), None),
+    )?;
+    for (side, id) in ids.into_iter().enumerate() {
+        if let Some(id) = id {
+            let child = split.focus_branch(id)?;
+            tree.enter(slots, side, &child)?;
+            tree.finish(&child)?;
+            pending.push((preservation_smart_step(&child)?, tree.cursor()));
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::surface::proof) struct LoopPreservationProofResult {
+    /// The highest identity counter reached by any checked body arm.
+    pub(in crate::surface::proof) next_kernel_variable: u64,
     pub(in crate::surface::proof) return_proofs: Vec<Arc<LoopReturnProof>>,
     pub(in crate::surface::proof) certificate: ProofCertificate,
     pub(in crate::surface::proof) final_exit_candidates: Vec<LoopFinalExitCandidate>,
@@ -1460,33 +1205,15 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     })?;
     let invariant_surfaces =
         loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
-    let continuation =
-        crate::kernel::program_loop_continuation(update.map(|update| update.as_ref()), test);
-    let frontier = ExecutionFrontier {
-        position: FrontierPosition::StatementEntry {
-            remaining: Arc::new(crate::kernel::program_loop_preservation_pass(
-                body,
-                update.map(|update| update.as_ref()),
-                test.expect("loop preservation owns its test"),
-            )),
-        },
-        region: ExecutionRegionKind::LoopBody,
-        in_loop_body: true,
-        loop_phase_source: test.map(|test| crate::kernel::proof::LoopPhaseSource {
-            header_index: loop_body_statement_index - 1,
-            test_position: test.position,
-        }),
-        loop_update: continuation.as_ref().and_then(|update| {
-            source_layout
-                .loop_continuation_entry(loop_index)
-                .map(|index| (update.clone(), index))
-        }),
-        natural_backedge_target: source_layout.natural_loop_target(loop_index),
-        natural_exit_target: source_layout.natural_exit_target(loop_index),
-        execution_start_state: Some(preservation.state().clone()),
-        next_statement_index: loop_body_statement_index,
-        ..ExecutionFrontier::default()
-    };
+    let frontier = loop_preservation_frontier(
+        loop_index,
+        loop_body_statement_index,
+        preservation,
+        body,
+        update.map(Arc::as_ref),
+        test,
+        &source_layout,
+    );
     // Inner points remain local to this proof's persistent-map version.
     let mut recorded_states = enclosing_states.clone();
     let nested_tactic_capture = expansion_capture
@@ -1656,25 +1383,21 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         root.register_trace_scope_under(parent_lineage);
     }
     let mut leaves = Vec::new();
-    let mut refuted_case_paths = Vec::new();
+    let mut tree = IterationProof::new();
     let mut unfinished = Vec::new();
-    expand_finishing_maintenance_scopes(&mut program);
-    with_preservation_continuation_record(|| {
-        advance_preservation_region(
-            root,
-            &program,
-            &[],
-            None,
-            expansion_capture.as_deref_mut(),
-            proof_site_for_driver.as_ref(),
-            owning_source_index,
-            &claim_label,
-            &mut leaves,
-            &mut refuted_case_paths,
-            &mut unfinished,
-            None,
-        )
-    })?;
+    advance_preservation_region(
+        root,
+        &program,
+        &mut crate::surface::proof::driver::branching::LiveArm::iteration(None, None),
+        expansion_capture.as_deref_mut(),
+        proof_site_for_driver.as_ref(),
+        owning_source_index,
+        &claim_label,
+        &mut leaves,
+        &mut tree,
+        &mut unfinished,
+        None,
+    )?;
     let invariant_surfaces =
         loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
     let invariant_premise_surfaces = invariant_surfaces
@@ -1689,7 +1412,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut certificate_paths = Vec::new();
+    let mut closers = vec![None; leaves.len()];
     let mut final_exit_candidates = Vec::new();
     let mut early_exits = Vec::new();
     // The points each leaving path recorded during its pass, from the start
@@ -1705,26 +1428,10 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
+    let mut next_kernel_variable = preservation.next_kernel_variable();
 
     let mut nested_loop_rules = Vec::new();
-    for (execution, path_certificate) in refuted_case_paths {
-        let case_path = execution
-            .presentation
-            .case_assumptions
-            .iter()
-            .map(ProofCaseChoice::from)
-            .collect::<Vec<_>>();
-        let source_tactics = path_certificate.to_proof_tactics();
-        let (certificate, selected_offsets) =
-            certificate_leaf_for_case_path(claim_label.printed(), &source_tactics, &case_path)?;
-        let case_offsets = selected_offsets
-            .or_else(|| recorded_case_offsets(&execution.presentation, case_path.len()));
-        certificate_paths.push(PathCertificate {
-            case_path,
-            case_offsets,
-            certificate,
-        });
-    }
+
     // A path whose script ran out of tactics is reported only after the
     // finished paths have closed their back edges below, so a wrong
     // `close_invariants` on a finished arm is named while its sibling arm
@@ -1740,6 +1447,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         .map(|path| path.report(claim_label.printed(), &leaves));
     let mut selected_guards = BTreeMap::new();
     for (leaf_index, leaf) in leaves.into_iter().enumerate() {
+        let before_restore = leaf.path_step_count()?;
         let leaf = leaf.restore_maintenance_scopes()?;
         leaf.record_nested_accepted_trace(&claim_label, leaf_index);
         let context_execution = leaf.execution_view()?.execution.clone();
@@ -1752,21 +1460,16 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             }
         }
         let context_frontier = leaf.execution_view()?.frontier.clone();
-        let case_path = context_execution
-            .presentation
-            .case_assumptions
-            .iter()
-            .map(|case| {
-                if let Some(index) = case.loop_guard
-                    && let Some(site) = proof_site_for_driver.as_ref()
-                    && capture_selects_source(expansion_capture.as_deref(), site, case.tactic_index)
-                {
-                    selected_guards.insert(case.tactic_index, index);
-                }
-                ProofCaseChoice::from(case)
-            })
-            .collect::<Vec<_>>();
-        let source_tactics = leaf.path_certificate()?.to_proof_tactics();
+        for case in &context_execution.presentation.case_assumptions {
+            if let Some(index) = case.loop_guard
+                && let Some(site) = proof_site_for_driver.as_ref()
+                && capture_selects_source(expansion_capture.as_deref(), site, case.tactic_index)
+            {
+                selected_guards.insert(case.tactic_index, index);
+            }
+        }
+
+        let mut tail = leaf.path_suffix(before_restore)?;
         // Automatically planned splits already give each path its own
         // execution tail. Request the ordinary closer on each back edge.
         let region_solve = context_execution
@@ -1788,8 +1491,10 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             _ => None,
         };
         let is_terminal_return_exit = is_return_exit || jump_target.is_some();
-        let has_retained_invariant_body =
-            context_execution.core.checked_invariant_lowerings.is_some();
+        let has_retained_invariant_body = context_execution
+            .core
+            .checked_invariant_lowerings()
+            .is_some();
         let statement_index = context_frontier.next_statement_index;
         let (closer_index, closer_source, closer_name, closer_class) =
             if let Some(step) = context_execution.presentation.invariant_closer_step {
@@ -1939,18 +1644,26 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             back_edge_states.push(state.clone());
         }
         let checked_execution = checked.execution_view()?.execution.clone();
+        next_kernel_variable =
+            next_kernel_variable.max(checked_execution.core.kernel_variable_mark());
         // An inner loop may return while this iteration continues. Export
         // those checked terminal paths through the outer rule as well.
         for pending in checked_execution.core.pending_loop_returns() {
-            let Some(nested) = pending
-                .loop_index
+            let crate::kernel::proof::ExitOwner::Loop {
+                loop_index: inner_loop,
+                return_index,
+            } = pending.owner
+            else {
+                return Err(ClickError::new("an iteration must own its returned paths"));
+            };
+            let Some(nested) = inner_loop
                 .and_then(|index| {
                     checked_execution
                         .presentation
                         .loop_return_proofs
                         .get(&index)
                 })
-                .and_then(|proofs| proofs.paths.get(pending.return_index))
+                .and_then(|proofs| proofs.paths.get(return_index))
             else {
                 return Err(ClickError::new("nested loop return lost its surface owner"));
             };
@@ -2026,7 +1739,6 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     });
                 }
                 return_proofs.push(Arc::new(LoopReturnProof {
-                    call_exit: context_execution.presentation.call_exit,
                     otherwise: None,
                     loop_index,
                     source_occurrence: Some(environment.frontier_loop_source.loop_source_index),
@@ -2038,7 +1750,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                         ));
                         owners
                     },
-                    case_path: case_path.clone(),
+                    arm_route: tree.return_route(leaf_index),
                     tactics,
                     batch_captures: context_execution
                         .presentation
@@ -2197,35 +1909,17 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                 closer_tactics.is_empty(),
             );
         }
-        if context_execution
-            .presentation
-            .call_exit
-            .is_some_and(|exit| exit.certified_in_sibling)
-        {
-            continue;
-        }
-        let (prefix, selected_offsets) =
-            certificate_leaf_for_case_path(claim_label.printed(), &source_tactics, &case_path)?;
-        let case_offsets = selected_offsets
-            .or_else(|| recorded_case_offsets(&context_execution.presentation, case_path.len()));
-        let mut leaf_tactics = prefix.to_proof_tactics().to_vec();
-        leaf_tactics.extend(closer_tactics);
-        let certificate = ProofCertificate::from_proof_tactics(&leaf_tactics).map_err(|error| {
-            ClickError::new(format!(
-                "`{claim_label}` produced an invalid preservation leaf certificate: {error}"
-            ))
-        })?;
-        certificate_paths.push(PathCertificate {
-            case_path: case_path.clone(),
-            case_offsets,
-            certificate,
-        });
+        tail.extend(
+            ProofCertificate::from_proof_tactics(&closer_tactics)
+                .expect("the loop closer is a simple proof")
+                .into_steps(),
+        );
+        closers[leaf_index] = Some(tail);
     }
     if let Some(frontier) = deferred_frontier {
         return Err(frontier);
     }
-    let certificate =
-        merge_phase_path_aligned_certificates(claim_label.printed(), certificate_paths)?;
+    let certificate = tree.build(closers)?;
     if let Some(site) = proof_site_for_driver.as_ref() {
         for (source, index) in selected_guards {
             let step = checked_loop_step(certificate.steps(), index, Some(source))
@@ -2255,6 +1949,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         }
     }
     Ok(LoopPreservationProofResult {
+        next_kernel_variable,
         return_proofs,
         certificate,
         final_exit_candidates,

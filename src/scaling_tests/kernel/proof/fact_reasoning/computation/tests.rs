@@ -1,13 +1,23 @@
 // Goal-local computational refusal must not traverse the selected states.
 use super::*;
 
+/// An algebraic goal operand as producers hold it: its typed root, built
+/// before the measured check.
+fn rooted(term: AlgebraicTerm) -> Term {
+    let stored = StoredAlgebraicTerm::from(term);
+    Term::Algebraic(
+        StoredAlgebraicTerm::from_root(stored.kernel_operand()).expect("algebraic root"),
+    )
+}
+
 #[test]
 fn wide_integer_conversion_comparison_skips_the_dormant_arm() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int64;
     let exact =
         KernelTerm::integer_to_machine(format, KernelTerm::integer_literal((-1).into())).unwrap();
-    let selected = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u64::MAX.into());
+    let selected = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u64::MAX.into())
+        .with_machine_observation_type(format);
     let one = KernelTerm::written_machine_literal(format, 1);
     let mut dormant = one.clone();
     let mut depth = 0;
@@ -169,10 +179,7 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
                 }],
             },
         };
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(expected.into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -182,10 +189,7 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
 
 #[test]
 fn algebraic_constructor_payload_check_scales_with_written_fields() {
-    let field_type = AlgebraicValueType::Algebraic {
-        name: "Color".into(),
-        arguments: vec![],
-    };
+    let field_type = AlgebraicValueType::application("Color".into(), vec![]);
     let colors: std::sync::Arc<[AlgebraicVariantType]> = [
         AlgebraicVariantType {
             name: "Red".into(),
@@ -205,11 +209,12 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
         let _session = VerificationSession::enter();
         let mut scrutinee = KernelMatch::test_scrutinee(vec![field_type.clone(); size]);
         let outer = &mut scrutinee.algebraic_type;
-        outer.schemas =
-            std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([
-                (outer.value_type(), outer.variants.clone()),
-                (field_type.clone(), colors.clone()),
-            ])));
+        *outer = AlgebraicSchemas::new(std::collections::BTreeMap::from([
+            (outer.value_type(), outer.shared_variants()),
+            (field_type.clone(), colors.clone()),
+        ]))
+        .resolve(&outer.value_type())
+        .unwrap();
         let color = outer.resolve_nested_type(&field_type).unwrap();
         let value = |node| {
             AlgebraicValue::Algebraic(AlgebraicTerm {
@@ -275,10 +280,7 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
                 }],
             },
         };
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(expected.into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -288,10 +290,7 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
 
 #[test]
 fn nested_constructor_selection_reuses_closed_payloads() {
-    let field_type = AlgebraicValueType::Algebraic {
-        name: "Chain".into(),
-        arguments: vec![],
-    };
+    let field_type = AlgebraicValueType::application("Chain".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = [
         AlgebraicVariantType {
             name: "End".into(),
@@ -311,11 +310,12 @@ fn nested_constructor_selection_reuses_closed_payloads() {
             AlgebraicValueType::Program(ProgramType::Bool),
         ]);
         let outer = &mut scrutinee.algebraic_type;
-        outer.schemas =
-            std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([
-                (outer.value_type(), outer.variants.clone()),
-                (field_type.clone(), variants.clone()),
-            ])));
+        *outer = AlgebraicSchemas::new(std::collections::BTreeMap::from([
+            (outer.value_type(), outer.shared_variants()),
+            (field_type.clone(), variants.clone()),
+        ]))
+        .resolve(&outer.value_type())
+        .unwrap();
         let chain = outer.resolve_nested_type(&field_type).unwrap();
         let constructor = |variant: &str, fields| AlgebraicTermNode::Constructor {
             variant: variant.into(),
@@ -406,16 +406,13 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                 ],
             },
         };
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(expected.into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
         let depth = depth as usize;
         assert!(
-            (7 * depth..=7 * depth + 32).contains(&work),
+            (5 * depth..=5 * depth + 32).contains(&work),
             "{depth}: {work}"
         );
     }
@@ -450,16 +447,13 @@ fn nested_constructor_payload_check_scales_with_selected_arms() {
                 },
             };
         }
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(constructor(0).into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(constructor(0)));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
         let depth = depth as usize;
         assert!(
-            (3 * depth..=8 * depth + 48).contains(&work),
+            (2 * depth..=4 * depth + 16).contains(&work),
             "{depth}: {work}"
         );
     }
@@ -474,21 +468,10 @@ fn constructor_match_computation_visits_shared_terms_once() {
             fields: vec![AlgebraicValueType::Integer],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "Boxed".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(
-                    AlgebraicValueType::Algebraic {
-                        name: "Boxed".into(),
-                        arguments: vec![],
-                    },
-                    variants,
-                )],
-            ))),
-        };
+        let ty = AlgebraicType::test_definition(
+            AlgebraicValueType::application("Boxed".into(), vec![]),
+            variants,
+        );
         let field = IntegerTerm::var(Variable(970101));
         let binder = IntegerTerm::var(Variable(970102));
         let mut left: SharedIntegerTerm = IntegerTerm::AlgebraicMatch {
@@ -537,10 +520,10 @@ fn stored_byte_order_uses_only_the_exact_cells() {
     let other = block("byte-order-other");
     let format = MachineIntegerType::Int32;
     let read = |memory: &SymbolicMemory, pointer: Address| {
-        OldMachineTerm::machine_integer_cast(
+        crate::kernel::test_terms::machine_cast(
             MachineIntegerType::UInt8,
             format,
-            OldMachineTerm::read_named(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&crate::kernel::intern_memory(memory.clone())),
                 Box::new(pointer),
                 LoadKind::UInt8,
@@ -556,8 +539,10 @@ fn stored_byte_order_uses_only_the_exact_cells() {
             StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::LessThan,
-                read(memory, left_address),
-                read(memory, right_address),
+                [
+                    crate::kernel::MachineOperandView::Shared(&read(memory, left_address)),
+                    crate::kernel::MachineOperandView::Shared(&read(memory, right_address)),
+                ],
             ),
             true,
         )
@@ -743,20 +728,22 @@ fn computation_refusal_is_independent_of_memory_history() {
             );
         }
         let after = crate::kernel::intern_memory(after);
-        let left = OldMachineTerm::read_named(
+        let left = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&before),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let right = OldMachineTerm::read_named(
+        let right = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&after),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let read_equality =
-            Proposition::condition_is(StoredConditionTerm::int32_equal(left.clone(), right), true);
+        let read_equality = Proposition::condition_is(
+            crate::kernel::test_terms::root_condition::int32_equal(left.clone(), right),
+            true,
+        );
         let add = |left, right| {
-            OldMachineTerm::written_binary(
+            crate::kernel::test_terms::binary(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Add,
                 left,
@@ -764,9 +751,9 @@ fn computation_refusal_is_independent_of_memory_history() {
             )
         };
         let rearranged = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                add(left.clone(), OldMachineTerm::constant(1)),
-                add(OldMachineTerm::constant(1), left),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                add(left.clone(), crate::kernel::test_terms::int32_literal(1)),
+                add(crate::kernel::test_terms::int32_literal(1), left),
             ),
             true,
         );
@@ -781,7 +768,7 @@ fn computation_refusal_is_independent_of_memory_history() {
             point: Default::default(),
             memory: before.memory().clone(),
             base: pointer,
-            bytes: (OldMachineTerm::constant(5)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(5),
             wide: false,
         }));
     }
@@ -867,18 +854,18 @@ fn distribution_check_is_one_local_step_and_never_expands_a_polynomial() {
 fn integer_normalization_uses_intrinsic_widenings_with_linear_work() {
     use crate::kernel::{MachineCastSpelling, MachineIntegerType as Ty};
     fn observation(variable: u64, destination: Ty) -> IntegerTerm {
-        let value = OldMachineTerm::var(Variable(variable));
+        let value = crate::kernel::test_terms::machine_variable(Ty::UInt8, Variable(variable));
         let value = if destination == Ty::UInt8 {
             value
         } else {
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value: Box::new(value),
-                from: Ty::UInt8,
-                to: destination,
-            }
+            crate::kernel::KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                Ty::UInt8,
+                destination,
+                value,
+            )
         };
-        IntegerTerm::from_machine(destination, value).unwrap()
+        crate::kernel::test_terms::integer_observation(destination, value).unwrap()
     }
     let samples = [4, 16, 64].map(|size| {
         let mut left = IntegerTerm::constant_i64(0);

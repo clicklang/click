@@ -33,16 +33,18 @@ def prepare(destination):
     # bridge's file imports are dropped.
     bridge = re.sub(r'^import "[^"]+";\n', "",
                     (trial / "adler32-spec-bridge.click").read_text(), flags=re.MULTILINE)
-    parts = [helpers.split("// Empty-input boundary", 1)[0],
-             (trial / "adler32-spec.click").read_text(),
+    parts = [(trial / "adler32-spec.click").read_text(),
              (trial / "adler32-spec-u64.click").read_text(), bridge]
     # Match the general-compute verification unit used by the Rust regressions:
     # every referenced lemma, actual helper, constant getter and computation body.
     for name in ["lane-state", "vector-prefix", "batch-prefix",
                  "recombination", "bounds", "iterator-bounds", "general-partition",
-                 "tail-bounds", "count-bridge", "bounded-count", "remainder-prefix",
-                 "general-compute"]:
+                 "tail-bounds", "count-bridge", "bounded-count", "remainder-prefix"]:
         parts.append(read(name).replace('import "bounds.click";\n', ""))
+    # Check pure theorem bodies once, separately from the Rust functions.
+    (rust / "arithmetic.click").write_text("\n".join(parts))
+    parts = [helpers.split("// Empty-input boundary", 1)[0],
+             'import "arithmetic.click";', read("general-compute")]
     parts.append(helpers.split("// Imported scalar constants", 1)[1])
     public = "\n".join(parts + [read("packing"), read("checksum"),
                                 read("public-constructors"), read("public-general")])
@@ -62,6 +64,8 @@ def prepare(destination):
         if path in seen:
             return ""
         seen.add(path)
+        if not entry and path == (c / "canonical-helpers.click").resolve():
+            return 'import "arithmetic.click";'
         text = path.read_text()
         if not entry:
             text = re.sub(r'^verifying "[^"]+";\n', "", text, flags=re.MULTILINE)
@@ -70,6 +74,7 @@ def prepare(destination):
                       text, flags=re.MULTILINE)
 
     c = trial / "zlib"
+    (c / "arithmetic.click").write_text(inline(c / "canonical-helpers.click"))
     for name in ["canonical", "incremental", "reset"]:
         # The demo sidecar selects the zlib unit's sources through the copied
         # project file and lock, as the original sidecar does.

@@ -136,12 +136,6 @@ impl ProofStepSite {
         self.with_position(ProofStepPosition::InBlock(index))
     }
 
-    /// The site of the `index`th tactic written in the body of the `have`
-    /// this site addresses.
-    pub(in crate::surface::proof) fn in_have_body(&self, index: usize) -> Self {
-        self.nested(ProofStepBlock::Have).at_block_position(index)
-    }
-
     /// The site of the `index`th tactic written in arm `arm` (spelled
     /// `name`) of the structured tactic this site addresses.
     pub(in crate::surface::proof) fn in_arm(
@@ -219,6 +213,12 @@ impl ProofStepSite {
     }
 
     pub(super) fn source_tactic_path(&self) -> Option<Vec<usize>> {
+        // A control operation already has a claim-wide occurrence, even
+        // inside a lexical resource scope. Only relative positions need a
+        // path through the enclosing blocks.
+        if let Some(ProofStepPosition::SourceTactic(index)) = self.position {
+            return Some(vec![index]);
+        }
         let mut path = if let Some(enclosing) = &self.enclosing {
             enclosing.source_tactic_path()?
         } else {
@@ -228,7 +228,6 @@ impl ProofStepSite {
             return (!path.is_empty()).then_some(path);
         };
         match position {
-            ProofStepPosition::SourceTactic(index) if path.is_empty() => path.push(index),
             ProofStepPosition::InBlock(index) if !path.is_empty() => {
                 if let ProofStepBlock::Arm { index: arm, .. } = self.block {
                     path.push(arm);
@@ -350,6 +349,24 @@ impl ProofNode {
         })
     }
 
+    /// A path that leaves the loop separately spells C branch entry with
+    /// explicit steps. A joined certificate already contains the branch,
+    /// so only the path lineage carries those steps.
+    pub(super) fn maintenance_entry(parent: &Arc<Self>, goal: BranchId, count: usize) -> Arc<Self> {
+        let mut path = parent.lineage_steps(goal);
+        for _ in 0..count {
+            path = PathSteps::extended(&Arc::new(ProofStep::Step), &path);
+        }
+        Arc::new(Self {
+            parent: Some(parent.clone()),
+            step: None,
+            focused_branch: goal,
+            depth: parent.depth,
+            split_branches: vec![goal],
+            path_memo: std::sync::Mutex::new(vec![(goal, path)]),
+        })
+    }
+
     fn memoized_path(&self, goal: BranchId) -> Option<Arc<PathSteps>> {
         self.path_memo
             .lock()
@@ -417,6 +434,7 @@ impl<'a> Proof<'a> {
     /// [`ProofCertificate::from_steps`] checks them, one step at a time as
     /// each joins a lineage; a lineage that fails either check is handed to
     /// `from_steps` itself, so the refusal is the one it always was.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn path_certificate(
         &self,
     ) -> Result<ProofCertificate, ClickError> {
@@ -424,11 +442,32 @@ impl<'a> Proof<'a> {
         if steps.invalid || steps.arithmetic_using {
             return ProofCertificate::from_steps(steps.to_vec());
         }
-        Ok(ProofCertificate::from_admitted_steps(steps.to_vec()))
+        Ok(ProofCertificate::from_validated_steps(steps.to_vec()))
     }
 
-    /// The number of steps in [`Self::path_certificate`], or its refusal,
-    /// without building it.
+    /// Copy only the steps appended in the current iteration block.
+    pub(in crate::surface::proof) fn path_suffix(
+        &self,
+        start: usize,
+    ) -> Result<Vec<ProofStep>, ClickError> {
+        let path = self.node.lineage_steps(self.focused_branch_id());
+        if path.invalid || path.arithmetic_using {
+            ProofCertificate::from_steps(path.to_vec())?;
+        }
+        let mut cursor = &path;
+        if start > cursor.len {
+            return Err(self.step_error("iteration block lost its checked prefix"));
+        }
+        let mut steps = Vec::with_capacity(cursor.len - start);
+        while cursor.len > start {
+            let (step, prior) = cursor.link.as_ref().expect("nonempty checked path");
+            steps.push((**step).clone());
+            cursor = prior;
+        }
+        steps.reverse();
+        Ok(steps)
+    }
+
     pub(in crate::surface::proof) fn path_step_count(&self) -> Result<usize, ClickError> {
         let steps = self.node.lineage_steps(self.focused_branch_id());
         if steps.invalid || steps.arithmetic_using {

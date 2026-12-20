@@ -582,7 +582,7 @@ Design check
   memory-walk or lowering change.
 - Why this part: preserving a read across a call is a choice of which
   region and separation to cite, and an explicit proof can state it
-  (`separate`, `preserve`). The fast walk stays one hop and its kept-range
+  (`separate`, `close()`). The fast walk stays one hop and its kept-range
   lookup still refuses an ambiguous bucket.
 - Slow: runs under the closer's existing budgets. The start is one
   `point_naming_read` lookup plus at most 32 footprint lookups (one
@@ -592,7 +592,7 @@ Design check
   `have separate(<written range>, memory(bytes[0]))`, `have
   separate(region(N).footprint, memory(bytes[0]))`, and `have
   at(region(N).exit, bytes[0]) == at(region(N).entry, bytes[0])` by
-  `preserve`. All of these are existing explicit syntax. A written range
+  `close()`. All of these are existing explicit syntax. A written range
   with non-current bounds gets its base spelled at its region's exit,
   `memory(at(R.exit, base)[i..j])`, which the parser reads back.
 - Fast: none.
@@ -649,7 +649,7 @@ Design check
   preservation for a returned read. No kernel, fact-store, decision,
   memory-walk or lowering change.
 - Why this part: choosing which region to preserve the read across is a
-  search, and an explicit proof states it with `separate` and `preserve`.
+  search, and an explicit proof states it with `separate` and `close()`.
 - Slow: runs under the closer's existing budgets: one `point_naming_read`
   lookup per side and at most 32 footprint lookups, one deterministic work
   unit each, then the existing eight-point window. Expansion writes the

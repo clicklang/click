@@ -96,27 +96,27 @@ void erase_mutating(struct node* node, struct node* parent,
         step_until(statement(1).entry);
         have contains(memory(parent->left), statement(0).footprint) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->propagate)));
-        have augment->propagate == at(statement(0).entry, augment->propagate) by { preserve(memory(augment->propagate), statement(0)); }
+        have augment->propagate == at(statement(0).entry, augment->propagate) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->copy)));
-        have augment->copy == at(statement(0).entry, augment->copy) by { preserve(memory(augment->copy), statement(0)); }
+        have augment->copy == at(statement(0).entry, augment->copy) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->rotate)));
-        have augment->rotate == at(statement(0).entry, augment->rotate) by { preserve(memory(augment->rotate), statement(0)); }
+        have augment->rotate == at(statement(0).entry, augment->rotate) by { close(); }
         step_until(statement(2).entry);
         have contains(memory(parent->left), statement(1).footprint) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(1).footprint, memory(augment->propagate)));
-        have augment->propagate == at(statement(1).entry, augment->propagate) by { preserve(memory(augment->propagate), statement(1)); }
+        have augment->propagate == at(statement(1).entry, augment->propagate) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(1).footprint, memory(augment->copy)));
-        have augment->copy == at(statement(1).entry, augment->copy) by { preserve(memory(augment->copy), statement(1)); }
+        have augment->copy == at(statement(1).entry, augment->copy) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(1).footprint, memory(augment->rotate)));
-        have augment->rotate == at(statement(1).entry, augment->rotate) by { preserve(memory(augment->rotate), statement(1)); }
+        have augment->rotate == at(statement(1).entry, augment->rotate) by { close(); }
         step();
         have contains(memory(parent->left) * memory(parent->right), statement(2).footprint) by { close(); }
         apply(separation::separate_restrict(memory(parent->left) * memory(parent->right), memory(*augment), statement(2).footprint, memory(augment->propagate)));
-        have augment->propagate == at(statement(2).entry, augment->propagate) by { preserve(memory(augment->propagate), statement(2)); }
+        have augment->propagate == at(statement(2).entry, augment->propagate) by { close(); }
         apply(separation::separate_restrict(memory(parent->left) * memory(parent->right), memory(*augment), statement(2).footprint, memory(augment->copy)));
-        have augment->copy == at(statement(2).entry, augment->copy) by { preserve(memory(augment->copy), statement(2)); }
+        have augment->copy == at(statement(2).entry, augment->copy) by { close(); }
         apply(separation::separate_restrict(memory(parent->left) * memory(parent->right), memory(*augment), statement(2).footprint, memory(augment->rotate)));
-        have augment->rotate == at(statement(2).entry, augment->rotate) by { preserve(memory(augment->rotate), statement(2)); }
+        have augment->rotate == at(statement(2).entry, augment->rotate) by { close(); }
         step_until(function.exit);
     }
     close();

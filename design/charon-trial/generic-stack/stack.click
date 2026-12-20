@@ -167,6 +167,7 @@ impl<T> generic_stack::Stack<T> {
                 have self.head == old(self.head.next);
                 match tail_values {
                     List::Nil => {
+                        finish();
                         let {} = unfold(tail);
                         let after = fold(nodes<T>(self.head), { values: List<T>::Nil });
                         have to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - to_integer(1u64);
@@ -177,9 +178,9 @@ impl<T> generic_stack::Stack<T> {
                             length(List::Cons(v, List<T>::Nil)) == length(List<T>::Nil) + 1,
                             length(List<T>::Nil) == 0
                         );
-                        close();
                     }
                     List::Cons(w, more) => {
+                        finish();
                         let { tail: next } = unfold(tail);
                         have self.head.next == old(self.head.next).next by {
                             rewrite(self.head, old(self.head.next));
@@ -192,7 +193,6 @@ impl<T> generic_stack::Stack<T> {
                             to_integer(old(self.len)) == length(List::Cons(v, List::Cons(w, more))),
                             length(List::Cons(v, List::Cons(w, more))) == length(List::Cons(w, more)) + 1
                         );
-                        close();
                     }
                 }
             }

@@ -38,9 +38,11 @@ theorem lift(callback: int32 (*)(int32*, int32))
         step(Raw);
         if result != 0 {
             have cell[0] == item by { apply(result != 0 implies cell[0] == item); }
+            finish();
             fold(Cell(cell)); close();
         } else {
             have cell[0] == old(cell[0]) by { apply(result == 0 implies cell[0] == old(cell[0])); }
+            finish();
             fold(Cell(cell)); close();
         }
     }

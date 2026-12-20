@@ -5,9 +5,8 @@
 //! finite local derivation, and leaves all semantic validation to the kernel
 //! certificate checker.
 
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::OverflowOperation;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::proof::signed_arithmetic::{
     SignedArithmeticAtom, SignedArithmeticCarrier, SignedArithmeticClaim,
@@ -15,8 +14,7 @@ use crate::kernel::proof::signed_arithmetic::{
     SignedArithmeticPlan, SignedArithmeticRelation, add_claim,
 };
 use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType, MachineOperandView as Word};
-use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{OldMachineTerm, Proposition, StoredConditionTerm};
+use crate::kernel::{Proposition, StoredConditionTerm};
 use num_bigint::BigInt;
 use num_traits::{One, ToPrimitive, Zero};
 use std::collections::{BTreeMap, HashMap};
@@ -27,9 +25,8 @@ const MAX_NODES: usize = 4096;
 const SIGNED_MIN: i64 = i32::MIN as i64;
 const SIGNED_MAX: i64 = i32::MAX as i64;
 
-// Interval certificate nodes still carry explicit native source terms. Bound
-// their selected syntax before exporting once at this public-payload boundary;
-// the kernel reads incoming shared claims directly when checking the evidence.
+// Bound the selected syntax before spelling an Integer comparison as
+// a native condition for the certificate.
 fn native_certificate_proposition(proposition: &Proposition) -> Option<Proposition> {
     use crate::kernel::machine_integer::comparison;
     let Proposition::ConditionIs(condition, truth) = proposition else {
@@ -398,15 +395,12 @@ pub(in crate::surface) fn decomposed_signed_claim(
 }
 
 fn decomposed_affine_difference(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: Word<'_>,
+    right: Word<'_>,
 ) -> Option<(BTreeMap<SignedArithmeticAtom, BigInt>, BigInt)> {
     let mut terms: BTreeMap<SignedArithmeticAtom, BigInt> = BTreeMap::new();
     let mut constant = BigInt::zero();
-    let mut pending = vec![
-        (Word::from(left), BigInt::one()),
-        (Word::from(right), -BigInt::one()),
-    ];
+    let mut pending = vec![(left, BigInt::one()), (right, -BigInt::one())];
     while let Some((term, coefficient)) = pending.pop() {
         charge_work(coefficient.bits() as usize + 1)?;
         if let Some(bits) = term.written_word32() {
@@ -656,11 +650,11 @@ fn affine_conclusion(
 
 fn affine_operation_terms(
     proposition: &Proposition,
-) -> Option<(Option<&OldMachineTerm>, Option<&OldMachineTerm>)> {
+) -> Option<(Option<Word<'_>>, Option<Word<'_>>)> {
     let (left, right, _) = comparison_terms(proposition)?;
-    let is_affine_operation = |term: &OldMachineTerm| {
+    let is_affine_operation = |term: Word<'_>| {
         matches!(
-            Word::from(term).binary(),
+            term.binary(),
             Some((
                 MachineIntegerType::Int32,
                 Op::Add | Op::Subtract | Op::Multiply,
@@ -676,12 +670,12 @@ fn affine_operation_terms(
 
 /// A goal side the affine planner may combine premises over as one opaque
 /// atom: a term with no machine operation.
-fn is_affine_planning_atom(term: &OldMachineTerm) -> bool {
+fn is_affine_planning_atom(term: Word<'_>) -> bool {
     !contains_machine_operation(term)
 }
 
-fn contains_machine_operation(root: &OldMachineTerm) -> bool {
-    let mut pending = vec![Word::from(root)];
+fn contains_machine_operation(root: Word<'_>) -> bool {
+    let mut pending = vec![root];
     while let Some(term) = pending.pop() {
         if matches!(
             term.binary(),
@@ -702,8 +696,8 @@ fn contains_machine_operation(root: &OldMachineTerm) -> bool {
 
 /// The 32-bit reading of a C conversion the checked `IntervalNarrowedCast`
 /// node can relate to its operand: its `int32` widening.
-fn is_narrowed_word_cast(term: &OldMachineTerm) -> bool {
-    crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(term).is_some()
+fn is_narrowed_word_cast(term: Word<'_>) -> bool {
+    crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(term).is_some()
 }
 
 fn scale_factor(source: &SignedArithmeticClaim, target: &SignedArithmeticClaim) -> Option<BigInt> {
@@ -907,8 +901,8 @@ fn equality_direction(source: &SignedArithmeticClaim, reverse: bool) -> SignedAr
 
 type DefinednessIndex = HashMap<OverflowOperation, HashMap<[SignedArithmeticAtom; 2], usize>>;
 
-fn defined_operation(term: &OldMachineTerm) -> Option<(OverflowOperation, [Word<'_>; 2])> {
-    let (MachineIntegerType::Int32, op, args) = Word::from(term).binary()? else {
+fn defined_operation(term: Word<'_>) -> Option<(OverflowOperation, [Word<'_>; 2])> {
+    let (MachineIntegerType::Int32, op, args) = term.binary()? else {
         return None;
     };
     let operation = match op {
@@ -986,26 +980,50 @@ enum NeededBound {
 /// The atom operand of an int32 `x + c`, `c + x` or `x - c` and the bound it
 /// needs, read from the operation's shape alone. A zero constant, a compound
 /// operand or any other shape has none.
-fn needed_operand_bound(term: &OldMachineTerm) -> Option<(&OldMachineTerm, NeededBound)> {
-    let is_atom = |operand: &OldMachineTerm| {
-        operand.as_const().is_none()
-            && Word::from(operand).binary().is_none()
-            && crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(operand).is_none()
-            && SignedArithmeticAtom::from_term(operand).is_some()
+fn needed_operand_bound(term: Word<'_>) -> Option<(usize, NeededBound)> {
+    let is_atom = |operand: Word<'_>| {
+        operand.word32_constant().is_none()
+            && operand.binary().is_none()
+            && crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(operand).is_none()
+            && SignedArithmeticAtom::from_operand(operand).is_some()
     };
-    let constant =
-        |operand: &OldMachineTerm| operand.as_const().map(|value| i64::from(value as i32));
-    let (operand, shift) = match term {
-        binary_term!(Int32, Add, left, right) if is_atom(left) => (left, constant(right)?),
-        binary_term!(Int32, Add, left, right) if is_atom(right) => (right, constant(left)?),
-        binary_term!(Int32, Subtract, left, right) if is_atom(left) => (left, -constant(right)?),
+    let constant = |operand: Word<'_>| {
+        operand
+            .word32_constant()
+            .map(|value| i64::from(value as i32))
+    };
+    let (index, shift) = match term.binary()? {
+        (MachineIntegerType::Int32, Op::Add, [left, right]) if is_atom(left) => {
+            (0, constant(right)?)
+        }
+        (MachineIntegerType::Int32, Op::Add, [left, right]) if is_atom(right) => {
+            (1, constant(left)?)
+        }
+        (MachineIntegerType::Int32, Op::Subtract, [left, right]) if is_atom(left) => {
+            (0, -constant(right)?)
+        }
         _ => return None,
     };
     match shift.cmp(&0) {
-        std::cmp::Ordering::Greater => Some((operand, NeededBound::Upper(SIGNED_MAX - shift))),
-        std::cmp::Ordering::Less => Some((operand, NeededBound::Lower(SIGNED_MIN - shift))),
+        std::cmp::Ordering::Greater => Some((index, NeededBound::Upper(SIGNED_MAX - shift))),
+        std::cmp::Ordering::Less => Some((index, NeededBound::Lower(SIGNED_MIN - shift))),
         std::cmp::Ordering::Equal => None,
     }
+}
+
+/// The two operands of an `int32` `op` word.
+fn int32_operands<'a>(term: Word<'a>, ops: &[Op]) -> Option<(Op, [Word<'a>; 2])> {
+    match term.binary()? {
+        (MachineIntegerType::Int32, op, operands) if ops.contains(&op) => Some((op, operands)),
+        _ => None,
+    }
+}
+
+/// Preserve the selected root (including unsigned order operands).
+/// A comparison can also supply a word from a written predicate slot.
+fn node_root(term: Word<'_>) -> crate::kernel::KernelTerm {
+    let Word::Shared(root) = term;
+    root.clone()
 }
 
 #[derive(Default)]
@@ -1317,10 +1335,19 @@ impl<'a> Planner<'a> {
             })?;
             sum = next;
         }
-        if sum == *target {
+        self.weaken_affine_sum(node, &sum, target)
+    }
+
+    fn weaken_affine_sum(
+        &mut self,
+        node: usize,
+        total: &SignedArithmeticClaim,
+        target: &SignedArithmeticClaim,
+    ) -> Option<usize> {
+        if total == target {
             return Some(node);
         }
-        if sum.terms != target.terms || sum.constant < target.constant {
+        if total.terms != target.terms || total.constant < target.constant {
             return None;
         }
         let trivial = self.push(SignedArithmeticNode::Trivial {
@@ -1328,7 +1355,7 @@ impl<'a> Planner<'a> {
                 carrier: target.carrier,
                 relation: SignedArithmeticRelation::LessEqual,
                 terms: BTreeMap::new(),
-                constant: &target.constant - &sum.constant,
+                constant: &target.constant - &total.constant,
             },
         })?;
         self.push(SignedArithmeticNode::Add {
@@ -1455,25 +1482,7 @@ impl<'a> Planner<'a> {
             });
         }
         let (node, total) = sum?;
-        if total == *target {
-            return Some(node);
-        }
-        if total.terms != target.terms || total.constant < target.constant {
-            return None;
-        }
-        let trivial = self.push(SignedArithmeticNode::Trivial {
-            result: SignedArithmeticClaim {
-                carrier: target.carrier,
-                relation: SignedArithmeticRelation::LessEqual,
-                terms: BTreeMap::new(),
-                constant: &target.constant - &total.constant,
-            },
-        })?;
-        self.push(SignedArithmeticNode::Add {
-            left: node,
-            right: trivial,
-            result: target.clone(),
-        })
+        self.weaken_affine_sum(node, &total, target)
     }
 
     /// A two-premise sum where one addend is a direction of an equality
@@ -1632,7 +1641,7 @@ impl<'a> Planner<'a> {
         Some(None)
     }
 
-    fn defined(&mut self, term: &OldMachineTerm) -> Option<usize> {
+    fn defined(&mut self, term: Word<'_>) -> Option<usize> {
         let (operation, [left, right]) = defined_operation(term)?;
         self.ensure_definedness_index()?;
         let candidates = self.definedness_index.as_ref()?.get(&operation)?;
@@ -1644,7 +1653,7 @@ impl<'a> Planner<'a> {
         self.push(SignedArithmeticNode::DefinedPremise {
             index,
             carrier: SignedArithmeticCarrier::SignedInt32,
-            term: term.clone(),
+            term: node_root(term),
         })
     }
 
@@ -1726,16 +1735,16 @@ impl<'a> Planner<'a> {
         Some(())
     }
 
-    fn interval_atom(&mut self, term: &OldMachineTerm) -> Option<usize> {
-        let cache_key = SignedArithmeticAtom::from_term(term)?;
+    fn interval_atom(&mut self, term: Word<'_>) -> Option<usize> {
+        let cache_key = SignedArithmeticAtom::from_operand(term)?;
         if let Some(index) = self.interval_cache.get(&cache_key) {
             return Some(*index);
         }
-        if let Some(value) = term.as_const().map(|value| i64::from(value as i32)) {
+        if let Some(value) = term.word32_constant().map(|value| i64::from(value as i32)) {
             let index = self.push_interval(
                 SignedArithmeticNode::IntervalAtom {
                     carrier: SignedArithmeticCarrier::SignedInt32,
-                    term: term.clone(),
+                    term: node_root(term),
                     lower: value,
                     upper: value,
                 },
@@ -1749,7 +1758,7 @@ impl<'a> Planner<'a> {
             return Some(index);
         }
         let safe_atom = Self::is_safe_interval_atom(term);
-        let atom = SignedArithmeticAtom::from_term(term)?;
+        let atom = SignedArithmeticAtom::from_operand(term)?;
         self.ensure_bound_index()?;
         let candidates = self.bound_index.as_ref()?.get(&atom);
         let direct_lower = candidates.and_then(|candidates| candidates.lower);
@@ -1772,7 +1781,7 @@ impl<'a> Planner<'a> {
             let index = self.push_interval(
                 SignedArithmeticNode::IntervalAtom {
                     carrier: SignedArithmeticCarrier::SignedInt32,
-                    term: term.clone(),
+                    term: node_root(term),
                     lower: SIGNED_MIN,
                     upper: SIGNED_MAX,
                 },
@@ -1789,14 +1798,14 @@ impl<'a> Planner<'a> {
             if safe_atom {
                 SignedArithmeticNode::IntervalFromAffine {
                     source,
-                    term: term.clone(),
+                    term: node_root(term),
                     lower,
                     upper,
                 }
             } else {
                 SignedArithmeticNode::IntervalFromAffineDirect {
                     source,
-                    term: term.clone(),
+                    term: node_root(term),
                     lower,
                     upper,
                 }
@@ -1869,11 +1878,11 @@ impl<'a> Planner<'a> {
     /// atom's int32 range. Where neither meets the need, the atom's ordinary
     /// interval ([`Self::interval_atom`]). The choice reads the bound index
     /// and one scan of the premises; nothing is built and discarded.
-    fn interval_atom_meeting(&mut self, term: &OldMachineTerm, need: NeededBound) -> Option<usize> {
+    fn interval_atom_meeting(&mut self, term: Word<'_>, need: NeededBound) -> Option<usize> {
         if !Self::is_safe_interval_atom(term) {
             return self.interval_atom(term);
         }
-        let atom = SignedArithmeticAtom::from_term(term)?;
+        let atom = SignedArithmeticAtom::from_operand(term)?;
         self.ensure_bound_index()?;
         let (side, threshold) = match need {
             NeededBound::Upper(threshold) => (BoundSide::Upper, threshold),
@@ -1906,7 +1915,7 @@ impl<'a> Planner<'a> {
         self.push_interval(
             SignedArithmeticNode::IntervalFromAffine {
                 source,
-                term: term.clone(),
+                term: node_root(term),
                 lower,
                 upper,
             },
@@ -2209,80 +2218,94 @@ impl<'a> Planner<'a> {
         )
     }
 
-    fn is_safe_interval_atom(term: &OldMachineTerm) -> bool {
+    fn is_safe_interval_atom(term: Word<'_>) -> bool {
         let mut pending = vec![term];
         while let Some(term) = pending.pop() {
-            match term {
-                literal_word if let Some(_) = literal_word.written_word32_bits() => {}
-                OldMachineTerm::RetainedVariable(_) => {}
-                OldMachineTerm::MemoryLoad(..)
-                    if SignedArithmeticAtom::from_term(term).is_some() => {}
-                cast_term!(UInt32From64, _) if SignedArithmeticAtom::from_term(term).is_some() => {}
-                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                    pending.extend(arguments.iter());
+            if term.written_word32_bits().is_some() || term.variable().is_some() {
+                continue;
+            }
+            if term.read_kind().is_some() && SignedArithmeticAtom::from_operand(term).is_some() {
+                continue;
+            }
+            match term.cast() {
+                Some((MachineCastSpelling::UInt32From64, ..))
+                    if SignedArithmeticAtom::from_operand(term).is_some() =>
+                {
+                    continue;
                 }
                 // The `int32` widening of an 8- or 16-bit value, an opaque
                 // value as the checker reads it (`is_opaque_root`).
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
+                Some((
+                    MachineCastSpelling::Generic,
+                    source,
+                    crate::kernel::MachineIntegerType::Int32,
                     value,
-                    from: source,
-                    to: crate::kernel::MachineIntegerType::Int32,
-                } if source.format().bits() < 32 => pending.push(value),
-                _ => return false,
+                )) if source.bits() < 32 => {
+                    pending.push(value);
+                    continue;
+                }
+                _ => {}
             }
+            if let Some((_, arguments)) = term.word_call() {
+                pending.extend(arguments.iter());
+                continue;
+            }
+            return false;
         }
         true
     }
 
-    fn build_interval(&mut self, root: &OldMachineTerm) -> Option<usize> {
+    fn build_interval(&mut self, root: Word<'_>) -> Option<usize> {
         self.build_interval_with_direct(root, true)
     }
 
-    fn build_interval_for_affine(&mut self, root: &OldMachineTerm) -> Option<usize> {
+    fn build_interval_for_affine(&mut self, root: Word<'_>) -> Option<usize> {
         self.build_interval_with_direct(root, false)
     }
 
-    fn build_interval_with_direct(
-        &mut self,
-        root: &OldMachineTerm,
-        allow_direct: bool,
-    ) -> Option<usize> {
+    fn build_interval_with_direct(&mut self, root: Word<'_>, allow_direct: bool) -> Option<usize> {
         enum Task<'a> {
-            Visit(&'a OldMachineTerm, bool),
-            Build(&'a OldMachineTerm),
+            Visit(Word<'a>, bool),
+            Build(Word<'a>),
         }
         let mut tasks = vec![Task::Visit(root, allow_direct)];
         let mut results = Vec::new();
         while let Some(task) = tasks.pop() {
             charge_work(1)?;
             match task {
-                Task::Visit(term, allow_direct) => match term {
-                    literal_word if let Some(_) = literal_word.written_word32_bits() => {
-                        results.push(self.interval_atom(term)?)
+                Task::Visit(term, allow_direct) => {
+                    if term.written_word32_bits().is_some() {
+                        results.push(self.interval_atom(term)?);
+                        continue;
                     }
-                    binary_term!(Int32, Add, left, right)
-                    | binary_term!(Int32, Subtract, left, right)
-                        if !allow_direct
-                            && let Some((operand, need)) = needed_operand_bound(term) =>
+                    if !allow_direct
+                        && let Some((_, [left, right])) =
+                            int32_operands(term, &[Op::Add, Op::Subtract])
+                        && let Some((index, need)) = needed_operand_bound(term)
                     {
                         // Affine evidence only shows the operation defined.
                         // Its atom operand needs one bound, the one the
                         // constant pushes toward the int32 edge, and the
                         // atom's other side is its int32 range.
-                        let atom_index = self.interval_atom_meeting(operand, need)?;
-                        let [left_index, right_index] = if std::ptr::eq(operand, &**left) {
-                            [atom_index, self.interval_atom(right)?]
+                        let [left_index, right_index] = if index == 0 {
+                            [
+                                self.interval_atom_meeting(left, need)?,
+                                self.interval_atom(right)?,
+                            ]
                         } else {
-                            [self.interval_atom(left)?, atom_index]
+                            [
+                                self.interval_atom(left)?,
+                                self.interval_atom_meeting(right, need)?,
+                            ]
                         };
                         results.push(left_index);
                         results.push(right_index);
                         tasks.push(Task::Build(term));
+                        continue;
                     }
-                    binary_term!(Int32, Add, left, right)
-                    | binary_term!(Int32, Subtract, left, right)
-                    | binary_term!(Int32, Multiply, left, right) => {
+                    if let Some((_, [left, right])) =
+                        int32_operands(term, &[Op::Add, Op::Subtract, Op::Multiply])
+                    {
                         if allow_direct && let Some(index) = self.interval_atom(term) {
                             results.push(index);
                             continue;
@@ -2294,16 +2317,18 @@ impl<'a> Planner<'a> {
                         // disjoint rather than repeated along one path.
                         tasks.push(Task::Visit(right, allow_direct));
                         tasks.push(Task::Visit(left, allow_direct));
+                        continue;
                     }
-                    binary_term!(Int32, Remainder, operand, divisor)
-                    | binary_term!(Int32, ShiftLeft, operand, divisor)
-                    | binary_term!(Int32, ShiftRight, operand, divisor) => {
-                        divisor.as_const()?;
+                    if let Some((_, [operand, divisor])) =
+                        int32_operands(term, &[Op::Remainder, Op::ShiftLeft, Op::ShiftRight])
+                    {
+                        divisor.word32_constant()?;
                         tasks.push(Task::Build(term));
                         tasks.push(Task::Visit(operand, allow_direct));
+                        continue;
                     }
-                    term if let Some((value, _, _)) =
-                        crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(term) =>
+                    if let Some((value, _, _)) =
+                        crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(term)
                     {
                         if allow_direct && let Some(index) = self.interval_atom(term) {
                             results.push(index);
@@ -2311,31 +2336,32 @@ impl<'a> Planner<'a> {
                         }
                         tasks.push(Task::Build(term));
                         tasks.push(Task::Visit(value, allow_direct));
+                        continue;
                     }
-                    binary_term!(Int32, BitwiseAnd, left, right)
-                    | binary_term!(Int32, BitwiseXor, left, right) => {
-                        let (operand, _) = if right.as_const().is_some() {
-                            (left, right)
-                        } else if left.as_const().is_some() {
-                            (right, left)
+                    if let Some((_, [left, right])) =
+                        int32_operands(term, &[Op::BitwiseAnd, Op::BitwiseXor])
+                    {
+                        let operand = if right.word32_constant().is_some() {
+                            left
+                        } else if left.word32_constant().is_some() {
+                            right
                         } else {
                             return None;
                         };
                         tasks.push(Task::Build(term));
                         tasks.push(Task::Visit(operand, allow_direct));
+                        continue;
                     }
-                    _ => results.push(self.interval_atom(term)?),
-                },
+                    results.push(self.interval_atom(term)?);
+                }
                 Task::Build(term) => {
                     let operand = results.pop()?;
-                    let (left, right) = match term {
-                        binary_term!(Int32, Add, _, _)
-                        | binary_term!(Int32, Subtract, _, _)
-                        | binary_term!(Int32, Multiply, _, _) => {
+                    let (left, right) =
+                        if int32_operands(term, &[Op::Add, Op::Subtract, Op::Multiply]).is_some() {
                             (Some(results.pop()?), Some(operand))
-                        }
-                        _ => (None, Some(operand)),
-                    };
+                        } else {
+                            (None, Some(operand))
+                        };
                     let result = self.build_operation(term, left, right)?;
                     results.push(result);
                 }
@@ -2355,18 +2381,16 @@ impl<'a> Planner<'a> {
     /// one-sided interval is what refuses it, so the extra work is one build
     /// of this operation's operands, and certificates that did not need it
     /// keep their single direct root.
-    fn tighten_one_sided_direct_interval(&mut self, term: &OldMachineTerm, direct: usize) -> usize {
+    fn tighten_one_sided_direct_interval(&mut self, term: Word<'_>, direct: usize) -> usize {
         let Some(direct_interval) = self.interval_at(direct) else {
             return direct;
         };
         if direct_interval.lower > SIGNED_MIN && direct_interval.upper < SIGNED_MAX {
             return direct;
         }
-        let (left, right) = match term {
-            binary_term!(Int32, Add, left, right)
-            | binary_term!(Int32, Subtract, left, right)
-            | binary_term!(Int32, Multiply, left, right) => (left, right),
-            _ => return direct,
+        let Some((_, [left, right])) = int32_operands(term, &[Op::Add, Op::Subtract, Op::Multiply])
+        else {
+            return direct;
         };
         let Some(structural) = (|| {
             let left = self.build_interval_with_direct(left, true)?;
@@ -2404,7 +2428,7 @@ impl<'a> Planner<'a> {
             };
             index
         };
-        if let Some(cache_key) = SignedArithmeticAtom::from_term(term) {
+        if let Some(cache_key) = SignedArithmeticAtom::from_operand(term) {
             self.interval_cache.insert(cache_key, tightened);
         }
         tightened
@@ -2412,20 +2436,24 @@ impl<'a> Planner<'a> {
 
     fn build_operation(
         &mut self,
-        term: &OldMachineTerm,
+        term: Word<'_>,
         left_index: Option<usize>,
         right_index: Option<usize>,
     ) -> Option<usize> {
-        match term {
+        let binary = term
+            .binary()
+            .filter(|(format, ..)| *format == MachineIntegerType::Int32)
+            .map(|(_, op, operands)| (op, operands));
+        match binary {
             // A conversion whose operand stays inside the destination range
             // is that operand (`narrowed_cast_identity`); outside it the
             // planner has no evidence to offer.
-            term if let Some((_, source, destination)) =
-                crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(term) =>
+            _ if let Some((_, source, destination)) =
+                crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(term) =>
             {
                 let operand = right_index?;
                 let interval = self.interval_at(operand)?;
-                let (lo, hi) = destination.format().bounds();
+                let (lo, hi) = destination.bounds();
                 let (lo, hi) = (i64::try_from(lo).ok()?, i64::try_from(hi).ok()?);
                 let floor = if source == crate::kernel::MachineIntegerType::UInt32 {
                     lo.max(0)
@@ -2443,7 +2471,7 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            binary_term!(Int32, Add, _, _) => {
+            Some((Op::Add, _)) => {
                 let left = left_index?;
                 let right = right_index?;
                 let l = self.interval_at(left)?;
@@ -2478,7 +2506,7 @@ impl<'a> Planner<'a> {
                 }
                 None
             }
-            binary_term!(Int32, Subtract, _, _) => {
+            Some((Op::Subtract, _)) => {
                 let left = left_index?;
                 let right = right_index?;
                 let l = self.interval_at(left)?;
@@ -2502,7 +2530,7 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            binary_term!(Int32, Multiply, _, _) => {
+            Some((Op::Multiply, _)) => {
                 let left = left_index?;
                 let right = right_index?;
                 let l = self.interval_at(left)?;
@@ -2532,23 +2560,25 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            binary_term!(Int32, Remainder, dividend, divisor) => {
+            Some((Op::Remainder, [dividend, divisor])) => {
                 // A known residue transports through a checked bounded sum.
-                if let binary_term!(Int32, Add, base, addend) = dividend.as_ref()
+                if let Some((_, [base, addend])) = int32_operands(dividend, &[Op::Add])
                     && Self::is_safe_interval_atom(base)
-                    // `as_const` exposes the int32 word bits. Interpret its
-                    // sign here; a checked unsigned conversion rejects -1.
-                    && let Some(addend) = addend.as_const().map(|bits| bits as i32)
-                    && let Some(divisor) = divisor.as_const().and_then(|v| v.to_i32())
+                    // The constant's int32 word bits. Interpret its sign
+                    // here; a checked unsigned conversion rejects -1.
+                    && let Some(addend) = addend.word32_constant().map(|bits| bits as i32)
+                    && let Some(divisor) = divisor.word32_constant().and_then(|v| v.to_i32())
                     && let Some(operand) = self.build_interval(base)
                 {
-                    let original = binary_node!(
-                        Int32,
-                        Remainder,
-                        base.written().clone(),
-                        OldMachineTerm::constant(divisor as u32),
+                    let original = crate::kernel::KernelTerm::machine_binary_shared(
+                        MachineIntegerType::Int32,
+                        Op::Remainder,
+                        [
+                            node_root(base),
+                            crate::kernel::KernelTerm::int32_literal(divisor as u32),
+                        ],
                     );
-                    if let Some(remainder) = self.interval_atom(&original)
+                    if let Some(remainder) = self.interval_atom(Word::Shared(&original))
                         && let Some(op) = self.interval_at(operand)
                         && let Some(rem) = self.interval_at(remainder)
                         && let Ok(result) =
@@ -2569,7 +2599,7 @@ impl<'a> Planner<'a> {
                     }
                 }
                 let operand = right_index?;
-                let divisor = divisor.as_const()?.to_i32()?;
+                let divisor = divisor.word32_constant()?.to_i32()?;
                 if divisor == 0 {
                     return None;
                 }
@@ -2599,9 +2629,9 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            binary_term!(Int32, ShiftLeft, _, shift) => {
+            Some((Op::ShiftLeft, [_, shift])) => {
                 let operand = right_index?;
-                let shift = shift.as_const()?.to_i32()?;
+                let shift = shift.word32_constant()?.to_i32()?;
                 if !(0..32).contains(&shift) {
                     return None;
                 }
@@ -2629,9 +2659,9 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            binary_term!(Int32, ShiftRight, _, shift) => {
+            Some((Op::ShiftRight, [_, shift])) => {
                 let operand = right_index?;
-                let shift = shift.as_const()?.to_i32()?;
+                let shift = shift.word32_constant()?.to_i32()?;
                 if !(0..32).contains(&shift) {
                     return None;
                 }
@@ -2650,9 +2680,9 @@ impl<'a> Planner<'a> {
                     interval,
                 )
             }
-            binary_term!(Int32, BitwiseAnd, left, right) => {
+            Some((Op::BitwiseAnd, [left, right])) => {
                 let operand = right_index?;
-                let mask = left.as_const().or_else(|| right.as_const())?;
+                let mask = left.word32_constant().or_else(|| right.word32_constant())?;
                 if mask > i32::MAX as u32 {
                     return None;
                 }
@@ -2675,10 +2705,10 @@ impl<'a> Planner<'a> {
     }
 }
 
-fn terms_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
+fn terms_equal(left: Word<'_>, right: Word<'_>) -> bool {
     let (Some(left), Some(right)) = (
-        SignedArithmeticAtom::from_term(left),
-        SignedArithmeticAtom::from_term(right),
+        SignedArithmeticAtom::from_operand(left),
+        SignedArithmeticAtom::from_operand(right),
     ) else {
         return false;
     };
@@ -2696,7 +2726,7 @@ fn plan_interval_goal(
     let mut planner = Planner::new(premises, claims, int32_range_fallback);
     let left_node = planner.build_interval(left)?;
     let right_node = planner.build_interval(right)?;
-    let result = SignedArithmeticComparison::from_comparison(comparison);
+    let result = SignedArithmeticComparison::from(comparison);
     let left_interval = planner.interval_at(left_node)?;
     let right_interval = planner.interval_at(right_node)?;
     if !interval_proves(&left_interval, &right_interval, comparison)
@@ -2732,7 +2762,7 @@ fn unsigned_order(goal: &Proposition) -> Option<(&StoredConditionTerm, [usize; 2
 }
 
 /// The operands of a held `uint32` order goal, as `(lower, upper, strict)`.
-fn unsigned_order_terms(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
+fn unsigned_order_terms(goal: &Proposition) -> Option<(Word<'_>, Word<'_>, bool)> {
     let (condition, order, strict) = unsigned_order(goal)?;
     let [left, right] = written_interval_operands(condition, order)?;
     Some((left, right, strict))
@@ -2762,7 +2792,7 @@ fn plan_unsigned_order_goal(
         })
         .collect::<Vec<_>>();
     let mut planner = Planner::new(premises, &claims, int32_range_fallback);
-    let mut side = |term: &OldMachineTerm| -> Option<(usize, (i64, i64))> {
+    let mut side = |term: Word<'_>| -> Option<(usize, (i64, i64))> {
         let mut node = planner.build_interval(term)?;
         let mut interval = planner.interval_at(node)?;
         if (interval.lower == SIGNED_MIN || interval.upper == SIGNED_MAX)
@@ -2807,18 +2837,18 @@ fn plan_unsigned_order_goal(
 }
 
 fn term_interval_proves(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: Word<'_>,
+    right: Word<'_>,
     comparison: Comparison,
     left_interval: &SignedArithmeticInterval,
 ) -> bool {
     if !matches!(comparison, Comparison::LessEqual) || left_interval.lower < 0 {
         return false;
     }
-    let binary_term!(Int32, ShiftRight, operand, shift) = left else {
+    let Some((_, [operand, shift])) = int32_operands(left, &[Op::ShiftRight]) else {
         return false;
     };
-    terms_equal(operand, right) && shift.as_const().is_some_and(|value| value <= 31)
+    terms_equal(operand, right) && shift.word32_constant().is_some_and(|value| value <= 31)
 }
 
 fn directed_word_comparison(
@@ -2839,15 +2869,15 @@ fn directed_word_comparison(
 fn written_interval_operands(
     condition: &StoredConditionTerm,
     order: [usize; 2],
-) -> Option<[&OldMachineTerm; 2]> {
-    let (_, operands) = condition.written_machine_predicate_operands()?;
+) -> Option<[Word<'_>; 2]> {
+    let (_, _, operands) = condition.producer_view().comparison()?;
     Some(order.map(|index| operands[index]))
 }
 
 fn signed_comparison_terms(
     condition: &StoredConditionTerm,
     value: bool,
-) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
+) -> Option<(Word<'_>, Word<'_>, Comparison)> {
     let (format, relation, order) = directed_word_comparison(condition, value)?;
     let comparison = match (format, relation) {
         (MachineIntegerType::Int32, Relation::Less) => Comparison::LessThan,
@@ -2860,9 +2890,7 @@ fn signed_comparison_terms(
     Some((left, right, comparison))
 }
 
-fn comparison_terms(
-    proposition: &Proposition,
-) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
+fn comparison_terms(proposition: &Proposition) -> Option<(Word<'_>, Word<'_>, Comparison)> {
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
@@ -2877,8 +2905,8 @@ enum Comparison {
     Disequal,
 }
 
-impl SignedArithmeticComparison {
-    fn from_comparison(comparison: Comparison) -> Self {
+impl From<Comparison> for SignedArithmeticComparison {
+    fn from(comparison: Comparison) -> Self {
         match comparison {
             Comparison::LessThan => Self::LessThan,
             Comparison::LessEqual => Self::LessEqual,
@@ -2906,33 +2934,39 @@ fn interval_proves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{CompareRelation, MachineOperandView, Variable};
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms::{
+        int32_binary, int32_literal, int32_read, int32_variable, machine_variable, root_condition,
+    };
+    use crate::kernel::{CompareRelation, KernelTerm, MachineOperandView, Variable};
 
     #[test]
     fn planner_reads_stored_word_polarity_without_exporting_the_predicate() {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::var(Variable(188_551));
-        let right = OldMachineTerm::var(Variable(188_552));
         for (format, signed) in [
             (MachineIntegerType::Int32, true),
             (MachineIntegerType::UInt32, false),
         ] {
+            let left = machine_variable(format, Variable(188_551));
+            let right = machine_variable(format, Variable(188_552));
             let condition = StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessEqual,
-                [&left, &right].map(MachineOperandView::Old),
+                [&left, &right].map(MachineOperandView::Shared),
             );
             let proposition = Proposition::condition_is(condition.clone(), false);
             if signed {
                 let (lower, upper, comparison) = comparison_terms(&proposition).unwrap();
-                assert_eq!((lower, upper), (&right, &left));
+                assert_eq!(
+                    (lower.variable(), upper.variable()),
+                    (Some(&Variable(188_552)), Some(&Variable(188_551)))
+                );
                 assert!(matches!(comparison, Comparison::LessThan));
                 assert!(unsigned_order_terms(&proposition).is_none());
             } else {
+                let (lower, upper, strict) = unsigned_order_terms(&proposition).unwrap();
                 assert_eq!(
-                    unsigned_order_terms(&proposition),
-                    Some((&right, &left, true))
+                    (lower.variable(), upper.variable(), strict),
+                    (Some(&Variable(188_552)), Some(&Variable(188_551)), true)
                 );
                 assert!(comparison_terms(&proposition).is_none());
             }
@@ -3003,20 +3037,19 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
-    fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn equal(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn plus(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        binary_node!(Int32, Add, left, right)
+    fn plus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        int32_binary(Op::Add, left, right)
     }
 
     fn checked_plan(goal: &Proposition, premises: &[Proposition]) {
@@ -3034,7 +3067,7 @@ mod tests {
             le(var(2), constant(500)),
         ];
         checked_plan(
-            &equal(binary_node!(Int32, Subtract, var(1), constant(1)), var(2)),
+            &equal(int32_binary(Op::Subtract, var(1), constant(1)), var(2)),
             &premises,
         );
     }
@@ -3051,7 +3084,7 @@ mod tests {
         ];
         checked_plan(&equal(var(3), plus(var(2), constant(2))), &premises);
         checked_plan(
-            &equal(binary_node!(Int32, Subtract, var(3), constant(2)), var(2)),
+            &equal(int32_binary(Op::Subtract, var(3), constant(2)), var(2)),
             &premises,
         );
         assert!(
@@ -3089,30 +3122,25 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
         let pointer = crate::kernel::Address::symbolic(Variable(71_201));
-        let read = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&memory),
-            Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Int32,
-        );
+        let read = int32_read(crate::kernel::ProgramPoint::at(&memory), pointer.clone());
         let goal = lt(
-            OldMachineTerm::subtract_at(MachineIntegerType::Int32, read.clone(), constant(1)),
+            int32_binary(Op::Subtract, read.clone(), constant(1)),
             read.clone(),
         );
         checked_plan(&goal, &[lt(constant(0), read)]);
-        let other = OldMachineTerm::read_named(
+        let other = int32_read(
             crate::kernel::ProgramPoint::at(&memory),
-            Box::new(pointer.offset_by_bytes(4)),
-            crate::kernel::LoadKind::Int32,
+            pointer.offset_by_bytes(4),
         );
         assert!(plan_signed_arithmetic(&goal, &[lt(constant(0), other)]).is_none());
     }
 
-    fn var(index: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(index))
+    fn var(index: u64) -> KernelTerm {
+        int32_variable(index)
     }
 
-    fn constant(value: i32) -> OldMachineTerm {
-        OldMachineTerm::constant(value as u32)
+    fn constant(value: i32) -> KernelTerm {
+        int32_literal(value as u32)
     }
 
     fn proposition(
@@ -3122,60 +3150,56 @@ mod tests {
         Proposition::condition_is(condition, value)
     }
 
-    fn le(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn le(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn lt(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn lt(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn ge(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn ge(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn neq(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn neq(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             false,
         )
     }
 
-    fn defined_add(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn defined_add(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Add,
-                [&left, &right].map(MachineOperandView::Old),
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             false,
         )
@@ -3192,10 +3216,10 @@ mod tests {
     #[test]
     fn an_unsigned_order_goal_reads_its_operands_signed_intervals() {
         let (i, n) = (var(10), var(11));
-        let next = binary_node!(Int32, Add, i.clone(), constant(1));
+        let next = int32_binary(Op::Add, i.clone(), constant(1));
         let bound = |limit: i32| {
             proposition(
-                StoredConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
+                root_condition::unsigned_less_equal(next.clone(), constant(limit)),
                 true,
             )
         };
@@ -3221,7 +3245,7 @@ mod tests {
     fn predecessor_is_less_than_nonnegative_operand() {
         let n = var(90);
         let goal = lt(
-            binary_node!(Int32, Subtract, n.clone(), constant(1)),
+            int32_binary(Op::Subtract, n.clone(), constant(1)),
             n.clone(),
         );
         let plan = check_plan(&goal, &[le(constant(0), n)]);
@@ -3241,7 +3265,7 @@ mod tests {
     fn contradictory_bounds_plan_no_interval() {
         let x = var(91);
         let y = var(92);
-        let goal = lt(y.clone(), binary_node!(Int32, Subtract, y, x.clone()));
+        let goal = lt(y.clone(), int32_binary(Op::Subtract, y, x.clone()));
         let premises = vec![lt(x.clone(), constant(0)), ge(x, constant(0))];
         assert!(
             plan_signed_arithmetic(&goal, &premises).is_none(),
@@ -3253,11 +3277,10 @@ mod tests {
     fn affine_equality_to_strict_bound_is_explicit() {
         let x = var(1);
         let equality = proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &x,
-                &constant(1),
+                [&x, &constant(1)].map(MachineOperandView::Shared),
             ),
             true,
         );
@@ -3282,11 +3305,11 @@ mod tests {
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Subtract,
-                [left, right].map(MachineOperandView::Old),
+                [left, right].map(MachineOperandView::Shared),
             )
         };
         let stored = guard(&a, &b);
-        let term = binary_node!(Int32, Subtract, a.clone(), b.clone());
+        let term = int32_binary(Op::Subtract, a.clone(), b.clone());
         let premises = [
             proposition(stored.clone(), true),
             proposition(guard(&b, &a), false),
@@ -3295,7 +3318,7 @@ mod tests {
         ];
         let mut planner = Planner::new(&premises, &[], false);
         let node = planner
-            .defined(&term)
+            .defined(MachineOperandView::Shared(&term))
             .expect("matching nonoverflow premise");
         assert!(matches!(
             planner.nodes[node],
@@ -3312,7 +3335,7 @@ mod tests {
         let lower_b = le(constant(0), b.clone());
         let upper_b = le(b.clone(), constant(20));
         let defined = defined_add(a.clone(), b.clone());
-        let sum = binary_node!(Int32, Add, a, b);
+        let sum = int32_binary(Op::Add, a, b);
         let goal = le(sum, constant(30));
         let premises = vec![lower_a, upper_a, lower_b, upper_b, defined];
         let plan = check_plan(&goal, &premises);
@@ -3344,13 +3367,13 @@ mod tests {
         let lower = le(constant(0), x.clone());
         let upper = le(x.clone(), constant(10));
 
-        let remainder = binary_node!(Int32, Remainder, x.clone(), constant(7));
+        let remainder = int32_binary(Op::Remainder, x.clone(), constant(7));
         let remainder_goal = le(remainder.clone(), constant(6));
         let remainder_defined = proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Divide,
-                [&x, &constant(7)].map(MachineOperandView::Old),
+                [&x, &constant(7)].map(MachineOperandView::Shared),
             ),
             false,
         );
@@ -3365,13 +3388,13 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalRemainder { .. }))
         );
 
-        let shift = binary_node!(Int32, ShiftLeft, x.clone(), constant(2));
+        let shift = int32_binary(Op::ShiftLeft, x.clone(), constant(2));
         let shift_goal = le(shift.clone(), constant(40));
         let shift_defined = proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::ShiftLeft,
-                [&x, &constant(2)].map(MachineOperandView::Old),
+                [&x, &constant(2)].map(MachineOperandView::Shared),
             ),
             false,
         );
@@ -3383,7 +3406,7 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalShiftLeft { .. }))
         );
 
-        let mask = binary_node!(Int32, BitwiseAnd, x.clone(), constant(255));
+        let mask = int32_binary(Op::BitwiseAnd, x.clone(), constant(255));
         let mask_goal = le(mask, constant(255));
         let mask_plan = check_plan(&mask_goal, &[]);
         assert!(
@@ -3393,13 +3416,13 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalBitwiseAnd { .. }))
         );
 
-        let product = binary_node!(Int32, Multiply, x.clone(), x.clone());
+        let product = int32_binary(Op::Multiply, x.clone(), x.clone());
         let product_goal = le(product.clone(), constant(100));
         let product_defined = proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Multiply,
-                [&x, &x].map(MachineOperandView::Old),
+                [&x, &x].map(MachineOperandView::Shared),
             ),
             false,
         );
@@ -3422,7 +3445,7 @@ mod tests {
         let upper = le(x.clone(), constant(1));
         let mut term = x.clone();
         for _ in 0..127 {
-            term = binary_node!(Int32, Add, term, x.clone());
+            term = int32_binary(Op::Add, term, x.clone());
         }
         let goal = le(term, constant(128));
         let plan = check_plan(&goal, &[lower, upper]);
@@ -3441,8 +3464,8 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::AffineConclusion { .. }))
         );
 
-        let overflowing_inner = binary_node!(Int32, Add, x.clone(), constant(1));
-        let final_in_range = binary_node!(Int32, Subtract, overflowing_inner, constant(1));
+        let overflowing_inner = int32_binary(Op::Add, x.clone(), constant(1));
+        let final_in_range = int32_binary(Op::Subtract, overflowing_inner, constant(1));
         let final_goal = le(final_in_range, constant(i32::MAX));
         let bounds = [le(constant(0), x.clone()), le(x, constant(i32::MAX))];
         assert!(plan_signed_arithmetic(&final_goal, &bounds).is_none());
@@ -3455,7 +3478,7 @@ mod tests {
             let x = var(72);
             let mut term = x.clone();
             for _ in 0..depth {
-                term = binary_node!(Int32, Add, term, x.clone());
+                term = int32_binary(Op::Add, term, x.clone());
             }
             let goal = le(term, constant(depth as i32 + 1));
             let mut premises = vec![le(constant(0), x.clone()), le(x, constant(1))];
@@ -3503,7 +3526,7 @@ mod tests {
     #[test]
     fn a_greater_equal_goal_over_a_subtraction_is_planned() {
         let n = var(43);
-        let predecessor = binary_node!(Int32, Subtract, n.clone(), constant(1));
+        let predecessor = int32_binary(Op::Subtract, n.clone(), constant(1));
         let goal = ge(predecessor, constant(0));
         let premises = [ge(n, constant(1))];
         check_plan(&goal, &premises);

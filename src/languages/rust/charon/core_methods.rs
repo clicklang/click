@@ -1,50 +1,22 @@
 //! Rust core methods, `a.min(b)`, `o.unwrap_or(d)` or `xs.swap(i, j)`: each
 //! call is a call of an external function the importer declares once per
 //! method and type, whose contract is the library's. The callee is checked
-//! by identity, an inherent method of `core::num`, `Option` or `[T]`, or
+//! by identity, an inherent method of `core::num`, `str`, `Option` or `[T]`, or
 //! `<T as Ord>::{min, max}`, with the signature the method has.
 use super::*;
 
-/// What a core method returns: its type, an `Option` of it, or the
-/// unsigned type of its width.
-#[derive(Clone, Copy, PartialEq)]
-enum Returns {
-    Same,
-    Option,
-    Unsigned,
-}
-
-/// The unsigned integer type of `ty`'s width.
-fn unsigned_of(ty: &Type) -> Type {
-    match ty {
-        Type::I8 => Type::U8,
-        Type::I16 => Type::U16,
-        Type::I32 => Type::U32,
-        Type::I64 => Type::U64,
-        Type::Isize => Type::Usize,
-        other => other.clone(),
-    }
-}
-
-/// The parameter count and result of `method` of integer type `ty`, when it
-/// is one the library specifies.
-fn specified(method: &str, ty: &Type) -> Option<(usize, Returns)> {
-    let signed = ty.is_signed_integer();
-    Some(match method {
-        "min" | "max" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "saturating_add"
-        | "saturating_sub" => (2, Returns::Same),
-        "checked_add" | "checked_sub" => (2, Returns::Option),
-        "abs_diff" if signed => (2, Returns::Unsigned),
-        "abs_diff" => (2, Returns::Same),
-        "unsigned_abs" if signed => (1, Returns::Unsigned),
-        _ => return None,
-    })
-}
+use super::super::standard_library::concrete;
 
 impl Adapter<'_> {
-    /// The integer type and method a call of `callee` is, when it is a core
-    /// method the library specifies.
-    fn core_method_identity(&self, callee: &a::FunDecl) -> Result<Option<(Type, String)>, String> {
+    /// Resolve inherent methods by their core implementation and Ord's
+    /// forwarded calls by the trait witness. A matching name alone never
+    /// grants a library contract.
+    pub(super) fn core_method_call(
+        &self,
+        callee: &a::FunDecl,
+        pointer: &a::FnPtr,
+        call: &a::Call,
+    ) -> Result<Option<String>, String> {
         if callee.item_meta.is_local {
             return Ok(None);
         }
@@ -55,7 +27,7 @@ impl Adapter<'_> {
         if *d != a::Disambiguator::ZERO {
             return Ok(None);
         }
-        let receiver = match (&callee.src, name.as_slice()) {
+        let (owner, inherent) = match (&callee.src, name.as_slice()) {
             // An inherent method, `core::num::<impl u32>::checked_add`.
             (
                 a::FunSource::Normal,
@@ -65,7 +37,31 @@ impl Adapter<'_> {
                     a::PathElem::Impl(a::ImplElem::Ty(receiver)),
                     _,
                 ],
-            ) if core == "core" && num == "num" => receiver.skip_binder.clone(),
+            ) if core == "core" && num == "num" => {
+                let Ok(ty) = self.ty(&receiver.skip_binder) else {
+                    return Ok(None);
+                };
+                if !ty.is_integer() {
+                    return Ok(None);
+                }
+                (ty.scalar_name().expect("an integer"), true)
+            }
+            (
+                a::FunSource::Normal,
+                [
+                    a::PathElem::Ident(core, _),
+                    a::PathElem::Ident(module, _),
+                    a::PathElem::Impl(a::ImplElem::Ty(receiver)),
+                    _,
+                ],
+            ) if core == "core" && module == "str" && str_type(&receiver.skip_binder) => {
+                // These are adapted trait calls with their own witnesses.
+                if matches!(method.as_str(), "eq" | "ne" | "index") || method.starts_with("index_")
+                {
+                    return Ok(None);
+                }
+                ("str", true)
+            }
             // `<u32 as Ord>::min`, the trait's own method at the type.
             (
                 a::FunSource::TraitImpl {
@@ -86,276 +82,205 @@ impl Adapter<'_> {
                 let Some(receiver) = imp.impl_trait.generics.types.iter().next() else {
                     return Ok(None);
                 };
-                receiver.clone()
+                let Ok(ty) = self.ty(receiver) else {
+                    return Ok(None);
+                };
+                if !ty.is_integer() {
+                    return Ok(None);
+                }
+                (ty.scalar_name().expect("an integer"), false)
             }
             _ => return Ok(None),
         };
-        let Ok(receiver) = self.ty(&receiver) else {
+        let name = super::super::names::qualified_name([owner, method.as_str()]);
+        let Some(declaration) = concrete::lookup(&name) else {
             return Ok(None);
         };
-        Ok(receiver
-            .is_integer()
-            .then(|| (receiver, method.clone()))
-            .filter(|(receiver, method)| specified(method, receiver).is_some()))
-    }
-
-    /// The external function a call of `callee` calls when it is a core
-    /// method the library specifies, declared once per method and type.
-    pub(super) fn core_method_call(
-        &self,
-        callee: &a::FunDecl,
-        pointer: &a::FnPtr,
-        call: &a::Call,
-    ) -> Result<Option<String>, String> {
-        let Some((receiver, method)) = self.core_method_identity(callee)? else {
-            return Ok(None);
-        };
-        let (arity, returns) = specified(&method, &receiver).expect("checked by the identity");
-        let result = match returns {
-            Returns::Same => receiver.clone(),
-            Returns::Option => self.option_enum(receiver.clone())?,
-            Returns::Unsigned => unsigned_of(&receiver),
-        };
+        let parameters = &declaration.parameters;
+        let parse = owner == "str" && method == "parse";
+        if parse && !self.u32_from_str(callee, pointer) {
+            return Err(unsupported("str::parse requires core FromStr for u32"));
+        }
+        let pattern = !parse && owner == "str" && !callee.generics.types.is_empty();
+        if pattern
+            && (!self.shared_str_pattern(callee, pointer)
+                || !matches!(parameters.as_slice(), [_, (_, ty)] if ty.is_str_ref()))
+        {
+            return Err(unsupported(&format!(
+                "str::{method} requires a shared &str pattern"
+            )));
+        }
+        // Ord's declaration uses Self. Its implementation above and the
+        // instantiated operands below establish the concrete signature.
         if callee.signature.is_unsafe
             || callee.signature.is_variadic
             || callee.signature.abi != a::Abi::Rust
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.const_generics.is_empty()
-            || call.args.len() != arity
-            || callee.signature.inputs.len() != arity
-            || call
-                .args
-                .iter()
-                .map(|argument| self.ty(argument.ty()))
-                .collect::<Result<Vec<_>, _>>()?
-                .iter()
-                .any(|argument| *argument != receiver)
-            || self.ty(&call.dest.ty)? != result
+            || (inherent && !parse && !pattern && !pointer.generics.types.is_empty())
+            || call.args.len() != parameters.len()
+            || callee.signature.inputs.len() != parameters.len()
+            || parameters.iter().enumerate().any(|(i, (_, expected))| {
+                (inherent
+                    && !(pattern && i == 1)
+                    && self.signature_type(&callee.signature.inputs[i]).as_ref() != Ok(expected))
+                    || self.signature_type(call.args[i].ty()).as_ref() != Ok(expected)
+            })
+            || (inherent
+                && !parse
+                && self.signature_type(&callee.signature.output)? != declaration.result)
+            || self.signature_type(&call.dest.ty)? != declaration.result
         {
             return Err(unsupported(&format!(
-                "core method `{}::{method}` signature",
-                receiver.scalar_name().unwrap_or("_")
+                "core method `{owner}::{method}` signature"
             )));
         }
-        let type_name = receiver.scalar_name().expect("an integer");
-        let name = super::super::names::qualified_name([type_name, method.as_str()]);
-        self.core_methods.borrow_mut().insert(
-            name.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: name.clone(),
-                return_type: result,
-                parameters: ["a", "b"][..arity]
-                    .iter()
-                    .map(|parameter| out::Place {
-                        name: (*parameter).into(),
-                        value_type: receiver.clone(),
-                        span: span(callee.item_meta.span),
-                    })
-                    .collect(),
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(format!("click::rust::{type_name}::{method}")),
-                span: span(callee.item_meta.span),
-            },
-        );
-        Ok(Some(name))
+        let specification = if owner == "str" {
+            name
+        } else {
+            format!("click::rust::{owner}::{method}")
+        };
+        Ok(Some(self.declare_concrete(
+            callee,
+            declaration,
+            specification,
+        )))
     }
 
-    /// The external function a call of `Option::<T>::unwrap_or`, `unwrap`
-    /// or `expect` calls, declared once per method and payload type:
-    /// A call of `Result::unwrap_or`, `Result::unwrap` or `Result::expect`
-    /// on a `Result` of scalars, as [`Self::option_method_call`] reads
-    /// `Option`'s: `unwrap_or`'s contract is the library's
-    /// `result::unwrap_or`, and `unwrap`'s and `expect`'s require `Ok` and
-    /// return its payload. Their `E: Debug` bound and the formatted panic
-    /// are not imported: the panic is an obligation.
-    pub(super) fn result_method_call(
+    pub(super) fn declare_concrete(
+        &self,
+        callee: &a::FunDecl,
+        method: &concrete::Method<'_>,
+        specification: String,
+    ) -> String {
+        let name = &method.name;
+        self.core_methods
+            .borrow_mut()
+            .entry(name.clone())
+            .or_insert_with(|| {
+                core_declaration(
+                    name,
+                    method.result.clone(),
+                    method
+                        .parameters
+                        .iter()
+                        .map(|(name, ty)| (name.as_str(), ty.clone())),
+                    specification,
+                    span(callee.item_meta.span),
+                )
+            });
+        name.clone()
+    }
+
+    pub(super) fn register_core_method<'a>(
+        &self,
+        callee: &a::FunDecl,
+        name: String,
+        result: Type,
+        parameters: impl IntoIterator<Item = (&'a str, Type)>,
+        specification: String,
+    ) -> String {
+        let declaration = core_declaration(
+            &name,
+            result,
+            parameters,
+            specification,
+            span(callee.item_meta.span),
+        );
+        self.core_methods
+            .borrow_mut()
+            .insert(name.clone(), declaration);
+        name
+    }
+
+    /// Scalar Option and Result share the unwrap family. The library
+    /// contract requires Some or Ok for unwrap and expect, so the panic
+    /// message and Result's Debug bound need no runtime argument.
+    pub(super) fn unwrap_method_call(
         &self,
         callee: &a::FunDecl,
         pointer: &a::FnPtr,
         call: &a::Call,
     ) -> Result<Option<String>, String> {
         let name = &callee.item_meta.name.name;
-        let method = match name.as_slice() {
+        let (module, method) = match name.as_slice() {
             [
                 a::PathElem::Ident(core, _),
-                a::PathElem::Ident(result, _),
+                a::PathElem::Ident(module, _),
                 a::PathElem::Impl(a::ImplElem::Ty(_)),
                 a::PathElem::Ident(method, d),
             ] if !callee.item_meta.is_local
                 && matches!(callee.src, a::FunSource::Normal)
                 && core == "core"
-                && result == "result"
                 && *d == a::Disambiguator::ZERO
                 && matches!(method.as_str(), "unwrap_or" | "unwrap" | "expect") =>
             {
-                method.as_str()
+                (module.as_str(), method.as_str())
             }
             _ => return Ok(None),
         };
-        let refused = || unsupported(&format!("core method `Result::{method}` signature"));
-        let [ok, err] = pointer.generics.types.as_raw_slice() else {
+        let (name, receiver_name, unwrap, unwrap_or) = match module {
+            "option" => (
+                "Option",
+                "o",
+                super::super::standard_library::OPTION_UNWRAP,
+                "click::rust::option::unwrap_or",
+            ),
+            "result" => (
+                "Result",
+                "r",
+                super::super::standard_library::RESULT_UNWRAP,
+                super::super::standard_library::RESULT_UNWRAP_OR,
+            ),
+            _ => return Ok(None),
+        };
+        let refused = || unsupported(&format!("core method `{name}::{method}` signature"));
+        let (payload, error) = match (module, pointer.generics.types.as_raw_slice()) {
+            ("option", [payload]) => (self.ty(payload)?, None),
+            ("result", [ok, err]) => (self.ty(ok)?, Some(self.ty(err)?)),
+            _ => return Err(refused()),
+        };
+        let Some(receiver) = call.args.first() else {
             return Err(refused());
         };
-        let (ok, err) = (self.ty(ok)?, self.ty(err)?);
-        let Some(argument) = call.args.first() else {
-            return Err(refused());
+        let receiver = self.ty(receiver.ty())?;
+        let valid_arguments = match (method, call.args.as_slice()) {
+            ("unwrap", [_]) => true,
+            ("unwrap_or", [_, default]) => self.ty(default.ty())? == payload,
+            ("expect", [_, message]) => matches!(message.ty().kind(),
+                a::TyKind::Ref(_, text, a::RefKind::Shared) if matches!(text.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str))),
+            _ => false,
         };
-        let result = self.ty(argument.ty())?;
-        let second = match (method, call.args.as_slice()) {
-            ("unwrap", [_]) => None,
-            ("unwrap_or", [_, default]) => Some(self.ty(default.ty())? == ok),
-            ("expect", [_, message]) => Some(matches!(message.ty().kind(),
-                a::TyKind::Ref(_, text, a::RefKind::Shared) if matches!(text.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str)))),
-            _ => Some(false),
-        };
-        if !ok.is_scalar()
-            || !err.is_scalar()
+        if !payload.is_scalar()
+            || error.as_ref().is_some_and(|ty| !ty.is_scalar())
             || callee.signature.is_unsafe
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.const_generics.is_empty()
-            || result != self.result_enum(ok.clone(), err.clone())?
-            || second == Some(false)
-            || self.ty(&call.dest.ty)? != ok
+            || receiver
+                != match &error {
+                    None => self.option_enum(payload.clone())?,
+                    Some(err) => self.result_enum(payload.clone(), err.clone())?,
+                }
+            || !valid_arguments
+            || self.ty(&call.dest.ty)? != payload
         {
             return Err(refused());
         }
-        let mut function = super::super::names::qualified_name(["Result", method]);
-        for argument in [&ok, &err] {
+        let mut function = super::super::names::qualified_name([name, method]);
+        for argument in std::iter::once(&payload).chain(error.as_ref()) {
             super::super::names::push_type_argument(
                 &mut function,
                 argument.scalar_name().expect("a scalar"),
             );
         }
-        let parameter = |name: &str, value_type: Type| out::Place {
-            name: name.into(),
-            value_type,
-            span: span(callee.item_meta.span),
-        };
-        let (parameters, specification) = if method == "unwrap_or" {
-            (
-                vec![parameter("r", result), parameter("d", ok.clone())],
-                super::super::standard_library::RESULT_UNWRAP_OR,
-            )
+        let (default, specification) = if method == "unwrap_or" {
+            (Some(("d", payload.clone())), unwrap_or)
         } else {
-            (
-                vec![parameter("r", result)],
-                super::super::standard_library::RESULT_UNWRAP,
-            )
+            (None, unwrap)
         };
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: ok,
-                parameters,
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(specification.into()),
-                span: span(callee.item_meta.span),
-            },
-        );
-        Ok(Some(function))
-    }
-    /// `unwrap_or`'s contract is the library's `option::unwrap_or`, and
-    /// `unwrap`'s and `expect`'s require `Some` and return its payload.
-    /// `expect`'s message is not passed: it serves the panic alone.
-    pub(super) fn option_method_call(
-        &self,
-        callee: &a::FunDecl,
-        pointer: &a::FnPtr,
-        call: &a::Call,
-    ) -> Result<Option<String>, String> {
-        let name = &callee.item_meta.name.name;
-        let method = match name.as_slice() {
-            [
-                a::PathElem::Ident(core, _),
-                a::PathElem::Ident(option, _),
-                a::PathElem::Impl(a::ImplElem::Ty(_)),
-                a::PathElem::Ident(method, d),
-            ] if !callee.item_meta.is_local
-                && matches!(callee.src, a::FunSource::Normal)
-                && core == "core"
-                && option == "option"
-                && *d == a::Disambiguator::ZERO
-                && matches!(method.as_str(), "unwrap_or" | "unwrap" | "expect") =>
-            {
-                method.as_str()
-            }
-            _ => return Ok(None),
-        };
-        let refused = || unsupported(&format!("core method `Option::{method}` signature"));
-        let [payload] = pointer.generics.types.as_raw_slice() else {
-            return Err(refused());
-        };
-        let payload = self.ty(payload)?;
-        let Some(option) = call.args.first() else {
-            return Err(refused());
-        };
-        let option = self.ty(option.ty())?;
-        let second = match (method, call.args.as_slice()) {
-            ("unwrap", [_]) => None,
-            ("unwrap_or", [_, default]) => Some(self.ty(default.ty())? == payload),
-            ("expect", [_, message]) => Some(matches!(message.ty().kind(),
-                a::TyKind::Ref(_, text, a::RefKind::Shared) if matches!(text.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str)))),
-            _ => Some(false),
-        };
-        if !payload.is_scalar()
-            || callee.signature.is_unsafe
-            || call.safety == a::CallSafety::Unsafe
-            || !pointer.generics.const_generics.is_empty()
-            || option != self.option_enum(payload.clone())?
-            || second == Some(false)
-            || self.ty(&call.dest.ty)? != payload
-        {
-            return Err(refused());
-        }
-        let type_name = payload.scalar_name().expect("a scalar");
-        let mut function = super::super::names::qualified_name(["Option", method]);
-        super::super::names::push_type_argument(&mut function, type_name);
-        let parameter = |name: &str, value_type: Type| out::Place {
-            name: name.into(),
-            value_type,
-            span: span(callee.item_meta.span),
-        };
-        let (parameters, specification) = if method == "unwrap_or" {
-            (
-                vec![parameter("o", option), parameter("d", payload.clone())],
-                "click::rust::option::unwrap_or",
-            )
-        } else {
-            (
-                vec![parameter("o", option)],
-                super::super::standard_library::OPTION_UNWRAP,
-            )
-        };
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: payload,
-                parameters,
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(specification.into()),
-                span: span(callee.item_meta.span),
-            },
-        );
+        let parameters = std::iter::once((receiver_name, receiver)).chain(default);
+        let function =
+            self.register_core_method(callee, function, payload, parameters, specification.into());
         Ok(Some(function))
     }
 
@@ -408,26 +333,12 @@ impl Adapter<'_> {
         }
         let mut function = super::super::names::qualified_name(["Option", "take"]);
         super::super::names::push_type_argument(&mut function, type_name);
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: option,
-                parameters: vec![out::Place {
-                    name: "o".into(),
-                    value_type: reference,
-                    span: span(callee.item_meta.span),
-                }],
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(super::super::standard_library::OPTION_TAKE.into()),
-                span: span(callee.item_meta.span),
-            },
+        let function = self.register_core_method(
+            callee,
+            function,
+            option,
+            [("o", reference)],
+            super::super::standard_library::OPTION_TAKE.into(),
         );
         Ok(Some(function))
     }
@@ -476,31 +387,12 @@ impl Adapter<'_> {
         let type_name = element.scalar_name().expect("an integer");
         let mut function = super::super::names::qualified_name(["slice", "swap"]);
         super::super::names::push_type_argument(&mut function, type_name);
-        let parameter = |name: &str, value_type: Type| out::Place {
-            name: name.into(),
-            value_type,
-            span: span(callee.item_meta.span),
-        };
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: Type::Unit,
-                parameters: vec![
-                    parameter("s", slice),
-                    parameter("a", Type::Usize),
-                    parameter("b", Type::Usize),
-                ],
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(super::super::standard_library::SLICE_SWAP.into()),
-                span: span(callee.item_meta.span),
-            },
+        let function = self.register_core_method(
+            callee,
+            function,
+            Type::Unit,
+            [("s", slice), ("a", Type::Usize), ("b", Type::Usize)],
+            super::super::standard_library::SLICE_SWAP.into(),
         );
         Ok(Some(function))
     }

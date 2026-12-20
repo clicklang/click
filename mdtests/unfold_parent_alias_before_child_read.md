@@ -45,14 +45,14 @@ void probe(struct node *p, struct node *q) {
                 deduce(separate(memory(q->next), memory(id->other)));
             }
             have id->other == at(statement(0).entry, id->other) by {
-                preserve(memory(id->other), statement(0));
+                close();
             }
             step();
             have separate(statement(1).footprint, memory(id->other)) by {
                 deduce(separate(memory(q->tag), memory(id->other)));
             }
             have id->other == at(statement(1).entry, id->other) by {
-                preserve(memory(id->other), statement(1));
+                close();
             }
             have id->other == at(statement(0).entry, id->other) by {
                 rewrite(id->other, at(statement(1).entry, id->other));
@@ -63,7 +63,7 @@ void probe(struct node *p, struct node *q) {
                 deduce(separate(memory(q->other), memory(id->other)));
             }
             have id->other == at(statement(2).entry, id->other) by {
-                preserve(memory(id->other), statement(2));
+                close();
             }
             have id->other == at(statement(0).entry, id->other) by {
                 rewrite(id->other, at(statement(2).entry, id->other));

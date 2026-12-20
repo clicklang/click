@@ -10,9 +10,15 @@
 #[test]
 fn explicit_separation_lookup_reads_only_related_blocks() {
     let pointer = |id| Address::symbolic(Variable(id));
-    let narrow =
-        |base: Address| MemoryRange::new_with_element_width(base, 0u32.into(), 8u32.into(), 1);
-    let wide = |base: Address| MemoryRange::new_wide(base, 0u32.into(), 8u32.into(), 1);
+    let narrow = |base: Address| crate::kernel::test_terms::int32_width_range(base, 0, 8, 1);
+    let wide = |base: Address| {
+        crate::kernel::test_terms::wide_range(
+            base,
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_literal(8),
+            1,
+        )
+    };
     let separation = |left: MemoryRange, right: MemoryRange| Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(left)),
         right: Box::new(Resource::Memory(right)),
@@ -73,10 +79,10 @@ fn wide_separation_lookup_ignores_unrelated_wide_facts() {
     let pointer = |id| Address::symbolic(Variable(id));
     let narrow = |base| crate::kernel::test_terms::int32_literal_range(base, 0, 4);
     let wide = |base| {
-        MemoryRange::new_wide(
+        crate::kernel::test_terms::wide_range(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(8),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(8),
             4,
         )
     };
@@ -139,10 +145,10 @@ fn wide_separation_lookup_ignores_unrelated_wide_facts() {
 fn wide_separation_lookup_scales_with_its_related_alias_chain() {
     let pointer = |id| Address::symbolic(Variable(9_992_000 + id));
     let wide = |base| {
-        MemoryRange::new_wide(
+        crate::kernel::test_terms::wide_range(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(8),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_literal(8),
             4,
         )
     };

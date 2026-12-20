@@ -7,7 +7,7 @@ fn resource_case_arguments_bind_the_retained_match_at_entry() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(
@@ -305,10 +305,10 @@ fn startup_includes_uncalled_local_statics_and_typed_arrays() {
             .load(&SymbolicMemory::static_pointer("right", "state")),
         ExpressionOutcome::Value(int32(5))
     );
-    let owned = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let owned = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
         SymbolicMemory::global_pointer("values"),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        0,
+        2,
         2,
     ));
     assert!(
@@ -391,8 +391,8 @@ fn nested_array_storage_keeps_the_declaration_and_linearizes_only_cells() {
         assert_eq!(
             entry
                 .memory()
-                .block_size(&slot.base)
-                .and_then(|size| size.as_const()),
+                .block_allocation_size(&slot.base)
+                .and_then(|size| size.constant_bytes()),
             Some(24)
         );
     }
@@ -443,37 +443,6 @@ fn a_symbolic_global_array_entry_holds_no_cells() {
                 );
             }
         }
-    }
-}
-
-/// A fully listed static table stores element 0 as a cell like its
-/// siblings. The C front end gives the element type's zero as its default,
-/// never its first element's value, so no element leaves the list to be
-/// seeded as a constant run of which it is the only live slot.
-#[test]
-fn a_fully_listed_static_table_stores_element_zero_as_a_cell_like_its_siblings() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let functions = crate::languages::c::syntax::parse_functions(
-        "char unit(int i) { static const char *const units[] = { \"a\", \"k\", \"M\" }; \
-                            return units[i][0]; }",
-    )
-    .expect("a static string table should parse");
-    let function = functions[0].to_kernel_function();
-    let array = &function.static_arrays()[0];
-    let contents = array.initial_values();
-    assert_eq!(contents.explicit_elements().len(), 3);
-    assert!(!contents.has_default_elements());
-    let state = initialize_program_function_globals(&ExecutionState::new(), &function);
-    let table = SymbolicMemory::static_pointer(function.name(), array.kernel_name().clone());
-    let cells = &state.memory().cells;
-    assert_eq!(cells.runs_in_block(&table.base).count(), 0);
-    for index in 0..3u32 {
-        assert!(
-            cells
-                .concrete()
-                .contains_key(&table.offset_by_bytes(index * 8)),
-            "element {index} is a cell"
-        );
     }
 }
 
@@ -678,7 +647,10 @@ fn owned_bytes(resources: &ResourceContext) -> BTreeMap<AddressBase, Vec<(i64, i
             panic!("startup ranges have constant bases");
         };
         let width = i64::from(range.element_width());
-        let (Some(start), Some(end)) = (range.start().as_const(), range.end().as_const()) else {
+        let (Some(start), Some(end)) = (
+            range.start_operand().word32_constant(),
+            range.end_operand().word32_constant(),
+        ) else {
             panic!("startup ranges have constant bounds");
         };
         bytes.entry(range.base().base.clone()).or_default().push((

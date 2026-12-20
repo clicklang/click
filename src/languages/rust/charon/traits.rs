@@ -126,12 +126,7 @@ impl Adapter<'_> {
             // A generic implementation's own type parameter, `T` of
             // `impl<T> Keep<T> for Echo`: the instance at every type.
             Type::Parameter { name } if matches!(argument.kind(), a::TyKind::TypeVar(_)) => name,
-            Type::I32 => "i32".into(),
-            Type::U8 => "u8".into(),
-            Type::U16 => "u16".into(),
-            Type::U32 => "u32".into(),
-            Type::Usize => "usize".into(),
-            Type::Bool => "bool".into(),
+            ty if restricted_scalar(&ty) => ty.scalar_name().expect("a scalar").into(),
             _ => return Err(refused()),
         })
     }
@@ -247,7 +242,7 @@ impl Adapter<'_> {
                 }];
                 for (index, ty) in inputs.iter().enumerate() {
                     let value_type = self.instance_ty(ty, &instance, &arguments)?;
-                    if !closures::callable_scalar(&value_type)
+                    if !restricted_scalar(&value_type)
                         && !matches!(value_type, Type::Parameter { .. })
                     {
                         return Err(unsupported("trait method parameter other than a scalar"));
@@ -261,7 +256,7 @@ impl Adapter<'_> {
                     });
                 }
                 let return_type = self.instance_ty(&signature.output, &instance, &arguments)?;
-                if !closures::callable_scalar(&return_type)
+                if !restricted_scalar(&return_type)
                     && return_type != Type::Unit
                     && !matches!(return_type, Type::Parameter { .. } | Type::Enum { .. })
                 {
@@ -279,20 +274,12 @@ impl Adapter<'_> {
                 }
                 let mut name = instance.clone();
                 super::super::names::push_path_segment(&mut name, &binder.name.0);
-                functions.push(out::Function {
-                    sites: Vec::new(),
+                functions.push(external_declaration(
                     name,
                     return_type,
                     parameters,
-                    body: vec![],
-                    mir: None,
-                    external: true,
-                    captures: 0,
-                    implements: None,
-                    instance_of: None,
-                    core_method: None,
-                    span: span(binder.item_meta.span),
-                });
+                    span(binder.item_meta.span),
+                ));
             }
         }
         Ok(functions)
@@ -303,13 +290,7 @@ impl Adapter<'_> {
         &self,
         predicate: &a::DynPredicate,
     ) -> Result<Option<a::TraitDeclId>, String> {
-        let clauses = predicate
-            .binder
-            .params
-            .trait_clauses
-            .iter()
-            .collect::<Vec<_>>();
-        let [clause] = clauses.as_slice() else {
+        let Some(clause) = exactly_one(predicate.binder.params.trait_clauses.iter()) else {
             return Ok(None);
         };
         let id = clause.trait_.skip_binder.id;
@@ -352,10 +333,9 @@ impl Adapter<'_> {
         // The implementation's type parameters are abstract types while its
         // names are read.
         let callable = self.callable_type_parameters(&imp.generics)?;
-        let previous = std::mem::replace(&mut *self.callable_parameters.borrow_mut(), callable);
-        let names = self.trait_impl_method_names(f, imp, trait_id, method);
-        *self.callable_parameters.borrow_mut() = previous;
-        names
+        self.with_callable_parameters(callable, || {
+            self.trait_impl_method_names(f, imp, trait_id, method)
+        })
     }
 
     pub(super) fn trait_impl_method_names(
@@ -643,13 +623,6 @@ pub(super) fn wrap_object_coercions(
         if wraps.is_empty() {
             continue;
         }
-        let T::Call { target, .. } = blocks[block].terminator.clone() else {
-            return Err(unsupported("trait object coercion outside a call"));
-        };
-        let call = std::mem::replace(
-            &mut blocks[block].terminator,
-            T::Goto { target: usize::MAX },
-        );
         let transfer = |coercion: &ObjectCoercion, release: bool, target| {
             let mut binding = coercion.binding.clone();
             if release {
@@ -669,6 +642,14 @@ pub(super) fn wrap_object_coercions(
         let packs = wraps.len() - 1;
         let call_block = first + packs;
         let first_unpack = call_block + 1;
+        let T::Call { target, .. } = &mut blocks[block].terminator else {
+            return Err(unsupported("trait object coercion outside a call"));
+        };
+        let target = std::mem::replace(target, first_unpack);
+        let call = std::mem::replace(
+            &mut blocks[block].terminator,
+            transfer(&wraps[0], false, first),
+        );
         for (index, coercion) in wraps.iter().enumerate() {
             bindings.push(out::MirObjectBinding {
                 argument: coercion.argument.checked_sub(usize::from(method)),
@@ -678,24 +659,12 @@ pub(super) fn wrap_object_coercions(
             });
         }
         for (index, coercion) in wraps.iter().enumerate().skip(1) {
-            let next = if index == wraps.len() - 1 {
-                call_block
-            } else {
-                first + index
-            };
+            let next = first + index;
             blocks.push(out::MirBlock {
                 terminator_site: None,
                 statements: Vec::new(),
                 terminator: transfer(coercion, false, next),
             });
-        }
-        let mut call = call;
-        if let T::Call {
-            target: call_target,
-            ..
-        } = &mut call
-        {
-            *call_target = first_unpack;
         }
         let terminator_site = blocks[block].terminator_site.take();
         blocks.push(out::MirBlock {
@@ -715,11 +684,6 @@ pub(super) fn wrap_object_coercions(
                 terminator: transfer(coercion, true, next),
             });
         }
-        blocks[block].terminator = transfer(
-            &wraps[0],
-            false,
-            if packs == 0 { call_block } else { first },
-        );
     }
     Ok(bindings)
 }

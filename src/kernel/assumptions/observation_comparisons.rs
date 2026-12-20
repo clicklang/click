@@ -92,7 +92,7 @@ fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Opt
             .producer_view()
             .comparison()
             .and_then(|(format, relation, operands)| {
-                if format.format().bits() == 32 && relation == CompareRelation::Equal {
+                if format.bits() == 32 && relation == CompareRelation::Equal {
                     retained_operand_comparison(format, relation, operands)
                 } else {
                     None
@@ -101,13 +101,12 @@ fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Opt
     let field = retained.as_ref().unwrap_or(condition);
     let source = field.producer_view();
     if let Some((format, relation, operands)) = source.comparison()
-        && format.format().bits() >= 32
+        && format.bits() >= 32
         && operands.iter().all(|operand| match operand {
             MachineOperandView::Shared(root) => {
                 root.ty() == &crate::kernel::KernelType::Program(format.program_type())
                     && root.is_shared_machine_operand()
             }
-            MachineOperandView::Old(_) => true,
         })
     {
         // These operands are already at the comparison's width. A key only
@@ -214,7 +213,7 @@ impl PropositionKey {
 
 /// Shared/native storage-independent identity of this selected comparison.
 /// The caller chooses its observation and polarity reading.
-pub(super) fn key(view: &NativeComparisonView<'_>) -> Key {
+pub(super) fn key(view: &NativeComparisonView) -> Key {
     operand_key(
         view.format,
         view.relation,
@@ -242,18 +241,19 @@ fn operand_key(
         source_format
     };
     let mut operands = operands.map(|operand| {
-        if let Some(bits) = operand.literal().and_then(|literal| {
+        if let Some(bits) = operand.direct_literal().and_then(|literal| {
             // Native 64-bit equality uses Int64 even for UInt64 literals.
             // Its shared Integer reading spells the same bits as Int64.
             // Give these fixed-size endpoints the same existing index key.
-            if equality && source_format.format().bits() == 64 {
+            if equality && source_format.bits() == 64 {
+                let (carrier, _) = literal.written_bits();
                 literal
-                    .as_machine_constant()
+                    .constant_at(carrier)
                     .filter(|constant| constant.format().bits() == 64)
                     .map(|constant| constant.bits())
             } else {
-                source_format
-                    .constant_from_term(&literal)
+                literal
+                    .constant_at(source_format)
                     .map(|constant| constant.bits())
             }
         }) {
@@ -311,7 +311,7 @@ pub(in crate::kernel) fn constant_observation_value(
 // A constant comparison view is still supported by its source. In particular,
 // `to_integer(count) <= UINT64_MAX` used to file `true`; retain that authority
 // without adding a tautology to the proof-state fact collection.
-fn constant_reading(view: &NativeComparisonView<'_>, key: &Key) -> Option<bool> {
+fn constant_reading(view: &NativeComparisonView, key: &Key) -> Option<bool> {
     let Key::Comparison(_, _, [left, right]) = key else {
         return None;
     };
@@ -324,8 +324,8 @@ fn constant_reading(view: &NativeComparisonView<'_>, key: &Key) -> Option<bool> 
     let values = view.operands.each_ref().map(|operand| {
         operand
             .operand_view()
-            .literal()
-            .and_then(|literal| view.format.constant_from_term(&literal))
+            .direct_literal()
+            .and_then(|literal| literal.constant_at(view.format))
             .map(|value| value.to_integer())
     });
     let [left, right] = &values;
@@ -362,8 +362,7 @@ fn constant_reading(view: &NativeComparisonView<'_>, key: &Key) -> Option<bool> 
                 .word32_constant()
                 .or_else(|| {
                     let (format, operation, [a, b]) = left.binary()?;
-                    (format.format().bits() == 32
-                        && operation == crate::kernel::MachineBinaryOp::BitwiseAnd)
+                    (format.bits() == 32 && operation == crate::kernel::MachineBinaryOp::BitwiseAnd)
                         .then(|| a.word32_constant().or_else(|| b.word32_constant()))
                         .flatten()
                 })
@@ -377,7 +376,7 @@ fn constant_reading(view: &NativeComparisonView<'_>, key: &Key) -> Option<bool> 
     }
     // The unsigned 64-bit folding constructors recognize these endpoint rules.
     if view.format == MachineIntegerType::UInt64 {
-        let (min, max) = view.format.format().bounds();
+        let (min, max) = view.format.bounds();
         match view.relation {
             Relation::LessEqual if left.as_ref() == Some(&min) || right.as_ref() == Some(&max) => {
                 return Some(true);
@@ -445,7 +444,7 @@ impl ObservationComparisons {
         };
     }
 
-    fn selected_equality_source(&self, view: &NativeComparisonView<'_>) -> Option<&Proposition> {
+    fn selected_equality_source(&self, view: &NativeComparisonView) -> Option<&Proposition> {
         self.selected_native_equalities
             .get(&key(view))?
             .iter()
@@ -490,9 +489,7 @@ impl ObservationComparisons {
                 return;
             };
             use crate::kernel::machine_integer::comparison::ComparisonOperand;
-            fn operand(
-                offset: &crate::kernel::SharedAddressOffset,
-            ) -> Option<ComparisonOperand<'_>> {
+            fn operand(offset: &crate::kernel::SharedAddressOffset) -> Option<ComparisonOperand> {
                 match offset.view() {
                     OffsetView::Int32Scaled {
                         index,
@@ -500,7 +497,12 @@ impl ObservationComparisons {
                     } => Some(ComparisonOperand::Observation(index)),
                     OffsetView::Constant(bytes) if bytes % 4 == 0 => {
                         i32::try_from(bytes / 4).ok().map(|value| {
-                            ComparisonOperand::Owned(OldMachineTerm::constant(value as u32))
+                            ComparisonOperand::Stored(
+                                crate::kernel::StoredMachineTerm::from_root(
+                                    crate::kernel::KernelTerm::int32_literal(value as u32),
+                                )
+                                .expect("int32 literal"),
+                            )
                         })
                     }
                     _ => None,
@@ -588,12 +590,7 @@ impl ObservationComparisons {
             } else {
                 Relation::NotEqual
             },
-            operands: operands.map(|operand| match operand {
-                MachineOperandView::Old(term) => ComparisonOperand::Written(term),
-                MachineOperandView::Shared(_) => {
-                    ComparisonOperand::Observation(operand.retain(format))
-                }
-            }),
+            operands: operands.map(|operand| ComparisonOperand::retain(format, operand)),
         };
         self.scaled_words.get(&key(&view))?.iter().next()
     }
@@ -676,26 +673,26 @@ impl ObservationComparisons {
 #[cfg(test)]
 mod compound_observation_lookup_tests {
     use super::*;
+    use crate::kernel::test_terms as terms;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
-
     #[test]
-    fn compound_sum_equalities_match_native_and_retained_carriers() {
+    fn compound_sum_equalities_match_machine_and_integer_observations() {
         use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             let _session = crate::kernel::VerificationSession::enter();
-            let sum = OldMachineTerm::written_binary(
+            let sum = terms::machine_binary(
                 format,
                 MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(991450)),
-                OldMachineTerm::constant_at32(format, 1),
+                terms::machine_variable(format, Variable(991450)),
+                KernelTerm::machine_word(format, 1),
             );
             let fact = |shared, second, truth| {
                 let leaf = |bound, truth| {
                     let native = StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
-                        sum.clone(),
-                        OldMachineTerm::constant_at32(format, bound),
+                        [&sum, &KernelTerm::machine_word(format, bound)]
+                            .map(MachineOperandView::Shared),
                     );
                     Proposition::condition_is(
                         if shared {
@@ -730,9 +727,12 @@ mod compound_observation_lookup_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
         let source = IntegerComparisonOperator::LessThan.written(
-            IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(991447)))
-                .unwrap()
-                .into(),
+            IntegerTerm::from_machine(
+                ty,
+                MachineOperandView::Shared(&terms::int32_variable(991447)),
+            )
+            .unwrap()
+            .into(),
             IntegerTerm::constant_i64(7).into(),
         );
         for truth in [false, true] {
@@ -765,7 +765,7 @@ mod compound_observation_lookup_tests {
         let ty = MachineIntegerType::Int32;
         let x = KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(991440));
         let root = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [x.clone(), x]);
-        let zero = OldMachineTerm::constant(0);
+        let zero = KernelTerm::int32_literal(0);
         for truth in [false, true] {
             for width in [4, 8] {
                 let source = StoredConditionTerm::written_offset_equal(
@@ -783,7 +783,7 @@ mod compound_observation_lookup_tests {
                             ty,
                             [
                                 MachineOperandView::Shared(&root),
-                                MachineOperandView::Old(&zero),
+                                MachineOperandView::Shared(&zero),
                             ],
                             truth,
                         )
@@ -804,40 +804,27 @@ mod compound_observation_lookup_tests {
 
     #[test]
     fn native_order_sources_retain_polarity_and_scope() {
+        use crate::kernel::MachineOperandView as V;
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-        use crate::kernel::{KernelTermImport, MachineOperandView as V};
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             for truth in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let operand = OldMachineTerm::written_binary(
+                let root = terms::machine_binary(
                     format,
                     MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(989101)),
-                    OldMachineTerm::var(Variable(989102)),
+                    terms::machine_variable(format, Variable(989101)),
+                    terms::machine_variable(format, Variable(989102)),
                 );
-                let bound = crate::kernel::machine_integer::range::constant_word(
-                    format,
-                    &num_bigint::BigInt::from(5),
-                )
-                .unwrap();
+                let bound = KernelTerm::machine_word(format, 5);
                 let native = StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
-                    operand.clone(),
-                    bound.clone(),
+                    [&root, &bound].map(V::Shared),
                 );
-                let root = KernelTermImport::default()
-                    .machine_arithmetic(format, &operand)
-                    .unwrap();
                 let query = condition_for_operand_views(
                     format,
                     CompareRelation::LessThan,
-                    [V::Shared(&root), V::Old(&bound)],
+                    [V::Shared(&root), V::Shared(&bound)],
                 );
                 let parent = PureFactContext::new();
                 let mut child = parent.clone();
@@ -857,7 +844,7 @@ mod compound_observation_lookup_tests {
                         truth,
                     )
                     .unwrap();
-                let keys = |view: &NativeComparisonView<'_>| {
+                let keys = |view: &NativeComparisonView| {
                     view.operands.each_ref().map(|operand| {
                         ScalarOperandKey::for_format(view.format, operand.operand_view())
                     })
@@ -868,11 +855,11 @@ mod compound_observation_lookup_tests {
                     "format={format:?} truth={truth}, raw literals={:?}, observed literals={:?}",
                     raw.operands
                         .each_ref()
-                        .map(|operand| operand.operand_view().literal()),
+                        .map(|operand| operand.operand_view().direct_literal()),
                     observed
                         .operands
                         .each_ref()
-                        .map(|operand| operand.operand_view().literal())
+                        .map(|operand| operand.operand_view().direct_literal())
                 );
                 let source = child
                     .selected_comparison_source(query.producer_view(), truth)
@@ -932,14 +919,14 @@ mod compound_observation_lookup_tests {
         assert!(!retained.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let native = StoredConditionTerm::int32_equal(
-            OldMachineTerm::logical_machine_binary(
+        let native = terms::root_condition::int32_equal(
+            terms::machine_binary(
                 ty,
                 MachineBinaryOp::Multiply,
-                OldMachineTerm::var(Variable(989001)),
-                OldMachineTerm::var(Variable(989002)),
+                terms::int32_variable(989001),
+                terms::int32_variable(989002),
             ),
-            OldMachineTerm::constant(u32::MAX),
+            terms::int32_literal(u32::MAX),
         );
         let native_guard = guard(native.clone(), false);
         let native_context = PureFactContext::new().assume_proposition(native_guard.clone());
@@ -967,12 +954,6 @@ impl PureFactContext {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
-        if let (MachineOperandView::Old(a), MachineOperandView::Old(b)) = (left, right) {
-            return self.exact_written_condition_value(&StoredConditionTerm::int32_equal(
-                a.clone(),
-                b.clone(),
-            ));
-        }
         let mut operands = [left, right].map(|operand| {
             if let Some(value) = operand.word32_constant() {
                 OperandKey::Constant(u128::from(value))
@@ -1046,11 +1027,14 @@ impl PureFactContext {
             use crate::kernel::machine_integer::comparison::{
                 machine_comparison_view, structural_boolean_comparison_view,
             };
+            // Native equality premises cannot answer an order query. Avoid
+            // interning the two endpoint observations when no index applies.
             if self.observation_comparisons.sources.is_empty()
-                && self
+                && (self
                     .observation_comparisons
                     .selected_native_equalities
                     .is_empty()
+                    || !matches!(condition.comparison(), Some((_, CompareRelation::Equal, _))))
             {
                 return None;
             }
@@ -1080,7 +1064,7 @@ impl PureFactContext {
         let order = !matches!(operator, Op::Equal | Op::NotEqual);
         let structural = || structural_comparison_from_integer_operands(operator, operands, truth);
         let native = || native_comparison_from_integer_operands(operator, operands, truth);
-        let exact = |view: &NativeComparisonView<'_>| {
+        let exact = |view: &NativeComparisonView| {
             let index = match view.format {
                 MachineIntegerType::Int32 => &self.signed_order_bounds,
                 MachineIntegerType::UInt32 => &self.uint32_order_bounds,
@@ -1133,14 +1117,12 @@ mod resource_relation_tests {
 }
 
 #[cfg(test)]
-mod machine_source_view_parity_tests {
+mod machine_source_key_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, Variable};
 
-    /// The observation key of a comparison is the same from its typed operand
-    /// views as from their exported written words.
     #[test]
-    fn typed_observation_key_matches_the_exported_key() {
+    fn typed_observation_keys_preserve_relation_orientation_and_polarity() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut checked = 0;
         for format in [
@@ -1165,7 +1147,7 @@ mod machine_source_view_parity_tests {
                 ),
                 KernelTerm::machine_word(format, 0),
                 KernelTerm::machine_word(format, 7),
-                KernelTerm::machine_word(format, format.format().mask()),
+                KernelTerm::machine_word(format, format.mask()),
             ];
             for left in &roots {
                 for right in &roots {
@@ -1189,7 +1171,7 @@ mod machine_source_view_parity_tests {
                         else {
                             continue;
                         };
-                        let (_, _, words) = condition.written_comparison_operands().unwrap();
+                        use CompareRelation as R;
                         for truth in [true, false] {
                             let directed = |operands| {
                                 let (relation, operands) =
@@ -1200,7 +1182,30 @@ mod machine_source_view_parity_tests {
                             };
                             assert_eq!(
                                 directed(views),
-                                directed(words.map(MachineOperandView::Old)),
+                                {
+                                    let (expected, reverse) = match (relation, truth) {
+                                        (R::Equal, true) => (Relation::Equal, false),
+                                        (R::Equal, false) => (Relation::NotEqual, false),
+                                        (R::LessThan, true) | (R::GreaterEqual, false) => {
+                                            (Relation::Less, false)
+                                        }
+                                        (R::LessEqual, true) | (R::GreaterThan, false) => {
+                                            (Relation::LessEqual, false)
+                                        }
+                                        (R::LessEqual, false) | (R::GreaterThan, true) => {
+                                            (Relation::Less, true)
+                                        }
+                                        (R::LessThan, false) | (R::GreaterEqual, true) => {
+                                            (Relation::LessEqual, true)
+                                        }
+                                    };
+                                    let mut original =
+                                        [left, right].map(MachineOperandView::Shared);
+                                    if reverse {
+                                        original.reverse();
+                                    }
+                                    operand_key(format, expected, original)
+                                },
                                 "{format:?} {relation:?} {truth} {left:?} {right:?}"
                             );
                             checked += 1;

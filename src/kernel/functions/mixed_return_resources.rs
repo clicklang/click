@@ -364,33 +364,25 @@ pub(super) fn fixed_memory_bound(expression: &ProgramExpression) -> Option<Progr
     let ProgramExpression::Value(value) = expression else {
         return None;
     };
-    let (format, word) = value.value().written_machine()?;
-    if format == MachineIntegerType::UInt64 {
-        use crate::kernel::{MachineOperandView, RetainedUInt64, StoredMachineTerm};
-
-        if !matches!(
-            word.written_literal_bits()?,
-            (MachineIntegerType::UInt64, _)
-        ) {
-            return None;
-        }
-        let retained = match word {
-            MachineOperandView::Old(word) => RetainedUInt64::from_exact_word(word.clone()),
-            MachineOperandView::Shared(root) => {
-                RetainedUInt64::from_stored(&StoredMachineTerm::from_root(root.clone())?)
-            }
-        };
-        return retained.map(ProgramValue::UInt64);
-    }
-    let word = word.written_input_view();
-    let (written, _) = word.written_literal_bits()?;
+    use crate::kernel::{MachineOperandView, RetainedInt32, RetainedUInt64};
+    let (format, root) = value.value().machine()?;
+    let root = match root.written_machine_slot() {
+        Some(slot) => slot.written_operand_root()?,
+        None => root,
+    };
+    let word = MachineOperandView::Shared(root);
+    let (written, bits) = word.written_literal_bits()?;
     match (format, written) {
         (MachineIntegerType::Int32, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
-            Some(crate::kernel::int32(word.literal()?))
+            let literal = word.literal_root()?.with_machine_observation_type(format);
+            RetainedInt32::from_exact_root(&literal).map(ProgramValue::Int32)
         }
-        (MachineIntegerType::Int64, MachineIntegerType::Int64) => Some(
-            ProgramValue::int64_literal(word.written_literal_bits()?.1 as i64),
-        ),
+        (MachineIntegerType::Int64, MachineIntegerType::Int64) => {
+            Some(ProgramValue::int64_literal(bits as i64))
+        }
+        (MachineIntegerType::UInt64, MachineIntegerType::UInt64) => {
+            RetainedUInt64::from_exact_root(word.literal_root()?).map(ProgramValue::UInt64)
+        }
         _ => None,
     }
 }

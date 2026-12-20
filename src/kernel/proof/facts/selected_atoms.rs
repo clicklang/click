@@ -47,7 +47,7 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                     .with_value(BitvectorEqualityAtomKey::Variable(*variable)),
                 KernelTermNode::MachineLiteral(_) => {
                     let mut atoms = PersistentSet::default();
-                    if let Some(atom) = root_atom(MachineOperandView::Shared(term)) {
+                    if let Some(atom) = root_atom(term) {
                         atoms = atoms.with_value(atom);
                     }
                     atoms
@@ -55,8 +55,9 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                 KernelTermNode::ApplicationCount(count) => PersistentSet::default().with_value(
                     BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
                 ),
-                KernelTermNode::MemoryLoad { .. } => PersistentSet::default()
-                    .with_value(root_atom(MachineOperandView::Shared(term)).expect("read atom")),
+                KernelTermNode::MemoryLoad { .. } => {
+                    PersistentSet::default().with_value(root_atom(term).expect("read atom"))
+                }
                 // Native conversions are opaque. Fold children are collected
                 // below with one query-local seen set.
                 KernelTermNode::ThreadHandle(_)
@@ -82,7 +83,7 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                     arguments: [left, right],
                     ..
                 }
-                | KernelTermNode::MachineIf {
+                | KernelTermNode::If {
                     arguments: [_, left, right],
                 } => {
                     if !finish {
@@ -125,7 +126,44 @@ pub(super) fn collect_predicate_word(
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
     seen: &mut BTreeSet<u64>,
 ) {
+    let mut pending = Vec::new();
+    collect_predicate_root(root, atoms, seen, &mut pending);
+    collect_pending(pending, atoms, seen);
+}
+
+fn collect_pending(
+    mut pending: Vec<KernelTerm>,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+) {
+    while let Some(child) = pending.pop() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return;
+        }
+        collect_predicate_root(&child, atoms, seen, &mut pending);
+    }
+}
+
+fn collect_predicate_root(
+    root: &KernelTerm,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+    pending: &mut Vec<KernelTerm>,
+) {
     if !seen.insert(root.id()) {
+        return;
+    }
+    if FloatOperandView::from_shared(root).is_some() {
+        collect_float_root(root, atoms, seen, pending);
+        return;
+    }
+    if matches!(
+        root.node(),
+        KernelTermNode::WrittenMachine(_)
+            | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::ImportedScalar(_)
+    ) {
+        collect_word_input(root, atoms, seen, pending);
         return;
     }
     let Some(written) = syntax_atoms(root) else {
@@ -145,7 +183,7 @@ pub(super) fn collect_predicate_word(
     }) {
         for (_, leaf) in leaves.iter() {
             match leaf.node() {
-                KernelTermNode::MachineIf {
+                KernelTermNode::If {
                     arguments: [guard, ..],
                 } => {
                     collect_condition_atoms(BooleanOperandView::Shared(guard), atoms, seen);
@@ -154,12 +192,34 @@ pub(super) fn collect_predicate_word(
                     collect_condition_atoms(BooleanOperandView::Shared(operand), atoms, seen);
                 }
                 KernelTermNode::IntegerToMachine { .. } | KernelTermNode::ApplicationCount(_) => {}
-                _ => {
-                    collect_bitvector_atoms(
-                        &MachineOperandView::Shared(leaf).written_predicate_operand(),
+                KernelTermNode::FloatConvert { operand, .. } => pending.push(operand.clone()),
+                // A machine match contributes its arm bodies. Its scrutinee
+                // and the arm declarations are outside the selected syntax.
+                KernelTermNode::Match(matched) => {
+                    for body in matched.arguments[1..].iter().rev() {
+                        if crate::instrumentation::deadline_exceeded_with_work(1) {
+                            return;
+                        }
+                        pending.push(body.clone());
+                    }
+                }
+                KernelTermNode::Fold(fold) => {
+                    pending.extend(fold.arguments.iter().rev().cloned());
+                }
+                KernelTermNode::IntegerAddress { address, .. } => {
+                    collect_pointer_bitvector_atoms(
+                        address.written().expect("address observation"),
                         atoms,
                     );
                 }
+                KernelTermNode::Call { name, .. } => {
+                    atoms.insert(machine_call_atom(name, leaf));
+                }
+                KernelTermNode::WrittenMachine(_)
+                | KernelTermNode::MachineObservationInput { .. } => {
+                    collect_word_input(leaf, atoms, seen, pending);
+                }
+                _ => unreachable!("machine conversion leaf"),
             }
         }
     }
@@ -179,6 +239,146 @@ pub(super) fn collect_predicate_word(
     }
 }
 
+fn collect_word_input(
+    root: &KernelTerm,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+    pending: &mut Vec<KernelTerm>,
+) {
+    let slot = if let KernelTermNode::MachineObservationInput { observation, .. } = root.node() {
+        let Some(slot) = observation.written_slot() else {
+            pending.push(observation.producer().clone());
+            return;
+        };
+        slot
+    } else if let Some((_, slots)) = root.node().written_word_slots() {
+        return collect_slots(slots, atoms, seen, pending);
+    } else if let Some(slot) = root.node().written_word_slot() {
+        slot
+    } else {
+        unreachable!("retained word input")
+    };
+    collect_slots(std::slice::from_ref(slot), atoms, seen, pending);
+}
+
+/// A written word call exposes its unsized arguments. A mixed call is an
+/// atom, so retain its argument identities without visiting their interiors.
+fn collect_slots(
+    slots: &[WrittenWordSlot],
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+    pending: &mut Vec<KernelTerm>,
+) {
+    use crate::kernel::{WrittenMachineLeaf as Leaf, WrittenWordSlot as Slot};
+    let atom = |leaf, atoms: &mut BTreeSet<_>| match leaf {
+        Leaf::Variable(variable) => {
+            atoms.insert(bitvector_variable_atom_key(&variable));
+            collect_load_address_atoms(variable, atoms, 0);
+        }
+        Leaf::Literal(MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) => {
+            atoms.insert(BitvectorEqualityAtomKey::Constant(bits as u32));
+        }
+        Leaf::Literal(..) | Leaf::ThreadHandle(_) => {}
+    };
+    let mut inputs: Vec<_> = slots.iter().rev().collect();
+    while let Some(slot) = inputs.pop() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return;
+        }
+        match slot {
+            Slot::Leaf(leaf, ..) => atom(leaf.leaf(), atoms),
+            Slot::Produced(producer) => pending.push(producer.operand_root().clone()),
+            Slot::Float(root) => pending.push(root.clone()),
+            Slot::Read(read, _) => {
+                let (point, address, kind) = read.written_read_parts();
+                atoms.insert(bitvector_read_atom_key(point, address, kind));
+                collect_pointer_bitvector_atoms(address, atoms);
+            }
+            Slot::Address(address, ..) => collect_pointer_bitvector_atoms(address, atoms),
+            Slot::BoolCast(_, guard, _) => {
+                collect_condition_atoms(guard.producer_view(), atoms, seen)
+            }
+            Slot::IntegerConversion(..) => {}
+            Slot::Call(call) => inputs.extend(call.parts().1.iter().rev()),
+            Slot::MixedCall(call) => {
+                let (name, arguments) = call.parts();
+                atoms.insert(BitvectorEqualityAtomKey::ClickFunctionApplication {
+                    name: name.into(),
+                    identity: SharedPureApplication::identity_for_written_slots(name, arguments),
+                });
+            }
+        }
+    }
+}
+
+/// Float predicates expose arithmetic, conversion sources, the guard and both
+/// arms. A Click call contributes only the key of the call itself.
+fn collect_float_root(
+    root: &KernelTerm,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+    pending: &mut Vec<KernelTerm>,
+) {
+    use KernelTermNode as Node;
+    match root.node() {
+        Node::Variable(variable) => {
+            atoms.insert(bitvector_variable_atom_key(variable));
+            collect_load_address_atoms(*variable, atoms, 0);
+        }
+        Node::FloatLiteral { carrier, bits } => {
+            if matches!(
+                carrier,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            ) {
+                atoms.insert(BitvectorEqualityAtomKey::Constant(*bits as u32));
+            }
+        }
+        Node::FloatRead(_) => {
+            let (point, address, kind) = root.float_read_parts().expect("float read");
+            atoms.insert(bitvector_read_atom_key(point, address, kind));
+            collect_pointer_bitvector_atoms(address, atoms);
+        }
+        Node::FloatNegate { operand } | Node::FloatConvert { operand, .. } => {
+            pending.push(operand.clone());
+        }
+        Node::FloatBinary { arguments, .. } => pending.extend(arguments.iter().rev().cloned()),
+        Node::If {
+            arguments: [guard, yes, no],
+        } => {
+            collect_condition_atoms(BooleanOperandView::Shared(guard), atoms, seen);
+            pending.extend([no.clone(), yes.clone()]);
+        }
+        Node::Match(matched) => {
+            for body in matched.arguments[1..].iter().rev() {
+                if crate::instrumentation::deadline_exceeded_with_work(1) {
+                    return;
+                }
+                pending.push(body.clone());
+            }
+        }
+        Node::FloatCall(call) => {
+            let arguments = call
+                .arguments
+                .iter()
+                .zip(call.shared_machine_arguments.iter().map(Option::as_ref));
+            atoms.insert(BitvectorEqualityAtomKey::ClickFunctionApplication {
+                name: call.name.clone(),
+                identity: SharedPureApplication::identity_for_argument_roots(&call.name, arguments)
+                    .expect("typed float call arguments"),
+            });
+        }
+        Node::ImportedScalar(_) => collect_word_input(root, atoms, seen, pending),
+        Node::ObservedArgument(_) | Node::CallArgument(_) | Node::NativeDescriptor(_) => {
+            pending.push(
+                FloatOperandView::argument_root(root)
+                    .expect("retained float argument")
+                    .clone(),
+            );
+        }
+        _ => unreachable!("float predicate operand"),
+    }
+}
+
 fn collect_in(
     machine: &SharedMachineIntegerTerm,
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
@@ -186,7 +386,19 @@ fn collect_in(
     inside_fold: bool,
 ) {
     let Some(root) = machine.shared_operand() else {
-        collect_bitvector_atoms(machine.value(), atoms);
+        let mut visited = BTreeSet::new();
+        if let Some(slot) = machine.written_slot() {
+            let mut pending = Vec::new();
+            collect_slots(
+                std::slice::from_ref(slot),
+                atoms,
+                &mut visited,
+                &mut pending,
+            );
+            collect_pending(pending, atoms, &mut visited);
+        } else {
+            collect_predicate_word(machine.producer(), atoms, &mut visited);
+        }
         return;
     };
     if !seen.insert((root.id(), inside_fold)) {
@@ -230,11 +442,8 @@ fn collect_in(
                     collect_in(&child, atoms, seen, true);
                 }
             }
-            if inside_fold && matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-                // Preserve the existing selected fold-body native traversal.
-                let native = crate::kernel::KernelTermExport::machine(leaf)
-                    .expect("float conversion in machine fold");
-                collect_bitvector_atoms(&native, atoms);
+            if inside_fold && let KernelTermNode::FloatConvert { operand, .. } = leaf.node() {
+                collect_predicate_word(operand, atoms, &mut BTreeSet::new());
             }
             if inside_fold {
                 // Native folds visited these children before migration.
@@ -276,49 +485,69 @@ fn collect_fold_conversion_leaf_atoms(
         KernelTermNode::IntegerAddress { address, .. } => {
             collect_pointer_bitvector_atoms(address.written().expect("address observation"), atoms)
         }
-        KernelTermNode::Call { name, arguments }
-            if matches!(leaf.ty(), KernelType::Program(ty)
-                if MachineIntegerType::from_program_type(*ty).is_some()) =>
+        KernelTermNode::Call { name, .. } if matches!(leaf.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) =>
         {
-            atoms.insert(click_function_atom_key(
-                name,
-                &KernelTermExport::default().machine_call_arguments(arguments),
-            ));
+            atoms.insert(machine_call_atom(name, leaf));
         }
-        _ => {
-            if let Some(word) = leaf.retained_machine_input() {
-                collect_bitvector_atoms(word, atoms);
-            }
+        KernelTermNode::WrittenMachine(_) | KernelTermNode::MachineObservationInput { .. } => {
+            collect_predicate_word(leaf, atoms, &mut BTreeSet::new());
         }
+        _ => {}
     }
 }
 
-pub(super) fn root_atom(operand: MachineOperandView<'_>) -> Option<BitvectorEqualityAtomKey> {
-    match operand {
-        MachineOperandView::Old(term) => bitvector_equality_atom_key(term),
-        MachineOperandView::Shared(root) => match root.node() {
-            KernelTermNode::ApplicationCount(count) => Some(
-                BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
-            ),
-            KernelTermNode::Variable(variable) => {
-                Some(BitvectorEqualityAtomKey::Variable(*variable))
-            }
-            KernelTermNode::MachineLiteral(_) => operand
-                .written_word32()
-                .map(BitvectorEqualityAtomKey::Constant),
-            KernelTermNode::MemoryLoad { .. } => {
-                let (point, address, kind) =
-                    root.written_read_descriptor().expect("read descriptor");
-                Some(bitvector_read_atom_key(point, &address, kind))
-            }
-            _ => None,
-        },
+pub(super) fn root_atom(root: &KernelTerm) -> Option<BitvectorEqualityAtomKey> {
+    match root.node() {
+        KernelTermNode::ApplicationCount(count) => Some(
+            BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
+        ),
+        KernelTermNode::Variable(variable) => Some(BitvectorEqualityAtomKey::Variable(*variable)),
+        KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(root)
+            .written_word32()
+            .map(BitvectorEqualityAtomKey::Constant),
+        KernelTermNode::MemoryLoad { .. } => {
+            let (point, address, kind) = root.written_read_descriptor().expect("read descriptor");
+            Some(bitvector_read_atom_key(point, &address, kind))
+        }
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{
+        binary, click_call, int32_fold_node, int32_literal, int32_var, integer_observation,
+        integer_to_machine, machine_arithmetic, machine_if, read_root, root_condition, scale_int32,
+        shared_machine, uint32_literal, uint64_literal, uint64_var,
+    };
+
+    /// The atoms of a golden set that have no fixed spelling: the literal
+    /// and variable atoms, then the number of pointer-read sources and of
+    /// load-band variables, then the called names.
+    fn summary(
+        atoms: &BTreeSet<BitvectorEqualityAtomKey>,
+    ) -> (
+        BTreeSet<BitvectorEqualityAtomKey>,
+        usize,
+        usize,
+        Vec<String>,
+    ) {
+        let (mut plain, mut reads, mut loads, mut calls) = (BTreeSet::new(), 0, 0, Vec::new());
+        for atom in atoms {
+            match atom {
+                BitvectorEqualityAtomKey::PointerReadSource(_) => reads += 1,
+                BitvectorEqualityAtomKey::Variable(variable) if variable.0 >= 1 << 40 => loads += 1,
+                BitvectorEqualityAtomKey::ClickFunctionApplication { name, .. } => {
+                    calls.push(name.clone())
+                }
+                other => {
+                    plain.insert(other.clone());
+                }
+            }
+        }
+        (plain, reads, loads, calls)
+    }
 
     #[test]
     fn selected_read_atoms_match_native_keys_without_opening_the_leaf() {
@@ -330,14 +559,14 @@ mod tests {
             (MachineIntegerType::Int64, LoadKind::Bits64),
             (MachineIntegerType::Int32, LoadKind::Int32),
         ] {
-            let word = OldMachineTerm::read_named(point.clone(), address.clone(), kind);
-            let expected = bitvector_equality_atom_key(&word).unwrap();
-            let term = KernelTermImport::default().machine(format, &word);
+            let term = read_root(format, point.clone(), address.clone(), kind);
             assert!(!term.has_cached_machine_leaf());
-            assert_eq!(
-                root_atom(MachineOperandView::Shared(&term)),
-                Some(expected.clone())
-            );
+            let expected = root_atom(&term).unwrap();
+            assert!(matches!(
+                expected,
+                BitvectorEqualityAtomKey::MemoryLoad { memory: source, .. }
+                    if source == memory.arena_id()
+            ));
             let atoms = syntax_atoms(&term).expect("read atoms");
             assert_eq!(atoms.iter().collect::<Vec<_>>(), vec![&expected]);
             assert!(!term.has_cached_machine_leaf());
@@ -360,17 +589,12 @@ mod tests {
             LoadKind::Int32,
         )
         .unwrap();
-        let mut import = KernelTermImport::default();
-        let guard = import.stored_condition(&StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(guard_name),
-            OldMachineTerm::constant(0),
-        ));
+        let guard =
+            root_condition::int32_equal(int32_var(guard_name), int32_literal(0)).kernel_operand();
         let yes =
             KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, format, format, read);
-        let no_guard = import.stored_condition(&StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(arm_name),
-            OldMachineTerm::constant(7),
-        ));
+        let no_guard =
+            root_condition::int32_equal(int32_var(arm_name), int32_literal(7)).kernel_operand();
         let no = KernelTerm::bool_cast(format, no_guard).unwrap();
         let choice = KernelTerm::machine_if_shared(format, [guard, yes, no]);
         let comparison = StoredConditionTerm::written_machine_comparison(
@@ -378,7 +602,7 @@ mod tests {
             CompareRelation::Equal,
             [
                 MachineOperandView::Shared(&choice),
-                MachineOperandView::Old(&OldMachineTerm::constant(9)),
+                MachineOperandView::Shared(&int32_literal(9)),
             ],
         );
         let exports = KernelTermExport::machine_export_count();
@@ -394,11 +618,7 @@ mod tests {
         assert!(queried.iter().any(|atom| matches!(atom,
             BitvectorEqualityAtomKey::MemoryLoad { memory: source, .. } if *source == memory.arena_id()
         )));
-
-        let mut written = BTreeSet::new();
-        collect_bitvector_atoms(&KernelTermExport::machine(&choice).unwrap(), &mut written);
-        collect_bitvector_atoms(&OldMachineTerm::constant(9), &mut written);
-        assert_eq!(queried, written);
+        assert!(queried.contains(&BitvectorEqualityAtomKey::Constant(9)));
     }
 
     #[test]
@@ -415,10 +635,7 @@ mod tests {
             )],
         );
         let comparison =
-            KernelTermImport::default().stored_condition(&StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(visible),
-                OldMachineTerm::constant(0),
-            ));
+            root_condition::int32_equal(int32_var(visible), int32_literal(0)).kernel_operand();
         let root = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
         let fact =
             Proposition::ConditionIs(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
@@ -432,9 +649,7 @@ mod tests {
     fn integer_comparisons_select_word_atoms_without_exporting_the_predicate() {
         let _session = VerificationSession::enter();
         let variable = Variable(1005410);
-        let observed =
-            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(variable))
-                .unwrap();
+        let observed = integer_observation(MachineIntegerType::Int32, int32_var(variable)).unwrap();
         for operator in [
             IntegerComparisonOperator::Equal,
             IntegerComparisonOperator::NotEqual,
@@ -456,14 +671,160 @@ mod tests {
     }
 
     #[test]
+    fn written_predicates_expose_word_slots_but_keep_mixed_calls_opaque() {
+        let _session = VerificationSession::enter();
+        let (x, y) = (Variable(1005411), Variable(1005412));
+        let format = MachineIntegerType::Int32;
+        let words =
+            test_terms::nested_word_call(format, "f", "g", [int32_var(x), int32_literal(7)]);
+        let observation = test_terms::selected_word_call(format, &words);
+        let args = vec![PureFunctionArgument::from(test_terms::int32_value(
+            int32_var(y),
+        ))];
+        let call = test_terms::written_mixed_call(
+            format,
+            "hidden",
+            args.clone(),
+            DeclaredResultType::int32(),
+        );
+        let predicate =
+            root_condition::written_comparison(format, CompareRelation::Equal, [&words, &call]);
+        let visible = BTreeSet::from([
+            BitvectorEqualityAtomKey::Variable(x),
+            BitvectorEqualityAtomKey::Constant(7),
+        ]);
+        let exports = KernelTermExport::machine_export_count();
+        let mut selected = BTreeSet::new();
+        collect(&observation, &mut selected);
+        assert_eq!(selected, visible);
+        let mut atoms = BTreeSet::new();
+        collect_condition_bitvector_atoms(predicate.producer_view(), &mut atoms);
+        let mut expected = visible;
+        expected.insert(click_function_atom_key("hidden", &args));
+        assert_eq!(atoms, expected);
+        let mut indexed = BTreeSet::new();
+        collect_equality_atoms(&predicate, &mut indexed);
+        assert_eq!(indexed, expected);
+        assert!(!words.node().written_call_has_native_output());
+        assert!(
+            !call
+                .node()
+                .written_word_mixed_call()
+                .unwrap()
+                .has_native_output()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn float_predicate_atoms_visit_visible_inputs_and_keep_call_arguments_opaque() {
+        let _session = VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let [flag, source, hidden, base] = [1005401, 1005402, 1005403, 1005404].map(Variable);
+            let ty = format.program_type();
+            let cast = KernelTerm::numeric_float_convert(ty, ProgramType::Int32, int32_var(source))
+                .unwrap();
+            let address = Address::symbolic(base);
+            let point = ProgramPoint::of_memory(&SymbolicMemory::new());
+            let read = KernelTerm::float_read(format, point, address.shared().clone());
+            let sum = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [read.clone(), cast.clone()],
+            )
+            .unwrap();
+            let call =
+                KernelTerm::float_call(format, "opaque".into(), vec![(int32_var(hidden), None)]);
+            let guard = root_condition::written_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&int32_var(flag), &int32_literal(8)],
+            );
+            let value = KernelTerm::written_conditional([
+                guard.kernel_operand(),
+                sum.clone(),
+                call.clone(),
+            ])
+            .expect("type-preserving conditional");
+            let predicate =
+                KernelTerm::float_classify(format, FloatClassification::Finite, value.clone())
+                    .unwrap();
+            let exports = (
+                KernelTermExport::float_export_count(),
+                KernelTermExport::machine_export_count(),
+            );
+            let mut atoms = BTreeSet::new();
+            collect_condition_bitvector_atoms(BooleanOperandView::Shared(&predicate), &mut atoms);
+            for variable in [flag, source, base] {
+                assert!(atoms.contains(&BitvectorEqualityAtomKey::Variable(variable)));
+            }
+            let (point, address, kind) = read.float_read_parts().unwrap();
+            assert!(atoms.contains(&bitvector_read_atom_key(point, address, kind)));
+            assert!(atoms.contains(&BitvectorEqualityAtomKey::Constant(8)));
+            assert_eq!(summary(&atoms).3, ["opaque"]);
+            assert!(!atoms.contains(&BitvectorEqualityAtomKey::Variable(hidden)));
+            assert_eq!(
+                (
+                    KernelTermExport::float_export_count(),
+                    KernelTermExport::machine_export_count()
+                ),
+                exports
+            );
+            for root in [&read, &sum, &cast, &call, &value] {
+                assert!(!root.has_cached_machine_leaf());
+            }
+        }
+    }
+
+    #[test]
+    fn float_call_atoms_use_the_selected_carrier_and_keep_array_arguments_cold() {
+        use crate::kernel::{KernelTermExport, Pointer};
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(1005415);
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1005416)),
+            ProgramType::Int32.ptr(),
+        );
+        let root = KernelTerm::shared_pointer_value(pointer.shared().clone());
+        let array =
+            KernelTerm::shared_array_reference(None, root.clone(), ProgramType::Int32).unwrap();
+        let expected = click_function_atom_key(
+            "from_array",
+            &[
+                PureFunctionArgument::from(test_terms::int32_value(int32_var(variable))),
+                PureFunctionArgument::ArrayRef {
+                    point: None,
+                    pointer: ProgramValue::Pointer(pointer),
+                    element_type: ProgramType::Int32,
+                },
+            ],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let value = KernelTerm::variable(KernelType::Program(ty.program_type()), variable);
+            let carrier = SharedMachineIntegerTerm::from_shared(ty, value.clone()).unwrap();
+            let call = KernelTerm::float_call(
+                KernelFloatType::Float32,
+                "from_array".into(),
+                vec![(value, Some(carrier)), (array.clone(), None)],
+            );
+            let mut atoms = BTreeSet::new();
+            collect_float_root(&call, &mut atoms, &mut BTreeSet::new(), &mut Vec::new());
+            assert_eq!(atoms.len(), 1);
+            assert_eq!(atoms.contains(&expected), ty == MachineIntegerType::Int32);
+        }
+        assert!(!root.has_cached_native_argument() && !array.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn retained_float_conversion_preserves_opaque_atom_policy() {
         let _session = VerificationSession::enter();
-        let native = OldMachineTerm::opaque_conversion(
-            "c_float32_to_int32",
-            OldMachineTerm::var(Variable(1005399)),
-        );
+        let source =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(1005399));
         let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+            KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, source)
+                .unwrap();
         let common =
             SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, root).unwrap();
         let mut actual = BTreeSet::new();
@@ -474,26 +835,43 @@ mod tests {
     #[test]
     fn shared_match_atom_selection_keeps_native_conditional_guards() {
         let _session = VerificationSession::enter();
-        let native = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(crate::kernel::KernelMatch::test_scrutinee(vec![])),
-            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: OldMachineTerm::If {
-                    condition: StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(1005397)),
-                        OldMachineTerm::var(Variable(1005398)),
-                    ),
-                    then_term: Box::new(OldMachineTerm::constant(1)),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                },
-            }],
-        };
-        let mut expected = BTreeSet::new();
-        collect_bitvector_atoms(&native, &mut expected);
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+        let mut import = KernelTermImport::default();
+        let scrutinee = import.algebraic(&crate::kernel::KernelMatch::test_scrutinee(vec![]));
+        let body = machine_if(
+            &root_condition::int32_equal(
+                int32_var(Variable(1005397)),
+                int32_var(Variable(1005398)),
+            ),
+            int32_literal(1),
+            int32_literal(0),
+        );
+        let arm = crate::kernel::KernelMatchArm::import(
+            &mut import,
+            "Arm",
+            &[],
+            body,
+            &Default::default(),
+        );
+        let root = crate::kernel::KernelMatch::fixture(
+            KernelType::Program(ProgramType::Int32),
+            scrutinee,
+            vec![arm],
+        )
+        .unwrap()
+        .into_term();
+        let expected = BTreeSet::from([
+            BitvectorEqualityAtomKey::Constant(0),
+            BitvectorEqualityAtomKey::Constant(1),
+            BitvectorEqualityAtomKey::Variable(Variable(1005397)),
+            BitvectorEqualityAtomKey::Variable(Variable(1005398)),
+        ]);
+        let exports = KernelTermExport::machine_export_count();
+        let matches = crate::kernel::KernelMatch::scalar_output_count();
+        let mut selected = BTreeSet::new();
+        collect_predicate_word(&root, &mut selected, &mut BTreeSet::new());
+        assert_eq!(selected, expected);
+        assert_eq!(crate::kernel::KernelMatch::scalar_output_count(), matches);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let common =
             SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, root).unwrap();
         let mut actual = BTreeSet::new();
@@ -504,30 +882,40 @@ mod tests {
 
     #[test]
     fn shared_fold_atom_selection_keeps_call_bodies_opaque() {
-        use crate::kernel::{KernelTermExport, KernelTermImport};
+        use crate::kernel::KernelTermExport;
         let _session = VerificationSession::enter();
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(Variable(1005390))),
-            initial: Box::new(OldMachineTerm::constant(0)),
-            accumulator: Variable(1005391),
-            item: Variable(1005392),
-            body: Box::new(OldMachineTerm::ClickFunctionApplication {
-                name: "opaque_body".into(),
-                arguments: vec![PureFunctionArgument::Value(
+        let root = int32_fold_node(
+            int32_literal(0),
+            int32_var(Variable(1005390)),
+            int32_literal(0),
+            Variable(1005391),
+            Variable(1005392),
+            click_call(
+                "opaque_body",
+                vec![PureFunctionArgument::from(
                     crate::kernel::test_terms::int32_variable_value(1005393),
                 )],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            }),
-        };
-        let mut expected = BTreeSet::new();
-        collect_bitvector_atoms(&native, &mut expected);
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+                crate::kernel::DeclaredResultType::int32(),
+            ),
+        );
+        let expected = BTreeSet::from([
+            BitvectorEqualityAtomKey::Constant(0),
+            BitvectorEqualityAtomKey::Variable(Variable(1005390)),
+        ]);
+        let mut selected = BTreeSet::new();
+        collect_predicate_word(&root, &mut selected, &mut BTreeSet::new());
+        assert_eq!(
+            summary(&selected),
+            (expected.clone(), 0, 0, vec!["opaque_body".to_owned()])
+        );
         let value = SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap();
         let before = KernelTermExport::machine_export_count();
         let mut actual = BTreeSet::new();
         collect(&value, &mut actual);
-        assert_eq!(actual, expected);
+        assert_eq!(
+            summary(&actual),
+            (expected, 0, 0, vec!["opaque_body".to_owned()])
+        );
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
@@ -539,19 +927,18 @@ mod tests {
         };
         let _session = VerificationSession::enter();
         let int32 = MachineIntegerType::Int32;
-        let pointer = Address::symbolic(Variable(1005395)).with_offset(
-            crate::kernel::AddressOffset::scale_int32(OldMachineTerm::var(Variable(1005396)), 4),
-        );
+        let pointer = Address::symbolic(Variable(1005395))
+            .with_offset(scale_int32(int32_var(Variable(1005396)), 4));
         let address = KernelTerm::numeric_address_term(
             MachineIntegerType::UInt64,
             &pointer,
             AddressObjectClass::NONE,
         );
-        let application = SharedPureApplication::intern_fixture(
+        let application = SharedPureApplication::slot_fixture(
             "opaque_body".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::int32_variable(
-                Variable(1005397),
-            ))],
+            &[crate::kernel::ApplicationSlot::scalar_fixture(
+                ProgramValue::int32_variable(Variable(1005397)),
+            )],
         );
         let mut import = KernelTermImport::default();
         let call = import.machine_call(int32, &application);
@@ -568,8 +955,8 @@ mod tests {
                 call.clone(),
             ],
         );
-        let zero = import.machine(int32, &OldMachineTerm::constant(0));
-        let end = import.machine(int32, &OldMachineTerm::var(Variable(1005398)));
+        let zero = int32_literal(0);
+        let end = int32_var(Variable(1005398));
         let root = KernelFold::new(
             KernelFoldIndex::Int32,
             Variable(1005399),
@@ -579,13 +966,20 @@ mod tests {
         .unwrap()
         .into_term();
         assert!(matches!(call.node(), KernelTermNode::Call { .. }));
-        let mut expected = BTreeSet::new();
-        collect_bitvector_atoms(&KernelTermExport::machine(&root).unwrap(), &mut expected);
+        let expected = BTreeSet::from([
+            BitvectorEqualityAtomKey::Constant(0),
+            BitvectorEqualityAtomKey::Variable(Variable(1005395)),
+            BitvectorEqualityAtomKey::Variable(Variable(1005396)),
+            BitvectorEqualityAtomKey::Variable(Variable(1005398)),
+        ]);
         let value = SharedMachineIntegerTerm::from_shared(int32, root).unwrap();
         let before = KernelTermExport::machine_export_count();
         let mut actual = BTreeSet::new();
         collect(&value, &mut actual);
-        assert_eq!(actual, expected);
+        assert_eq!(
+            summary(&actual),
+            (expected, 1, 0, vec!["opaque_body".to_owned()])
+        );
         assert!(actual.contains(&BitvectorEqualityAtomKey::Variable(Variable(1005396))));
         assert_eq!(KernelTermExport::machine_export_count(), before);
         assert!(!address.has_cached_machine_leaf());
@@ -593,23 +987,61 @@ mod tests {
     }
 
     #[test]
+    fn guarded_call_atoms_share_the_selected_identity_and_keep_argument_widths() {
+        let _session = VerificationSession::enter();
+        let name = "guarded_call_atom";
+        let id = Variable(1005413);
+        let application = crate::kernel::SharedPureApplication::intern_carried(
+            name.into(),
+            vec![PureFunctionArgument::from(
+                crate::kernel::test_terms::int32_value(int32_var(id)),
+            )],
+            DeclaredResultType::int32(),
+        );
+        let source = crate::kernel::KernelTermImport::click_call_root(
+            crate::kernel::MachineIntegerType::Int32,
+            &application,
+        );
+        let [signed, unsigned] = [ProgramType::Int32, ProgramType::UInt32].map(|ty| {
+            KernelTerm::fixture_call(
+                KernelType::Program(ProgramType::Int32),
+                name.into(),
+                vec![KernelTerm::variable(KernelType::Program(ty), id)],
+            )
+        });
+        let exports = KernelTermExport::machine_export_count();
+        let key = |root| guarded_implication_operand_atom(root).unwrap();
+        assert_eq!(key(&source), key(&signed));
+        assert_ne!(key(&source), key(&unsigned));
+        assert!(
+            !source
+                .captured_machine_application()
+                .unwrap()
+                .has_native_call_output()
+        );
+        assert!(!signed.has_exported_machine_leaf() && !unsigned.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn ordinary_shared_atom_selection_does_not_adopt_fold_leaf_rules() {
         let _session = VerificationSession::enter();
-        let call = OldMachineTerm::ClickFunctionApplication {
-            name: "ordinary_opaque_call".into(),
-            arguments: vec![PureFunctionArgument::Value(
-                crate::kernel::test_terms::int32_variable_value(1005394),
-            )],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let call_atom = bitvector_equality_atom_key(&call).expect("opaque call atom");
-        let native = OldMachineTerm::written_binary(
+        let arguments = vec![PureFunctionArgument::from(
+            crate::kernel::test_terms::int32_variable_value(1005394),
+        )];
+        let call_atom = click_function_atom_key("ordinary_opaque_call", &arguments);
+        let call = click_call(
+            "ordinary_opaque_call",
+            arguments,
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let native = binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
             call,
-            OldMachineTerm::constant(1),
+            int32_literal(1),
         );
-        let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, native);
+        let machine = shared_machine(MachineIntegerType::Int32, native);
         assert!(machine.shared_operand().is_some());
         let mut atoms = BTreeSet::new();
         collect(&machine, &mut atoms);
@@ -625,7 +1057,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(1005300)),
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(1005301)), 4),
+            scale_int32(int32_var(Variable(1005301)), 4),
         );
         let memory = intern_memory(SymbolicMemory::new());
         let load = crate::kernel::eval::load_variable_for_cell(
@@ -633,41 +1065,52 @@ mod tests {
             &pointer,
             LoadKind::Int32,
         );
-        let conversion = OldMachineTerm::IntegerToMachine {
-            destination: MachineIntegerType::Int32,
-            value: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let conversion = integer_to_machine(
+            MachineIntegerType::Int32,
+            IntegerTerm::Machine(shared_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::var(Variable(1005302)),
-            ))
-            .into(),
-        };
-        let native = OldMachineTerm::written_binary(
+                int32_var(Variable(1005302)),
+            )),
+        );
+        // The registered load is its structural read, as importing its
+        // variable spelled it.
+        let (load_point, load_pointer) =
+            crate::kernel::registered_load_point_for_variable(&load).expect("registered load");
+        let read = crate::kernel::test_terms::read_word(load_point, load_pointer, LoadKind::Int32);
+        let read_atom = root_atom(&read).expect("read atom");
+        let native = binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(load),
-            OldMachineTerm::written_binary(
+            read,
+            binary(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Multiply,
                 conversion,
-                OldMachineTerm::uint32_constant(7),
+                uint32_literal(7),
             ),
         );
-        let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, native.clone());
+        let machine = shared_machine(MachineIntegerType::Int32, native);
         assert!(machine.shared_operand().is_some());
-        let mut expected = BTreeSet::new();
-        collect_bitvector_atoms(&native, &mut expected);
+        let expected = BTreeSet::from([
+            BitvectorEqualityAtomKey::Constant(7),
+            BitvectorEqualityAtomKey::Variable(Variable(1005300)),
+            BitvectorEqualityAtomKey::Variable(Variable(1005301)),
+            read_atom,
+        ]);
         let exports = KernelTermExport::machine_export_count();
         let mut found = BTreeSet::new();
         collect(&machine, &mut found);
-        assert_eq!(found, expected);
+        assert_eq!(summary(&found), (expected, 1, 0, Vec::new()));
         assert!(found.contains(&BitvectorEqualityAtomKey::Variable(Variable(1005301))));
         assert!(found.contains(&BitvectorEqualityAtomKey::Constant(7)));
         assert!(!found.contains(&BitvectorEqualityAtomKey::Variable(Variable(1005302))));
-        let wide = SharedMachineIntegerTerm::intern(
+        let wide = shared_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::uint64_add(
-                OldMachineTerm::var(Variable(1005303)),
-                OldMachineTerm::uint64_constant(7),
+            machine_arithmetic(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                uint64_var(Variable(1005303)),
+                uint64_literal(7),
             ),
         );
         let mut wide_atoms = BTreeSet::new();

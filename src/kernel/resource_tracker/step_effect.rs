@@ -197,93 +197,48 @@ pub(in crate::kernel) fn separation_check(
     step: &MemoryDerivation,
     resource: TrackedResource<'_>,
 ) -> SeparationCheck {
-    match resource {
-        TrackedResource::Cell { .. } => match step {
-            MemoryDerivation::BranchJoin { .. }
-            | MemoryDerivation::CallHavoc { .. }
-            | MemoryDerivation::LoopHavoc {
-                mutable_ranges: Some(_),
-                ..
-            } => SeparationCheck::RangeDisjointness,
-            MemoryDerivation::LoopHavoc {
-                mutable_ranges: None,
-                ..
-            } => SeparationCheck::NoCheckedWriteSet,
-            MemoryDerivation::HeapFreed { .. }
-            | MemoryDerivation::ContractAllocationRetired { .. } => {
-                SeparationCheck::HeapAllocationSeparation
-            }
-            MemoryDerivation::Store { .. }
-            | MemoryDerivation::RepresentationWrite { .. }
-            | MemoryDerivation::CellsSeeded { .. }
-            | MemoryDerivation::BlockDeclared { .. }
-            | MemoryDerivation::HeapAllocated { .. }
-            | MemoryDerivation::HeapAllocationPending { .. }
-            | MemoryDerivation::HeapAllocationFailed { .. }
-            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
-            | MemoryDerivation::ObjectInitializationRecorded { .. }
-            | MemoryDerivation::CellObserved { .. }
-            | MemoryDerivation::CellsForgotten { .. }
-            | MemoryDerivation::LocalLifetimeEnded { .. } => SeparationCheck::PointerDistinctness,
-        },
-        // A block's footprint is everything the object contains, so one check
-        // covers its size, liveness and heap status as well as its cells;
-        // only a store has a single address to be distinct from.
-        TrackedResource::Block(_) => match step {
-            MemoryDerivation::Store { .. }
-            | MemoryDerivation::RepresentationWrite { .. }
-            | MemoryDerivation::CellsSeeded { .. } => SeparationCheck::PointerDistinctness,
-            MemoryDerivation::BlockDeclared { .. }
-            | MemoryDerivation::HeapAllocated { .. }
-            | MemoryDerivation::HeapAllocationPending { .. }
-            | MemoryDerivation::HeapAllocationFailed { .. }
-            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
-            | MemoryDerivation::ObjectInitializationRecorded { .. }
-            | MemoryDerivation::CellObserved { .. }
-            | MemoryDerivation::CellsForgotten { .. }
-            | MemoryDerivation::LocalLifetimeEnded { .. }
-            | MemoryDerivation::HeapFreed { .. }
-            | MemoryDerivation::ContractAllocationRetired { .. }
-            | MemoryDerivation::BranchJoin { .. }
-            | MemoryDerivation::CallHavoc { .. }
-            | MemoryDerivation::LoopHavoc { .. } => SeparationCheck::WholeBlockAgreement,
-        },
-        // A footprint is a list of byte ranges, so the check is always "is the
-        // step's own write set outside all of them"; only the two kinds that
-        // name no write set at all answer otherwise.
-        TrackedResource::Ranges(_) | TrackedResource::AnyMemory => match step {
-            MemoryDerivation::LoopHavoc {
-                mutable_ranges: None,
-                ..
-            } => SeparationCheck::NoCheckedWriteSet,
-            MemoryDerivation::HeapFreed { .. }
-            | MemoryDerivation::ContractAllocationRetired { .. } => {
-                SeparationCheck::HeapAllocationSeparation
-            }
-            MemoryDerivation::Store { .. }
-            | MemoryDerivation::RepresentationWrite { .. }
-            | MemoryDerivation::CellsSeeded { .. }
-            | MemoryDerivation::BlockDeclared { .. }
-            | MemoryDerivation::HeapAllocated { .. }
-            | MemoryDerivation::HeapAllocationPending { .. }
-            | MemoryDerivation::HeapAllocationFailed { .. }
-            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
-            | MemoryDerivation::ObjectInitializationRecorded { .. }
-            | MemoryDerivation::CellObserved { .. }
-            | MemoryDerivation::CellsForgotten { .. }
-            | MemoryDerivation::LocalLifetimeEnded { .. }
-            | MemoryDerivation::BranchJoin { .. }
-            | MemoryDerivation::CallHavoc { .. }
-            | MemoryDerivation::LoopHavoc {
-                mutable_ranges: Some(_),
-                ..
-            } => SeparationCheck::RangeDisjointness,
-        },
-        // No separation check carries a model field across a memory edge,
-        // because no memory edge is between them; see `affects`.
+    use MemoryDerivation as Step;
+    use SeparationCheck::*;
+    let ordinary_check = match resource {
+        // For a block, only a direct write has a single address to distinguish.
+        TrackedResource::Block(_) => {
+            return match step {
+                Step::Store { .. }
+                | Step::RepresentationWrite { .. }
+                | Step::CellsSeeded { .. } => PointerDistinctness,
+                _ => WholeBlockAgreement,
+            };
+        }
+        TrackedResource::Cell { .. } => PointerDistinctness,
+        TrackedResource::Ranges(_) | TrackedResource::AnyMemory => RangeDisjointness,
         TrackedResource::ModelField { .. } => {
             unreachable!("a saved-state resource is answered by `same_at_states`, not by a walk")
         }
+    };
+    match step {
+        Step::BranchJoin { .. }
+        | Step::CallHavoc { .. }
+        | Step::LoopHavoc {
+            mutable_ranges: Some(_),
+            ..
+        } => RangeDisjointness,
+        Step::LoopHavoc {
+            mutable_ranges: None,
+            ..
+        } => NoCheckedWriteSet,
+        Step::HeapFreed { .. } | Step::ContractAllocationRetired { .. } => HeapAllocationSeparation,
+        Step::Store { .. }
+        | Step::RepresentationWrite { .. }
+        | Step::CellsSeeded { .. }
+        | Step::BlockDeclared { .. }
+        | Step::HeapAllocated { .. }
+        | Step::HeapAllocationPending { .. }
+        | Step::HeapAllocationFailed { .. }
+        | Step::ContractAllocationClaimsChanged { .. }
+        | Step::ObjectInitializationRecorded { .. }
+        | Step::CellObserved { .. }
+        | Step::CellsForgotten { .. }
+        | Step::LocalLifetimeEnded { .. } => ordinary_check,
     }
 }
 
@@ -407,8 +362,8 @@ fn cell_effect(
                 && let Some(bytes) = bytes
                 && let Some(size) = step
                     .base()
-                    .block_size(block)
-                    .and_then(|size| size.as_const())
+                    .block_allocation_size(block)
+                    .and_then(|size| size.constant_bytes())
                 && let Some(MemoryDagHopJustification::StoreSeparatedRanges {
                     authority,
                     left,
@@ -539,8 +494,12 @@ fn cell_effect(
                     range,
                     assumptions,
                 )?;
-                let last_pointer =
-                    pointer.offset_by_elements(OldMachineTerm::constant(bytes / width - 1), width);
+                let last_pointer = pointer.offset_by_elements(
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
+                        bytes / width - 1,
+                    )),
+                    width,
+                );
                 let last = super::cell_source::PointerInRangeEvidence::for_pointer(
                     &last_pointer,
                     range,
@@ -603,8 +562,12 @@ fn cell_effect(
                     &range,
                     assumptions,
                 )?;
-                let last_pointer =
-                    pointer.offset_by_elements(OldMachineTerm::constant(bytes / width - 1), width);
+                let last_pointer = pointer.offset_by_elements(
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
+                        bytes / width - 1,
+                    )),
+                    width,
+                );
                 let last = super::cell_source::PointerInRangeEvidence::for_pointer(
                     &last_pointer,
                     &range,
@@ -1280,7 +1243,7 @@ fn footprint_effect(step: &MemoryDerivation, ranges: Option<&[MemoryRange]>) -> 
                     memory_range_overlaps_pointer(
                         range,
                         allocation_base,
-                        bytes.bytes().as_const().unwrap_or(u32::MAX),
+                        bytes.constant_bytes().unwrap_or(u32::MAX),
                     )
                 })
             {

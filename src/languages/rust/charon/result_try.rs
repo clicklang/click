@@ -16,20 +16,8 @@
 //! The two discriminants agree: `Continue` and `Ok` are 0, `Break` and `Err`
 //! are 1, so the switch on the flow's discriminant is the result's.
 use super::protocol::path;
+use super::try_flow::{self, TryCall, VariantOrder, forbidden_use};
 use super::*;
-
-/// One of the two library functions a `?` on a `Result` calls.
-#[derive(Clone, Copy, PartialEq)]
-enum ResultTryCall {
-    Branch,
-    FromResidual,
-}
-
-/// Whether `ty` is the impl's type parameter number `index`.
-fn bound(ty: &a::Ty, index: usize) -> bool {
-    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
-        if depth.index == 0 && id.index() == index)
-}
 
 impl Adapter<'_> {
     /// The `Ok` and `Err` types of a `core::result::Result<O, E>`, whatever
@@ -38,14 +26,10 @@ impl Adapter<'_> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return None;
         };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [ok, err] = r.generics.types.as_raw_slice() else {
+        if r.builtin.is_some() {
             return None;
-        };
-        (r.builtin.is_none()
-            && !decl.item_meta.is_local
-            && path(&decl.item_meta.name, &["core", "result", "Result"]))
-        .then_some((ok, err))
+        }
+        self.result_payloads(ty)
     }
     /// Whether `ty` is `!` or `core::convert::Infallible`, the uninhabited
     /// `Ok` type of a residual.
@@ -63,105 +47,29 @@ impl Adapter<'_> {
     }
     /// The residual and output of a `ControlFlow<Result<Infallible, E>, C>`.
     fn result_control_flow<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [residual, output] = r.generics.types.as_raw_slice() else {
-            return None;
-        };
-        (r.builtin.is_none()
-            && !decl.item_meta.is_local
-            && path(
-                &decl.item_meta.name,
-                &["core", "ops", "control_flow", "ControlFlow"],
-            )
-            && decl.item_meta.diagnostic_item.as_deref() == Some("ControlFlow")
-            && self.result_residual_error(residual).is_some())
-        .then_some((residual, output))
-    }
-    /// Whether `call` calls `Try::branch` or `FromResidual::from_residual` of
-    /// an impl declared in `core::result`. The `Option` rewrite leaves these
-    /// to this one.
-    pub(super) fn calls_result_try(&self, call: &a::Call) -> bool {
-        let a::FnOperand::Regular(ptr) = &call.func else {
-            return false;
-        };
-        let Ok(id) = self.resolve(ptr) else {
-            return false;
-        };
-        let Some(callee) = self.krate.fun_decls.get(id) else {
-            return false;
-        };
-        let a::FunSource::TraitImpl { impl_ref, .. } = &callee.src else {
-            return false;
-        };
-        self.krate.trait_impls.get(impl_ref.id).is_some_and(|imp| {
-            matches!(imp.item_meta.name.name.as_slice(), [
-                a::PathElem::Ident(core, _),
-                a::PathElem::Ident(result, _),
-                a::PathElem::Impl(_),
-            ] if core == "core" && result == "result")
-        })
+        let (residual, output) = self.control_flow_arguments(ty)?;
+        self.result_residual_error(residual)?;
+        Some((residual, output))
     }
     /// Which of `branch` and `from_residual` on `Result` a call calls, if
     /// either: the library's own `impl Try for Result<T, E>` or `impl
     /// FromResidual<Result<Infallible, E>> for Result<T, F>`, at their
     /// declared signatures.
-    fn result_try_call(&self, call: &a::Call) -> Result<Option<ResultTryCall>, String> {
-        if !self.calls_result_try(call) {
-            return Ok(None);
-        }
-        let a::FnOperand::Regular(ptr) = &call.func else {
-            return Ok(None);
-        };
-        let id = self.resolve(ptr)?;
-        let callee = &self.krate.fun_decls[id];
-        let a::FunSource::TraitImpl {
-            trait_ref,
-            impl_ref,
-            item_id,
-            ..
-        } = &callee.src
+    fn result_try_call(&self, call: &a::Call) -> Result<Option<TryCall>, String> {
+        let Some(try_flow::TryMethod { kind, callee, imp }) =
+            self.try_method(call, try_flow::TryFamily::Result)?
         else {
             return Ok(None);
         };
-        let Some(tr) = self.krate.trait_decls.get(trait_ref.id) else {
-            return Ok(None);
-        };
-        let kind = if path(&tr.item_meta.name, &["core", "ops", "try_trait", "Try"])
-            && tr.item_meta.lang_item == Some(LangItem::Try)
-        {
-            ResultTryCall::Branch
-        } else if path(
-            &tr.item_meta.name,
-            &["core", "ops", "try_trait", "FromResidual"],
-        ) {
-            ResultTryCall::FromResidual
-        } else {
-            return Ok(None);
-        };
-        // `impl<T, E> Try for Result<T, E>`, and `impl<T, E, F: From<E>>
-        // FromResidual<Result<Infallible, E>> for Result<T, F>`.
-        let (method, parameters, implemented) = match kind {
-            ResultTryCall::Branch => ("branch", 2, 1),
-            ResultTryCall::FromResidual => ("from_residual", 3, 2),
-        };
-        let name = &callee.item_meta.name.name;
-        let imp = &self.krate.trait_impls[impl_ref.id];
-        let own_impl = matches!(imp.item_meta.name.name.as_slice(), [
-                a::PathElem::Ident(_, d0),
-                a::PathElem::Ident(_, d1),
-                a::PathElem::Impl(a::ImplElem::Trait(own)),
-            ] if d0.is_zero() && d1.is_zero() && *own == impl_ref.id);
+        let bound = |ty: &a::Ty, slot| protocol::bound_type(ty, 0, slot);
         let self_type = imp.impl_trait.generics.types.as_raw_slice().first();
         let self_declared = self_type
             .and_then(|ty| self.result_arguments(ty))
             .is_some_and(|(ok, err)| match kind {
-                ResultTryCall::Branch => bound(ok, 0) && bound(err, 1),
-                ResultTryCall::FromResidual => bound(ok, 0) && bound(err, 2),
+                TryCall::Branch => bound(ok, 0) && bound(err, 1),
+                TryCall::FromResidual => bound(ok, 0) && bound(err, 2),
             });
-        let residual_declared = kind == ResultTryCall::Branch
+        let residual_declared = kind == TryCall::Branch
             || imp
                 .impl_trait
                 .generics
@@ -170,33 +78,7 @@ impl Adapter<'_> {
                 .get(1)
                 .and_then(|ty| self.result_residual_error(ty))
                 .is_some_and(|err| bound(err, 1));
-        if tr.item_meta.is_local
-            || callee.item_meta.is_local
-            || callee.signature.is_unsafe
-            || imp.item_meta.is_local
-            || imp.is_unsafe
-            || imp.is_negative
-            || !matches!(imp.src, a::TraitImplSource::Normal)
-            || imp.impl_trait.id != trait_ref.id
-            || !matches!(name.as_slice(), [.., a::PathElem::Ident(last, d)]
-                if last == method && *d == a::Disambiguator::ZERO)
-            || name[..name.len() - 1] != imp.item_meta.name.name
-            || !own_impl
-            || imp
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.id != callee.def_id)
-            || tr
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.name.0 != method)
-            || imp.generics.types.len() != parameters
-            || !callee.generics.const_generics.is_empty()
-            || !ptr.generics.const_generics.is_empty()
-            || imp.impl_trait.generics.types.len() != implemented
-            || !self_declared
-            || !residual_declared
-        {
+        if !self_declared || !residual_declared {
             return Err(unsupported("`?` on a `Result` implementation identity"));
         }
         let [input] = callee.signature.inputs.as_slice() else {
@@ -204,7 +86,7 @@ impl Adapter<'_> {
         };
         let output = &callee.signature.output;
         let declared = match kind {
-            ResultTryCall::Branch => {
+            TryCall::Branch => {
                 self.result_arguments(input)
                     .is_some_and(|(ok, err)| bound(ok, 0) && bound(err, 1))
                     && self
@@ -216,7 +98,7 @@ impl Adapter<'_> {
                                     .is_some_and(|err| bound(err, 1))
                         })
             }
-            ResultTryCall::FromResidual => {
+            TryCall::FromResidual => {
                 self.result_residual_error(input)
                     .is_some_and(|err| bound(err, 1))
                     && self
@@ -235,46 +117,22 @@ impl Adapter<'_> {
         &self,
         body: &u::ExprBody,
     ) -> Result<Option<u::ExprBody>, String> {
-        // Each flow, `flow = branch(r)`, with the result type it becomes.
-        let mut flows: BTreeMap<a::LocalId, a::Ty> = BTreeMap::new();
-        for block in &body.body {
-            if let u::TerminatorKind::Call { call, .. } = &block.terminator.kind
-                && self.result_try_call(call)? == Some(ResultTryCall::Branch)
-            {
-                let (Some(local), [a::Operand::Move(source) | a::Operand::Copy(source)]) =
-                    (call.dest.as_local(), call.args.as_slice())
-                else {
-                    return Err(unsupported("`?` operand or destination"));
-                };
+        let flows = try_flow::branch_flows(
+            body,
+            |call| self.result_try_call(call),
+            |destination, source| {
                 let (residual, output) = self
-                    .result_control_flow(&call.dest.ty)
+                    .result_control_flow(destination)
                     .ok_or_else(|| unsupported("`?` destination type"))?;
-                let matches_source = self.result_arguments(&source.ty).is_some_and(|(ok, err)| {
+                let matches_source = self.result_arguments(source).is_some_and(|(ok, err)| {
                     ok == output && self.result_residual_error(residual) == Some(err)
                 });
-                if !matches_source
-                    || self.result_payloads(&source.ty).is_none()
-                    || flows
-                        .insert(local, source.ty.clone())
-                        .is_some_and(|ty| ty != source.ty)
-                {
-                    return Err(unsupported("`?` operand type"));
-                }
-            }
-        }
+                Ok(matches_source && self.result_payloads(source).is_some())
+            },
+        )?;
         if flows.is_empty() {
             return Ok(None);
         }
-        let field_of = |place: &a::Place, variant: usize| -> Option<a::LocalId> {
-            match &place.kind {
-                a::PlaceKind::Projection(inner, a::ProjectionElem::Field(Some(v), field))
-                    if v.index() == variant && field.index() == 0 =>
-                {
-                    inner.as_local().filter(|l| flows.contains_key(l))
-                }
-                _ => None,
-            }
-        };
         // Each residual local, `residual = (flow as Break).0` or a copy of
         // another, with the result type it becomes: the flow's.
         let mut residuals: BTreeMap<a::LocalId, a::Ty> = BTreeMap::new();
@@ -291,7 +149,7 @@ impl Adapter<'_> {
                             .result_residual_error(&body.locals.locals[target].ty)
                             .is_some()
                     {
-                        let ty = if let Some(flow) = field_of(source, 1) {
+                        let ty = if let Some(flow) = try_flow::field_of(&flows, source, 1) {
                             flows[&flow].clone()
                         } else if let Some(ty) = source.as_local().and_then(|l| residuals.get(&l)) {
                             ty.clone()
@@ -311,31 +169,11 @@ impl Adapter<'_> {
                 break;
             }
         }
-        // The locals holding a flow's discriminant, `d = @discriminant(flow)`.
-        let mut discriminants = BTreeSet::new();
-        for block in &body.body {
-            for statement in &block.statements {
-                if let u::StatementKind::Assign(target, a::Rvalue::Discriminant(place)) =
-                    &statement.kind
-                    && place.as_local().is_some_and(|l| flows.contains_key(&l))
-                    && !target
-                        .as_local()
-                        .is_some_and(|local| discriminants.insert(local))
-                {
-                    return Err(unsupported("`?` discriminant"));
-                }
-            }
-        }
-        // A use of these locals other than the ones rewritten below is
-        // refused.
-        let forbidden = |item: &dyn Fn(&mut dyn FnMut(&a::LocalId))| {
-            let mut found = false;
-            item(&mut |local| {
-                found |= flows.contains_key(local)
-                    || residuals.contains_key(local)
-                    || discriminants.contains(local);
-            });
-            found
+        let discriminants = try_flow::discriminants(body, &flows)?;
+        let forbidden = |local: &a::LocalId| {
+            flows.contains_key(local)
+                || residuals.contains_key(local)
+                || discriminants.contains(local)
         };
         let mut body = body.clone();
         for (local, result) in flows.iter().chain(&residuals) {
@@ -362,7 +200,7 @@ impl Adapter<'_> {
                         .as_local()
                         .is_some_and(|l| residuals.contains_key(&l)) =>
                     {
-                        if let Some(flow) = field_of(source, 1) {
+                        if let Some(flow) = try_flow::field_of(&flows, source, 1) {
                             *source = a::Place::new(flow, flows[&flow].clone());
                         } else if !source
                             .as_local()
@@ -384,8 +222,8 @@ impl Adapter<'_> {
                     u::StatementKind::Assign(
                         target,
                         a::Rvalue::Use(a::Operand::Copy(source) | a::Operand::Move(source), _),
-                    ) if field_of(source, 0).is_some() => {
-                        if forbidden(&|visit| target.dyn_visit(|l: &a::LocalId| visit(l))) {
+                    ) if try_flow::field_of(&flows, source, 0).is_some() => {
+                        if forbidden_use(target, &forbidden) {
                             return Err(unsupported("`?` result use"));
                         }
                         let a::PlaceKind::Projection(inner, _) = &mut source.kind else {
@@ -395,30 +233,17 @@ impl Adapter<'_> {
                     }
                     _ => unchecked = true,
                 }
-                if unchecked && forbidden(&|visit| statement.dyn_visit(|l: &a::LocalId| visit(l))) {
+                if unchecked && forbidden_use(statement, &forbidden) {
                     return Err(unsupported("`?` result use"));
                 }
             }
-            let span = block.terminator.span;
             let mut unchecked = false;
             match &mut block.terminator.kind {
-                u::TerminatorKind::Call { call, target, .. } => match self.result_try_call(call)? {
-                    // `flow = branch(r)` is `flow = r`.
-                    Some(ResultTryCall::Branch) => {
-                        let mut destination = call.dest.clone();
-                        retyped(&mut destination);
-                        block.statements.push(u::Statement::new(
-                            span,
-                            u::StatementKind::Assign(
-                                destination,
-                                a::Rvalue::Use(call.args[0].clone(), a::WithRetag::No),
-                            ),
-                        ));
-                        block.terminator.kind = u::TerminatorKind::Goto { target: *target };
-                    }
+                u::TerminatorKind::Call { call, .. } => match self.result_try_call(call)? {
+                    Some(TryCall::Branch) => try_flow::rewrite_branch(block, &flows),
                     // `x = from_residual(residual)` is `x = Err((residual as
                     // Err).0)` when `x`'s error type is the residual's.
-                    Some(ResultTryCall::FromResidual) => {
+                    Some(TryCall::FromResidual) => {
                         let [a::Operand::Move(source) | a::Operand::Copy(source)] =
                             call.args.as_slice()
                         else {
@@ -431,21 +256,18 @@ impl Adapter<'_> {
                         let a::TyKind::Adt(result) = call.dest.ty.kind() else {
                             return Err(unsupported("`?` result type"));
                         };
-                        let kept_error = self
+                        let Some((_, (_, error))) = self
                             .result_arguments(&call.dest.ty)
                             .zip(self.result_arguments(residual))
-                            .is_some_and(|((_, to), (_, from))| to == from);
-                        if !kept_error {
+                            .filter(|((_, to), (_, from))| to == from)
+                        else {
                             return Err(unsupported(
                                 "`?` that converts the error type with `From`",
                             ));
-                        }
-                        if self.result_payloads(&call.dest.ty).is_none()
-                            || forbidden(&|visit| call.dest.dyn_visit(|l: &a::LocalId| visit(l)))
-                        {
+                        };
+                        if forbidden_use(&call.dest, &forbidden) {
                             return Err(unsupported("`?` residual use"));
                         }
-                        let (_, error) = self.result_arguments(residual).unwrap();
                         let payload = a::Place::new(source.as_local().unwrap(), residual.clone())
                             .project(
                                 a::ProjectionElem::Field(
@@ -454,48 +276,25 @@ impl Adapter<'_> {
                                 ),
                                 error.clone(),
                             );
-                        block.statements.push(u::Statement::new(
-                            span,
-                            u::StatementKind::Assign(
-                                call.dest.clone(),
-                                a::Rvalue::Aggregate(
-                                    a::AggregateKind::Adt(
-                                        result.clone(),
-                                        Some(a::VariantId::from_usize(1)),
-                                        None,
-                                    ),
-                                    vec![a::Operand::Move(payload)],
-                                ),
-                            ),
-                        ));
-                        block.terminator.kind = u::TerminatorKind::Goto { target: *target };
+                        try_flow::rewrite_residual(
+                            result.clone(),
+                            block,
+                            1,
+                            vec![a::Operand::Move(payload)],
+                        );
                     }
                     None => unchecked = true,
                 },
                 // A `match` on the flow's discriminant is one on the
                 // result's: `Continue` and `Ok` are 0, `Break` and `Err` 1.
                 u::TerminatorKind::Switch { data, .. }
-                    if matches!(&data.scrutinee,
-                        a::SwitchScrutinee::Value(a::Operand::Move(p) | a::Operand::Copy(p))
-                            if p.as_local().is_some_and(|l| discriminants.contains(&l))) =>
+                    if try_flow::is_flow_switch(data, &discriminants) =>
                 {
-                    for (constant, _) in &data.branches {
-                        if !matches!(
-                            *constant.kind(),
-                            a::ConstantExprKind::Integer(a::IntegerValue::Signed(
-                                a::IntTy::Isize,
-                                0 | 1,
-                            ))
-                        ) {
-                            return Err(unsupported("`?` switch constant"));
-                        }
-                    }
+                    try_flow::rewrite_switch(data, VariantOrder::Same)?
                 }
                 _ => unchecked = true,
             }
-            if unchecked
-                && forbidden(&|visit| block.terminator.dyn_visit(|l: &a::LocalId| visit(l)))
-            {
+            if unchecked && forbidden_use(&block.terminator, &forbidden) {
                 return Err(unsupported("`?` result use"));
             }
         }

@@ -167,7 +167,7 @@ fn canonical_charon_examples_verify_locked_inputs() {
         run_example_in_thread(directory).unwrap_or_else(|error| panic!("{error}"));
         checked += 1;
     }
-    assert_eq!(checked, 18);
+    assert_eq!(checked, 19);
 }
 
 /// Examples the ten-minute gate leaves to the nightly run, with the
@@ -3534,4 +3534,259 @@ fn call_completion_repairs_expand_and_replay() {
     ] {
         replay_cell_source_example(example, sidecar, function, contract);
     }
+}
+
+/// Exercise the same import and proof selection against the native C parser
+/// and both compiler frontends, using the existing locked captures.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies each locked frontend project twice"]
+fn local_interface_contracts_can_be_assumed_then_checked() {
+    limits::spawn(
+        "local interface verifier",
+        "interface-examples".into(),
+        check_local_interfaces,
+    )
+    .unwrap();
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_local_interfaces() {
+    use click::surface::{ClickModuleSource, ClickProject, verify_project_with_summary};
+
+    fn check(inputs: ProgramInputs<'_>, caller: &str, contract: &str, callee: &str, count: usize) {
+        let project = ClickProject::new(
+            "caller.click",
+            [
+                ClickModuleSource::new("api.interface.click", contract, []),
+                ClickModuleSource::new(
+                    "caller.click",
+                    format!("import \"api.interface.click\";\n{caller}"),
+                    ["api.interface.click".to_string()],
+                ),
+            ],
+        );
+        let (summary, result) = verify_project_with_summary(&project, &inputs).unwrap();
+        result.unwrap();
+        assert_eq!(summary.selected_proof_count, count);
+        let (name, path) = summary.interface_files.first_key_value().unwrap();
+        assert_eq!(path, "api.interface.click");
+        assert!(
+            summary
+                .assumptions
+                .values()
+                .flatten()
+                .any(|a| &a.name == name)
+        );
+
+        let checked = project.with_entry_source(format!(
+            "{}\nverify {callee};",
+            project.entry_source().unwrap()
+        ));
+        let (summary, result) = verify_project_with_summary(&checked, &inputs).unwrap();
+        assert!(
+            result
+                .unwrap()
+                .iter()
+                .any(|proof| proof.function_block.signature().name() == name)
+        );
+        assert_eq!(summary.selected_proof_count, count + 1);
+        assert!(summary.interface_files.is_empty());
+        assert!(
+            !summary
+                .assumptions
+                .values()
+                .flatten()
+                .any(|a| &a.name == name)
+        );
+    }
+
+    check(
+        ProgramInputs::Bundle(vec![(
+            "test.c",
+            "int g(int x) { return x; } int f(int x) { return g(x); }",
+        )]),
+        "verifying \"test.c\"; int32 f(int32 x) { ensures result == x; }",
+        "int32 g(int32 x) { ensures result == x; }",
+        "g",
+        1,
+    );
+    for (sidecar, head, name, count) in [
+        (
+            "examples/multifile-cpp/counter.click",
+            "int counter_limit()",
+            "counter_limit",
+            3,
+        ),
+        (
+            "tests/fixtures/rust-verification/call-slice-methods/methods.click",
+            "fn call_slice_methods::whole(",
+            "call_slice_methods::whole",
+            2,
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(sidecar);
+        let source = fs::read_to_string(&path).unwrap();
+        let project = read_click_project(&path, &source).unwrap();
+        let prepared = read_verification_inputs_for_project(&path, &source, &project).unwrap();
+        let start = source.find(head).unwrap();
+        let contract = &source[start..=start + source[start..].find('}').unwrap()];
+        check(
+            prepared.program_inputs(),
+            &source.replace(contract, ""),
+            contract,
+            name,
+            count,
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: five independent verification runs"]
+fn local_interface_proof_cannot_assume_its_own_conclusion() {
+    limits::spawn(
+        "local interface verifier",
+        "interface-assumptions".into(),
+        check_local_interface_refusals,
+    )
+    .unwrap();
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_local_interface_refusals() {
+    use click::surface::{ClickModuleSource, ClickProject, verify_project_with_summary};
+
+    let inputs = ProgramInputs::Bundle(vec![(
+        "test.c",
+        "int g(int x) { return x; } int f(int x) { return g(x); }",
+    )]);
+    let run = |contract: &str, selection: &str| {
+        let project = ClickProject::new(
+            "entry.click",
+            [
+                ClickModuleSource::new("g.interface.click", contract, []),
+                ClickModuleSource::new(
+                    "entry.click",
+                    format!(
+                        "import \"g.interface.click\"; verifying \"test.c\"; int32 f(int32 x) {{ ensures result == 42; }} {selection}"
+                    ),
+                    ["g.interface.click".to_owned()],
+                ),
+            ],
+        );
+        verify_project_with_summary(&project, &inputs).and_then(|(_, result)| result)
+    };
+    let false_contract = "int32 g(int32 x) { ensures result == 42; }";
+    assert_eq!(run(false_contract, "").unwrap().len(), 1);
+    assert!(run(false_contract, "verify g;").is_err());
+    assert!(
+        run(false_contract, "verify absent;")
+            .unwrap_err()
+            .message()
+            .contains("absent")
+    );
+    assert!(
+        run(
+            "int32 g(int32 x) { requires x == 42; ensures result == 42; }",
+            ""
+        )
+        .is_err()
+    );
+    assert!(run("int32 g(int64 x) { ensures result == 42; }", "").is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: CLI directory verification"]
+fn local_interface_output_counts_only_reached_files_once() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, source: &str| fs::write(root.path().join(name), source).unwrap();
+    write(
+        "test.c",
+        "int hidden(int x); static int g(int x) { return hidden(x); }
+        int h(int x) { return x; } int f(int x) { return g(x); }
+        int other(int x) { return h(x); }",
+    );
+    write(
+        "api.interface.click",
+        "int32 g(int32 x) { ensures result == x; }
+        int32 h(int32 x) { ensures result == x; }",
+    );
+    write(
+        "inner.interface.click",
+        "int32 hidden(int32 x) { ensures result == x; }",
+    );
+    write(
+        "entry.click",
+        r#"import "api.interface.click";
+        import "inner.interface.click";
+        verifying "test.c";
+        int32 f(int32 x) { ensures result == x; }
+        int32 other(int32 x) { ensures result == x; }"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .arg("verify")
+        .arg(root.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        stdout.matches("trusts 1 interface file").count(),
+        1,
+        "{stdout}"
+    );
+    assert!(!stdout.contains("extern:"), "{stdout}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies three project interfaces and rejects missing bodies"]
+fn local_interface_skips_only_the_assumed_body() {
+    limits::spawn(
+        "signature-only interface imports",
+        "interface-import".into(),
+        || {
+            use click::surface::verify_project_with_summary;
+            for (language, name) in [("c", "g"), ("cpp", "g"), ("rust", "probe::g")] {
+                let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/local-interface")
+                    .join(language)
+                    .join("main.click");
+                let source = fs::read_to_string(&path).unwrap();
+                let project = read_click_project(&path, &source).unwrap();
+                let inputs =
+                    read_verification_inputs_for_project(&path, &source, &project).unwrap();
+                let verify = |project| {
+                    verify_project_with_summary(project, &inputs.program_inputs())
+                        .and_then(|(_, result)| result)
+                };
+                assert_eq!(verify(&project).unwrap().len(), 1);
+                // Even a client reusing prepared inputs cannot prove the
+                // selected function by treating its missing body as empty.
+                let selected = format!("{source}\nverify {name};");
+                let checked = project.with_entry_source(selected.clone());
+                let error = verify(&checked).unwrap_err();
+                assert!(
+                    error.message().contains(match language {
+                        "c" => "expected expression",
+                        "rust" => "has no body to verify",
+                        _ => "skipped body",
+                    }),
+                    "{language}: {error:?}"
+                );
+                if language != "c" {
+                    assert!(
+                        read_verification_inputs_for_project(&path, &selected, &checked).is_err()
+                    );
+                }
+            }
+        },
+    )
+    .unwrap();
 }

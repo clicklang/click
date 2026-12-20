@@ -522,10 +522,10 @@ fn decided_frontier_branch_retains_the_only_feasible_checked_arm() {
     assert!(
         matches!(
             tactics.first(),
-            Some(ProofTactic::If(proof_if))
-                if proof_if.then_tactics.len() == 2 && proof_if.else_tactics.is_empty()
+            Some(ProofTactic::Branch(branch))
+                if branch.then_tactics == [ProofTactic::Step] && branch.else_tactics.is_empty()
         ),
-        "the feasible then path should be retained with its structural entry step: {tactics:#?}"
+        "the feasible then path should be retained with only its assignment step: {tactics:#?}"
     );
 
     let captured = super::super::proof::capture_program_tactic_expansion(
@@ -542,8 +542,8 @@ fn decided_frontier_branch_retains_the_only_feasible_checked_arm() {
     assert!(
         matches!(
             captured.as_slice(),
-            [ProofTactic::If(proof_if)]
-                if proof_if.then_tactics.len() == 2 && proof_if.else_tactics.is_empty()
+            [ProofTactic::Branch(branch)]
+                if branch.then_tactics == [ProofTactic::Step] && branch.else_tactics.is_empty()
         ),
         "the selected source branch should expose the checked decided path: {captured:#?}"
     );
@@ -844,6 +844,7 @@ fn canonical_tactic_printer_round_trips_nested_surface_certificate() {
             ensuring: None,
             condition: nonnegative.clone(),
             then_tactics: vec![ProofTactic::Have(ProofHave {
+                name: None,
                 proposition: nonnegative.clone(),
                 proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
             })],
@@ -892,6 +893,7 @@ fn canonical_tactic_printer_round_trips_cases_certificate() {
         SyntaxProposition::Or(Box::new(nonnegative.clone()), Box::new(negative.clone()));
     let tactics = vec![
         ProofTactic::Have(ProofHave {
+            name: None,
             proposition: disjunction.clone(),
             proof: SourceProof::Script(vec![ProofTactic::Cases(ProofCases::new(vec![
                 ProofCaseArm::new(nonnegative.clone(), vec![ProofTactic::CloseByFact]),
@@ -942,6 +944,7 @@ fn proof_certificate_round_trips_nested_surface_steps() {
             },
         },
         ProofTactic::Have(ProofHave {
+            name: None,
             proposition: reflexive.clone(),
             proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         }),
@@ -1022,6 +1025,7 @@ fn tactic_certificate_rejects_smart_tactics_in_nested_control_tactics() {
             ensuring: None,
             condition,
             then_tactics: vec![ProofTactic::Have(ProofHave {
+                name: None,
                 proposition: SyntaxProposition::Comparison {
                     left: current_var("x"),
                     operator: ComparisonOperator::Equal,
@@ -1095,6 +1099,7 @@ fn tactic_certificate_checks_structural_induction_arms() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by control_batch_09")]
 fn tactic_certificate_treats_an_omitted_nested_proof_as_solve() {
     let tactics = [ProofTactic::Have(ProofHave {
+        name: None,
         proposition: SyntaxProposition::Comparison {
             left: current_var("x"),
             operator: ComparisonOperator::Equal,

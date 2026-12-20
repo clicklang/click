@@ -56,7 +56,7 @@ int32 f(struct cell* root) {
         close();
     }
     have (root->base.left as (void *) as (struct cell *))->value == at(before_store, (root->base.left as (void *) as (struct cell *))->value) by {
-        preserve(memory((&((root->base.left as (void *) as (struct cell *))->value))[0..1]), statement(2));
+        close();
     }
     have separate(memory((root->base.left as (void *) as (struct cell *))->value), memory(root->base.left)) by { close(); }
     let restored = fold(child_value(root->base.left), { number: old(child.number) });

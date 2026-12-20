@@ -12,10 +12,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{LazyLock, Mutex};
 
 /// A canonical type component. Only the interner can create a node.
-pub struct TypeId<T: 'static, P: 'static = ()>(pub(crate) &'static Node<T, P>);
+pub struct TypeId<T: 'static, P: 'static = ()>(pub &'static Node<T, P>);
 
-pub(crate) struct Node<T, P> {
-    pub(crate) value: T,
+pub struct Node<T, P> {
+    pub value: T,
     fingerprint: u64,
     projection: P,
 }
@@ -40,13 +40,13 @@ impl<T, P> Clone for TypeId<T, P> {
 }
 
 impl<T, P> TypeId<T, P> {
-    pub(crate) fn value(self) -> &'static T {
+    pub fn value(self) -> &'static T {
         &self.0.value
     }
 }
 
 impl<T, P: Copy> TypeId<T, P> {
-    pub(crate) fn projection(self) -> P {
+    pub fn projection(self) -> P {
         self.0.projection
     }
 }
@@ -96,10 +96,41 @@ impl<T: Ord, P> PartialOrd for TypeId<T, P> {
     }
 }
 
-pub(crate) struct TypeTable<T: 'static, P: 'static = ()>(Mutex<HashMap<&'static T, TypeId<T, P>>>);
+/// The type owning a canonical table defines its projection. Callers
+/// cannot choose a different pool or supply a projection for an existing
+/// type, even when the source and kernel live in separate crates.
+pub trait Component: Sized + Eq + Hash + 'static {
+    type Projection: 'static;
+    fn project(&self) -> Self::Projection;
+    fn table() -> &'static TypeTable<Self, Self::Projection>;
+    fn atom(&self) -> Option<&'static std::sync::OnceLock<Node<Self, Self::Projection>>> {
+        None
+    }
+}
+
+impl<T: Component<Projection = P>, P: 'static> TypeId<T, P> {
+    pub fn of(value: T) -> Self {
+        if let Some(slot) = value.atom() {
+            return TypeId(slot.get_or_init(|| {
+                let projection = value.project();
+                Node::new(value, projection)
+            }));
+        }
+        let projection = value.project();
+        T::table().intern_projected(value, projection)
+    }
+}
+
+pub struct TypeTable<T: 'static, P: 'static = ()>(Mutex<HashMap<&'static T, TypeId<T, P>>>);
+
+impl<T: Eq + Hash, P> Default for TypeTable<T, P> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl<T: Eq + Hash, P> TypeTable<T, P> {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self(Mutex::new(HashMap::new()))
     }
 
@@ -150,13 +181,13 @@ pub(crate) fn intern_spelling(text: String) -> &'static str {
 /// declarator, bounds after it. Group an existing star before appending
 /// an array bound so that `T (*)[n]` stays distinct from `T *[n]`.
 #[derive(Default)]
-pub(crate) struct Declarator {
+pub struct Declarator {
     before: Vec<char>,
     after: String,
 }
 
 impl Declarator {
-    pub(crate) fn pointer(&mut self) {
+    pub fn pointer(&mut self) {
         self.before.push('*');
     }
 
@@ -167,7 +198,7 @@ impl Declarator {
         }
     }
 
-    pub(crate) fn array(&mut self, n: u32) {
+    pub fn array(&mut self, n: u32) {
         use std::fmt::Write;
         self.group_pointer();
         write!(self.after, "[{n}]").expect("write to a string");
@@ -175,7 +206,7 @@ impl Declarator {
 
     /// Complete a function declarator. An array of callbacks has the
     /// bound inside the parentheses around the pointer, as in `(*[3])()`.
-    pub(crate) fn function<S: AsRef<str>>(
+    pub fn function<S: AsRef<str>>(
         mut self,
         (result, result_constant): (S, bool),
         parameters: impl IntoIterator<Item = (S, bool)>,
@@ -201,7 +232,7 @@ impl Declarator {
         format!("{qualifier}{} {self}", result.as_ref())
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.before.is_empty() && self.after.is_empty()
     }
 }
@@ -218,37 +249,54 @@ impl fmt::Display for Declarator {
 
 /// Destructure an interned child in a pattern without exposing allocation
 /// details at each use. Bindings inside the pattern borrow the child.
+#[macro_export]
 macro_rules! interned {
     ($value:pat) => {
         $crate::types::TypeId($crate::types::Node { value: $value, .. })
     };
 }
 
+#[doc(hidden)]
+#[macro_export]
 macro_rules! type_constructors {
     ($ty:ty $(, $extra:ident $(($value:path))?)*; $projection:ty, $project:expr) => {
-        type_constructors!(@impl $ty, $projection, $project, Void, Bool, Int8, Int16, Int32, UInt8, UInt16, UInt32,
+        $crate::type_constructors!(@impl $ty, $projection, $project, Void, Bool, Int8, Int16, Int32, UInt8, UInt16, UInt32,
             Int128, UInt128, Float32, Float64, Opaque, Str $(, $extra $(($value))?)*);
     };
     (@impl $ty:ty, $projection:ty, $project:expr, $($atom:ident $(($value:path))?),*) => {
-        impl $ty {
-            pub fn intern(self) -> TypeId<Self, $projection> {
-                // Built-in scalar types are already canonical. Give each a
-                // fixed address so the common cases require no table lookup.
-                match self {
-                    $(Self::$atom $(($value))? => {
-                        static NODE: LazyLock<Node<$ty, $projection>> = LazyLock::new(|| Node::new(<$ty>::$atom $(($value))?, ($project)(<$ty>::$atom $(($value))?)));
-                        TypeId(&NODE)
-                    })*
-                    _ => {
-                        static TYPES: LazyLock<TypeTable<$ty, $projection>> = LazyLock::new(TypeTable::new);
-                        TYPES.intern_projected(self, ($project)(self))
-                    }
-                }
+        impl $crate::types::Component for $ty {
+            type Projection = $projection;
+
+            fn project(&self) -> Self::Projection {
+                ($project)(*self)
             }
 
-            pub fn struct_type(tag: &str) -> Self { Self::Struct(NominalId::intern(tag)) }
+            fn table() -> &'static $crate::types::TypeTable<Self, Self::Projection> {
+                static TABLE: std::sync::LazyLock<$crate::types::TypeTable<$ty, $projection>> =
+                    std::sync::LazyLock::new($crate::types::TypeTable::new);
+                &TABLE
+            }
 
-            pub fn union_type(tag: &str) -> Self { Self::Union(NominalId::intern(tag)) }
+            fn atom(&self) -> Option<&'static std::sync::OnceLock<$crate::types::Node<Self, Self::Projection>>> {
+                // Built-in scalar types have fixed addresses without a table lookup.
+                match *self {
+                    $(Self::$atom $(($value))? => {
+                        static NODE: std::sync::OnceLock<$crate::types::Node<$ty, $projection>> = std::sync::OnceLock::new();
+                        Some(&NODE)
+                    })*
+                    _ => None,
+                }
+            }
+        }
+
+        impl $ty {
+            pub fn intern(self) -> $crate::TypeId<Self, $projection> {
+                $crate::TypeId::of(self)
+            }
+
+            pub fn struct_type(tag: &str) -> Self { Self::Struct($crate::NominalId::intern(tag)) }
+
+            pub fn union_type(tag: &str) -> Self { Self::Union($crate::NominalId::intern(tag)) }
 
             pub fn is_aggregate(self) -> bool {
                 matches!(self, Self::Struct(_) | Self::Union(_) | Self::Array(..))
@@ -277,7 +325,7 @@ macro_rules! type_constructors {
 
             /// Rebuild only a changed declarator. Use an explicit stack so
             /// substituting a deep pointer type does not recurse on the host.
-            pub(crate) fn map_leaf(self, change: impl FnOnce(Self) -> Self) -> Self {
+            pub fn map_leaf(self, change: impl FnOnce(Self) -> Self) -> Self {
                 let mut ty = self;
                 let mut parents = Vec::new();
                 while let Self::Pointer(child) | Self::Array(child, _) | Self::Slice(child) = ty {
@@ -292,6 +340,20 @@ macro_rules! type_constructors {
                     Self::Slice(_) => child.slice(),
                     _ => unreachable!("declarator constructor"),
                 })
+            }
+
+            /// The parameter under a declarator's pointer, array and slice
+            /// constructors. This also works for a rigid parameter on its own.
+            pub fn element_parameter(mut self) -> Option<$crate::kernel::TypeParameterName> {
+                loop {
+                    match self {
+                        Self::Pointer(child) | Self::Array(child, _) | Self::Slice(child) => {
+                            self = child.get()
+                        }
+                        Self::Parameter(name) => return Some(name),
+                        _ => return None,
+                    }
+                }
             }
 
             /// The type the stars and array bounds in a declarator modify.
@@ -337,7 +399,7 @@ macro_rules! type_constructors {
 
             /// Widening a byte pointer always gives `[u8]`. A conversion to
             /// `str` requires a separate, explicit operation.
-            pub(crate) fn widened(self) -> Option<Self> {
+            pub fn widened(self) -> Option<Self> {
                 self.pointee_type().map(|element| element.slice().ptr())
             }
 
@@ -415,13 +477,13 @@ macro_rules! type_constructors {
             /// The first subscript follows a pointer or an array. Further
             /// contiguous subscripts follow arrays only. In particular, T** must
             /// load a pointer before taking a second subscript.
-            pub(crate) fn indexed_leaf_type(self) -> Option<Self> {
+            pub fn indexed_leaf_type(self) -> Option<Self> {
                 Some(self.subscript_type()?.without_array_bounds())
             }
 
             /// Storage and row-major operations use the total number of
             /// innermost elements. A single subscript uses `array_parts`.
-            pub(crate) fn flat_array_parts(self) -> Option<(Self, u32)> {
+            pub fn flat_array_parts(self) -> Option<(Self, u32)> {
                 let (mut ty, mut count) = self.array_parts()?;
                 while let Some((element, n)) = ty.array_parts() {
                     count = count.checked_mul(n)?;
@@ -439,169 +501,9 @@ macro_rules! type_constructors {
 
 type_constructors!(crate::kernel::ProgramType, Int64, UInt64; (), |_| ());
 
-// Interning a source node also records its rank-erased child in the kernel
-// table. Projection of a pointer, array or slice then follows one edge, even
-// for deeply nested types. The kernel never depends on a source-language type.
-type_constructors!(crate::languages::interface::InterfaceType,
-    Char(crate::languages::c::target::PlainChar::Signed),
-    Char(crate::languages::c::target::PlainChar::Unsigned),
-    Int64(crate::languages::c::target::LongRank::Long),
-    Int64(crate::languages::c::target::LongRank::LongLong),
-    UInt64(crate::languages::c::target::LongRank::Long),
-    UInt64(crate::languages::c::target::LongRank::LongLong);
-    TypeId<crate::kernel::ProgramType>,
-    |ty: crate::languages::interface::InterfaceType| ty.to_kernel_type().intern()
-);
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{ProgramType, program_type_spelling};
-    use crate::languages::c::target::LongRank;
-    use crate::languages::interface::{CallbackInterface, CallbackParameter, InterfaceType};
-
-    #[test]
-    fn a_declarator_keeps_its_tag_kind_depth_and_array_bounds() {
-        let node = InterfaceType::struct_type("node");
-        let cells = node.ptr().array(3);
-        let cursor = cells.ptr();
-        assert_ne!(cursor, node.ptr().ptr().array(3));
-        assert_ne!(cursor, node.ptr().array(4).ptr());
-        assert_ne!(node.ptr(), InterfaceType::union_type("node").ptr());
-        assert_ne!(node.ptr(), InterfaceType::struct_type("other").ptr());
-        assert_ne!(node.ptr(), InterfaceType::Int32.ptr());
-        assert_eq!(
-            cursor.pointee().unwrap().array_parts(),
-            Some((node.ptr(), 3))
-        );
-        let kernel = cursor.to_kernel_type();
-        assert_eq!(
-            kernel,
-            ProgramType::struct_type("node").ptr().array(3).ptr()
-        );
-        assert_eq!(kernel.pointee_width(), Some(24));
-        assert_eq!(InterfaceType::from(kernel), cursor);
-        assert_eq!(cursor.c_spelling(), "struct node *(*)[3]");
-        assert_eq!(program_type_spelling(kernel), "struct node*(*)[3]");
-        // Pointers to incomplete records have a known width, the records do not.
-        assert_eq!(node.ptr().to_kernel_type().pointee_width(), None);
-        assert_eq!(node.ptr().ptr().to_kernel_type().pointee_width(), Some(8));
-    }
-
-    #[test]
-    fn nested_arrays_preserve_rows_and_checked_storage_extents() {
-        use crate::kernel::ProgramType;
-        let element = ProgramType::struct_type("node").ptr();
-        let table = element.array_with_shape(&[2, 3]);
-        assert_eq!(table.array_shape(), Some(vec![2, 3]));
-        assert_eq!(table.array_parts(), Some((element.array(3), 2)));
-        assert_eq!(table.pointee_type(), None);
-        assert_eq!(table.subscript_type(), Some(element.array(3)));
-        assert_eq!(table.ptr().subscript_type(), Some(table));
-        assert_eq!(table.index_strides(), Some(vec![3, 1]));
-        assert_eq!(
-            element.array(3).ptr().index_strides(),
-            table.index_strides()
-        );
-        assert_eq!(table.ptr().index_strides(), Some(vec![6, 3, 1]));
-        assert_eq!(element.ptr().index_strides(), Some(vec![1]));
-        assert_eq!(element.ptr().indexed_leaf_type(), Some(element));
-        assert_eq!(element.array(u32::MAX).array(2).ptr().index_strides(), None);
-        assert_eq!(table.flat_array_parts(), Some((element, 6)));
-        assert_ne!(table, element.array(6));
-        assert_ne!(table, element.array(2).array(3));
-        assert_eq!(
-            table.array(5).ptr().array(2).flat_array_parts(),
-            Some((table.array(5).ptr(), 2))
-        );
-        assert_eq!(element.array(u32::MAX).array(2).flat_array_parts(), None);
-        assert_eq!(element.array(u32::MAX).ptr().pointee_width(), None);
-        assert_eq!(element.array(u32::MAX).array(2).ptr().pointee_width(), None);
-        assert_eq!(element.array(0).checked_byte_width(), Some(0));
-        assert_eq!(
-            ProgramType::UInt8.array(u32::MAX).ptr().pointee_width(),
-            Some(u32::MAX)
-        );
-        assert_eq!(element.array(0).flat_array_parts(), Some((element, 0)));
-    }
-
-    #[test]
-    fn slice_width_belongs_to_the_immediate_unsized_pointee() {
-        let record = ProgramType::struct_type("entry");
-        let view = record.ptr().slice().ptr();
-        assert_eq!(view.slice_element(), Some(record.ptr()));
-        assert_eq!(view.slice_data_type(), record.ptr().ptr());
-        assert_eq!(view.byte_width(), 16);
-        assert_eq!(view.abi_alignment(), 8);
-        let cell = crate::kernel::AggregateLayout::holding_value(view);
-        assert_eq!(cell.value_type(), Some(view));
-        assert_eq!(cell.size_bytes(), 16);
-        assert_eq!(cell.alignment_bytes(), 8);
-        assert_eq!(cell.address_type(), view.ptr());
-        assert_eq!(view.ptr().byte_width(), 8);
-        assert_eq!(view.ptr().pointee_width(), Some(16));
-        assert!(view.ptr().is_thin_pointer());
-        assert_eq!(view.array(3).byte_width(), 48);
-        assert_eq!(InterfaceType::from(view).to_kernel_type(), view);
-        assert_eq!(
-            InterfaceType::from(view).slice_data_type().to_kernel_type(),
-            record.ptr().ptr()
-        );
-        assert_ne!(ProgramType::UInt8.slice().ptr(), ProgramType::Str.ptr());
-        assert_eq!(
-            ProgramType::Str.ptr().slice_data_type(),
-            ProgramType::UInt8.ptr()
-        );
-        assert_eq!(ProgramType::Str.ptr().byte_width(), 16);
-    }
-
-    #[test]
-    fn callback_types_project_rank_but_keep_tags_and_qualifiers() {
-        let callback = |tag, rank, constant| {
-            CallbackInterface::new(
-                InterfaceType::struct_type(tag).ptr(),
-                vec![CallbackParameter::new(
-                    InterfaceType::Int64(rank).ptr(),
-                    constant,
-                )],
-                false,
-            )
-            .pointer_type()
-        };
-        let a = callback("a", LongRank::Long, true);
-        let b = callback("a", LongRank::LongLong, true);
-        assert_ne!(a, b);
-        assert_eq!(a.to_kernel_type(), b.to_kernel_type());
-        assert_eq!(InterfaceType::from(a.to_kernel_type()), a);
-        assert_ne!(
-            a.to_kernel_type(),
-            callback("b", LongRank::Long, true).to_kernel_type()
-        );
-        assert_ne!(
-            a.to_kernel_type(),
-            callback("a", LongRank::Long, false).to_kernel_type()
-        );
-        assert_eq!(
-            b.callback().unwrap().parameters()[0].interface_type(),
-            InterfaceType::Int64(LongRank::LongLong).ptr()
-        );
-        assert_eq!(b.ptr().pointee(), Some(b));
-        assert_eq!(a.c_spelling(), "struct a * (*)(const long *)");
-        assert_eq!(b.c_spelling(), "struct a * (*)(const long long *)");
-        assert_eq!(
-            b.array(3).c_spelling(),
-            "struct a * (*[3])(const long long *)"
-        );
-        assert_eq!(
-            program_type_spelling(b.to_kernel_type()),
-            "struct a* (*)(const int64*)"
-        );
-        assert_eq!(
-            program_type_spelling(b.ptr().to_kernel_type()),
-            "struct a* (**)(const int64*)"
-        );
-    }
-
     #[test]
     fn interning_compares_the_entire_node_on_a_hash_collision() {
         #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -619,9 +521,4 @@ mod tests {
         assert_eq!(TABLE.intern(Collision(1)), first);
         assert_eq!(TABLE.intern(Collision(2)), second);
     }
-}
-
-#[cfg(test)]
-mod scaling_tests {
-    include!("scaling_tests/types.rs");
 }

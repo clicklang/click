@@ -226,7 +226,7 @@ void parent_attach(struct parent* p, struct child* kid) {
         deduce(separate(memory(p->kid), memory(kid->payload)));
     }
     have kid->payload == old(kid->payload) by {
-        preserve(memory(kid->payload), statement(0));
+        close();
     }
     step_until(function.exit);
     have separate(at(statement(1).entry, child_control(kid)), memory(p->kid)) by close();
@@ -235,7 +235,7 @@ void parent_attach(struct parent* p, struct child* kid) {
     apply(separation::separate_restrict(at(statement(1).entry, child_control(kid)), memory(p->kid),
         statement(1).footprint, memory(p->kid)));
     have p->kid == at(statement(1).entry, p->kid) by {
-        preserve(memory(p->kid), statement(1));
+        close();
     }
     have p->kid == kid by {
         rewrite(p->kid, at(statement(1).entry, p->kid));

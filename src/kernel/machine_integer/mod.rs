@@ -2,8 +2,7 @@
 //! each stated once over a format (`design/machine-integers.md`, "Rules
 //! stated once over a format").
 //!
-//! A format is a width and a signedness, named by `MachineIntegerType`
-//! (`MachineIntegerType::format`). Every rule here takes the format as a
+//! A format is a width and a signedness, named by `MachineIntegerType`. Every rule here takes the format as a
 //! parameter, and no caller lists the widths a rule supports:
 //!
 //! - [`comparison`]: exact comparison. `to_integer(a) R to_integer(b)`
@@ -29,15 +28,15 @@
 //! matrix (`matrix_tests.rs`) records each such format as a named
 //! representation gap, so a format a rule silently misses fails a test.
 
-pub(crate) mod bounds;
-pub(crate) mod comparison;
-pub(crate) mod conversion;
-pub(crate) mod definedness;
-pub(crate) mod format_audit;
-pub(crate) mod identity;
+pub mod bounds;
+pub mod comparison;
+pub mod conversion;
+pub mod definedness;
+pub mod format_audit;
+pub mod identity;
 pub(crate) mod modular;
-pub(crate) mod range;
-pub(crate) mod representation;
+pub mod range;
+pub mod representation;
 pub(in crate::kernel) mod wide_spec;
 
 #[cfg(test)]
@@ -48,7 +47,7 @@ use num_bigint::BigInt;
 
 /// Every machine-integer format, narrowest first, signed before unsigned.
 /// The test matrix runs every rule at each of them.
-pub(crate) const FORMATS: [MachineIntegerType; 10] = [
+pub const FORMATS: [MachineIntegerType; 10] = [
     MachineIntegerType::Int8,
     MachineIntegerType::UInt8,
     MachineIntegerType::Int16,
@@ -61,10 +60,30 @@ pub(crate) const FORMATS: [MachineIntegerType; 10] = [
     MachineIntegerType::UInt128,
 ];
 
+#[cfg(any(test, feature = "test-support"))]
+pub const FORMATS_32_64: [MachineIntegerType; 4] = [
+    MachineIntegerType::Int32,
+    MachineIntegerType::UInt32,
+    MachineIntegerType::Int64,
+    MachineIntegerType::UInt64,
+];
+
+#[cfg(test)]
+pub(crate) const FORMATS_THROUGH_64: [MachineIntegerType; 8] = [
+    MachineIntegerType::Int8,
+    MachineIntegerType::UInt8,
+    MachineIntegerType::Int16,
+    MachineIntegerType::UInt16,
+    MachineIntegerType::Int32,
+    MachineIntegerType::UInt32,
+    MachineIntegerType::Int64,
+    MachineIntegerType::UInt64,
+];
+
 /// A comparison, as `left REL right`. `>` and `>=` are `<` and `<=` with
 /// the operands swapped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum Relation {
+pub enum Relation {
     Less,
     LessEqual,
     Equal,

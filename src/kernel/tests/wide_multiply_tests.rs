@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::*;
 use num_bigint::BigInt;
 
 fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
@@ -6,8 +7,6 @@ fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
     let Proposition::ProgramExpressionEvaluates { outcome, .. } = theorem.proposition() else {
         unreachable!()
     };
-    let native_outcome = outcome.old_form();
-    let outcome = &native_outcome;
     outcome.clone().map_value(Into::into)
 }
 
@@ -16,10 +15,11 @@ fn product_and_bounds(
     right: MachineIntegerType,
 ) -> (IntegerTerm, [StoredConditionTerm; 2]) {
     let product = IntegerTerm::multiply(
-        IntegerTerm::from_machine(left, OldMachineTerm::var(Variable(150_001))).unwrap(),
-        IntegerTerm::from_machine(right, OldMachineTerm::var(Variable(150_002))).unwrap(),
+        IntegerTerm::from_machine(left, view(&machine_variable(left, Variable(150_001)))).unwrap(),
+        IntegerTerm::from_machine(right, view(&machine_variable(right, Variable(150_002))))
+            .unwrap(),
     );
-    let (min, max) = MachineIntegerType::Int128.format().bounds();
+    let (min, max) = MachineIntegerType::Int128.bounds();
     let bounds = [
         crate::kernel::IntegerComparisonOperator::GreaterEqual
             .condition(product.clone(), IntegerTerm::constant(min)),
@@ -47,7 +47,7 @@ fn wide_multiply_constants_match_exact_oracle_at_signed_boundaries() {
         i128::MAX - 1,
         i128::MAX,
     ];
-    let (min, max) = MachineIntegerType::Int128.format().bounds();
+    let (min, max) = MachineIntegerType::Int128.bounds();
     for left in samples {
         for right in samples {
             let product = BigInt::from(left) * BigInt::from(right);
@@ -266,7 +266,7 @@ fn wide_multiply_calls_keep_wide_result_and_caller_storage() {
             crate::kernel::program_expression::variable("right"),
         )),
     );
-    let state = ExecutionState::new().with_local("caller", int32(77));
+    let state = ExecutionState::new().with_local("caller", int32_value(77));
     let theorem = prove_symbolic_program_function_execution(
         state.clone(),
         function,

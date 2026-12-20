@@ -59,8 +59,6 @@
 //! bulk selection with per-cell stores; production stores do not recheck the
 //! cells their producer has already proved separate.
 
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
 use crate::kernel::{Address, AddressOffset, OffsetTree, OffsetView, PureFactContext};
 
 /// The widest cell there is: no `ProgramValue` is wider, and a cell holding
@@ -250,11 +248,11 @@ fn anchor_shift_is_small(anchor: &AddressOffset) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::StoredConditionTerm;
+
     use crate::kernel::{OffsetTree, ProgramValue, SymbolicMemory, Variable};
 
-    fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    fn variable(id: u64) -> crate::kernel::KernelTerm {
+        crate::kernel::test_terms::int32_var(Variable(id))
     }
 
     /// The anchors the generated offsets are built on: a scaled parameter
@@ -263,13 +261,17 @@ mod tests {
     /// byte form), and a sum (eligible with a constant only).
     fn anchors() -> Vec<AddressOffset> {
         vec![
-            AddressOffset::scale_int32(variable(900), 4),
+            crate::kernel::test_terms::scale_int32(variable(900), 4),
             AddressOffset::variable(Variable(901)),
             AddressOffset::add(
-                AddressOffset::scale_int32(variable(900), 4),
-                AddressOffset::scale_int32(variable(902), 1),
+                crate::kernel::test_terms::scale_int32(variable(900), 4),
+                crate::kernel::test_terms::scale_int32(variable(902), 1),
             ),
-            AddressOffset::scale_int64(variable(904), 8, false),
+            crate::kernel::test_terms::scale_int64_root(
+                crate::kernel::test_terms::int64_var(Variable(904)),
+                8,
+                false,
+            ),
         ]
     }
 
@@ -280,15 +282,19 @@ mod tests {
             crate::kernel::AddressBase::Symbolic(Variable(958_000)),
             crate::kernel::AddressBase::ExternalArgument,
         ] {
-            let pointer =
-                |id| Address::new(block.clone(), AddressOffset::scale_int32(variable(id), 4));
+            let pointer = |id| {
+                Address::new(
+                    block.clone(),
+                    crate::kernel::test_terms::scale_int32(variable(id), 4),
+                )
+            };
             let store = pointer(958_001);
             let other = pointer(958_002);
             let field = store.offset_by_bytes(8);
             let connected = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::integer_address(store.clone()),
-                    OldMachineTerm::integer_address(other.clone()),
+                crate::kernel::test_terms::root_condition::uint64_equal(
+                    crate::kernel::test_terms::integer_address(&store),
+                    crate::kernel::test_terms::integer_address(&other),
                 ),
                 true,
             );
@@ -313,9 +319,9 @@ mod tests {
             );
             let aliased_field = other.offset_by_bytes(8);
             let overlaps = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::integer_address(store.clone()),
-                    OldMachineTerm::integer_address(aliased_field.clone()),
+                crate::kernel::test_terms::root_condition::uint64_equal(
+                    crate::kernel::test_terms::integer_address(&store),
+                    crate::kernel::test_terms::integer_address(&aliased_field),
                 ),
                 true,
             );
@@ -350,23 +356,32 @@ mod tests {
         vec![
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(2)),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    index.clone(),
+                    crate::kernel::test_terms::int32_literal(2),
+                ),
                 true,
             ),
             PureFactContext::new()
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::constant(0),
+                    crate::kernel::test_terms::root_condition::signed_less_equal(
+                        crate::kernel::test_terms::int32_literal(0),
                         index.clone(),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_than(index, OldMachineTerm::constant(3)),
+                    crate::kernel::test_terms::root_condition::signed_less_than(
+                        index,
+                        crate::kernel::test_terms::int32_literal(3),
+                    ),
                     true,
                 ),
             PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::int32_equal(variable(900), OldMachineTerm::constant(1)),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    variable(900),
+                    crate::kernel::test_terms::int32_literal(1),
+                ),
                 true,
             ),
         ]
@@ -407,13 +422,16 @@ mod tests {
             return match generator.below(24) {
                 // A symbolic index among constants: the ladder decides it,
                 // and its drops put forget marks on the results.
-                0 => AddressOffset::scale_int32(variable(903), 4),
+                0 => crate::kernel::test_terms::scale_int32(variable(903), 4),
                 1 => AddressOffset::add(other, AddressOffset::constant(generator.shift())),
                 _ => AddressOffset::constant(generator.shift()),
             };
         };
         match generator.below(24) {
-            0 => AddressOffset::add(anchor, AddressOffset::scale_int32(variable(903), 4)),
+            0 => AddressOffset::add(
+                anchor,
+                crate::kernel::test_terms::scale_int32(variable(903), 4),
+            ),
             1 => AddressOffset::add(other, AddressOffset::constant(generator.shift())),
             2 => AddressOffset::constant(generator.shift()),
             // Spellings the smart constructor never makes, which the ranges
@@ -483,7 +501,7 @@ mod tests {
     /// widths, negative shifts, and forget marks compared after a drop.
     #[test]
     fn constant_gap_skipping_keeps_the_byte_level_drops() {
-        let anchor = AddressOffset::scale_int32(variable(900), 4);
+        let anchor = crate::kernel::test_terms::scale_int32(variable(900), 4);
         let shifted =
             |shift: i64| AddressOffset::add(anchor.clone(), AddressOffset::constant(shift));
         let int32 = |value: u32| crate::kernel::test_terms::int32_literal_value(value);
@@ -565,7 +583,10 @@ mod tests {
             (shifted(0), int32(1)),
             (shifted(32), int32(2)),
             (
-                AddressOffset::add(anchor.clone(), AddressOffset::scale_int32(variable(903), 4)),
+                AddressOffset::add(
+                    anchor.clone(),
+                    crate::kernel::test_terms::scale_int32(variable(903), 4),
+                ),
                 int32(3),
             ),
             (shifted(64), int32(4)),
@@ -582,7 +603,7 @@ mod tests {
     #[test]
     fn constant_gap_ranges_need_a_normal_anchor() {
         let context = PureFactContext::new();
-        let scaled = AddressOffset::scale_int32(variable(900), 4);
+        let scaled = crate::kernel::test_terms::scale_int32(variable(900), 4);
         let unnormal = [
             // A zero the smart constructor would drop.
             AddressOffset::raw_add(
@@ -596,13 +617,12 @@ mod tests {
             ),
             // A load, which normalization may rewrite.
             AddressOffset::add(
-                AddressOffset::scale_int32(
-                    OldMachineTerm::read_named(
+                crate::kernel::test_terms::scale_int32(
+                    crate::kernel::test_terms::int32_read(
                         crate::kernel::ProgramPoint::at(
                             &(crate::kernel::intern_memory(SymbolicMemory::new())),
                         ),
-                        Box::new(at(&AddressOffset::constant(0).clone())),
-                        crate::kernel::LoadKind::Int32,
+                        at(&AddressOffset::constant(0).clone()),
                     ),
                     4,
                 ),

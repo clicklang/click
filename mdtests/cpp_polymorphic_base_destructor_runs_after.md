@@ -49,7 +49,7 @@ Square::Square(int32& out, int32 s) {
     step();
     have separate(region(1).footprint, memory(this->base.log)) by close();
     have this->base.log == at(region(1).entry, this->base.log) by {
-        preserve(memory(this->base.log), region(1));
+        close();
     }
     have this->base.log == &out by {
         rewrite(this->base.log, at(region(1).entry, this->base.log));

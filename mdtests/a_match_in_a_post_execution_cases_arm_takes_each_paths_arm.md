@@ -24,13 +24,14 @@ int read(int* p) {
     step_until(function.exit);
     cases {
         result > 0 => {
+            finish();
             match old(c.model) {
-                Tri::Zero => { close(); },
-                Tri::One => { close(); },
+                Tri::Zero => {},
+                Tri::One => {},
                 Tri::Other(value) => { have old(c.model) == Tri::Other(value); },
             }
         }
-        result <= 0 => { close(); }
+        result <= 0 => { finish(); close(); }
     }
 }
 ```

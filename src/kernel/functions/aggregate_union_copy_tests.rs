@@ -89,8 +89,8 @@ fn forgotten_local_packet(
     }
     // `source[u] = …` for an index the facts do not place: every cell
     // and view of the block may be the one it writes.
-    let unplaced = source.with_offset(AddressOffset::scale_int32(
-        OldMachineTerm::var(Variable(925_001)),
+    let unplaced = source.with_offset(crate::kernel::test_terms::int32_var_offset(
+        Variable(925_001),
         4,
     ));
     let memory = memory.without_possible_aliasing_cells(&unplaced, 4, &PureFactContext::new());
@@ -228,13 +228,19 @@ fn aggregate_copy_names_uncached_scalar_fields_at_the_caller_versions() {
         );
         let value = copied.known_value(&target.offset_by_bytes(offset)).unwrap();
         assert_eq!(value.program_type(), ty);
-        let Some(OldMachineTerm::MemoryLoad(point, address, kind)) =
-            crate::kernel::spec::program_value_bitvector_term(&value)
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let Some((point, address, kind)) =
+            crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+                .and_then(|word| word.written_read_parts())
         else {
             panic!("expected a typed source read");
         };
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert_eq!(point.read_version_id(), expected);
-        assert_eq!(*address, source.offset_by_bytes(offset));
+        assert_eq!(address, &source.offset_by_bytes(offset));
         assert_eq!(Some(kind), LoadKind::of_type(ty));
     }
 }
@@ -306,13 +312,19 @@ fn aggregate_copy_names_forgotten_integer_fields_by_their_typed_stores() {
         .unwrap();
         let value = copied.known_value(&target).unwrap();
         assert_eq!(value.program_type(), ty);
-        let Some(OldMachineTerm::MemoryLoad(point, address, kind)) =
-            crate::kernel::spec::program_value_bitvector_term(&value)
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let Some((point, address, kind)) =
+            crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+                .and_then(|word| word.written_read_parts())
         else {
             panic!("expected a typed source read");
         };
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert_eq!(point.read_version_id(), stored.observation_point_id());
-        assert_eq!(*address, source);
+        assert_eq!(address, &source);
         assert_eq!(Some(kind), LoadKind::of_type(ty));
     }
 }
@@ -333,9 +345,8 @@ fn aggregate_copy_names_forgotten_pointer_fields_by_the_complete_typed_store() {
             ],
         );
         let domain = Address::symbolic(Variable(986_246));
-        let value = Pointer::new(domain.offset_by_bytes(4), ty).with_bounds(Some(
-            crate::kernel::SubobjectBounds::new(domain, 16u32.into()),
-        ));
+        let value = Pointer::new(domain.offset_by_bytes(4), ty)
+            .with_bounds(Some(crate::kernel::SubobjectBounds::constant(domain, 16)));
         let initial = ExecutionState::new().with_memory(
             SymbolicMemory::new().with_block(target.base.clone(), layout.size_bytes()),
         );
@@ -429,9 +440,8 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
     assert_eq!(*address, source_member);
 
     let domain = Address::symbolic(Variable(986_247));
-    let value = Pointer::new(domain.offset_by_bytes(4), pointer_type).with_bounds(Some(
-        crate::kernel::SubobjectBounds::new(domain, 16u32.into()),
-    ));
+    let value = Pointer::new(domain.offset_by_bytes(4), pointer_type)
+        .with_bounds(Some(crate::kernel::SubobjectBounds::constant(domain, 16)));
     let stored = initial.clone().with_memory(
         initial
             .memory()
@@ -522,7 +532,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
         ProgramType::Int32.ptr(),
     );
     let root = KernelTerm::shared_pointer_call(
-        KernelTerm::checked_call(
+        KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32.ptr()),
             "copied".into(),
             vec![],

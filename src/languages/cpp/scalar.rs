@@ -9,6 +9,7 @@ use crate::languages::interface::InterfaceType;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ScalarKind {
     Bool,
+    Int8,
     UInt8,
     Int32,
     Int64,
@@ -60,6 +61,7 @@ impl Scalar {
                 ..
             } => (
                 match (*bits, *signed) {
+                    (8, true) => ScalarKind::Int8,
                     (8, false) => ScalarKind::UInt8,
                     (32, true) => ScalarKind::Int32,
                     (64, true) => ScalarKind::Int64,
@@ -86,6 +88,27 @@ impl Scalar {
         Self::of(value) == Some(Self { kind, is_const })
     }
 
+    /// Clang resolves plain char signedness under the unit's compiler flags.
+    pub fn literal_element(value: &CppType) -> Option<ScalarKind> {
+        let CppType::Pointer { pointee } = value else {
+            return None;
+        };
+        let CppType::Integer {
+            bits: 8,
+            signed,
+            is_const: true,
+            source_aliases,
+        } = pointee.as_ref()
+        else {
+            return None;
+        };
+        source_aliases.is_empty().then_some(if *signed {
+            ScalarKind::Int8
+        } else {
+            ScalarKind::UInt8
+        })
+    }
+
     /// The bounded native object-pointer profile. Enum values share uint8
     /// contracts, but only the authenticated standard byte declaration grants
     /// character alias access. Import validation checks its locked header pin.
@@ -101,6 +124,7 @@ impl Scalar {
                     scalar.kind,
                     ScalarKind::Int32
                         | ScalarKind::UInt32
+                        | ScalarKind::Int8
                         | ScalarKind::UInt8
                         | ScalarKind::Parameter(_)
                 )
@@ -170,6 +194,7 @@ impl ScalarKind {
     pub fn kernel_type(self) -> ProgramType {
         match self {
             Self::Bool => ProgramType::Bool,
+            Self::Int8 => ProgramType::Int8,
             Self::UInt8 => ProgramType::UInt8,
             Self::Int32 => ProgramType::Int32,
             Self::Int64 => ProgramType::Int64,
@@ -184,6 +209,7 @@ impl ScalarKind {
     pub fn proof_type(self) -> InterfaceType {
         match self {
             Self::Bool => InterfaceType::Bool,
+            Self::Int8 => InterfaceType::Int8,
             Self::UInt8 => InterfaceType::UInt8,
             Self::Int32 => InterfaceType::Int32,
             Self::Int64 => InterfaceType::Int64(LongRank::Long),
@@ -197,7 +223,7 @@ impl ScalarKind {
 
     pub fn parse_literal(self, value: &str) -> Option<ScalarLiteral> {
         let ty = MachineIntegerType::from_program_type(self.kernel_type())?;
-        let value = MachineIntegerConstant::parse_decimal(ty.format(), value)?;
+        let value = MachineIntegerConstant::parse_decimal(ty, value)?;
         Some(ScalarLiteral(value))
     }
 }
@@ -283,7 +309,7 @@ pub(super) fn reference_binds(object: &CppType, referent: &CppType) -> bool {
 }
 
 /// The element a native reference refers to: an `int`, `unsigned int`,
-/// `unsigned char` or `std::byte`, possibly const.
+/// `char`, `unsigned char` or `std::byte`, possibly const.
 pub(super) fn reference_element(value: &CppType) -> Option<Scalar> {
     match value {
         CppType::LvalueReference { pointee } => Scalar::pointer_element(pointee, true),
@@ -378,14 +404,16 @@ mod tests {
                 source_aliases: Vec::new(),
             }),
         };
-        for (bits, signed) in [(32, true), (32, false), (8, false)] {
+        for (bits, signed) in [(32, true), (32, false), (8, true), (8, false)] {
             let mutable = pointer(bits, signed, false);
             let constant = pointer(bits, signed, true);
             assert!(pointer_qualification(&mutable, &constant));
             assert!(!pointer_qualification(&constant, &mutable));
             assert!(!pointer_qualification(&mutable, &mutable));
             assert!(!pointer_qualification(&constant, &constant));
-            for (other_bits, other_signed) in [(32, true), (32, false), (8, false), (64, true)] {
+            for (other_bits, other_signed) in
+                [(32, true), (32, false), (8, true), (8, false), (64, true)]
+            {
                 if (bits, signed) != (other_bits, other_signed) {
                     assert!(!pointer_qualification(
                         &mutable,
@@ -408,7 +436,7 @@ mod tests {
                         source_aliases: vec![],
                     };
                     let scalar = Scalar::of(&ty);
-                    let supported = matches!(bits, 32 | 64 | 128) || (bits == 8 && !signed);
+                    let supported = matches!(bits, 8 | 32 | 64 | 128);
                     assert_eq!(scalar.is_some(), supported);
                     assert_eq!(Scalar::mutable_kind(&ty).is_some(), supported && !is_const);
                     if let Some(scalar) = scalar {

@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
@@ -11,14 +12,22 @@ fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
         let mut graph = EqualityGraph::default();
         let bytes = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index(999_200), 1),
+            crate::kernel::test_terms::scale_int32_root(index(999_200), 1),
         );
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index(999_201), 1),
+            crate::kernel::test_terms::scale_int32_root(index(999_201), 1),
         );
-        let computed = base.offset_by_elements(index(999_202), 1);
-        let wide = bytes.offset_by_typed_elements(index(999_203), 1, true, true);
+        let computed = base.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&index(999_202)),
+            1,
+        );
+        let wide = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Shared(&index(999_203)),
+            1,
+            true,
+            true,
+        );
         assert!(graph.add_offset_equality(&computed.offset, &wide.offset));
         assert_eq!(graph.additive_address(&computed), Some(computed.clone()));
         assert_eq!(graph.wide_additive_address(&computed), Some(wide.clone()));
@@ -69,7 +78,7 @@ fn repeated_address_queries_reuse_registered_addresses() {
             (0..size).fold(AddressOffset::constant(0), |sum, item| {
                 AddressOffset::raw_add(
                     sum,
-                    AddressOffset::scaled_int32_node(index(first + item), 4),
+                    crate::kernel::test_terms::scaled_int32_root(index(first + item), 4),
                 )
             })
         };
@@ -201,7 +210,7 @@ fn equal_base_offset_queries_ignore_unrelated_class_members() {
 
 #[test]
 fn pointer_transitivity_recovers_same_block_offsets() {
-    let offset = |id| AddressOffset::scaled_int32_node(index(id), 4);
+    let offset = |id| crate::kernel::test_terms::scaled_int32_root(index(id), 4);
     for reverse in [false, true] {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128, 512] {
@@ -330,10 +339,16 @@ fn same_block_pointer_queries_scale_with_registered_offset_classes() {
         for id in 0..size {
             graph.add_int32_equality(&index(id), &index(id + 1));
         }
-        let first = at_offset(base.clone(), AddressOffset::scale_int32(index(0), 4));
+        let first = at_offset(
+            base.clone(),
+            crate::kernel::test_terms::scale_int32_root(index(0), 4),
+        );
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for id in 1..=size {
-                let other = at_offset(base.clone(), AddressOffset::scale_int32(index(id), 4));
+                let other = at_offset(
+                    base.clone(),
+                    crate::kernel::test_terms::scale_int32_root(index(id), 4),
+                );
                 assert!(graph.are_equal(&first, &other));
             }
         });
@@ -394,8 +409,8 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     };
     let xv = variable(&p);
     let yv = variable(&q);
-    let x = Address::loaded(&OldMachineTerm::var(xv)).unwrap();
-    let y = Address::loaded(&OldMachineTerm::var(yv)).unwrap();
+    let x = Address::loaded_from_operand(roots::view(&roots::uint64_var(xv))).unwrap();
+    let y = Address::loaded_from_operand(roots::view(&roots::uint64_var(yv))).unwrap();
     // A typed read is named by its defining state and address, not by
     // its storage block or a scaled offset.
     for (value, address) in [(&x, &p), (&y, &q)] {
@@ -423,7 +438,7 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
         &x,
         &Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(yv), 4)
+            crate::kernel::test_terms::int32_var_offset(yv, 4)
         )
     ));
     // New unrelated definitions must not make rediscovery visit more than
@@ -568,7 +583,7 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
                 let p = at(symbolic(810_000 + i), 0);
                 let q = at(symbolic(820_000 + i), 0);
                 let old_value = |address: &Address| {
-                    Address::loaded(&OldMachineTerm::var(
+                    Address::loaded_from_operand(roots::view(&roots::uint64_var(
                         crate::kernel::load_variable_for_cell_with_origin(
                             &point,
                             address,
@@ -576,7 +591,7 @@ fn late_typed_load_merges_scale_with_existing_storage_relative_bridges() {
                             8,
                             &point,
                         ),
-                    ))
+                    )))
                     .unwrap()
                 };
                 let left = old_value(&p);
@@ -768,9 +783,9 @@ fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
             .unwrap();
         }
         let guard = KernelTermImport::default().stored_condition(
-            &StoredConditionTerm::unsigned_less_equal(
-                OldMachineTerm::var(Variable(1_210_001)),
-                OldMachineTerm::var(Variable(1_210_002)),
+            &crate::kernel::test_terms::root_condition::unsigned_less_equal(
+                crate::kernel::test_terms::int32_var(Variable(1_210_001)),
+                crate::kernel::test_terms::int32_var(Variable(1_210_002)),
             ),
         );
         let mut conditional = leaf.clone();
@@ -790,7 +805,7 @@ fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
                 binding_names: Default::default(),
                 bindings: vec![],
             };
-            matched = crate::kernel::KernelMatch::new(
+            matched = crate::kernel::KernelMatch::fixture(
                 program.clone(),
                 scrutinee.clone(),
                 vec![(arm, matched)],

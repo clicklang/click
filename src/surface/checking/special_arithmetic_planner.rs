@@ -2,20 +2,16 @@
 //! Plans expand into ordinary library applications and normalization.
 
 use super::*;
-#[cfg(test)]
-use crate::kernel::FloatCondition;
-use crate::kernel::MachineBinaryOp;
-#[cfg(test)]
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
-use crate::kernel::cast_term;
 use crate::kernel::proof::arithmetic_special::{
     SpecialArithmeticNode as KernelNode, SpecialArithmeticPlan as KernelPlan, float_bound_weakens,
     is_float_bound, signed_constant_bound_on_view, signed_definedness_query,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{FloatClassification, Proposition};
-use crate::kernel::{OffsetTree as _, OffsetView};
+use crate::kernel::{FloatOperandView as Float, MachineBinaryOp, MachineOperandView as Word};
+use crate::kernel::{
+    KernelAddressOffset as Offset, PointerEquality, SharedAddress, SharedAddressOffset,
+};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use crate::surface::{SpecialArithmeticNode, SpecializedCompositionPlan};
 
@@ -359,7 +355,7 @@ fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<
     let IntegerTerm::Machine(machine) = observed.value_read() else {
         return None;
     };
-    let (min, max) = machine.ty().format().bounds();
+    let (min, max) = machine.ty().bounds();
     let bound = |lower: bool| {
         premises.iter().position(|premise| {
             // A bound with an exact native spelling is filed natively, as
@@ -418,9 +414,10 @@ fn proposition_mentions_pointer(
                     )
                 {
                     for operand in &view.operands {
-                        let mut pending = vec![operand.operand_view()];
-                        while let Some(term) = pending.pop() {
-                            if let crate::kernel::MachineOperandView::Shared(root) = term
+                        let mut terms = vec![Operand::word(operand.operand_view())];
+                        while let Some(term) = terms.pop() {
+                            if let Operand::Float(Float::Shared(root))
+                            | Operand::Word(Word::Shared(root)) = term
                                 && !shared_seen.insert(root.id())
                             {
                                 continue;
@@ -428,11 +425,7 @@ fn proposition_mentions_pointer(
                             if crate::instrumentation::deadline_exceeded_with_work(1) {
                                 return false;
                             }
-                            if let Some((_, _, children)) = term.binary() {
-                                pending.extend(children);
-                            } else if let Some(leaf) = term.read_source()
-                                && term_mentions_pointer(&leaf, target)
-                            {
+                            if term.mentions_pointer(target, &mut terms) {
                                 return true;
                             }
                         }
@@ -452,97 +445,54 @@ fn proposition_mentions_pointer(
     false
 }
 
-fn term_mentions_pointer(term: &OldMachineTerm, target: &crate::kernel::Address) -> bool {
-    let mut pending = vec![term];
-    while let Some(current) = pending.pop() {
-        match current {
-            OldMachineTerm::IntegerAddress(pointer, _) => {
-                if bounded_address_equal(pointer, target) {
-                    return true;
-                }
-            }
-            OldMachineTerm::FloatArithmetic(operation) => {
-                pending.extend(operation.written_operands())
-            }
-            binary_term!(Bits32, Add, left, right)
-            | binary_term!(Bits32, Subtract, left, right)
-            | binary_term!(Bits32, Multiply, left, right)
-            | OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op:
-                    MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::Divide
-                    | MachineBinaryOp::Remainder
-                    | MachineBinaryOp::BitwiseAnd
-                    | MachineBinaryOp::BitwiseOr,
-                left,
-                right,
-            } => {
-                pending.push(left);
-                pending.push(right);
-            }
-            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                pending.extend(arguments.iter());
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-fn bounded_address_equal(left: &crate::kernel::Address, right: &crate::kernel::Address) -> bool {
-    if !bounded_pointer_work(left) || !bounded_pointer_work(right) || left.base != right.base {
+fn bounded_address_equal(left: &SharedAddress, right: &SharedAddress) -> bool {
+    if !bounded_pointer_work(left) || !bounded_pointer_work(right) || left.atom() != right.atom() {
         return false;
     }
-    let mut pending = vec![(&left.offset, &right.offset)];
+    let mut pending = vec![(left.offset(), right.offset())];
     while let Some((left, right)) = pending.pop() {
         if crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
         }
-        match (left.view(), right.view()) {
-            (OffsetView::Constant(a), OffsetView::Constant(b)) => {
+        match (left.node(), right.node()) {
+            (Offset::Constant(a), Offset::Constant(b)) => {
                 if a != b {
                     return false;
                 }
             }
-            (OffsetView::Variable(a), OffsetView::Variable(b)) => {
+            (Offset::Variable(a), Offset::Variable(b)) => {
                 if a != b {
                     return false;
                 }
             }
-            (OffsetView::Add(a, b), OffsetView::Add(c, d)) => {
+            (Offset::Add([a, b]), Offset::Add([c, d])) => {
                 pending.push((a, c));
                 pending.push((b, d));
             }
             (
-                OffsetView::Int32Scaled {
-                    index: a,
+                Offset::Int32Scaled {
+                    value: a,
                     byte_width: aw,
                 },
-                OffsetView::Int32Scaled {
-                    index: b,
+                Offset::Int32Scaled {
+                    value: b,
                     byte_width: bw,
                 },
-            ) => {
-                if aw != bw || !bounded_index_equal(&a, &b) {
-                    return false;
-                }
-            }
-            (
-                OffsetView::Int64Scaled {
-                    index: a,
+            )
+            | (
+                Offset::Int64Scaled {
+                    value: a,
                     byte_width: aw,
                     ..
                 },
-                OffsetView::Int64Scaled {
-                    index: b,
+                Offset::Int64Scaled {
+                    value: b,
                     byte_width: bw,
                     ..
                 },
             ) => {
-                if aw != bw || !bounded_index_equal(&a, &b) {
+                if aw != bw || !bounded_term_equal(Operand::word(a.into()), Operand::word(b.into()))
+                {
                     return false;
                 }
             }
@@ -599,8 +549,8 @@ fn float_finite_premise(goal: &Proposition, premises: &[Proposition]) -> Option<
         return None;
     };
     let (format, _, [left, right]) = condition.operand_view().float_comparison()?;
-    let expression = left.written_operand()?;
-    if !bounded_term_equal(expression, right.written_operand()?) {
+    let expression = Operand::float(left);
+    if !bounded_term_equal(expression, Operand::float(right)) {
         return None;
     }
     premises.iter().position(|premise| {
@@ -615,10 +565,7 @@ fn float_finite_premise(goal: &Proposition, premises: &[Proposition]) -> Option<
         else {
             return false;
         };
-        ty == format
-            && operand
-                .written_operand()
-                .is_some_and(|value| bounded_term_equal(value, expression))
+        ty == format && bounded_term_equal(Operand::float(operand), expression)
     })
 }
 
@@ -637,29 +584,34 @@ fn charge_proposition(proposition: &Proposition) -> bool {
             ) && relation == CompareRelation::Equal
         {
             return condition
-                .written_comparison_operands()
+                .producer_view()
+                .comparison()
                 .is_some_and(|(_, _, [left, right])| {
-                    bounded_term_work(left) && bounded_term_work(right)
+                    bounded_term_work(Operand::word(left))
+                        && bounded_term_work(Operand::word(right))
                 });
         }
         return true;
     }
     let view = condition.operand_view();
-    if let Some([left, right]) = view.written_offset_operands() {
-        return bounded_offset_work(left) && bounded_offset_work(right);
-    }
-    if let Some([left, right]) = view.written_address_operands() {
-        return bounded_pointer_work(left) && bounded_pointer_work(right);
+    match view.pointer_equality() {
+        Some(PointerEquality::Offset([left, right])) => {
+            return bounded_offset_work(left) && bounded_offset_work(right);
+        }
+        Some(PointerEquality::Address([left, right])) => {
+            return bounded_pointer_work(left) && bounded_pointer_work(right);
+        }
+        _ => {}
     }
     if let Some(float) = view.float_predicate() {
         return float
             .operands()
-            .all(|operand| operand.written_operand().is_some_and(bounded_term_work));
+            .all(|operand| bounded_term_work(Operand::float(operand)));
     }
     true
 }
 
-fn bounded_offset_work(root: &crate::kernel::AddressOffset) -> bool {
+fn bounded_offset_work(root: &SharedAddressOffset) -> bool {
     let mut pending = vec![root];
     let mut count = 0usize;
     while let Some(offset) = pending.pop() {
@@ -667,13 +619,13 @@ fn bounded_offset_work(root: &crate::kernel::AddressOffset) -> bool {
         if count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
         }
-        match offset.view() {
-            OffsetView::Add(left, right) => {
+        match offset.node() {
+            Offset::Add([left, right]) => {
                 pending.push(left);
                 pending.push(right);
             }
-            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
-                if !bounded_index_work(&index) =>
+            Offset::Int32Scaled { value, .. } | Offset::Int64Scaled { value, .. }
+                if !bounded_term_work(Operand::word(value.into())) =>
             {
                 return false;
             }
@@ -683,57 +635,135 @@ fn bounded_offset_work(root: &crate::kernel::AddressOffset) -> bool {
     true
 }
 
-fn bounded_term_work(root: &OldMachineTerm) -> bool {
-    bounded_term_work_count(root, &mut 0)
+#[derive(Clone, Copy)]
+enum Operand<'a> {
+    Word(Word<'a>),
+    Float(Float<'a>),
 }
 
-fn bounded_term_work_count(root: &OldMachineTerm, count: &mut usize) -> bool {
+impl<'a> Operand<'a> {
+    fn float(value: Float<'a>) -> Self {
+        match value.scalar_operand() {
+            Ok(value) => Self::Float(value),
+            Err(word) => Self::word(word),
+        }
+    }
+
+    fn word(word: Word<'a>) -> Self {
+        word.float_operation().map_or(Self::Word(word), Self::Float)
+    }
+
+    fn numeric(root: &'a crate::kernel::KernelTerm) -> Self {
+        Float::from_shared(root).map_or_else(|| Self::word(Word::Shared(root)), Self::float)
+    }
+
+    fn mentions_pointer(self, target: &crate::kernel::Address, pending: &mut Vec<Self>) -> bool {
+        match self {
+            Self::Float(value) => {
+                if let Some((_, children)) = value.binary() {
+                    pending.extend(children.map(Self::float));
+                } else if let Some(child) = value.negate() {
+                    pending.push(Self::float(child));
+                } else if let Some((_, child)) = value.conversion() {
+                    pending.push(Self::numeric(child));
+                }
+            }
+            Self::Word(word) => {
+                if let Some((_, _, children)) = word.binary() {
+                    pending.extend(children.map(Self::word));
+                } else if let Some(address) = word.integer_address() {
+                    return bounded_address_equal(address, target.shared());
+                } else if let Some((_, arguments)) = word.word_call() {
+                    pending.extend(arguments.iter().map(Self::word));
+                }
+            }
+        }
+        false
+    }
+
+    fn read(
+        self,
+    ) -> Option<(
+        &'a crate::kernel::ProgramPoint,
+        &'a crate::kernel::Address,
+        crate::kernel::LoadKind,
+    )> {
+        match self {
+            Self::Word(word) => word.written_read_parts(),
+            Self::Float(Float::Shared(root)) => root.float_read_parts(),
+        }
+    }
+
+    fn literal(self) -> Option<(MachineIntegerType, u128)> {
+        match self {
+            Self::Word(word) => word.written_literal_bits(),
+            Self::Float(value) => value.literal(),
+        }
+    }
+
+    fn variable(self) -> Option<crate::kernel::Variable> {
+        match self {
+            Self::Word(word) => word.variable().copied(),
+            Self::Float(value) => value.variable(),
+        }
+    }
+}
+
+fn arithmetic_children(word: Word<'_>) -> Option<[Word<'_>; 2]> {
+    use MachineBinaryOp::*;
+    let (format, op, children) = word.binary()?;
+    matches!(
+        (format, op),
+        (
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            Add | Subtract | Multiply
+        ) | (
+            MachineIntegerType::UInt64,
+            Add | Subtract | Multiply | Divide | Remainder | BitwiseAnd | BitwiseOr
+        )
+    )
+    .then_some(children)
+}
+
+fn truncated(word: Word<'_>) -> Option<Word<'_>> {
+    let (crate::kernel::MachineCastSpelling::UInt32From64, _, _, value) = word.cast()? else {
+        return None;
+    };
+    Some(value)
+}
+
+const MAX_TERM_WORK: usize = 256;
+
+fn bounded_term_work(root: Operand<'_>) -> bool {
     let mut pending = vec![root];
+    let mut count = 0;
     while let Some(term) = pending.pop() {
-        *count = count.saturating_add(1);
-        if *count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
+        count += 1;
+        if count > MAX_TERM_WORK || crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
         }
-        match term {
-            binary_term!(Bits32, Add, left, right)
-            | binary_term!(Bits32, Subtract, left, right)
-            | binary_term!(Bits32, Multiply, left, right)
-            | OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op:
-                    MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::Divide
-                    | MachineBinaryOp::Remainder
-                    | MachineBinaryOp::BitwiseAnd
-                    | MachineBinaryOp::BitwiseOr,
-                left,
-                right,
-            } => {
-                pending.push(left);
-                pending.push(right);
-            }
-            cast_term!(UInt32From64, value) => pending.push(value),
-            OldMachineTerm::MemoryLoad(_, pointer, _) if !bounded_pointer_work(pointer) => {
+        if let Some((_, pointer, _)) = term.read() {
+            if !bounded_pointer_work(pointer.shared()) {
                 return false;
             }
-            OldMachineTerm::IntegerAddress(pointer, _) if !bounded_offset_work(&pointer.offset) => {
-                return false;
-            }
-            OldMachineTerm::IntegerAddress(pointer, _)
-                if !bounded_address_base_work(&pointer.base) =>
+        } else if let Operand::Word(word) = term {
+            if let Some(children) = arithmetic_children(word) {
+                pending.extend(children.map(Operand::word));
+            } else if let Some(child) = truncated(word) {
+                pending.push(Operand::word(child));
+            } else if let Some(pointer) = word.integer_address()
+                && (!bounded_offset_work(pointer.offset())
+                    || !bounded_address_base_work(pointer.atom()))
             {
                 return false;
             }
-            _ => {}
         }
     }
     true
 }
 
-fn bounded_pointer_work(pointer: &crate::kernel::Address) -> bool {
-    bounded_address_base_work(&pointer.base) && bounded_offset_work(&pointer.offset)
+fn bounded_pointer_work(pointer: &SharedAddress) -> bool {
+    bounded_address_base_work(pointer.atom()) && bounded_offset_work(pointer.offset())
 }
 
 fn bounded_address_base_work(block: &crate::kernel::AddressBase) -> bool {
@@ -749,196 +779,90 @@ fn bounded_address_base_work(block: &crate::kernel::AddressBase) -> bool {
     size <= 256 && !crate::instrumentation::deadline_exceeded_with_work(size.max(1))
 }
 
-fn bounded_index_work(root: &crate::kernel::SharedMachineIntegerTerm) -> bool {
-    let mut pending = vec![root.operand_view()];
-    let mut count = 0usize;
-    while let Some(view) = pending.pop() {
-        if let Some(leaf) = view
-            .literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| view.read_source())
-        {
-            if !bounded_term_work_count(&leaf, &mut count) {
-                return false;
-            }
-            continue;
-        }
-        count += 1;
-        if count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
-            return false;
-        }
-        if let Some((format, op, operands)) = view.binary() {
-            use MachineBinaryOp::*;
-            if matches!(
-                (format, op),
-                (
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    Add | Subtract | Multiply
-                ) | (
-                    MachineIntegerType::UInt64,
-                    Add | Subtract | Multiply | Divide | Remainder | BitwiseAnd | BitwiseOr
-                )
-            ) {
-                pending.extend(operands);
-            }
-        } else if let Some((crate::kernel::MachineCastSpelling::UInt32From64, _, _, operand)) =
-            view.cast()
-        {
-            pending.push(operand);
-        }
+fn same_literal((af, a): (MachineIntegerType, u128), (bf, b): (MachineIntegerType, u128)) -> bool {
+    use MachineIntegerType::*;
+    match (af, bf) {
+        (Int32 | UInt32, Int32 | UInt32) => constant_u32(a) == constant_u32(b),
+        (Int64, Int64) => constant_i64(a) == constant_i64(b),
+        (UInt64, UInt64) => constant_u64(a) == constant_u64(b),
+        _ => false,
     }
-    true
 }
 
-fn bounded_index_equal(
-    left: &crate::kernel::SharedMachineIntegerTerm,
-    right: &crate::kernel::SharedMachineIntegerTerm,
-) -> bool {
-    let mut pending = vec![(left.operand_view(), right.operand_view())];
-    let mut count = 0usize;
-    while let Some((left, right)) = pending.pop() {
-        let a = left
-            .literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| left.read_source());
-        let b = right
-            .literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| right.read_source());
-        if let (Some(a), Some(b)) = (a, b) {
-            if !bounded_term_equal_count(&a, &b, &mut count) {
-                return false;
-            }
-            continue;
-        }
-        count += 1;
-        if count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
-            return false;
-        }
-        if let (
-            Some((crate::kernel::MachineCastSpelling::UInt32From64, _, _, a)),
-            Some((crate::kernel::MachineCastSpelling::UInt32From64, _, _, b)),
-        ) = (left.cast(), right.cast())
-        {
-            pending.push((a, b));
-            continue;
-        }
-        if let (Some((af, ao, [al, ar])), Some((bf, bo, [bl, br]))) =
-            (left.binary(), right.binary())
-        {
-            use MachineBinaryOp::*;
-            if (af, ao) != (bf, bo)
-                || !matches!(
-                    (af, ao),
-                    (MachineIntegerType::Int32, Add | Subtract | Multiply)
-                        | (
-                            MachineIntegerType::UInt64,
-                            Add | Subtract | Multiply | BitwiseAnd | BitwiseOr
-                        )
-                )
-            {
-                return false;
-            }
-            pending.push((al, bl));
-            pending.push((ar, br));
-        } else {
-            return false;
-        }
-    }
-    true
-}
-
-fn bounded_term_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    bounded_term_equal_count(left, right, &mut 0)
-}
-
-fn bounded_term_equal_count(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    count: &mut usize,
-) -> bool {
+// Compare only the syntax supported by the planner. Even identical roots
+// must pay for every occurrence and pass the same operation restrictions.
+fn bounded_term_equal(left: Operand<'_>, right: Operand<'_>) -> bool {
     let mut pending = vec![(left, right)];
+    let mut count = 0;
     while let Some((left, right)) = pending.pop() {
-        *count = count.saturating_add(1);
-        if *count > 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
+        count += 1;
+        if count > MAX_TERM_WORK || crate::instrumentation::deadline_exceeded_with_work(1) {
             return false;
+        }
+        if let (Some((lm, lp, lk)), Some((rm, rp, rk))) = (left.read(), right.read()) {
+            if lm != rm || lk != rk || !bounded_address_equal(lp.shared(), rp.shared()) {
+                return false;
+            }
+            continue;
+        }
+        if let (Some(a), Some(b)) = (left.literal(), right.literal()) {
+            if !same_literal(a, b) {
+                return false;
+            }
+            continue;
+        }
+        if let (Some(a), Some(b)) = (left.variable(), right.variable()) {
+            if a != b {
+                return false;
+            }
+            continue;
         }
         match (left, right) {
-            (cast_term!(UInt32From64, left), cast_term!(UInt32From64, right)) => {
-                pending.push((left, right))
-            }
-            (left_word, right_word)
-                if let Some(a) = &left_word.written_word32_bits()
-                    && let Some(b) = &right_word.written_word32_bits()
-                    && constant_u32(*a) == constant_u32(*b) => {}
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::Int64, a)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::Int64, b)) =
-                        &right_word.written_literal_bits()
-                    && constant_i64(*a) == constant_i64(*b) => {}
-            (left_word, right_word)
-                if let Some((crate::kernel::MachineIntegerType::UInt64, a)) =
-                    &left_word.written_literal_bits()
-                    && let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
-                        &right_word.written_literal_bits()
-                    && constant_u64(*a) == constant_u64(*b) => {}
-            (OldMachineTerm::RetainedVariable(a), OldMachineTerm::RetainedVariable(b))
-                if a.variable() == b.variable() => {}
-            (OldMachineTerm::MemoryLoad(lm, lp, lk), OldMachineTerm::MemoryLoad(rm, rp, rk)) => {
-                if lm.point() != rm.point() || lk != rk || !bounded_address_equal(lp, rp) {
-                    return false;
+            (Operand::Float(a), Operand::Float(b)) => {
+                if let (Some((source, x)), Some((other, y))) = (a.conversion(), b.conversion()) {
+                    if a.format() != b.format() || source != other {
+                        return false;
+                    }
+                    pending.push((Operand::numeric(x), Operand::numeric(y)));
+                    continue;
                 }
-            }
-            (OldMachineTerm::IntegerAddress(_, _), OldMachineTerm::IntegerAddress(_, _)) => {
-                return false;
-            }
-            (
-                OldMachineTerm::PureFunctionApplication {
-                    name: left_name,
-                    arguments: left_arguments,
-                },
-                OldMachineTerm::PureFunctionApplication {
-                    name: right_name,
-                    arguments: right_arguments,
-                },
-            ) if left_name == right_name && left_arguments.len() == right_arguments.len() => {
-                pending.extend(left_arguments.iter().zip(right_arguments.iter()));
-            }
-            _ => {
-                use crate::kernel::BitvectorBinaryOp as Op;
-                let (Some((operator, a, b)), Some((other, c, d))) =
-                    (left.as_binary(), right.as_binary())
-                else {
+                let (Some((op, x)), Some((other, y))) = (a.binary(), b.binary()) else {
                     return false;
                 };
-                let compared = matches!(
-                    operator,
-                    Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::Add
-                    ) | Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::Subtract
-                    ) | Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::Multiply
-                    ) | Op::Machine(
-                        MachineIntegerType::UInt64,
-                        MachineBinaryOp::Add
-                            | MachineBinaryOp::Subtract
-                            | MachineBinaryOp::Multiply
-                            | MachineBinaryOp::BitwiseAnd
-                            | MachineBinaryOp::BitwiseOr
-                    ) | Op::Float32(_)
-                        | Op::Float64(_)
-                );
-                if operator != other || !compared {
+                if a.format() != b.format() || op != other {
                     return false;
                 }
-                pending.push((a, c));
-                pending.push((b, d));
+                pending.extend(x.map(Operand::float).into_iter().zip(y.map(Operand::float)));
             }
+            (Operand::Word(a), Operand::Word(b)) => {
+                if let (Some(x), Some(y)) = (truncated(a), truncated(b)) {
+                    pending.push((Operand::word(x), Operand::word(y)));
+                } else if let (Some((name, x)), Some((other, y))) = (a.word_call(), b.word_call()) {
+                    if name != other || x.len() != y.len() || x.len() > MAX_TERM_WORK - count {
+                        return false;
+                    }
+                    pending.extend(x.iter().map(Operand::word).zip(y.iter().map(Operand::word)));
+                } else {
+                    use MachineBinaryOp::*;
+                    let (Some((af, ao, x)), Some((bf, bo, y))) = (a.binary(), b.binary()) else {
+                        return false;
+                    };
+                    if (af, ao) != (bf, bo)
+                        || !matches!(
+                            (af, ao),
+                            (MachineIntegerType::Int32, Add | Subtract | Multiply)
+                                | (
+                                    MachineIntegerType::UInt64,
+                                    Add | Subtract | Multiply | BitwiseAnd | BitwiseOr
+                                )
+                        )
+                    {
+                        return false;
+                    }
+                    pending.extend(x.map(Operand::word).into_iter().zip(y.map(Operand::word)));
+                }
+            }
+            _ => return false,
         }
     }
     true
@@ -953,8 +877,36 @@ fn alignment_shape(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{ComparisonOperator as KernelComparisonOperator, OldMachineTerm, Variable};
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms::{int32_literal, int32_variable};
+    use crate::kernel::{
+        ComparisonOperator as KernelComparisonOperator, KernelFloatType, KernelTerm, KernelType,
+        StoredConditionTerm, Variable,
+    };
+
+    const FORMAT: KernelFloatType = KernelFloatType::Float32;
+
+    fn float_var(index: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(FORMAT.program_type()), Variable(index))
+    }
+
+    fn predicate(root: KernelTerm) -> Proposition {
+        Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), true)
+    }
+
+    fn reflexive(value: &KernelTerm) -> Proposition {
+        predicate(
+            KernelTerm::float_compare(
+                FORMAT,
+                KernelComparisonOperator::Equal,
+                [value.clone(), value.clone()],
+            )
+            .unwrap(),
+        )
+    }
+
+    fn finite(value: KernelTerm) -> Proposition {
+        predicate(KernelTerm::float_classify(FORMAT, FloatClassification::Finite, value).unwrap())
+    }
 
     fn bound(value: usize) -> SyntaxProposition {
         SyntaxProposition::Comparison {
@@ -1008,68 +960,101 @@ mod tests {
     }
 
     #[test]
-    fn deep_float_candidate_is_rejected_before_recursive_helpers() {
-        let mut term = OldMachineTerm::var(Variable(1));
-        for _ in 0..300 {
-            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
+    fn comparison_charging_rejects_an_oversized_machine_operand() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut term = int32_variable(1);
+        for depth in 1..=300 {
+            term = crate::kernel::test_terms::int32_add(term, int32_literal(1));
+            if matches!(depth, 127 | 128 | 300) {
+                let condition = crate::kernel::test_terms::root_condition::written_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&term, &int32_literal(0)],
+                );
+                let proposition = Proposition::condition_is(condition, true);
+                let before = crate::kernel::KernelTermExport::machine_export_count();
+                assert_eq!(charge_proposition(&proposition), depth == 127);
+                assert_eq!(
+                    crate::kernel::KernelTermExport::machine_export_count(),
+                    before
+                );
+            }
         }
-        let goal = Proposition::condition_is(
-            crate::kernel::KernelFloatType::Float32.written_predicate(
-                &FloatCondition::Comparison {
-                    operator: KernelComparisonOperator::Equal,
-                    left: Box::new(term.clone()),
-                    right: Box::new(term.clone()),
-                },
-            ),
-            true,
+    }
+
+    #[test]
+    fn float_equality_counts_occurrences_without_exporting_shared_operations() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut term = float_var(1);
+        for depth in 1..=8 {
+            term = KernelTerm::float_binary(
+                FORMAT,
+                crate::kernel::FloatBinaryOperator::Add,
+                [term.clone(), term],
+            )
+            .unwrap();
+            let goal = reflexive(&term);
+            let premises = [finite(term.clone())];
+            let before = crate::kernel::KernelTermExport::float_export_count();
+            let plan = plan_special_arithmetic(&goal, &premises);
+            assert_eq!(plan.is_some(), depth <= 7);
+            assert_eq!(
+                crate::kernel::KernelTermExport::float_export_count(),
+                before
+            );
+        }
+    }
+
+    #[test]
+    fn finite_conversion_uses_the_first_matching_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
+        let pointer = crate::kernel::Address::symbolic(Variable(71202));
+        let converted = |address| {
+            let read = crate::kernel::test_terms::int32_read(
+                crate::kernel::ProgramPoint::at(&memory),
+                address,
+            );
+            KernelTerm::float_convert(FORMAT, MachineIntegerType::Int32.program_type(), read)
+                .unwrap()
+        };
+        let value = converted(pointer.clone());
+        let goal = reflexive(&value);
+        let premises = [
+            finite(converted(pointer.offset_by_bytes(4))),
+            finite(value.clone()),
+            finite(value),
+        ];
+        let before = crate::kernel::KernelTermExport::float_export_count();
+        let plan = plan_special_arithmetic(&goal, &premises).unwrap();
+        assert!(matches!(
+            plan.nodes[0],
+            KernelNode::FloatReflexive { finite: 1, .. }
+        ));
+        assert_eq!(
+            crate::kernel::KernelTermExport::float_export_count(),
+            before
         );
-        let finite = Proposition::condition_is(
-            crate::kernel::KernelFloatType::Float32.written_predicate(
-                &FloatCondition::Classification {
-                    classification: FloatClassification::Finite,
-                    value: Box::new(term),
-                },
-            ),
-            true,
-        );
-        assert!(plan_special_arithmetic(&goal, &[finite]).is_none());
     }
 
     #[test]
     fn finite_candidate_scan_charges_unrelated_premises() {
-        let value = OldMachineTerm::var(Variable(2));
-        let goal = Proposition::condition_is(
-            crate::kernel::KernelFloatType::Float32.written_predicate(
-                &FloatCondition::Comparison {
-                    operator: KernelComparisonOperator::Equal,
-                    left: Box::new(value.clone()),
-                    right: Box::new(value.clone()),
-                },
-            ),
-            true,
-        );
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = float_var(2);
+        let goal = reflexive(&value);
         let mut premises = (0..64)
             .map(|i| {
                 Proposition::condition_is(
-                    raw_machine_comparison(
+                    StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        &OldMachineTerm::var(Variable(100 + i)),
-                        &OldMachineTerm::constant(i as u32),
+                        [&int32_variable(100 + i), &int32_literal(i as u32)].map(Word::Shared),
                     ),
                     true,
                 )
             })
             .collect::<Vec<_>>();
-        premises.push(Proposition::condition_is(
-            crate::kernel::KernelFloatType::Float32.written_predicate(
-                &FloatCondition::Classification {
-                    classification: FloatClassification::Finite,
-                    value: Box::new(value),
-                },
-            ),
-            true,
-        ));
+        premises.push(finite(value));
         let plan = plan_special_arithmetic(&goal, &premises).expect("finite plan");
         assert!(matches!(
             plan.nodes[0],

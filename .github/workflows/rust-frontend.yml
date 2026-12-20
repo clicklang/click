@@ -7,11 +7,15 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'scripts/build-charon.sh'
+      - 'scripts/charon-toolchain.sh'
       - 'scripts/package-rust-frontend*'
+      - 'src/bin/cargo-click.rs'
+      - 'src/languages/rust/registry.rs'
       - 'src/languages/rust/runtime.rs'
       - 'src/languages/rust/charon-profile.json'
       - 'src/bin/click/version*.rs'
       - 'tests/rust_release_install.rs'
+      - 'tests/version_manager.rs'
       - 'tests/support/rust_frontend.rs'
       - 'tests/support/release_assets.rs'
       - 'examples/basic-rust/**'
@@ -32,8 +36,17 @@ permissions:
   contents: write
 
 jobs:
-  linux-gnu:
-    runs-on: ubuntu-22.04
+  frontend:
+    name: Rust frontend (${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            host: x86_64-unknown-linux-gnu
+          - runner: macos-15
+            host: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,7 +72,7 @@ jobs:
           # The workspace target also contains a Git checkout. Rust's cache
           # strips its metadata; cache only the frontend build output instead.
           prefix-key: v1-rust-frontend
-          key: rust-frontend-release
+          key: rust-frontend-release-${{ matrix.host }}
           cache-targets: false
           cache-directories: target/charon/release
       - name: Build pinned release frontend
@@ -84,12 +97,14 @@ jobs:
           scripts/package-rust-frontend-archive.sh target/rust-release target/charon/release "$CHARON_SYSROOT"
       - name: Install the release archive and verify the basic Rust example
         env:
-          CLICK_RUST_FRONTEND_ARCHIVE: ${{ github.workspace }}/target/rust-release/click-rust-frontend-x86_64-unknown-linux-gnu.tar.gz
+          CLICK_RUST_FRONTEND_ARCHIVE: ${{ github.workspace }}/target/rust-release/click-rust-frontend-${{ matrix.host }}.tar.gz
           RUST_MIN_STACK: '8388608'
-        run: cargo test --test rust_release_install rust_release_archive_installs_and_verifies -- --ignored
+        run: |
+          cargo test --locked --test version_manager rust_frontend_install_checks_the_archive
+          cargo test --locked --test rust_release_install rust_release_archive_installs_and_verifies -- --ignored
       - uses: actions/upload-artifact@v4
         with:
-          name: rust-frontend-x86_64-unknown-linux-gnu
+          name: rust-frontend-${{ matrix.host }}
           path: target/rust-release/*.tar.gz*
       - name: Attach to the Click release
         if: github.event_name != 'pull_request'

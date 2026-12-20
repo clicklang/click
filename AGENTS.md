@@ -29,7 +29,7 @@ operations that move `HEAD`, such as bisecting. See the
 Choose local checks appropriate to the change and report what ran. A full local
 gate is not required before every PR; CI and the merge queue run it for code
 changes. `scripts/check.sh` is the budgeted test-configuration verdict; it combines
-unit/API/proof fixtures in one `cfg(test)` build. Clippy, production and CLI
+unit/API/proof fixtures across all four library test targets. Clippy, production and CLI
 coverage run in `--nightly`. Bare `cargo test --lib` omits the gate feature and
 proof fixtures. Read the actual command's exit status; preserve it when piping output.
 For prose-only changes, use `scripts/check.sh --docs-only`.
@@ -76,6 +76,13 @@ reproductions, acceptance criteria, and cleanup when a fix lands.
 and maintained by agents. Keep it accurate, dense, and backed by checked
 examples. `guide/` holds the human-written guide; agents do not create or edit
 files under it. The maintainer writes it.
+
+## Never execute project code from Click
+
+Every `click` command treats project inputs as data. Never introduce a flag,
+configuration option or automatic refresh that runs project-supplied code.
+Keep build-system execution behind a separate executable. See the
+[security model](docs/concepts/security.md) for trusted installation requirements and CI guidance.
 
 ## Keep existing C as the verification boundary
 

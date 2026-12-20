@@ -1,7 +1,7 @@
 //! Search exposes historical endpoint equalities as ordinary, explicit facts.
 use super::*;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Name the individual effects that a selected indexed read survived.
     /// Every proposed footprint separation and preservation is checked in
     /// an ordinary have. The final equality checks the goal's actual points.
@@ -44,21 +44,44 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ => return Ok(None),
         };
-        let Some(ProgramExpression::Index(base, index)) =
-            contract_expression_as_program_expression(current)
-        else {
-            return Ok(None);
+        // The read is `p[i]`, or a typed load `load<T>(p)`, the cell `p[0]`.
+        let (base, start) = match contract_expression_as_program_expression(current) {
+            Some(ProgramExpression::Index(base, index)) => (
+                SyntaxTerm::ProgramExpression(*base),
+                SyntaxTerm::ProgramExpression(*index),
+            ),
+            Some(ProgramExpression::TypedLoad { pointer, .. }) => (
+                SyntaxTerm::ProgramExpression(*pointer),
+                SyntaxTerm::IntegerLiteral("0".into()),
+            ),
+            None if let SyntaxTerm::MemoryLoad { pointer, .. } = current => {
+                ((**pointer).clone(), SyntaxTerm::IntegerLiteral("0".into()))
+            }
+            _ => return Ok(None),
         };
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
         let records = view.fixed_state.recorded_states;
+        // A slice data pointer can outlive the argument markers of a
+        // call. A retained result can name its storage only as a Surface
+        // term. Both need the writing region instead of the last marker.
+        let retained_base = match &base {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. }) => {
+                matches!(expression.as_ref(), ProgramExpression::SliceData(_))
+            }
+            SyntaxTerm::ProgramExpression(pointer) => {
+                matches!(pointer, ProgramExpression::SliceData(_))
+            }
+            _ => true,
+        };
         let kept = ResourceSubject::SavedMemory {
-            base: SyntaxTerm::ProgramExpression(*base),
-            start: SyntaxTerm::ProgramExpression(*index),
+            base,
+            start,
             end: None,
         };
         let have = |proposition, step| ProofStep::Have {
+            name: None,
             proposition,
             proof: Box::new(
                 ProofCertificate::from_steps(vec![step]).expect("an ordinary preservation step"),
@@ -70,20 +93,28 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // after it, such as a Rust call's operand storage markers, left its
         // memory unchanged, and the region may be older than the recent
         // points below.
-        let named = returned
-            .then(|| {
-                crate::surface::proof::smart_closures::region_naming_returned_read(
-                    search_input,
-                    records,
-                )
+        let named = if returned {
+            crate::surface::proof::smart_closures::region_naming_returned_read(
+                search_input,
+                records,
+            )
+        } else if retained_base {
+            // A call can be followed by several write-free operand
+            // markers. Use the index of the write that produced this
+            // memory version even when it is outside the recent points.
+            crate::surface::proof::smart_closures::region_writing_memory_or_latest(
+                records,
+                &crate::kernel::intern_memory_ref(view.fixed_state.state.memory()),
+            )
+        } else {
+            None
+        }
+        .map(|region| {
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region,
+                kind: ProgramPointKind::Exit,
             })
-            .flatten()
-            .map(|region| {
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region,
-                    kind: ProgramPointKind::Exit,
-                })
-            });
+        });
         let mut selectors: Vec<ProgramPointSelector> = named.iter().cloned().collect();
         selectors.extend(
             records
@@ -149,7 +180,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             )?;
             let separated = match separated {
                 Some(separated) => Some(separated),
-                None if (outcome || derive_separation) && footprint.members.len() == 1 => {
+                None if (outcome || derive_separation || Some(selector) == named.as_ref())
+                    && footprint.members.len() == 1 =>
+                {
                     let written = footprint.members.front().expect("one footprint member");
                     if !loop_exit
                         && let Some(separated) = Self::try_distinct_indexed_store_separation(
@@ -160,7 +193,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         )?
                     {
                         Some(separated)
-                    } else if returned || derive_separation {
+                    } else if returned || derive_separation || Some(selector) == named.as_ref() {
                         attempt::candidate_outcome(Self::try_memory_footprint_separation(
                             &proof,
                             &footprint,
@@ -179,7 +212,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let candidate = separated
                 .driver()
-                .apply_step(have(equality, ProofStep::Preserve(separation)));
+                .apply_step(have(equality, ProofStep::CloseByFact));
             if let Some(preserved) = attempt::candidate_outcome(candidate)? {
                 if preserved.focused_discharged() {
                     return Ok(Some(preserved));
@@ -209,14 +242,30 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         use crate::kernel::{AddressOffset, CompareRelation};
 
-        let Some(SyntaxProposition::Comparison {
-            left: indexed @ SyntaxTerm::Index(base, index),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::Old(saved),
-        }) = search_input.surface_goal()
+        let Some(Proposition::ConditionIs(condition, true)) = search_input.goal() else {
+            return Ok(None);
+        };
+        let Some((
+            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            CompareRelation::Equal,
+            [left_operand, right_operand],
+        )) = condition.producer_view().comparison()
         else {
             return Ok(None);
         };
+        // The current read, raised on demand, names the pointer field its
+        // array base is read from; the kernel read gives the element index.
+        let Some(SyntaxTerm::Index(field, _)) = search_input.machine_operand_spelling(left_operand)
+        else {
+            return Ok(None);
+        };
+        let field = *field;
+        if !matches!(
+            search_input.machine_operand_spelling(right_operand),
+            Some(SyntaxTerm::Old(_))
+        ) {
+            return Ok(None);
+        }
         let SyntaxTerm::Field {
             lowered:
                 ProgramExpression::TypedLoad {
@@ -224,26 +273,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ..
                 },
             ..
-        } = base.as_ref()
+        } = &field
         else {
             return Ok(None);
         };
-        if !matches!(index.as_ref(), SyntaxTerm::IntegerLiteral(_)) || indexed != saved.as_ref() {
-            return Ok(None);
-        }
-        let field = base.as_ref().clone();
-        let index = index.as_ref().clone();
-        let Some(Proposition::ConditionIs(condition, true)) = search_input.goal() else {
-            return Ok(None);
-        };
-        let Some((
-            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            CompareRelation::Equal,
-            [left, right],
-        )) = condition.producer_view().comparison()
-        else {
-            return Ok(None);
-        };
+        let field_type = *field_type;
         let value_type = format.program_type();
         if field_type.pointee_type() != Some(value_type) {
             return Ok(None);
@@ -252,8 +286,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let (Some(left), Some(right)) = (
-            crate::kernel::written_read_operand(left),
-            crate::kernel::written_read_operand(right),
+            crate::kernel::written_read_operand(left_operand),
+            crate::kernel::written_read_operand(right_operand),
         ) else {
             return Ok(None);
         };
@@ -275,6 +309,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
+        let Some(displacement) = current_read.displacement.shared().as_const() else {
+            return Ok(None);
+        };
+        let width_bytes = i64::from(width);
+        if displacement < 0 || displacement % width_bytes != 0 {
+            return Ok(None);
+        }
+        let index = SyntaxTerm::IntegerLiteral((displacement / width_bytes).to_string());
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
@@ -344,8 +386,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let view_range = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
             current_read.defining_address,
-            0u32.into(),
-            1u32.into(),
+            &crate::kernel::KernelTerm::int32_literal(0),
+            &crate::kernel::KernelTerm::int32_literal(1),
             field_type.byte_width(),
         ));
         let Some(field_cell) = synthesize_surface_resource_subject(
@@ -400,12 +442,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(proof) = have(&proof, &field_separation, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
-        let Some(proof) = have(
-            &proof,
-            &pointer_equality,
-            ProofStep::Preserve(field_separation),
-        )?
-        else {
+        let Some(proof) = have(&proof, &pointer_equality, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
         let cell_separation = separate(store, kept.clone());
@@ -433,7 +470,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             at(region, ProgramPointKind::Exit, fixed_read.clone()),
             start,
         );
-        let Some(next) = have(&proof, &edge, ProofStep::Preserve(cell_separation))? else {
+        let Some(next) = have(&proof, &edge, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
         proof = next;
@@ -467,7 +504,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 at(following, ProgramPointKind::Exit, fixed_read.clone()),
                 at(following, ProgramPointKind::Entry, fixed_read.clone()),
             );
-            let Some(next) = have(&separated, &bridge, ProofStep::Preserve(separation))? else {
+            let Some(next) = have(&separated, &bridge, ProofStep::CloseByFact)? else {
                 return Ok(None);
             };
             proof = next;
@@ -679,6 +716,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let equal_case = ProofCertificate::from_steps(vec![
                 ProofStep::Have {
+                    name: None,
                     proposition: SyntaxProposition::Not(Box::new(order.clone())),
                     proof: Box::new(refute_order.clone()),
                 },
@@ -829,8 +867,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let observation = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
             address.clone(),
-            0u32.into(),
-            1u32.into(),
+            &crate::kernel::KernelTerm::int32_literal(0),
+            &crate::kernel::KernelTerm::int32_literal(1),
             4,
         ));
         let Some(kept) = super::super::surface_synthesis::synthesize_surface_resource_subject(
@@ -859,12 +897,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             operator: ComparisonOperator::Equal,
             right: at(entry),
         };
-        let preserve = ProofCertificate::from_steps(vec![ProofStep::Preserve(separation)])
+        let preserve = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
             .expect("ordinary field preservation");
         attempt::candidate_outcome(proof.driver().apply_ordinary_transport_steps(
             goal,
             vec![
                 ProofStep::Have {
+                    name: None,
                     proposition: equality,
                     proof: Box::new(preserve),
                 },
@@ -979,7 +1018,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_history_indexed_equalities");
-        if search_input.surface_goal() != Some(target)
+        if !search_input.goal_lowers_from(target)?
             || old_reflexive_transport_source(target).as_ref() != Some(source)
         {
             return Ok(None);
@@ -1076,6 +1115,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let records = view.fixed_state.recorded_states;
         let have = |proposition, step| ProofStep::Have {
+            name: None,
             proposition,
             proof: Box::new(
                 ProofCertificate::from_steps(vec![step]).expect("an ordinary preservation step"),
@@ -1104,7 +1144,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 right: kept.clone(),
             };
             let Some(lowered) = attempt::candidate_outcome(
-                search_input.lower_surface_proposition_direct(&footprint, "preserved cell"),
+                search_input.lower_surface_proposition(&footprint, "preserved cell"),
             )?
             else {
                 continue;
@@ -1172,7 +1212,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let steps = vec![
                     have(separation, ProofStep::CloseByFact),
                     have(footprint.clone(), ProofStep::CloseByFact),
-                    have(equality, ProofStep::Preserve(footprint.clone())),
+                    have(equality, ProofStep::CloseByFact),
                     ProofStep::CloseByFact,
                 ];
                 if let Some(proof) = attempt::candidate_outcome(

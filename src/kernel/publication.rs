@@ -1,5 +1,9 @@
 //! One-shot release/acquire publication through a C11 `atomic_int`.
 //!
+//! The front end binds its atomic operations to [`PublicationOperation`];
+//! in C these are `atomic_init`, `atomic_store_explicit` and
+//! `atomic_load_explicit`, and the names below are those spellings.
+//!
 //! `atomic_init(&flag, 0)` consumes explicit ownership of the flag's storage
 //! for good and mints exactly one `publisher(&flag, P)` and one
 //! `subscriber(&flag, P)`, for the payload type `P` its call map names. The
@@ -8,12 +12,10 @@
 //! either returns zero and keeps the right, or returns nonzero and exchanges
 //! the right for that `P`. Nothing else writes the flag, so a nonzero load
 //! observes the one release store. Any other order is refused at the call.
-//! The trusted runtime statement is `src/languages/c/modeled_pthread_spec.md`.
+//! The front end's binding names its trusted runtime statement.
 
 use super::prelude::*;
-use crate::languages::c::thread_runtime::{
-    ATOMIC_INIT_NAME, ATOMIC_LOAD_NAME, ATOMIC_STORE_NAME, atomic_init_payload,
-};
+use crate::kernel::thread_runtime::{PublicationOperation, publication_payload};
 
 /// `memory_order_acquire` and `memory_order_release` as `<stdatomic.h>`
 /// numbers them.
@@ -72,24 +74,17 @@ fn required_order(
     Ok(())
 }
 
-pub(super) fn is_publication_operation(function_name: &str) -> bool {
-    crate::languages::c::thread_runtime::is_publication_operation(function_name)
-}
-
 pub(super) fn execute_publication_paths(
     state: &ExecutionState,
     target: Option<&BindingName>,
+    operation: PublicationOperation,
     function_name: &str,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
-    let arity = if function_name == ATOMIC_STORE_NAME {
-        3
-    } else {
-        2
-    };
+    let arity = operation.arity();
     let transport = environment
         .selected_call_binders
         .as_ref()
@@ -97,7 +92,7 @@ pub(super) fn execute_publication_paths(
     let payload = transport.and_then(|transport| {
         transport
             .type_arguments
-            .get(&atomic_init_payload().variable())
+            .get(&publication_payload().variable())
     });
     if state.pending_thread_create.is_some()
         || environment.selected_call_contract.is_some()
@@ -107,12 +102,12 @@ pub(super) fn execute_publication_paths(
             "{function_name} requires a direct {arity}-argument call with no unresolved earlier create"
         )))]);
     }
-    if function_name == ATOMIC_INIT_NAME && payload.is_none() {
-        return Ok(vec![path(refusal(
-            "atomic_init names the resource it publishes: step(atomic_init, { payload: P(..) })",
-        ))]);
+    if operation == PublicationOperation::Init && payload.is_none() {
+        return Ok(vec![path(refusal(format!(
+            "{function_name} names the resource it publishes: step({function_name}, {{ payload: P(..) }})",
+        )))]);
     }
-    if function_name != ATOMIC_INIT_NAME
+    if operation != PublicationOperation::Init
         && transport.is_some_and(|transport| !transport.bindings.is_empty())
     {
         return Ok(vec![path(refusal(format!(
@@ -160,17 +155,18 @@ pub(super) fn execute_publication_paths(
             continue;
         }
         let flag = flag.address().clone();
-        let outcome = if function_name == ATOMIC_INIT_NAME {
-            initialize(
+        let outcome = match operation {
+            PublicationOperation::Init => initialize(
+                function_name,
                 state,
                 &flag,
                 &argument_path.values[1],
                 payload.expect("checked payload"),
                 &current,
             )
-            .map(|state| (state, None))
-        } else if function_name == ATOMIC_STORE_NAME {
-            release_store(
+            .map(|state| (state, None)),
+            PublicationOperation::Store => release_store(
+                function_name,
                 state,
                 &flag,
                 &argument_path.values[1],
@@ -179,11 +175,16 @@ pub(super) fn execute_publication_paths(
                 environment,
                 budget,
             )?
-            .map(|state| (state, None))
-        } else {
-            debug_assert_eq!(function_name, ATOMIC_LOAD_NAME);
-            acquire_load(state, &flag, &argument_path.values[1], &current, budget)?
-                .map(|(state, value)| (state, Some(value)))
+            .map(|state| (state, None)),
+            PublicationOperation::Load => acquire_load(
+                function_name,
+                state,
+                &flag,
+                &argument_path.values[1],
+                &current,
+                budget,
+            )?
+            .map(|(state, value)| (state, Some(value))),
         };
         {
             let facts = argument_path.facts.clone();
@@ -222,6 +223,7 @@ pub(super) fn execute_publication_paths(
 
 /// Consumes the flag's explicit storage ownership and mints both rights.
 fn initialize(
+    name: &str,
     state: &ExecutionState,
     flag: &Address,
     value: &ProgramValue,
@@ -230,9 +232,9 @@ fn initialize(
 ) -> Result<ExecutionState, StatementOutcome> {
     if !matches!(value, ProgramValue::Int32(term) if super::assumptions::exact_signed_constant_view(crate::kernel::MachineOperandView::Shared(term.operand_root()), assumptions) == Some(0))
     {
-        return Err(refusal(
-            "atomic_init of a publication flag stores 0: a nonzero flag means published",
-        ));
+        return Err(refusal(format!(
+            "{name} of a publication flag stores 0: a nonzero flag means published",
+        )));
     }
     if !payload.schema().fields().is_empty() {
         return Err(refusal(
@@ -256,14 +258,10 @@ fn initialize(
         .without_owned_storage_access(flag, FLAG_BYTES, assumptions)
         .ok_or_else(|| {
             StatementOutcome::RuntimeError(RuntimeError::MissingResource {
-                resource: Box::new(ResourceFact::own_memory(
-                    MemoryRange::new_with_element_width(
-                        flag.clone(),
-                        0u32.into(),
-                        FLAG_BYTES.into(),
-                        1,
-                    ),
-                )),
+                resource: Box::new(ResourceFact::own_memory(MemoryRange::object(
+                    flag.clone(),
+                    crate::kernel::LayoutSize::Bytes(FLAG_BYTES),
+                ))),
             })
         })?;
     let rights = [PublicationSide::Publisher, PublicationSide::Subscriber].map(|side| {
@@ -285,18 +283,14 @@ fn initialize(
 fn payload_fact(right: &PublicationRight) -> ResourceFact {
     ResourceFact::own(Resource::Composite {
         name: right.payload().family().to_string(),
-        arguments: right
-            .payload()
-            .arguments()
-            .iter()
-            .map(ResourceFieldValue::into_native)
-            .collect(),
+        arguments: right.payload().arguments().clone(),
     })
 }
 
 /// Surrenders the publisher right and one folded payload, and forgets the
 /// payload's memory as an unlock forgets protected memory.
 fn release_store(
+    name: &str,
     state: &ExecutionState,
     flag: &Address,
     desired: &ProgramValue,
@@ -305,20 +299,14 @@ fn release_store(
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<ExecutionState, StatementOutcome>> {
-    if let Err(outcome) =
-        required_order(order, MEMORY_ORDER_RELEASE, ATOMIC_STORE_NAME, assumptions)
-    {
+    if let Err(outcome) = required_order(order, MEMORY_ORDER_RELEASE, name, assumptions) {
         return Ok(Err(outcome));
     }
     let ProgramValue::Int32(desired) = desired else {
-        return Ok(Err(refusal("atomic_store_explicit stores an int")));
+        return Ok(Err(refusal(format!("{name} stores an int"))));
     };
-    if desired.export_written_word().and_then(|word| {
-        assumptions.decide_boolean_operand(
-            StoredConditionTerm::written_int32_zero_test(&word).producer_view(),
-        )
-    }) != Some(false)
-    {
+    let zero = StoredConditionTerm::written_int32_zero_test(desired.operand_root());
+    if assumptions.decide_boolean_operand(zero.producer_view()) != Some(false) {
         return Ok(Err(refusal(
             "a publishing store must store a value proven nonzero",
         )));
@@ -388,14 +376,14 @@ fn release_store(
 /// ([`resolve_observed_publications`]). Without the right a load observes
 /// some value and receives nothing.
 fn acquire_load(
+    name: &str,
     state: &ExecutionState,
     flag: &Address,
     order: &ProgramValue,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<(ExecutionState, ProgramValue), StatementOutcome>> {
-    if let Err(outcome) = required_order(order, MEMORY_ORDER_ACQUIRE, ATOMIC_LOAD_NAME, assumptions)
-    {
+    if let Err(outcome) = required_order(order, MEMORY_ORDER_ACQUIRE, name, assumptions) {
         return Ok(Err(outcome));
     }
     let variable = budget.allocate_kernel_variable()?;
@@ -468,10 +456,7 @@ pub(crate) fn resolve_observed_publications(
         let Some(ProgramValue::Int32(term)) = right.observed() else {
             continue;
         };
-        let Some(word) = term.export_written_word() else {
-            continue;
-        };
-        let zero = StoredConditionTerm::written_int32_zero_test(&word);
+        let zero = StoredConditionTerm::written_int32_zero_test(term.operand_root());
         let Some(unpublished) = assumptions.decide_boolean_operand(zero.producer_view()) else {
             continue;
         };
@@ -504,6 +489,35 @@ pub(crate) fn resolve_observed_publications(
 mod tests {
     use super::*;
     use crate::kernel::{ResourceDescription, ResourceFieldSchema};
+
+    #[test]
+    fn publication_keeps_the_written_zero_comparison_for_literal_statuses() {
+        use crate::kernel::{
+            CompareRelation, KernelTermExport, MachineIntegerType, MachineOperandView::Shared,
+            VerificationSession, test_terms::int32_literal,
+        };
+        let _session = VerificationSession::enter();
+        let zero = int32_literal(0);
+        let exports = KernelTermExport::machine_export_count();
+        for bits in [0, 1, u32::MAX] {
+            let value = int32_literal(bits);
+            let status = StoredConditionTerm::written_int32_zero_test(&value);
+            let Some((
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [Shared(left), Shared(right)],
+            )) = status.producer_view().comparison()
+            else {
+                panic!("expected the publication comparison")
+            };
+            assert_eq!([left, right], [&value, &zero]);
+            assert_eq!(
+                PureFactContext::new().decide_boolean_operand(status.producer_view()),
+                Some(bits == 0)
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     fn flag(index: usize) -> Address {
         Address::new(
@@ -546,11 +560,9 @@ mod tests {
                 .store(cell.clone(), int32(0));
             resources = resources
                 .unchecked_with_fact(right(PublicationSide::Publisher, index))
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    cell,
-                    0.into(),
-                    1.into(),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(cell, 0, 1),
+                ));
         }
         ExecutionState::new()
             .with_memory(memory)
@@ -561,6 +573,7 @@ mod tests {
     fn acquire_observation_retains_the_minted_result_root() {
         let _session = crate::kernel::VerificationSession::enter();
         let (next, value) = acquire_load(
+            "atomic_load_explicit",
             &state(1, 0),
             &flag(0),
             &int32(2),
@@ -594,15 +607,22 @@ mod tests {
         let (observed, load_work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut current = state.clone();
             for index in 0..subscribers {
-                let (next, value) =
-                    acquire_load(&current, &flag(index), &int32(2), &empty, &mut budget)
-                        .unwrap()
-                        .unwrap();
+                let (next, value) = acquire_load(
+                    "atomic_load_explicit",
+                    &current,
+                    &flag(index),
+                    &int32(2),
+                    &empty,
+                    &mut budget,
+                )
+                .unwrap()
+                .unwrap();
                 values.push(value);
                 current = next;
             }
             current
         });
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let published = values
             .into_iter()
             .fold(PureFactContext::new(), |facts, value| {
@@ -610,9 +630,7 @@ mod tests {
                     unreachable!()
                 };
                 facts.assume_proposition(Proposition::condition_is(
-                    StoredConditionTerm::written_int32_zero_test(
-                        &term.export_written_word().unwrap(),
-                    ),
+                    StoredConditionTerm::written_int32_zero_test(term.operand_root()),
                     false,
                 ))
             });
@@ -623,6 +641,10 @@ mod tests {
         let (settled, settle_work) = crate::instrumentation::measure_deterministic_work(|| {
             resolve_observed_publications(&observed, &published)
         });
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert!(!settled.resources.has_observed_publication_rights());
         for index in 0..subscribers {
             assert!(

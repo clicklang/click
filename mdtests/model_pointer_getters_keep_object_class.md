@@ -32,8 +32,8 @@ void direct() {
 } by {
     step_until(function.exit);
     match src.model {
-        MaybeRef::Missing => { let held = fold(token(), { model: NodeRef::At(0) }); },
-        MaybeRef::Present(p) => { let held = fold(token(), { model: NodeRef::At(p) }); },
+        MaybeRef::Missing => { finish(); let held = fold(token(), { model: NodeRef::At(0) }); },
+        MaybeRef::Present(p) => { finish(); let held = fold(token(), { model: NodeRef::At(p) }); },
     }
 }
 

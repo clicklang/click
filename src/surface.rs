@@ -24,17 +24,16 @@ use crate::kernel::{
     FunctionContractClaimTarget, FunctionContractExecutionMode, FunctionExecutionCandidates,
     FunctionOutcome, FunctionSpecification, LoopEarlyExit, LoopEffect, LoopEffectCheck,
     LoopEffectSpan, LoopFinalExitCandidate, LoopInvariantCheck, LoopReturnExit, MemoryRange,
-    MemorySegment, OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement,
-    ProgramType, ProgramValue, ProofObligation, Proposition, PropositionDerivation,
-    PureFactContext, Resource, ResourceAccessMode as KernelResourceAccessMode, ResourceContext,
-    ResourceContextValidityError, ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource,
-    ResourceTransferRole, Sort, SpecAlgebraicExpression, SpecExpression, SpecPoint,
-    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, SymbolicExecution,
-    SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback, Variable,
-    VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
-    loop_invariants_hold_at_entry, program_assign, program_declare,
-    program_do_while_with_invariant_and_effect_checks, program_function,
-    program_function_contract_refinement_arguments, program_function_entry_state,
+    MemorySegment, ProgramExpression, ProgramFunction, ProgramStatement, ProgramType, ProgramValue,
+    ProofObligation, Proposition, PropositionDerivation, PureFactContext, Resource,
+    ResourceAccessMode as KernelResourceAccessMode, ResourceContext, ResourceContextValidityError,
+    ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource, ResourceTransferRole, Sort,
+    SpecAlgebraicExpression, SpecExpression, SpecPoint, SpecPredicateArgument, SpecProposition,
+    SpecResource, StatementOutcome, SymbolicExecution, SymbolicMemory, Term, TerminationRefusal,
+    Theorem, UnsuitableCallback, Variable, VerifiedLoopRule,
+    VerifiedPureTheorem as KernelVerifiedPureTheorem, int32, loop_invariants_hold_at_entry,
+    program_assign, program_declare, program_do_while_with_invariant_and_effect_checks,
+    program_function, program_function_contract_refinement_arguments, program_function_entry_state,
     program_function_termination_plan, program_if, program_pointer_offsets_proven_equal_for_effect,
     program_seq, program_while_with_invariant_and_effect_checks, prove_int32_le_antisymmetric,
     prove_owned_resource_quantity_nonnegative, prove_program_function_contract_refinement,
@@ -72,10 +71,10 @@ pub(crate) mod claim_labels;
 pub use claim_labels::{ClaimId, strip_printed_owner};
 #[cfg(test)]
 pub(crate) use claim_labels::{claim_in_project, claim_prepared, claim_with_inputs};
+mod datatype_declarations;
 mod diagnostics;
 mod expansion;
 mod generics;
-pub(crate) use generics::primitive_instance_type;
 mod integer_conversions;
 mod integer_truncation;
 mod lambdas;
@@ -112,7 +111,7 @@ mod verification;
 
 pub use crate::source::SourceContainer;
 use checking::*;
-pub(crate) use expansion::click_import_sites_in_container;
+pub use expansion::click_import_sites_in_container;
 pub use expansion::{
     ClaimExpansion, ClaimLocationError, ClaimLocationScope, ClickImportSite, ContractProofClaim,
     ProofSourceIndex, SelectedTacticExpansion, SmartTacticCandidate, SmartTacticSelectionError,
@@ -142,7 +141,13 @@ pub use modules::resolve_click_project;
 /// so it owns no claim and is verified only through the sidecars that import
 /// it. Directory targets do not select such a file as an entry.
 pub fn click_source_is_declaration_module(source: &str) -> bool {
-    parser::declares_only_definitions(source)
+    parser::declares_only_definitions(source, false)
+}
+
+/// Interface function heads are declarations even when written in a
+/// language whose syntax requires the importing sidecar's compiler inputs.
+pub fn interface_is_declaration_module(source: &str) -> bool {
+    parser::declares_only_definitions(source, true)
 }
 use parser::ContractLetBinding;
 pub use printing::{format_proof_certificate, format_proof_tactics};
@@ -156,9 +161,9 @@ use validation::{
     combined_click_function_definitions, combined_external_function_blocks,
     combined_predicate_definitions, combined_resource_definitions, contains_at_expression,
     contains_old_expression, describe_interface_type, describe_resource_clause,
-    proposition_contains_at_expression, proposition_contains_liveness_claim,
-    proposition_contains_old_expression, proposition_contains_resource_count,
-    standard_library_theorem_definitions, standard_library_theorem_index,
+    proposition_contains_liveness_claim, proposition_contains_old_expression,
+    proposition_contains_resource_count, standard_library_theorem_definitions,
+    standard_library_theorem_index,
 };
 pub(in crate::surface) use verification::ProgramSourceContext;
 pub(in crate::surface) use verification::*;
@@ -309,7 +314,6 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "owns",
     "predicate",
     "prop",
-    "preserve",
     "produces",
     "read",
     "read_event",
@@ -710,9 +714,9 @@ pub(crate) fn is_loop_iterations_spelling(name: &str) -> bool {
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The Click library modules loaded implicitly with every sidecar, as
-/// `(identity, source)` pairs in declaration order. Each module is parsed
-/// with the declarations of the modules before it.
+/// All Click library modules as `(identity, source)` pairs in declaration
+/// order. Each module is parsed with the declarations of the modules before
+/// it. `IMPLICIT_LIBRARY_MODULES` lists the subset every sidecar sees.
 const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/separation.click",
@@ -744,6 +748,8 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         "library/integer.click",
         include_str!("../library/integer.click"),
     ),
+    ("library/utf8.click", include_str!("../library/utf8.click")),
+    ("library/fold.click", include_str!("../library/fold.click")),
     (
         "library/float_order.click",
         include_str!("../library/float_order.click"),
@@ -885,6 +891,8 @@ pub struct ClickFile {
     /// their `library/` identities, once each in source order.
     library_imports: Vec<String>,
     verifying_sources: Vec<String>,
+    /// Imported function contracts the entry sidecar asks to prove.
+    verify_interfaces: BTreeSet<String>,
     c_library_values: BTreeMap<String, CLibraryValue>,
     /// The C implementation target this file selects with a `target`
     /// directive. `None` selects the default target.
@@ -1208,7 +1216,7 @@ impl ClickType {
 /// library primitive type's, a Rust `Vec<u32>`, rather than an abstract
 /// type parameter's.
 pub(in crate::surface) fn holds_spec_value(name: crate::kernel::TypeParameterName) -> bool {
-    name.is_enum() || generics::primitive_instance_of(name.name()).is_some()
+    name.is_enum() || name.primitive_instance().is_some()
 }
 
 impl AlgebraicTypeApplication {
@@ -1255,7 +1263,7 @@ impl AlgebraicTypeApplication {
                 name: enum_type.name().to_string(),
                 arguments: enum_type
                     .algebraic_type()
-                    .arguments
+                    .arguments()
                     .iter()
                     .map(generics::click_type_from_algebraic_value_type)
                     .collect(),
@@ -2324,6 +2332,51 @@ pub enum ResourceClause {
     Iterated(Box<IteratedResourceClause>),
 }
 
+struct AuthorityAnchor<'a> {
+    clause: ResourceClause,
+    schema: &'a crate::kernel::ResourceFieldSchema,
+    population_arity: Option<usize>,
+    source_argument: Option<&'a SyntaxTerm>,
+}
+
+impl<'a> AuthorityAnchor<'a> {
+    fn new(types: &'a [ResourceClause]) -> Result<Self, ClickError> {
+        let [protected] = types else {
+            return Err(ClickError::new(
+                "authority expects one checked resource type",
+            ));
+        };
+        let ResourceClause::Declared {
+            type_schema: Some(schema),
+            arguments,
+            ..
+        } = protected
+        else {
+            return Err(ClickError::new(
+                "authority requires a checked resource type",
+            ));
+        };
+        let population_arity = (arguments.len() > 1).then_some(arguments.len());
+        let mut clause = protected.clone();
+        if population_arity.is_some()
+            && let ResourceClause::Declared {
+                arguments,
+                parameter_types,
+                ..
+            } = &mut clause
+        {
+            arguments.truncate(1);
+            parameter_types.truncate(1);
+        }
+        Ok(Self {
+            clause,
+            schema,
+            population_arity,
+            source_argument: arguments.first(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct IteratedView {
     index: String,
@@ -2400,6 +2453,10 @@ pub struct ResourceInstanceBinding {
 }
 
 impl ResourceInstanceBinding {
+    fn path_key(&self) -> Result<(crate::kernel::InstanceId, &[String]), ClickError> {
+        Ok((self.instance()?, &self.children))
+    }
+
     /// The instance this binding names. A binding of a named mutex live,
     /// use or guard authority names no instance, so a use that needs one
     /// (a field, a fold or unfold, a child, an instance argument) is refused.
@@ -2777,224 +2834,153 @@ pub(crate) fn proposition_bool_value(proposition: SyntaxProposition) -> Result<S
     }
 }
 
+fn typed_quantifier(
+    all: bool,
+    click_type: ClickType,
+    name: SurfaceBinder,
+    written_name: Option<String>,
+    body: SyntaxProposition,
+) -> SyntaxProposition {
+    let body = Box::new(body);
+    if all {
+        SyntaxProposition::ForAll {
+            click_type,
+            name,
+            written_name,
+            body,
+        }
+    } else {
+        SyntaxProposition::Exists {
+            click_type,
+            name,
+            written_name,
+            body,
+        }
+    }
+}
+
+fn range_quantifier(
+    all: bool,
+    start: SyntaxTerm,
+    end: SyntaxTerm,
+    item: SurfaceBinder,
+    written_item: Option<String>,
+    body: SyntaxProposition,
+) -> SyntaxProposition {
+    let body = Box::new(body);
+    if all {
+        SyntaxProposition::RangeAll {
+            start,
+            end,
+            item,
+            written_item,
+            body,
+        }
+    } else {
+        SyntaxProposition::RangeAny {
+            start,
+            end,
+            item,
+            written_item,
+            body,
+        }
+    }
+}
+
 pub(crate) fn clone_click_proposition_iteratively(
     proposition: &SyntaxProposition,
 ) -> SyntaxProposition {
+    use SyntaxProposition::*;
     enum Frame<'a> {
         Visit(&'a SyntaxProposition),
-        BuildAt(ProgramPointSelector),
-        BuildAnd,
-        BuildOr,
-        BuildNot,
-        BuildImplies,
-        BuildForAll {
-            click_type: ClickType,
-            name: SurfaceBinder,
-            written_name: Option<String>,
-        },
-        BuildExists {
-            click_type: ClickType,
-            name: SurfaceBinder,
-            written_name: Option<String>,
-        },
-        BuildRangeAll {
-            start: SyntaxTerm,
-            end: SyntaxTerm,
-            item: SurfaceBinder,
-            written_item: Option<String>,
-        },
-        BuildRangeAny {
-            start: SyntaxTerm,
-            end: SyntaxTerm,
-            item: SurfaceBinder,
-            written_item: Option<String>,
-        },
+        Build(&'a SyntaxProposition),
     }
 
     let mut frames = vec![Frame::Visit(proposition)];
     let mut values = Vec::new();
     while let Some(frame) = frames.pop() {
         match frame {
-            Frame::Visit(proposition) => {
+            Frame::Visit(node) => {
                 #[cfg(test)]
                 CLICK_PROPOSITION_NODES_COPIED.with(|copied| copied.set(copied.get() + 1));
-                match proposition {
-                    SyntaxProposition::At {
-                        selector,
-                        proposition,
-                    } => {
-                        frames.push(Frame::BuildAt(selector.clone()));
-                        frames.push(Frame::Visit(proposition));
-                    }
-                    SyntaxProposition::And(left, right) => {
-                        frames.push(Frame::BuildAnd);
+                match node {
+                    And(left, right) | Or(left, right) | Implies(left, right) => {
+                        frames.push(Frame::Build(node));
                         frames.push(Frame::Visit(right));
                         frames.push(Frame::Visit(left));
                     }
-                    SyntaxProposition::Or(left, right) => {
-                        frames.push(Frame::BuildOr);
-                        frames.push(Frame::Visit(right));
-                        frames.push(Frame::Visit(left));
+                    At {
+                        proposition: body, ..
                     }
-                    SyntaxProposition::Not(body) => {
-                        frames.push(Frame::BuildNot);
+                    | Not(body)
+                    | ForAll { body, .. }
+                    | Exists { body, .. }
+                    | RangeAll { body, .. }
+                    | RangeAny { body, .. } => {
+                        frames.push(Frame::Build(node));
                         frames.push(Frame::Visit(body));
                     }
-                    SyntaxProposition::Implies(left, right) => {
-                        frames.push(Frame::BuildImplies);
-                        frames.push(Frame::Visit(right));
-                        frames.push(Frame::Visit(left));
-                    }
-                    SyntaxProposition::ForAll {
-                        click_type,
-                        name,
-                        written_name,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildForAll {
-                            click_type: click_type.clone(),
-                            name: name.clone(),
-                            written_name: written_name.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    SyntaxProposition::Exists {
-                        click_type,
-                        name,
-                        written_name,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildExists {
-                            click_type: click_type.clone(),
-                            name: name.clone(),
-                            written_name: written_name.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    SyntaxProposition::RangeAll {
-                        start,
-                        end,
-                        item,
-                        written_item,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildRangeAll {
-                            start: start.clone(),
-                            end: end.clone(),
-                            item: item.clone(),
-                            written_item: written_item.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    SyntaxProposition::RangeAny {
-                        start,
-                        end,
-                        item,
-                        written_item,
-                        body,
-                    } => {
-                        frames.push(Frame::BuildRangeAny {
-                            start: start.clone(),
-                            end: end.clone(),
-                            item: item.clone(),
-                            written_item: written_item.clone(),
-                        });
-                        frames.push(Frame::Visit(body));
-                    }
-                    atomic => values.push(clone_click_proposition_atom(atomic)),
+                    atom => values.push(clone_click_proposition_atom(atom)),
                 }
             }
-            Frame::BuildAt(selector) => {
-                let proposition = values.pop().expect("the anchored proposition is cloned");
-                values.push(SyntaxProposition::At {
-                    selector,
-                    proposition: Box::new(proposition),
-                });
-            }
-            Frame::BuildAnd => {
-                let right = values.pop().expect("the right proposition is cloned");
-                let left = values.pop().expect("the left proposition is cloned");
-                values.push(SyntaxProposition::And(Box::new(left), Box::new(right)));
-            }
-            Frame::BuildOr => {
-                let right = values.pop().expect("the right proposition is cloned");
-                let left = values.pop().expect("the left proposition is cloned");
-                values.push(SyntaxProposition::Or(Box::new(left), Box::new(right)));
-            }
-            Frame::BuildNot => {
-                let body = values.pop().expect("the proposition body is cloned");
-                values.push(SyntaxProposition::Not(Box::new(body)));
-            }
-            Frame::BuildImplies => {
-                let right = values.pop().expect("the implication consequent is cloned");
-                let left = values.pop().expect("the implication antecedent is cloned");
-                values.push(SyntaxProposition::Implies(Box::new(left), Box::new(right)));
-            }
-            Frame::BuildForAll {
-                click_type,
-                name,
-                written_name,
-            } => {
-                let body = values.pop().expect("the forall body is cloned");
-                values.push(SyntaxProposition::ForAll {
-                    click_type,
-                    name,
-                    written_name,
-                    body: Box::new(body),
-                });
-            }
-            Frame::BuildExists {
-                click_type,
-                name,
-                written_name,
-            } => {
-                let body = values.pop().expect("the exists body is cloned");
-                values.push(SyntaxProposition::Exists {
-                    click_type,
-                    name,
-                    written_name,
-                    body: Box::new(body),
-                });
-            }
-            Frame::BuildRangeAll {
-                start,
-                end,
-                item,
-                written_item,
-            } => {
-                let body = values.pop().expect("the range-all body is cloned");
-                values.push(SyntaxProposition::RangeAll {
-                    start,
-                    end,
-                    item,
-                    written_item,
-                    body: Box::new(body),
-                });
-            }
-            Frame::BuildRangeAny {
-                start,
-                end,
-                item,
-                written_item,
-            } => {
-                let body = values.pop().expect("the range-any body is cloned");
-                values.push(SyntaxProposition::RangeAny {
-                    start,
-                    end,
-                    item,
-                    written_item,
-                    body: Box::new(body),
-                });
+            Frame::Build(node) => {
+                let child = values.pop().expect("the last child is cloned");
+                let mut left = || Box::new(values.pop().expect("the left child is cloned"));
+                let rebuilt = match node {
+                    At { selector, .. } => At {
+                        selector: selector.clone(),
+                        proposition: Box::new(child),
+                    },
+                    Not(_) => Not(Box::new(child)),
+                    And(..) => And(left(), Box::new(child)),
+                    Or(..) => Or(left(), Box::new(child)),
+                    Implies(..) => Implies(left(), Box::new(child)),
+                    ForAll {
+                        click_type,
+                        name,
+                        written_name,
+                        ..
+                    }
+                    | Exists {
+                        click_type,
+                        name,
+                        written_name,
+                        ..
+                    } => typed_quantifier(
+                        matches!(node, ForAll { .. }),
+                        click_type.clone(),
+                        name.clone(),
+                        written_name.clone(),
+                        child,
+                    ),
+                    RangeAll {
+                        start,
+                        end,
+                        item,
+                        written_item,
+                        ..
+                    }
+                    | RangeAny {
+                        start,
+                        end,
+                        item,
+                        written_item,
+                        ..
+                    } => range_quantifier(
+                        matches!(node, RangeAll { .. }),
+                        start.clone(),
+                        end.clone(),
+                        item.clone(),
+                        written_item.clone(),
+                        child,
+                    ),
+                    _ => unreachable!("atoms are cloned on visit"),
+                };
+                values.push(rebuilt);
             }
         }
     }
     values.pop().expect("the root proposition is cloned")
-}
-
-impl Clone for TheoremDefinition {
-    fn clone(&self) -> Self {
-        clone_theorem_definition_iteratively(self)
-    }
 }
 
 #[cfg(test)]
@@ -3007,71 +2993,21 @@ fn theorem_definition_copies() -> usize {
     THEOREM_DEFINITION_COPIES.with(std::cell::Cell::get)
 }
 
-pub(crate) fn clone_theorem_definition_iteratively(
-    theorem: &TheoremDefinition,
-) -> TheoremDefinition {
-    #[cfg(test)]
-    THEOREM_DEFINITION_COPIES.with(|copies| copies.set(copies.get() + 1));
-    TheoremDefinition {
-        kind: theorem.kind,
-        generic_pointer_parameters: theorem.generic_pointer_parameters.clone(),
-        body: theorem.body.clone(),
-        name: theorem.name.clone(),
-        type_parameters: theorem.type_parameters.clone(),
-        parameters: theorem.parameters.clone(),
-        executes: theorem.executes.clone(),
-        requires: theorem
-            .requires
-            .iter()
-            .map(clone_requirement_iteratively)
-            .collect(),
-        ensures: theorem
-            .ensures
-            .iter()
-            .map(clone_ensure_clause_iteratively)
-            .collect(),
-        ensure_source_clauses: theorem.ensure_source_clauses.clone(),
-    }
-}
-
-fn clone_requirement_iteratively(requirement: &Requirement) -> Requirement {
-    match requirement {
-        Requirement::Proposition(proposition) => {
-            Requirement::Proposition(clone_click_proposition_iteratively(proposition))
-        }
-        requirement => requirement.clone(),
-    }
-}
-
-fn clone_ensure_clause_iteratively(clause: &EnsureClause) -> EnsureClause {
-    EnsureClause {
-        refinement: clause.refinement.clone(),
-        proof_bindings: clause.proof_bindings.clone(),
-        proof_goal: clause.proof_goal.clone(),
-        name: clause.name.clone(),
-        ensure: match &clause.ensure {
-            Ensure::Proposition(proposition) => {
-                Ensure::Proposition(clone_click_proposition_iteratively(proposition))
-            }
-            ensure => ensure.clone(),
-        },
-        proof: clause.proof.clone(),
-        borrowed: clause.borrowed,
-        view_source: clause.view_source,
-        condition: clause.condition.clone(),
-    }
-}
-
-impl SyntaxProposition {
-    fn written_quantifier_name(&self) -> Option<&str> {
-        match self {
-            Self::ForAll { written_name, .. } | Self::Exists { written_name, .. } => {
-                written_name.as_deref()
-            }
-            Self::RangeAll { written_item, .. } | Self::RangeAny { written_item, .. } => {
-                written_item.as_deref()
-            }
-            _ => None,
+impl Clone for TheoremDefinition {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        THEOREM_DEFINITION_COPIES.with(|copies| copies.set(copies.get() + 1));
+        TheoremDefinition {
+            kind: self.kind,
+            generic_pointer_parameters: self.generic_pointer_parameters.clone(),
+            body: self.body.clone(),
+            name: self.name.clone(),
+            type_parameters: self.type_parameters.clone(),
+            parameters: self.parameters.clone(),
+            executes: self.executes.clone(),
+            requires: self.requires.clone(),
+            ensures: self.ensures.clone(),
+            ensure_source_clauses: self.ensure_source_clauses.clone(),
         }
     }
 }
@@ -3080,65 +3016,7 @@ pub(crate) fn collect_program_expression_variables(
     expression: &ProgramExpression,
     names: &mut BTreeSet<String>,
 ) {
-    match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Variable(name) => {
-            if let Some(name) = name.named() {
-                names.insert(name.to_owned());
-            }
-        }
-        ProgramExpression::Cast { expression, .. } => {
-            collect_program_expression_variables(expression, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_program_expression_variables(expression, names);
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_variables(field, names);
-            }
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_variables(condition, names);
-            collect_program_expression_variables(then_branch, names);
-            collect_program_expression_variables(else_branch, names);
-        }
-        ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(_, inner)
-        | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
-        | ProgramExpression::Subobject { pointer: inner, .. }
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::BitwiseNot(inner)
-        | ProgramExpression::Load(inner)
-        | ProgramExpression::TypedLoad { pointer: inner, .. } => {
-            collect_program_expression_variables(inner, names);
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_variables(left, names);
-            collect_program_expression_variables(right, names);
-        }
-    }
+    collect_program_expression_referenced_bindings(expression, names);
 }
 
 fn collect_current_segment_variables(segment: &ContractSegment, names: &mut BTreeSet<String>) {
@@ -3269,18 +3147,8 @@ pub(crate) fn collect_current_contract_expression_variables(
     expression: &SyntaxTerm,
     names: &mut BTreeSet<String>,
 ) {
+    use validation::AnalysisInput;
     match expression {
-        SyntaxTerm::IntegerContext(value) => {
-            collect_current_contract_expression_variables(value, names)
-        }
-
-        SyntaxTerm::Proposition(proposition) => {
-            collect_current_proposition_variables(proposition, names)
-        }
-        SyntaxTerm::Resource(subject) => collect_current_resource_subject_variables(subject, names),
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => {}
         SyntaxTerm::Lambda {
             parameters, body, ..
         } => {
@@ -3293,25 +3161,9 @@ pub(crate) fn collect_current_contract_expression_variables(
             }
             names.extend(captures);
         }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            collect_current_contract_expression_variables(function, names);
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
-            }
-        }
-
-        SyntaxTerm::ResourceField(_) | SyntaxTerm::IntegerLiteral(_) => {}
         SyntaxTerm::AlgebraicVariable { name, .. } => {
             if let Some(name) = name.written() {
                 names.insert(name.to_owned());
-            }
-        }
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
             }
         }
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
@@ -3326,15 +3178,6 @@ pub(crate) fn collect_current_contract_expression_variables(
                 }
                 names.extend(arm_names);
             }
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                collect_current_contract_expression_variables(element, names);
-            }
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            collect_current_contract_expression_variables(left, names);
-            collect_current_contract_expression_variables(right, names);
         }
         SyntaxTerm::QualifiedC {
             lowered: expression,
@@ -3375,59 +3218,13 @@ pub(crate) fn collect_current_contract_expression_variables(
         }
         // Explicitly anchored expressions are stable across a local write.
         SyntaxTerm::Old(_) | SyntaxTerm::At { .. } => {}
-        SyntaxTerm::BitwiseNot(inner) => {
-            collect_current_contract_expression_variables(inner, names);
-        }
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner)
-        | SyntaxTerm::Exact(inner) => {
-            collect_current_contract_expression_variables(inner, names);
-        }
-        crate::surface::binary_contract_expression!(left, right) => {
-            collect_current_contract_expression_variables(left, names);
-            collect_current_contract_expression_variables(right, names);
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_current_proposition_variables(condition, names);
-            collect_current_contract_expression_variables(then_branch, names);
-            collect_current_contract_expression_variables(else_branch, names);
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_current_contract_expression_variables(start, names);
-            collect_current_contract_expression_variables(end, names);
-            collect_current_contract_expression_variables(initial, names);
-            collect_current_contract_expression_variables(body, names);
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            collect_current_contract_expression_variables(value, names);
-            collect_current_contract_expression_variables(body, names);
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            collect_current_contract_expression_variables(receiver, names);
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
+        _ => AnalysisInput::Term(expression).for_each_child(|child| match child {
+            AnalysisInput::Term(term) => collect_current_contract_expression_variables(term, names),
+            AnalysisInput::Proposition(prop) => collect_current_proposition_variables(prop, names),
+            AnalysisInput::Resource(subject) => {
+                collect_current_resource_subject_variables(subject, names)
             }
-        }
-        SyntaxTerm::Call { arguments, .. } => {
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
-            }
-        }
+        }),
     }
 }
 
@@ -3435,69 +3232,27 @@ fn collect_current_proposition_variables(
     proposition: &SyntaxProposition,
     names: &mut BTreeSet<String>,
 ) {
+    use validation::AnalysisInput;
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
         match proposition {
-            SyntaxProposition::Value(expression) => {
-                collect_current_contract_expression_variables(expression, names)
-            }
-
-            SyntaxProposition::Comparison { left, right, .. } => {
-                collect_current_contract_expression_variables(left, names);
-                collect_current_contract_expression_variables(right, names);
-            }
-            SyntaxProposition::FloatClassification { expression, .. } => {
-                collect_current_contract_expression_variables(expression, names);
-            }
-            SyntaxProposition::ResourceViewable { resource } => {
-                collect_current_resource_subject_variables(resource, names)
-            }
-            SyntaxProposition::Separate { left, right }
-            | SyntaxProposition::Contains {
-                parent: left,
-                child: right,
-            } => {
-                collect_current_resource_subject_variables(left, names);
-                collect_current_resource_subject_variables(right, names);
-            }
-            SyntaxProposition::Loadable { segment } => {
-                collect_current_segment_variables(segment, names);
-            }
-            SyntaxProposition::Defined { expression }
-            | SyntaxProposition::IsA {
-                pointer: expression,
-                ..
-            } => {
-                collect_current_contract_expression_variables(expression, names);
-            }
-            // The proposition itself is anchored, so current-local writes cannot
-            // change its meaning even if its body contains a C fragment.
+            // Anchored reads are stable across current-local writes.
             SyntaxProposition::At { .. } => {}
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
+            SyntaxProposition::Loadable { segment } => {
+                collect_current_segment_variables(segment, names)
             }
-            SyntaxProposition::Not(body)
-            | SyntaxProposition::ForAll { body, .. }
-            | SyntaxProposition::Exists { body, .. } => {
-                pending.push(body);
-            }
-            SyntaxProposition::RangeAll {
-                start, end, body, ..
-            }
-            | SyntaxProposition::RangeAny {
-                start, end, body, ..
-            } => {
-                collect_current_contract_expression_variables(start, names);
-                collect_current_contract_expression_variables(end, names);
-                pending.push(body);
-            }
-            SyntaxProposition::PredicateCall { arguments, .. } => {
-                for argument in arguments {
-                    collect_current_contract_expression_variables(argument, names);
-                }
+            _ => {
+                let first = pending.len();
+                AnalysisInput::Proposition(proposition).for_each_child(|child| match child {
+                    AnalysisInput::Term(term) => {
+                        collect_current_contract_expression_variables(term, names)
+                    }
+                    AnalysisInput::Proposition(prop) => pending.push(prop),
+                    AnalysisInput::Resource(subject) => {
+                        collect_current_resource_subject_variables(subject, names)
+                    }
+                });
+                pending[first..].reverse();
             }
         }
     }
@@ -3533,6 +3288,18 @@ pub(crate) const RUST_STR_LEN: &str = "click::rust::str::len";
 pub(crate) const RUST_STR_AS_PTR: &str = "click::rust::str::as_ptr";
 pub(crate) const RUST_STR_AS_BYTES: &str = "click::rust::str::as_bytes";
 pub(crate) const RUST_STR_FROM_UTF8_UNCHECKED: &str = "click::rust::str::from_utf8_unchecked";
+
+impl SyntaxTerm {
+    fn signed_literal(value: impl Into<i128>) -> Self {
+        let value = value.into();
+        let magnitude = Self::IntegerLiteral(value.unsigned_abs().to_string());
+        if value < 0 {
+            Self::Negate(Box::new(magnitude))
+        } else {
+            magnitude
+        }
+    }
+}
 
 /// Source expressions shared by declarations, proof claims and raised terms.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -3876,17 +3643,14 @@ fn written_program_bool(
 fn written_program_bool_root(
     root: &crate::kernel::KernelTerm,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::{KernelTermNode, KernelType, MachineOperandView, PureFunctionArgument};
+    use crate::kernel::{KernelType, MachineOperandView};
 
     if root.ty() != &KernelType::Program(ProgramType::Bool) {
         return None;
     }
-    let word = match root.node() {
-        KernelTermNode::ImportedScalar(input) => MachineOperandView::Old(input.value()),
-        _ => match root.written_argument() {
-            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => word.operand_view(),
-            _ => MachineOperandView::Shared(root),
-        },
+    let word = match root.written_argument().and_then(|arg| arg.program_input()) {
+        Some(ProgramValue::Bool(word)) => word.operand_view(),
+        _ => MachineOperandView::Shared(root),
     };
     Some(word)
 }
@@ -5036,10 +4800,9 @@ impl RecordedStates {
         Self::read_scalar_key(value).or_else(|| {
             let written = match value.value() {
                 crate::kernel::ExecutionValue::Native(input) => Some(input),
-                crate::kernel::ExecutionValue::Shared(root) => match root.written_argument() {
-                    Some(crate::kernel::PureFunctionArgument::Value(input)) => Some(input),
-                    _ => None,
-                },
+                crate::kernel::ExecutionValue::Shared(root) => {
+                    root.written_argument().and_then(|arg| arg.program_input())
+                }
             };
             let value @ ProgramValue::PointerInteger(_) = written? else {
                 return None;
@@ -6598,7 +6361,7 @@ impl RecordedStates {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
-                && state.locals().holds_integer(name, term)
+                && state.locals().holds_integer(name, term.clone())
                 && accepts(name, state)
             {
                 return Some((selector, name, state));
@@ -7905,6 +7668,19 @@ pub enum ComparisonOperator {
     GreaterEqual,
 }
 
+impl From<crate::kernel::CompareRelation> for ComparisonOperator {
+    fn from(relation: crate::kernel::CompareRelation) -> Self {
+        use crate::kernel::CompareRelation;
+        match relation {
+            CompareRelation::Equal => Self::Equal,
+            CompareRelation::LessThan => Self::LessThan,
+            CompareRelation::LessEqual => Self::LessEqual,
+            CompareRelation::GreaterThan => Self::GreaterThan,
+            CompareRelation::GreaterEqual => Self::GreaterEqual,
+        }
+    }
+}
+
 impl From<crate::kernel::IntegerComparisonOperator> for ComparisonOperator {
     fn from(operator: crate::kernel::IntegerComparisonOperator) -> Self {
         use crate::kernel::IntegerComparisonOperator as Op;
@@ -7920,6 +7696,18 @@ impl From<crate::kernel::IntegerComparisonOperator> for ComparisonOperator {
 }
 
 impl ComparisonOperator {
+    fn complement(self) -> Option<Self> {
+        Some(match self {
+            Self::Equal => Self::NotEqual,
+            Self::NotEqual => Self::Equal,
+            Self::LessThan => Self::GreaterEqual,
+            Self::LessEqual => Self::GreaterThan,
+            Self::GreaterThan => Self::LessEqual,
+            Self::GreaterEqual => Self::LessThan,
+            Self::In => return None,
+        })
+    }
+
     fn symbol(self) -> &'static str {
         match self {
             Self::Equal => "==",
@@ -8093,7 +7881,6 @@ pub enum ProofTactic {
     Iterated(IteratedTactic),
     Witness(ProofWitness),
     LetSatisfy(ProofLetSatisfy),
-    Choose(ProofChoice),
     CheckTerminationLocal(String),
     CheckTerminationComponent {
         function: String,
@@ -8119,7 +7906,6 @@ pub enum ProofTactic {
     Enumerate,
     CloseInvariants,
     Rewrite(SyntaxProposition),
-    Preserve(SyntaxProposition),
     /// Substitute consecutive universal binders, preserving the residual body and guards.
     Instantiate {
         quantified: SyntaxProposition,
@@ -8203,13 +7989,11 @@ pub enum SimpleTactic {
     ApplyTheorem,
     Witness,
     LetSatisfy,
-    Choose,
     Termination,
     CloseByFact,
     Intro,
     Enumerate,
     Rewrite,
-    FactTransport,
     Instantiate,
     FoldResource,
     CreateResource,
@@ -8282,6 +8066,9 @@ impl TacticClass {
 /// Internal planner-only variants don't appear in this registry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PublicTacticForm {
+    /// Reserved name, independent of how the reference illustrates the form.
+    /// User-defined calls have no built-in name.
+    pub builtin_name: Option<&'static str>,
     pub id: &'static str,
     pub syntax: &'static str,
     pub class: &'static str,
@@ -8290,251 +8077,295 @@ pub struct PublicTacticForm {
 /// Canonical public tactic forms used by the reference coverage test.
 pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
+        builtin_name: Some("let"),
         id: "point-let",
         syntax: "let name = <point>;",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step",
         syntax: "step()",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-result",
         syntax: "let { result: name } = step()",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-contract",
         syntax: "step(Contract)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-contract-application",
         syntax: "step(Contract, { handle: instance, ... })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-call",
         syntax: "step(callee, { binder: instance })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-contract-map",
         syntax: "step(Contract, { binder: instance })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-by",
         syntax: "step(...) by { ... }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("step"),
         id: "step-requires",
         syntax: "step(...) { requires P by ...; }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: None,
         id: "user-tactic",
         syntax: "name(args, { binder: instance })",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("step_until"),
         id: "step-until",
         syntax: "step_until",
         class: "smart",
     },
     PublicTacticForm {
+        builtin_name: Some("reveal"),
         id: "reveal-function",
         syntax: "reveal(f(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("reveal"),
         id: "reveal-predicate",
         syntax: "reveal(P(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("unfold"),
         id: "unfold-resource",
         syntax: "unfold(resource(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("create"),
         id: "create-resource",
         syntax: "create(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("destroy"),
         id: "destroy-resource",
         syntax: "destroy(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("fold"),
         id: "fold-resource",
         syntax: "fold(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("release_view"),
         id: "release-view",
         syntax: "release_view(range)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("unfold"),
         id: "unfold-slot",
         syntax: "unfold(resource(args)[i])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("fold"),
         id: "fold-slot",
         syntax: "fold(resource(args)[i])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("fold"),
         id: "fold-iterated-clause",
         syntax: "fold(resource(args)[..])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("unfold"),
         id: "unfold-iterated-clause",
         syntax: "unfold(resource(args)[..])",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("induct"),
         id: "induct",
         syntax: "let ih = induct(value)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("match"),
         id: "proof-match",
         syntax: "match value [ensuring { ... }] { Type::Variant(fields)",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("apply"),
         id: "apply-induction",
         syntax: "apply(ih(m))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("apply"),
         id: "apply-fact",
         syntax: "apply(fact)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("apply"),
         id: "apply-theorem",
         syntax: "apply(theorem(args))",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("have"),
         id: "have",
         syntax: "have P by",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("with"),
         id: "with",
         syntax: "with(resource)",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("if"),
         id: "if",
         syntax: "if P",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("cases"),
         id: "cases",
         syntax: "cases {",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("all"),
         id: "all",
         syntax: "all {",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("branch"),
         id: "branch",
         syntax: "branch",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("finish"),
         id: "finish",
         syntax: "finish()",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("outcomes"),
         id: "outcomes",
         syntax: "outcomes { returned => { ... } threw => { ... } }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("loop"),
         id: "loop",
         syntax: "loop",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("observe"),
         id: "observe-resource",
         syntax: "observe(resource)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("witness"),
         id: "witness",
         syntax: "witness(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("obtain"),
         id: "obtain",
         syntax: "= obtain(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("close"),
         id: "close",
         syntax: "close()",
         class: "smart",
     },
     PublicTacticForm {
-        id: "preserve",
-        syntax: "preserve(resource, region)",
-        class: "simple",
-    },
-    PublicTacticForm {
+        builtin_name: Some("intro"),
         id: "intro",
         syntax: "intro() { ... }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("intro"),
         id: "intro-as",
         syntax: "intro(name) { ... }",
         class: "control",
     },
     PublicTacticForm {
+        builtin_name: Some("enumerate"),
         id: "enumerate",
         syntax: "enumerate()",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("rewrite"),
         id: "rewrite",
         syntax: "rewrite(from, to)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("instantiate"),
         id: "instantiate",
         syntax: "instantiate(F, value, ...)",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("deduce"),
         id: "deduce",
         syntax: "deduce(",
         class: "smart",
     },
     PublicTacticForm {
+        builtin_name: Some("check_termination_local"),
         id: "check-termination-local",
         syntax: "check_termination_local(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("check_termination_component"),
         id: "check-termination-component",
         syntax: "check_termination_component(",
         class: "simple",
     },
     PublicTacticForm {
+        builtin_name: Some("check_termination_callbacks"),
         id: "check-termination-callbacks",
         syntax: "check_termination_callbacks()",
         class: "simple",
@@ -8667,7 +8498,6 @@ impl ProofTactic {
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .collect(),
-            Self::Choose(choice) => vec![&choice.name],
             Self::Induct {
                 parameter,
                 hypothesis,
@@ -8703,7 +8533,6 @@ impl ProofTactic {
             Self::PlannedStep(step) => proof_certificate::certificate_step_class(step),
             Self::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
             Self::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),
-            Self::Choose(_) => TacticClass::Simple(SimpleTactic::Choose),
             Self::CheckTerminationLocal(_)
             | Self::CheckTerminationComponent { .. }
             | Self::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
@@ -8712,7 +8541,6 @@ impl ProofTactic {
             }
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
-            Self::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
             Self::Intro | Self::IntroAs(_) | Self::IntroBinder(_) => {
                 TacticClass::Simple(SimpleTactic::Intro)
             }
@@ -8794,6 +8622,7 @@ pub struct StepRequirementCertificate {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofHave {
+    name: Option<String>,
     proposition: SyntaxProposition,
     proof: SourceProof,
 }
@@ -9674,17 +9503,6 @@ pub struct ProofLetSatisfy {
     proposition: SyntaxProposition,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProofChoice {
-    name: String,
-    source: ProofFactSource,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProofFactSource {
-    Requirement(usize),
-}
-
 /// A `.click` tactic that may search for a proof.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SmartTactic {
@@ -9927,19 +9745,9 @@ fn recorded_float_read(
     crate::kernel::KernelFloatType,
     crate::kernel::KernelMemoryRead,
 )> {
-    use crate::kernel::{FloatOperandView, KernelMemoryRead, KernelTermNode, OldMachineTerm};
     let format = operand.format();
-    if let FloatOperandView::Shared(root) = operand
-        && let KernelTermNode::FloatRead(read) = root.node()
-    {
-        return Some((format, read.clone()));
-    }
-    if let OldMachineTerm::MemoryLoad(point, address, kind) = operand.written_input()?
-        && *kind == format.load_kind()
-    {
-        return Some((format, KernelMemoryRead::at(point.point().clone(), address)));
-    }
-    None
+    let (read, kind) = operand.written_cell()?;
+    (kind == format.load_kind()).then_some((format, read))
 }
 
 fn same_named_machine_operand(
@@ -9992,7 +9800,7 @@ impl ParameterNaming {
                 && value.program_type() == parameter.interface_type().to_kernel_type()
                 && let Some(format) =
                     crate::kernel::MachineIntegerType::from_program_type(value.program_type())
-                && format.format().bits() <= 64
+                && format.bits() <= 64
                 && let Some((_, word)) = value.retained().numeric_value().value().written_machine()
             {
                 predicate_sources
@@ -10009,7 +9817,7 @@ impl ParameterNaming {
             match argument {
                 ProgramExpression::Value(value)
                     if let Some((format, word)) = value.value().written_machine()
-                        && format.format().bits() <= 64
+                        && format.bits() <= 64
                         && parameters.get(index).is_some_and(|parameter| {
                             parameter.interface_type().to_kernel_type() == format.program_type()
                         }) =>
@@ -10094,7 +9902,6 @@ impl ParameterNaming {
             crate::kernel::MachineOperandView::Shared(root) => {
                 self.machine_producers.get(&(ty, root.id()))
             }
-            _ => None,
         };
         let written = word.written_input_view();
         let index = producer.or_else(|| {
@@ -10477,18 +10284,62 @@ impl PredicateEnvironment {
     }
 }
 
+/// Only a value call has a kernel signature. A generic definition must
+/// first acquire its type arguments. A higher-order or proposition-valued
+/// call specializes its body instead.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum FunctionEntry {
+    Template(Box<ClickFunctionDefinition>),
+    Value(std::sync::Arc<SurfaceFunction>),
+}
+
+/// The selected source carries pointer classes and written parameter
+/// information. Keep a formation error until the call is lowered so that
+/// the caller supplies its source location.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct SurfaceFunction {
+    source: ClickFunctionDefinition,
+    signature: Result<crate::kernel::PureFunctionSignature, String>,
+}
+
+impl FunctionEntry {
+    fn new(
+        source: ClickFunctionDefinition,
+        datatypes: &Result<crate::kernel::DatatypeDeclarations, String>,
+    ) -> Self {
+        if !source.type_parameters().is_empty() || lambdas::requires_specialization(&source) {
+            return Self::Template(Box::new(source));
+        }
+        let signature = lowering::click_function_signature(&source, datatypes);
+        Self::Value(std::sync::Arc::new(SurfaceFunction { source, signature }))
+    }
+
+    fn source(&self) -> &ClickFunctionDefinition {
+        match self {
+            Self::Template(source) => source,
+            Self::Value(function) => &function.source,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
-    definitions: BTreeMap<String, ClickFunctionDefinition>,
-    algebraic_type_definitions: BTreeMap<String, AlgebraicTypeDefinition>,
+    datatypes: std::sync::Arc<Result<crate::kernel::DatatypeDeclarations, String>>,
+    definitions: std::sync::Arc<BTreeMap<String, FunctionEntry>>,
+    algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
     /// Functions whose value provably cannot depend on C memory contents.
     /// See [`memory_independent_click_functions`].
-    memory_independent: BTreeSet<String>,
-    pointer_results: BTreeMap<String, Option<std::sync::Arc<crate::kernel::PurePointerResult>>>,
-    pointer_type_error: Option<(String, String)>,
+    memory_independent: std::sync::Arc<BTreeSet<String>>,
+    pointer_results:
+        std::sync::Arc<BTreeMap<String, Option<std::sync::Arc<crate::kernel::PurePointerResult>>>>,
+    theorem_callbacks: BTreeMap<String, FunctionEntry>,
 }
 
 impl ClickFunctionEnvironment {
+    fn datatypes(&self) -> Result<&crate::kernel::DatatypeDeclarations, String> {
+        self.datatypes.as_ref().as_ref().map_err(Clone::clone)
+    }
+
     fn new(definitions: &[ClickFunctionDefinition]) -> Self {
         Self::with_algebraic_types(definitions, &[])
     }
@@ -10497,28 +10348,63 @@ impl ClickFunctionEnvironment {
         definitions: &[ClickFunctionDefinition],
         algebraic_type_definitions: &[AlgebraicTypeDefinition],
     ) -> Self {
-        let (pointer_results, pointer_type_error) =
-            pointer_result_types::pointer_result_types(definitions, algebraic_type_definitions);
-        Self {
+        // Reconstructing an environment for use needs the results alone.
+        // The defining module checked the bodies before publishing them.
+        Self::from_declarations(definitions, algebraic_type_definitions, std::iter::empty()).0
+    }
+
+    fn from_declarations<'a>(
+        definitions: &[ClickFunctionDefinition],
+        algebraic_type_definitions: &[AlgebraicTypeDefinition],
+        check_bodies: impl Iterator<Item = &'a ClickFunctionDefinition>,
+    ) -> (Self, Option<(String, String)>) {
+        let (pointer_results, pointer_type_error) = pointer_result_types::analyze_pointer_results(
+            definitions,
+            algebraic_type_definitions,
+            check_bodies,
+        );
+        let datatypes =
+            std::sync::Arc::new(datatype_declarations::compile(algebraic_type_definitions));
+        let environment = Self {
             definitions: definitions
                 .iter()
-                .map(|definition| (definition.name().to_string(), definition.clone()))
-                .collect(),
+                .map(|definition| {
+                    (
+                        definition.name().to_string(),
+                        FunctionEntry::new(definition.clone(), &datatypes),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+                .into(),
+            datatypes,
             algebraic_type_definitions: algebraic_type_definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             memory_independent: memory_independent_click_functions(
                 definitions,
                 MemoryScan::Conservative,
-            ),
-            pointer_results,
-            pointer_type_error,
-        }
+            )
+            .into(),
+            theorem_callbacks: BTreeMap::new(),
+            pointer_results: pointer_results.into(),
+        };
+        (environment, pointer_type_error)
     }
 
     fn get(&self, name: &str) -> Option<&ClickFunctionDefinition> {
-        self.definitions.get(name)
+        self.entry(name).map(FunctionEntry::source)
+    }
+
+    fn global_definitions(&self) -> impl Iterator<Item = &ClickFunctionDefinition> {
+        self.definitions.values().map(FunctionEntry::source)
+    }
+
+    fn entry(&self, name: &str) -> Option<&FunctionEntry> {
+        self.theorem_callbacks
+            .get(name)
+            .or_else(|| self.definitions.get(name))
     }
 
     /// Whether this function's result is a function of its argument *values*
@@ -10528,8 +10414,10 @@ impl ClickFunctionEnvironment {
     /// what stops a body fact such as `rb_parent_is(left_model, p) == 1` from
     /// being discharged at a `fold` that follows one (gap 42).
     fn is_memory_independent(&self, name: &str) -> bool {
-        self.memory_independent
-            .contains(generic_instance_source_name(name))
+        self.theorem_callbacks.contains_key(name)
+            || self
+                .memory_independent
+                .contains(generic_instance_source_name(name))
     }
 }
 
@@ -10627,34 +10515,11 @@ fn memory_independent_click_functions(
 
 fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
     match expression {
-        SyntaxTerm::IntegerContext(value) => contract_expression_reads_memory(value, callees),
-
-        SyntaxTerm::Proposition(proposition) => {
-            click_proposition_reads_memory(proposition, callees)
-        }
-        SyntaxTerm::Resource(_) => false,
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => contract_expression_reads_memory(body, callees),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            contract_expression_reads_memory(function, callees)
-                || arguments
-                    .iter()
-                    .any(|argument| contract_expression_reads_memory(argument, callees))
-        }
-
-        SyntaxTerm::IntegerLiteral(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_)
-        | SyntaxTerm::ProgramBinding(_)
+        SyntaxTerm::Resource(_)
         | SyntaxTerm::ProgramExpression(
             ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
             | ProgramExpression::Value(_),
-        ) => false,
+        ) => return false,
         // `address(p)` of a name is that pointer value's integer
         // representation: it reads nothing its operand does not.
         // An operand with no C form is read where it is evaluated.
@@ -10673,7 +10538,7 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
             )
         }) =>
         {
-            contract_expression_reads_memory(operand, callees)
+            return contract_expression_reads_memory(operand, callees);
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
             expression,
@@ -10685,17 +10550,17 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
                 | ProgramExpression::Value(_)
         ) =>
         {
-            false
+            return false;
         }
         // Arithmetic casts and address computations are not themselves
         // loads. Inspect their operands even when the conservative scan
         // would have stopped at the outer operation.
         SyntaxTerm::CUnary { operand, op } if callees.mode == MemoryScan::Reads => {
-            matches!(op, CUnaryOp::Load | CUnaryOp::TypedLoad(_))
-                || contract_expression_reads_memory(operand, callees)
+            return matches!(op, CUnaryOp::Load | CUnaryOp::TypedLoad(_))
+                || contract_expression_reads_memory(operand, callees);
         }
         SyntaxTerm::ProgramExpression(value) if callees.mode == MemoryScan::Reads => {
-            !validation::program_expression_reads_no_memory(value)
+            return !validation::program_expression_reads_no_memory(value);
         }
         // A memory read, a program point selector, a resource observation, or any
         // C fragment richer than a name is conservatively memory-dependent.
@@ -10711,85 +10576,19 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
         | SyntaxTerm::ArrayIndex { .. }
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
-        | SyntaxTerm::At { .. } => true,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. }
-        | SyntaxTerm::SequenceLiteral(arguments) => arguments
-            .iter()
-            .any(|argument| contract_expression_reads_memory(argument, callees)),
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contract_expression_reads_memory(scrutinee, callees)
-                || arms
-                    .iter()
-                    .any(|arm| contract_expression_reads_memory(&arm.body, callees))
-        }
-        SyntaxTerm::SequenceConcat(left, right)
-        | SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-        | SyntaxTerm::Divide(left, right)
-        | SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right) => {
-            contract_expression_reads_memory(left, callees)
-                || contract_expression_reads_memory(right, callees)
-        }
-        SyntaxTerm::Negate(inner) | SyntaxTerm::BitwiseNot(inner) => {
-            contract_expression_reads_memory(inner, callees)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            click_proposition_reads_memory(condition, callees)
-                || contract_expression_reads_memory(then_branch, callees)
-                || contract_expression_reads_memory(else_branch, callees)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            contract_expression_reads_memory(start, callees)
-                || contract_expression_reads_memory(end, callees)
-                || contract_expression_reads_memory(initial, callees)
-                || contract_expression_reads_memory(body, callees)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contract_expression_reads_memory(value, callees)
-                || contract_expression_reads_memory(body, callees)
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            contract_expression_reads_memory(receiver, callees)
-                || arguments
-                    .iter()
-                    .any(|argument| contract_expression_reads_memory(argument, callees))
-        }
-        SyntaxTerm::Call { name, arguments } => {
+        | SyntaxTerm::At { .. } => return true,
+        SyntaxTerm::Call { name, .. }
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
-            {
+            => {
                 callees.names.push(name.clone());
             }
-            arguments
-                .iter()
-                .any(|argument| contract_expression_reads_memory(argument, callees))
-        }
+        _ => {}
     }
+    input_reads_memory(validation::AnalysisInput::Term(expression), callees)
 }
 
 fn click_proposition_reads_memory(
@@ -10797,51 +10596,25 @@ fn click_proposition_reads_memory(
     callees: &mut MemoryCalls,
 ) -> bool {
     match proposition {
-        SyntaxProposition::Value(expression) => {
-            contract_expression_reads_memory(expression, callees)
-        }
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contract_expression_reads_memory(left, callees)
-                || contract_expression_reads_memory(right, callees)
-        }
-        SyntaxProposition::FloatClassification { expression, .. }
-        | SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => contract_expression_reads_memory(expression, callees),
-        SyntaxProposition::PredicateCall { name, arguments } if name == "ieee_eq" => arguments
-            .iter()
-            .any(|argument| contract_expression_reads_memory(argument, callees)),
+        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => true,
         // Resource separation, containment, loadability, states, and
         // predicates all observe the C state.
         SyntaxProposition::Separate { .. }
         | SyntaxProposition::ResourceViewable { .. }
         | SyntaxProposition::Contains { .. }
         | SyntaxProposition::Loadable { .. }
-        | SyntaxProposition::At { .. }
-        | SyntaxProposition::PredicateCall { .. } => true,
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            click_proposition_reads_memory(left, callees)
-                || click_proposition_reads_memory(right, callees)
-        }
-        SyntaxProposition::Not(inner) => click_proposition_reads_memory(inner, callees),
-        SyntaxProposition::ForAll { body, .. } | SyntaxProposition::Exists { body, .. } => {
-            click_proposition_reads_memory(body, callees)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            contract_expression_reads_memory(start, callees)
-                || contract_expression_reads_memory(end, callees)
-                || click_proposition_reads_memory(body, callees)
-        }
+        | SyntaxProposition::At { .. } => true,
+        _ => input_reads_memory(validation::AnalysisInput::Proposition(proposition), callees),
     }
+}
+
+fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls) -> bool {
+    use validation::AnalysisInput;
+    input.any_child(|child| match child {
+        AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),
+        AnalysisInput::Proposition(prop) => click_proposition_reads_memory(prop, callees),
+        AnalysisInput::Resource(_) => false,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -11024,7 +10797,7 @@ impl TheoremEnvironment {
             definitions: BTreeMap::new(),
         };
         for definition in definitions {
-            environment.insert(clone_theorem_definition_iteratively(definition));
+            environment.insert(definition.clone());
         }
         environment
     }
@@ -11625,9 +11398,9 @@ impl ClickFile {
         &self.imports
     }
 
-    /// The `library/` identities of the Click library modules this file
-    /// imports. Every library module is currently loaded implicitly, so an
-    /// import only checks that its module exists.
+    /// The `library/` identities of modules imported explicitly or implied
+    /// by this file's paths and declarations. The verifier adds the implicit
+    /// modules and transitive dependencies when determining visibility.
     pub fn library_imports(&self) -> &[String] {
         &self.library_imports
     }
@@ -11704,12 +11477,20 @@ impl ClickFile {
         self.declaration_owners.get(identity).map(String::as_str)
     }
 
+    fn interface_owner(&self, name: &str) -> Option<&str> {
+        self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_owned()))
+            .filter(|owner| owner.ends_with(".interface.click"))
+    }
+
     fn function_is_selected(&self, name: &str) -> bool {
-        self.entry_module.as_ref().is_none_or(|entry| {
-            self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_string()))
-                .or_else(|| self.declaration_owner(&DeclarationIdentity::Tactic(name.to_string())))
-                == Some(entry.as_str())
-        })
+        self.verify_interfaces.contains(name)
+            || self.entry_module.as_ref().is_none_or(|entry| {
+                self.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_string()))
+                    .or_else(|| {
+                        self.declaration_owner(&DeclarationIdentity::Tactic(name.to_string()))
+                    })
+                    == Some(entry.as_str())
+            })
     }
 
     fn theorem_is_selected(&self, theorem: &TheoremDefinition) -> bool {
@@ -11725,8 +11506,6 @@ impl ClickFile {
         }
     }
 }
-
-impl ImportDeclaration {}
 
 impl AlgebraicTypeDefinition {
     /// Only a Click datatype binds a parameter in a field declarator.
@@ -12684,14 +12463,14 @@ impl FunctionSignature {
     pub fn has_abstract_types(&self) -> bool {
         fn abstract_type(name: crate::kernel::TypeParameterName) -> bool {
             let ty = name.algebraic_type();
-            ty.rigid || ty.arguments.iter().any(abstract_value_type)
+            ty.is_rigid() || ty.arguments().iter().any(abstract_value_type)
         }
         fn abstract_value_type(ty: &crate::kernel::AlgebraicValueType) -> bool {
             use crate::kernel::AlgebraicValueType as V;
             match ty {
                 V::Parameter(_) => true,
                 V::Program(crate::kernel::ProgramType::Parameter(name)) => abstract_type(*name),
-                V::Algebraic { arguments, .. } => arguments.iter().any(abstract_value_type),
+                V::Application(app) => app.arguments().iter().any(abstract_value_type),
                 _ => false,
             }
         }
@@ -12846,12 +12625,10 @@ fn parameter_is_click_array_ref(parameter: &FunctionParameter) -> bool {
 
 fn parameter_carries_click_memory_state(parameter: &FunctionParameter) -> bool {
     parameter_is_click_array_ref(parameter)
-        || matches!(
-            parameter.click_type().interface_type(),
-            Some(InterfaceType::Pointer(interned!(
-                InterfaceType::Slice(_) | InterfaceType::Str
-            )))
-        )
+        || parameter
+            .click_type()
+            .interface_type()
+            .is_some_and(InterfaceType::is_slice_pointer)
 }
 
 impl EnsureClause {

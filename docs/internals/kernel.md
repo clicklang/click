@@ -12,6 +12,41 @@ Surface/kernel names identify representation layers; program/spec names
 identify roles within those layers. C-specific source syntax and effective-type
 compatibility retain their C names.
 
+## Type formation
+
+Start with [the canonical type language](https://github.com/clicklang/click/blob/master/design/kernel-types.md).
+`src/kernel/types.rs` exports the closed program types, machine formats,
+resolved datatypes, signatures and binder domains. `KernelTerm::ty` reads
+the type established by the producer. `Sort::value_type` and
+`ResourceFieldType::value_type` project role-specific declarations into
+that language. Keep original object evidence on a classed pointer when
+introducing or substituting a witness. A shared address observation can
+retain another producer of that address. Use the written pointer for
+access evidence.
+
+Resolve a datatype through its compiled `DatatypeDeclarations`. Use
+`instantiate` for a name and arguments and `resolve` for a retained
+`TypeApplication`. These paths share the instance in the current session.
+Each function pays for the first use of that instance. Scope identity
+belongs only to the lookup table.
+
+Use `ProgramType::is_model_value` for a program carrier in a logical
+datatype, sequence or resource. Use `DatatypeDeclaration::record` for a
+program struct, which can store callbacks and inline arrays. The struct
+metadata selects this role. For a fresh local use `ProgramType::symbolic_binding`
+and apply any extra rules for that storage context. See
+`fresh_loop_local_value` for complete 64-bit words and stored Booleans.
+An unrecognized arithmetic or algebraic type must never become a pointer.
+
+For expressions, use the checked constructors in
+`src/kernel/primitives/kernel_term/`. For example, `KernelTerm::conditional`
+derives its result from the arms and checks both before reduction.
+Surface shares the selected declaration and its kernel signature across
+concrete calls. Project a generic signature after type inference.
+`PureFunctionSignature::bind_arguments` checks arity before lowering
+operands. The evaluator checks the type of a scoped local when it selects
+its producer. A synthetic arithmetic key carries no declared result.
+
 ## Core files
 
 - `src/kernel/`: proof terms, shared program semantics, assumptions, symbolic execution,
@@ -36,6 +71,15 @@ Kernel files:
 
 - `primitives.rs`: core terms, program values/state, propositions, path structs, and
   basic data-type impls.
+- [Term structure](../../src/kernel/primitives/kernel_term/structure.rs)
+  describes one layer of every `KernelTermNode`. Use `layer().slots()` for
+  typed inputs in order, `visit_slots` for queries, `transform` for checked
+  replacement and `fold_scoped` for results that depend on binders. A fold
+  binds only its body. Each match arm has a separate scope. A payload with
+  no child roots can still contain variables or reads. Select its
+  [owner](../../design/kernel-term-operations.md#implementation-and-ownership)
+  or refuse the operation. Use the typed argument itself to select the
+  reconstruction rule, even inside a call returning another type.
 - `assumptions.rs`: `PureFactContext`, proof obligations, execution-derived pure
   facts (`ExecutionPureFact`), and symbolic execution accessors.
 - `api.rs`: public statement constructors and theorem-producing entry points.
@@ -535,59 +579,53 @@ overlap. The composite definition supplies the checked `contains` and
 
 In `src/kernel/`:
 
-- `OldMachineTerm`: the one term arena for every C integer and float value,
-  including arithmetic, `If`, `RangeFold`, and memory loads. Despite its
-  name it holds every width. A machine operator is a format-carrying
-  `Binary { op, format, .. }` or `Unary { format, op, .. }` node
-  (`MachineBinaryOp`, `MachineUnaryOp`; signed and unsigned division,
-  remainder and right shift are told apart by the format) at a 32- or
-  64-bit format. A constant is one format-carrying node,
-  `Constant { format, bits }`, for every format (decision G9): build it with
-  `OldMachineTerm::constant` (`int32`), `uint32_constant`,
-  `int64_constant`, `uint64_constant` or `machine_constant`, and match it
-  with `int32_constant!`, `uint32_constant!`, `bits32_constant!` (either
-  32-bit format), `int64_constant!`, `uint64_constant!`, `native_constant!`
-  (8, 16 and 128 bits) or `Constant { .. }`. A pattern binds the `u128`
-  bits; read them with `constant_u32`, `constant_i64` or `constant_u64`, the
-  value types the per-format constants had; `Debug` still prints the
-  per-format variant names. Code that hashes or compares
-  nodes by discriminant also takes a constant's format. A conversion is one
-  node, `Cast { spelling, value, from, to }`, whose `MachineCastSpelling`
-  (shared with the kernel term's `MachineCast` encoding) is `Generic` or
-  one of the six legacy per-pair kinds (`Int64From32`, `UInt64From32`,
-  `UInt32From64`, `Int64FromUInt32`, `UInt64FromInt32`, `UInt64FromInt64`).
-  The kind is part of the identity, so a legacy-kind conversion and
-  the generic one of the same formats are different terms. A legacy
-  kind fixes its formats (`MachineCastSpelling::legacy_formats`); the
-  low word reads its operand as `uint64` bits whatever the operand's
-  signedness. Build one with the smart constructors
-  (`machine_integer_cast`, `int64_from_32`, `uint32_from_64`, ...),
-  `OldMachineTerm::legacy_cast` or `cast_node`; match a legacy kind
-  with `cast_term!(Int64From32, value)` (`cast_op!` for its
-  `BitvectorUnaryOp`) and the generic one with
-  `Cast { spelling: Generic, .. }`. `Debug` prints the former variant names,
-  and `machine_operator()` returns the kind for discriminant-based
-  comparisons and hashes. Every operator of a
-  `uint32` value is built at `uint32` over operands and constants in that
-  format, through
-  the format-parametric constructors (`add_at`, `subtract_at`, ...,
-  `machine_binary`); the width check refuses any other format. An operand
-  keeps its structure: σ and a narrow widening are nodes of their own
-  (rule K1 and K8's peels are deleted), and the e-graph, the difference
-  graph, the signed interval rules and the representation map read a
-  32-bit sign-free operator by its bits at either format, relating σ to
-  its operand (R0, R-dist, the difference graph's σ link). A `uint32`
-  constant is read as the `int32` constant of its bits inside an `int32`
-  operator, comparison or overflow test (`into_word32`). Code that compares
-  nodes by variant also compares
-  `machine_operator()`, since one variant represents every operator. This word
-  identity is being removed (`design/machine-integers.md`, "Every format
-  its own nodes"); a debug build with `CLICK_FORMAT_AUDIT=<path>` records
-  each remaining use of it by kind and site (`scripts/format-audit.sh`,
-  `machine_integer/format_audit.rs`). Elsewhere
-  the width is implied: by a load's kind or a cast's destination. Values of
-  8 and 16 bits, and a `Bool`'s cast `b as F` to a narrow `F`, ride in the 32-bit carrier, and floats in the
-  carrier of their bit width. `term_width.rs` infers that carrier width.
+- `KernelTerm` is a typed, shared root. Read integer operands through
+  `MachineOperandView::Shared` and floating operands through
+  `FloatOperandView::Shared`. A `SharedMachineIntegerTerm` retains a machine
+  producer and its numeric observation. Use `producer()` when the exact read,
+  address class, call payload or literal spelling matters. An equal numeric
+  observation can have a different producer.
+- `KernelTermNode::MachineLiteral` carries a format and `u128` bits.
+  `KernelTerm::written_machine_literal` builds a literal at its written
+  format. `MachineOperandView::written_literal_bits` reads that pair.
+  Interpret the bits at the requested width and signedness before ordering
+  values. Match the literal before any arithmetic folding when exact syntax
+  matters.
+- `MachineBinary` and `MachineUnary` carry the operation and format.
+  Division, remainder and right shift depend on signedness. Construct
+  the operation over selected inputs with `KernelTerm::machine_binary_shared`
+  or `machine_unary_shared`. The folded constructors in
+  `primitives/term_operations/folded_roots.rs` implement arithmetic
+  simplification.
+- `KernelTermNode::MachineCast` carries the source and destination formats
+  and a `MachineCastSpelling`. A generic cast and a specific encoding between
+  the same two formats can have different keys. Keep the encoding when
+  rebuilding the cast with `KernelTerm::machine_cast_shared`. A sign cast
+  and a narrow widening each retain their own syntax. The equality graph,
+  difference graph and interval rules can compare their numeric readings
+  without changing that syntax.
+- `KernelTermNode::MemoryLoad` retains the source point, selected address
+  and load kind. A program value can also retain evidence, such as the
+  original pointer of a complete pointer integer. Request a program output
+  from its owner only when that representation is required. A call can
+  read one selected argument without projecting the whole vector.
+- A pure call carries each machine integer in
+  `PureFunctionArgument::SharedMachine`. Use `machine_input()` to borrow
+  its producer. For a retained scalar slot, `written_machine_argument(index)`
+  reads the original input without requesting an output. A pointer integer
+  with pointer evidence remains a program descriptor. Project its numeric
+  part only when the operation calls for that projection.
+- Call identity and the selected argument payload serve different purposes.
+  An equal observation can retain a different spelling of the same load.
+  Use `written_producer()` for occurrence-sensitive traversal and preserve
+  the call's exact key when changing its storage.
+- A machine call that mentions a binder keeps its scoped root. The
+  application identity alone omits the scope. In `f(g(k))`, a fold
+  variable `k` must reach the outer call even when the inner call retains
+  an argument without a declared width. Collect the `mentions_binder` flag
+  with the slots and copy the flag when retaining a nested call. See
+  `a_fold_binder_in_a_word_argument_stays_scoped_in_the_enclosing_call`.
+- `term_width.rs` checks the carrier required by each operation.
   Debug builds refuse a condition assumed into a fact context, a value an
   expression evaluates to, or a value stored to memory whose widths disagree:
   an operand of the wrong width, arms of different widths, a `ProgramValue` tag
@@ -629,15 +667,14 @@ In `src/kernel/`:
   pure call by payload, exact offset node) and are kernel-term identity.
   Change an address with `with_offset`, `with_base`, `set_offset` or
   `set_base`; a pattern matches `AddressParts` through `&*address`.
-- `OldConditionTerm`: proof-level truth-valued conditions: machine comparisons
-  `Compare { format, relation, left, right }` and overflow tests
-  `Overflows { format, op, left, right }` at every machine-integer format,
-  `Integer` comparisons, pointer-offset and pointer equality, and typed IEEE
-  floating comparisons/classifications. An equality is filed at the signed
-  format of its width (it reads no sign), and a narrow comparison at
-  `int32`, whose order its canonical words compare exactly, so a fact has
-  one representation. Every other order is filed at its own format: a `uint32`
-  order is `Compare { format: UInt32, .. }` of the operands' words.
+- `StoredConditionTerm` holds a Boolean root. Machine comparisons
+  (`KernelTermNode::BoolCompare`) and overflow tests
+  (`KernelTermNode::BoolOverflow`) retain the format and both operand
+  roots. Other conditions include mathematical comparisons, pointer and
+  offset equality, and typed IEEE comparisons and classifications.
+  Fact lookup treats 32-bit equality at either signedness as one fact
+  (K6) and relates a narrow comparison to its promotion (K8). A
+  `uint32` order still compares the unsigned values.
 - `ProgramValue`, `ProgramType`, `Address`, `SymbolicMemory`, `ExecutionState`: C semantic state,
   including the non-object `Void` return value, scalar `int8`, `int16`, `int32`,
   `uint8`, `uint16`, `uint32`, `int64`, and `uint64`, pointers, and typed
@@ -796,53 +833,71 @@ both possibilities (`mdtests/pure_conditional_compound_guards*.md`).
 ### Machine-integer rules
 
 `src/kernel/machine_integer/` states each correspondence between machine
-and `Integer` facts once, as a function of the format
-(`MachineIntegerType`, a name for a `MachineIntegerFormat`). No caller lists
-the widths a rule supports; it asks the module
+and `Integer` facts once, as a function of the format. `MachineIntegerType`
+is the one-byte descriptor used by machine constants, terms and quantified
+binders. Rules select the supported widths in this module
 (`design/machine-integers.md`, "Rules stated once over a format").
 
 | Rule | Module function | Statement |
 |---|---|---|
 | Exact comparison | `comparison::native_comparison_of_integer_observation`, `integer_observations_of_native_comparison`, `native_comparison_through_integer_operations` | `to_integer(a) R to_integer(b)` holds exactly when the native comparison of `a` and `b` at their format does |
 | Range | `range::range`, `range_fact`, `constant_word` | `min(F) <= to_integer(v) <= max(F)` |
-| In-range identity | `identity::mathematical`, `machine_operation_of_integer_value` | `to_integer(a op b) == to_integer(a) op to_integer(b)` for `+ - *` when the exact result lies in `F` |
+| In-range identity | `identity::mathematical`, `machine_operation_of_integer_value_shared` | `to_integer(a op b) == to_integer(a) op to_integer(b)` for `+ - *` when the exact result lies in `F` |
 | Operation bounds | `bounds::operation_bound` | a quotient, right shift or remainder by a positive constant, against its operand |
 | Definedness | `definedness::integer_bounds_of_definedness`, `overflow_fact_of_integer_bound`, `definedness_of_integer_bound`, `defined_formats` | `not overflows(F, op, a, b)` exactly when the exact result lies in `F`; facts are filed at `int32` and `int64` only |
 | Modular equality | `modular::wrapped_equality_at`, `wrapped_equality_of_integer_equality` | an `Integer` equality over `+ - *` of observations of width `w` implies the word equality modulo `2^w` |
 | Conversion | `conversion::cast` and the narrow-widening helpers | a cast preserves a value its destination holds; a widening needs no premise |
 | Conversion table | `conversion::lower`, `convert_term`, `convert_value` | the node a conversion from `S` to `F` builds in every language, and whether a specification's conversion owes the range |
 | Usual arithmetic conversions | `conversion::usual_arithmetic_format` | C11 6.3.1.8 in LP64: the format two integer operands are converted to, after promoting narrow formats to `int32` |
-| Narrow widening (K8, a relation) | `primitives::is_narrow_widening32`, `OldMachineTerm::narrow_widening32_operand`; the e-graph's value link and its sibling relation (`machine_relations::relate_siblings`); the difference graph's `link_parts` and `structural_interval`; rule W below | `Cast(S -> F, v)` for a narrow `S` and a 32-bit `F` has `v`'s value: `to_integer(widen(v)) == to_integer(v)`, a link with `v`'s range, never a union across widths. The `int32` and `uint32` widenings of one value are two nodes: where the e-graph has both, the later is joined with σ of the earlier (R-comp read backwards, one node and one union), so σ relates them and distributes over the earlier one's operators; neither is joined with the other |
-| Observation value relations (W) | `SharedMachineIntegerTerm::value_reading`, `machine_value_reading`, `IntegerTerm::value_read`, `SharedIntegerTerm::read_through`; the readers: Integer affine atoms (`collect_integer_affine_terms`), `OldConditionTerm` identity of Integer comparisons, `range::observation_range`, `native_comparison_of_integer_observation`, `native_comparison_through_integer_operations`, `identity::mathematical`, `conversion::cast`, the Integer rewrite's occurrence match | `IntegerTerm::from_machine` builds an observation as written and folds no conversion; its value is related, not rewritten: `to_integer(widen(v)) == to_integer(v)` for a value-preserving widening at any width, `to_integer` of σ(x) at `int32` or `uint32` is `x` read at that format, and a conversion observed at a type containing its destination is observed at the destination. The reading is computed once per interned observation (at most three conversions) and per Integer node (`read_through`), cached on the node, so each reader's step is O(1) after the first; terms are printed as written |
-| Native narrow nodes | `CarrierWidth::Bits8`, `Bits16`, `CarrierWidth::native`, `is_native_narrow_operator`; `OldMachineTerm::narrow_constant`, `machine_binary`, `machine_unary`; the e-graph's `Node::MachineNarrow` and `narrow_constants` | an 8- or 16-bit operator `+ - * & \| ^ << ~`, constant, binder or load is a value of its own width, `(a op b) mod 2^N`; narrow constant atoms are keyed by their unsigned bits, a cast of a constant class folds to the destination's constant, and a narrow equation is decided by one class (true) or two different constants (false) |
+| Narrow widening (K8, a relation) | `primitives::is_narrow_widening32`, `MachineOperandView::narrow_widening32_operand`, `machine_relations::relate_siblings`, `difference_graph::operand_views::link_parts_view` and `interval_uncached`, rule W | For a narrow source `S` and a 32-bit destination `F`, `to_integer(widen(v)) == to_integer(v)`. A value link carries the range of `v` across widths. The two destination formats keep distinct classes. When the e-graph sees both widenings, it joins the later one to σ of the earlier one by R-comp in reverse. This takes one node and one union and lets σ distribute over the earlier operators. |
+| Observation value relations (W) | `SharedMachineIntegerTerm::value_reading`, `machine_view::shared_value_reading`, `IntegerTerm::value_read`, `SharedIntegerTerm::read_through`, `collect_integer_affine_atoms`, `range::observation_range`, `native_comparison_of_integer_observation`, `native_comparison_through_integer_operations`, `identity::mathematical` and `conversion::cast` | `IntegerTerm::from_machine` retains the written observation without folding its conversions. For a value-preserving widening of any width, `to_integer(widen(v)) == to_integer(v)`. A conversion observed at a type containing its destination reads at the destination. Each interned observation caches a reading of at most three conversions. Integer nodes cache `read_through`, so repeated reads for comparisons and rewrite matching take constant work. Printing uses the original producer. |
+| Native narrow nodes | `CarrierWidth::Bits8`, `Bits16`, `CarrierWidth::native`, `is_native_narrow_operator`, `KernelTerm::written_machine_literal`, `machine_binary_shared`, `machine_unary_shared`, `Node::MachineNarrow` and `narrow_constants` | An 8- or 16-bit constant, binder, load or operator keeps its width. Operators `+ - * & \| ^ << ~` compute modulo `2^N`. Unsigned bits key each narrow constant. Casting a constant class folds to the destination constant. An equation holds within one class and fails for distinct constants. |
 | Narrow-cast word (K7') | `representation::narrow_carrier_mask`; the e-graph's `narrow_cast_node`, `narrow_cast_word` | the 32-bit widening of `Cast(S -> F, x)` into an 8- or 16-bit `F` at `w`'s format meets `w & m`, or `((w & m) ^ s) - s` for a signed `F`, with `w` the operand's word (`int32` or `uint32`), a 64-bit operand's `uint32` low word, or a narrow operand's widening (its `uint32` one where the graph has only that, else its `int32` one); the other widening is interned only where a term names it, and is then σ of the first by the sibling relation, so its word is σ of the masked word |
 | Narrow loads and byte R-mem | `Application::NarrowLoad`, `store_value_equation`, `Node::NarrowRead`, `enqueue_narrow_load`, `enqueue_signed_read` | an 8- or 16-bit read is a load application of its state, address and kind, equal to the value supplied by an explicit store equation and, for a canonical projection, to the same read of its recorded source (one indexed edge); the `int8` read of a byte is `Cast(UInt8 -> Int8, u)` of its `uint8` read `u` at the same read key, and the `int16` read of a cell `Cast(UInt16 -> Int16, u)` of its `uint16` read; the `int128` read of a cell is the applied generic `Cast(UInt128 -> Int128)` of its `uint128` read, though a 128-bit read is an opaque atom with no load application, so equal addresses do not relate two cells' reads. Each relation is one queue entry, one interned read, one cast node and one union |
 | Promoted comparison reading | `comparison::integer_readings_with_promotions`, `integer_comparisons_of_widenings`; `integer_affine_claims` | a signed `int32` comparison whose sides are narrow widenings or constants is the Integer comparison of the sides' values (`0 <= widen(x)` is `0 <= to_integer(x)`); a native 8- or 16-bit comparison has the readings of its promoted spelling |
-| Native narrow comparison (one fact, K8) | `OldConditionTerm::comparison_fact`, `as_fact_comparison`, `ComparisonSide`; `comparison::narrow_comparison_as_int32`, `narrow_fact_widening`, `native_narrow_comparison`; `condition_match_key`; the `adjust_*` wrappers of `PureFactContext` and `EqualityGraph::add_condition` | a specification or Rust comparison `a R b` of two values of one 8- or 16-bit format `S` is native at `S`, and is the same fact as the `int32` comparison of the operands' widenings (a constant side in `S`'s range reads as its value): identity, hashing, order and every structural fact key read both as one, in O(1) per side; the 32-bit indexes also file a native fact under its `int32` spelling. Terms are built and printed as written; C comparisons and a written `x as int32 R c` stay promoted |
-| Sign cast σ (K1 deleted) | `OldMachineTerm::sign_cast32`, `sign_cast32_operand`; the e-graph's `intern_conversion` and `convert_like` (σ an `Int32Unary::Cast` node); the difference graph's `link_parts` and `structural_interval`; `into_index_word32` (G1) | σ(x) between `int32` and `uint32` is a node of its own wherever a term is built: no constructor, observation, e-graph or difference-graph reader peels it. The e-graph relates it to `x` by R0 and R-dist (σ of a sign-free operator is the operator at the other format over σ of its operands; σ of a low word is that low word), the difference graph links either 32-bit reading of σ(x) to the same reading of `x` with offset 0, and an element index alone reads σ's operand in `int32` index coordinates. The constructor folds a constant and keeps σ of σ as written; R0 puts σ(σ(x)) in `x`'s class. Two smart-search readers see through one σ at a side's root: `σ(x) == x` is a vacuous rewrite and no rewrite candidate (`is_sign_cast32_of`, `equality_is_vacuous`, `connected_equalities`), and `σ(y) <=u c` below the sign bit is the signed range of `y` (`unsigned_upper_bound_below_sign_bit`) |
+| Native narrow comparison (one fact, K8) | `narrow_comparison_as_int32`, `narrow_fact_widening`, `StoredConditionTerm::native_narrow_comparison` and `condition_match_key` | A specification or Rust comparison of two values at one 8- or 16-bit format and the `int32` comparison of their widenings express one fact. A constant in the narrow format's range contributes its value. The 32-bit indexes also file the promoted comparison. The original terms keep their spelling, including C promotions and explicit casts. |
+| Sign cast σ (K1 deleted) | `KernelTerm::checking_machine_cast`, `MachineOperandView::is_sign_cast32_pair`, `intern_conversion`, `convert_like`, `link_parts_view`, `interval_uncached` and `KernelTerm::offset_index_word` (G1) | A cast between `int32` and `uint32` keeps its own node. The constructor folds constants and retains σ(σ(x)). R0 relates that pair to `x`. R-dist sends a sign-free operation to the other format over the cast operands and preserves a low word. The difference graph links corresponding readings at offset zero. An element index reads the operand in `int32` coordinates. Search skips vacuous rewrites of `σ(x) == x` in `equality_is_vacuous` and `connected_equalities`. For `σ(y) <=u c` below the sign bit, `unsigned_upper_bound_below_sign_bit_views` bounds the signed value of `y`. |
 | R-mem at 32 bits (K5's naming deleted) | `ProgramType::read_cell`, `LoadKind::read_cell`, `LoadKind::reads_value`; the checked stored-value evidence (`CheckedLoadEqualityEvidence::OriginStoredValue`), `is_store_fact` | the `uint32` read of a cell is σ of its `int32` read; a read of a cell stored at the other 32-bit signedness, wherever a load term is answered from a cell or a store, is σ of the stored word, and only a read of the stored kind is the stored term itself. A range's `fits` guard is `σ(end - start) <=u limit` (`memory_range_byte_count_span`), σ of the `int32` element count as written |
-| Observation of σ (K2 deleted) | rule W: `machine_value_reading` | `to_integer` of σ(x) at `int32` or `uint32` keeps σ as written and reads as `x` at that format, through every σ of a written chain: `to_integer((a as uint32) as int32)` reads as `to_integer(a)` (`machine_view::shared_value_reading` takes one cached step per σ node) |
-| 32-to-64-bit extension, one representation | `conversion::extension_encoding`, `conversion::reads_as_operand`; `OldMachineTerm::machine_integer_cast`, `SharedMachineIntegerTerm::cast_operand`, `KernelTerm::checking_machine_cast`; rule W: `machine_value_reading`, `machine_view::shared_value_reading` | a conversion from `int32` or `uint32` to `int64` or `uint64` is the legacy-kind `Cast` C lowering builds (`Int64From32`, `Int64FromUInt32`, `UInt64From32`, `UInt64FromInt32`) wherever it is built, never the generic kind; `to_integer` of the three value-preserving ones at their destination reads as their operand, one match on the root. A cast-identity certificate checks an extension's bounds at its destination format |
-| 32-bit equality one fact (K6, lookup-level) | `comparison_identity` (`OldConditionTerm::comparison_fact`, `as_fact_comparison`, `fact_format`), `OldMachineTerm::sign_cast32_bits`; `condition_match_key` | a 32-bit equality is a term of the format it is written at, `u == v` at `uint32` over `uint32` operands; identity, hashing, order and every structural fact key read it at `int32`, each side through one σ and a constant of either format as its bits, so `u == v` at `uint32` and `u as int32 == v as int32` are one fact. One match per side, no clone; no term is re-filed |
+| Observation of σ (K2 deleted) | `machine_view::shared_value_reading` (rule W) | An observation of σ(x) at `int32` or `uint32` retains σ and reads `x` at that format. Each σ in a chain takes one cached step. For example, `to_integer((a as uint32) as int32)` reads as `to_integer(a)`. |
+| 32-to-64-bit extension, one representation | `conversion::extension_encoding`, `conversion::reads_as_operand`, `SharedMachineIntegerTerm::cast_operand`, `KernelTerm::checking_machine_cast`, `SharedMachineIntegerTerm::value_reading` and `machine_view::shared_value_reading` (rule W) | Use the same encoding as C lowering for each extension (`Int64From32`, `Int64FromUInt32`, `UInt64From32` or `UInt64FromInt32`). For the three value-preserving extensions, `to_integer` at the destination reads the operand with one root match. A cast-identity certificate checks bounds at the destination format. |
+| 32-bit equality one fact (K6, lookup-level) | `BooleanOperandView::comparison`, `fact_format`, `MachineOperandView::is_sign_cast32_pair` and `condition_match_key` | Equality retains its written format. Identity, hashing, ordering and structural fact keys read 32-bit equality at `int32`, through one σ per side and using literal bits from either format. Thus `u == v` at `uint32` and `u as int32 == v as int32` name one fact. Each lookup matches each side once without cloning or filing another term. |
 | Sign test of σ (sign bit at 32 bits) | `condition_reasoning/sign_bit.rs`: `sign_bit_equivalents`, `names_sign_cast32` | `u as int32 < 0` is `u > 2^31 - 1`, and `x as uint32 > 2^31 - 1` is `x < 0`, the equivalent built through σ, reading σ of a σ as that σ's operand (the constructor keeps σ of σ); a decision or known-condition lookup of either reads the other, and assuming a test of σ also files its equivalent |
-| Sign cast of a quotient (C) | `condition_reasoning/sign_cast_division.rs`: `decide_by_sign_cast_division`, `sign_cast_division_equivalent`, `names_sign_cast_division`; `OldMachineTerm::sign_cast_division_operands`; `OldConditionTerm::nonnegative_division_bound_guards` | `(a / b) as int32 == (a as int32) / (b as int32)` for `uint32` `a`, `b` with `0 <= a as int32` and `0 < b as int32`, and `(x / y) as uint32 == (x as uint32) / (y as uint32)` for `int32` `x`, `y` with `0 <= x` and `0 < y`, and the same for `%`. Read at decision time on a comparison naming σ of a quotient, and filed beside such a fact when it is assumed: one match on each side's root and two sign decisions per side; the quotient bound guards read it too. A quotient by zero is not related |
+| Sign cast of a quotient (C) | `condition_reasoning/sign_cast_division.rs` with `decide_by_sign_cast_division`, `sign_cast_division_equivalent`, `names_sign_cast_division` and `sign_cast_division_reading`, plus `nonnegative_division_bound_guards` | For unsigned `a` and `b`, `(a / b) as int32 == (a as int32) / (b as int32)` when `0 <= a as int32` and `0 < b as int32`. For signed `x` and `y`, `(x / y) as uint32 == (x as uint32) / (y as uint32)` when `0 <= x` and `0 < y`. The same rules hold for `%`. The decision, fact index and bound guards use one root match and two sign decisions per side. A zero divisor never qualifies. |
 | Cross-format relations (R0, R-dist, R-comp) | the e-graph's `terms/machine_relations.rs`: `relate_machine_application`, `merge_machine_relations` | a conversion to a format no wider than its source distributes over `+ - * & \| ^ ~` and a constant `<<` below the destination's width (σ, which keeps the width, over a `<<` by any count); a conversion of a value-preserving conversion it reads exactly, or one keeping no more bits than either, is one conversion; a same-width conversion of at least 32 bits has its inverse in its operand's class; where both 32-bit widenings of one narrow class exist, the later is σ of the earlier (`relate_siblings`) |
 | Native narrow arithmetic (G2, G4) | `SpecExpression::NarrowArithmetic`, `SpecExpression::at_machine_type`; `IntegerCastMode::NarrowArithmetic`, `program_expression::narrow_arithmetic`; `IntegerCastMode::ResultConversion`; `eval::native_narrow_binary`, `native_narrow_not` | specification arithmetic `+ - * & \| ^ ~` at an 8- or 16-bit position (a typed `let`, a pure function's argument at its parameter's type, a pure function's body at its result type) over operands of that type, and Rust `+ - * & \| ^ !` and `<<` by a 32-bit count on `u8`, `i8`, `u16`, `i16`, are the native node of the type, `(a op b) mod 2^N`, with no promotion and no domain obligation; an `int32` literal the type holds takes it. Rust's checked overflow stays its own panic assertion. An operand of another machine type at a specification position is refused by the parser or type checker, which names the conversion to write; inside the kernel, operands of another type keep the promoted reading. C keeps promote, operate, convert |
 | Promoted form of a native narrow operator (N) | the e-graph's `terms/machine_relations.rs`: `promote` (`Relation::Promote`) | a native 8- or 16-bit operator `a op b` (and `~a`, and `a << c` for a 32-bit count `c`) is in the class of `Cast(int32 -> F, widen(a) op widen(b))`, interned with its K7' word, so its widening meets the masked word operator. It fires on demand: when the operator's class is widened to 32 bits, and for a shift (whose symbolic count R-dist cannot move); C's promoted form meets the native node through R-dist and R-comp without it. Once per operator, at most seven nodes and two unions; an operator R-dist built is skipped, and R-dist of the rule's own narrowing over its word is marked fired |
-| `Bool` conditional (L-If) | `OldConditionTerm::open_bool_if`; `PureFactContext::decide_bool_value` | `if c { a } else { b }` holds exactly when `(c and a) or (not c and b)`; opened only when the conditional itself is decided or split |
+| `Bool` conditional (L-If) | `BooleanOperandView::conditional` and `PureFactContext::decide_bool_parts` | `if c { a } else { b }` holds exactly when `(c and a) or (not c and b)`. Open the conditional when deciding or splitting it. |
 | `Bool` equality (L-Eq) | the e-graph's `bool_node`, `admit_bool_condition`, `knows_bool_condition` | a true `a == b` merges the classes of `a` and `b`, which share their truth; a false one contradicts the merge; applications of one function to equal arguments are one class |
 | `Bool` unfolding (L-Unfold) | `reveal` lowers `f(args) == body` to Boolean equality | unfolding a `-> Bool` function's application files `application == body` |
-| `Bool` to integer (C1) | `OldMachineTerm::BoolCast`, `bool_cast`, `bool_word_as`; the e-graph's `link_bool_cast`, `cast_value_truth`, `cast_disequality_truth`; `program_bool_cast_range_facts` | `b as F` is 1 when `b` holds and 0 otherwise: a decided `b` merges the cast's class with that constant, the constant 1 or 0 decides `b`, any other constant is a contradiction, a cast unequal to 0 or to 1 decides `b`, two casts in one class have equal `Bool`s, and two unequal casts have unequal `Bool`s; the cast's word is canonical at every format (C1c), and `0 <= b as int32 <= 1` with `b as int32 == 0 or b as int32 == 1` is filed where a C `bool` value is introduced (C1b) |
-| Integer to `Bool` | `OldConditionTerm::nonzero_test`, `bool_not` | C's `(bool)x`, an assignment or argument at `bool`, and a C++ conversion are the `Bool` `x != 0` (a non-null test for a pointer), the negation `if x == 0 { false } else { true }`, exact at every width; a cast `b as F` tested against zero is `b` |
+| `Bool` to integer (C1) | `KernelTermNode::BoolCast`, `KernelTerm::bool_cast`, `link_bool_cast`, `cast_value_truth`, `cast_disequality_truth` and `program_bool_cast_range_facts` | The cast produces 1 for true and 0 for false. A decided Boolean joins the cast to that constant. Equality or disequality with either constant decides the Boolean. Any other constant in the cast class contradicts the rule. Equal casts imply equal Booleans and unequal casts imply unequal Booleans. C1c keeps the word canonical at every format. C1b files `0 <= b as int32 <= 1` and `b as int32 == 0 or b as int32 == 1` at the introduction of a C Boolean. |
+| Integer to `Bool` | `StoredConditionTerm::nonzero_test` and `StoredConditionTerm::negated` | An integer or pointer conversion to `bool` tests the integer for nonzero or the pointer for non-null. The integer test negates `x == 0` at the input width. Testing a supported Boolean cast `b as F` for nonzero recovers `b`. |
 | Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`; no write of another kind and no byte view reaches a `bool` cell |
 | Rust `Bool` values (D5) | `IntegerCastMode::BoolValue`, `program_expression::bool_value`; `eval::expression::ConditionValueScope` | a Rust comparison, `!`, or connective of a local or a value is the `Bool` it tests, carried as its C1 cast, with no path split; a branch or loop condition stays the comparison it tests |
 
-The last seven rows are the logic of Click `Bool` (Stage 5 of
-`design/machine-integers.md`, decision of 2026-10-26), which is the
-condition sort: a `Bool` term is a `OldConditionTerm`. Besides the literals
-(`Constant`), binders (`Variable`) and comparisons it has three value forms
-(`src/kernel/primitives/bool_sort.rs`): `BoolApplication`, `BoolIf` and
-`BoolEqual`. Soundness: L-If
+The kernel represents a conditional with one `KernelTermNode::If`. Its
+children are the Boolean guard, the true arm and the false arm. The term's
+type identifies the result sort. A known guard selects an arm. Otherwise
+simplification uses the result sort's syntax equality. Raw imports preserve
+both arms. The evaluator guards each arm's definedness obligations separately.
+
+Pointer equality and disequality retain both typed operands in written
+order when either is conditional. For example, `p == (if c { q } else { r })`
+lowers to `PointerTermEqual(p, If(c, q, r))`. Raising and rewriting can
+therefore recover the whole conditional. During checking, a known guard
+selects an arm for comparison under the ordinary pointer rules. Each
+arm retains its own provenance, bounds and qualifiers.
+
+When a Boolean conditional or a comparison with a pointer conditional is
+assumed with truth value `b`, exact propagation watches two implications.
+The guard implies that the true case has value `b`, and its negation
+implies that the false case has value `b`. Either premise may arrive first.
+A symbolic choice alone supplies no permission to access memory.
+
+Click uses the condition sort for `Bool` (Stage 5 of
+`design/machine-integers.md`, decision of 2026-10-26). A
+`StoredConditionTerm` retains the Boolean root. In addition to literals,
+binders and comparisons, the rules cover calls, conditionals and logical
+equality (see `src/kernel/primitives/bool_sort.rs`). L-If
 and L-Eq are the two-valued meaning of `if` and of logical equality, and
 L-Unfold is the defining equation of a total pure function, whose
 termination is checked where it is declared. In the e-graph a `Bool`
@@ -854,18 +909,18 @@ constant work. A binder's facts are kept by binder (`bool_binder_truth`)
 until a `Bool` value interns it, so the answer does not depend on which
 fact was filed first. The specification lowers `-> Bool` applications to
 `BoolApplication`, `Bool` binders to `Variable`, `Bool` conditionals to
-`BoolIf` and `Bool` equalities to `BoolEqual`. A `bool` cell read uses
-`OldConditionTerm::boolean_cell_read` and shares the byte load's resolution
+`If` and `Bool` equalities to `BoolEqual`. A `bool` cell read uses
+`StoredConditionTerm::boolean_cell_read` and shares the byte load's resolution
 rules. Surface spells an explicitly typed Boolean cell read as `load<Bool>(p)`.
 Every `Bool`
 value, in a specification and in C, C++ and Rust alike, travels in a
 `ProgramValue::Bool` as its cast to `uint8`, `BoolCast { to: UInt8, value }`, the
 byte a `bool` cell holds, and its truth is `value`
-(`OldConditionTerm::truth_of_bool_word`; a constant word is its own truth). A
+(`KernelTerm::bool_word_truth` folds a constant byte to its truth value). A
 C, C++ or Rust `bool` parameter, call result or enum field is a named
 `Bool` binder, `StoredConditionTerm::variable`; two locals a branch joins apart
 become a fresh binder. `if (b)` splits on `b`'s condition, read through its
-negations (`OldConditionTerm::truth_claim`), and C's `a == b` over two `bool`s
+negations (`BooleanOperandView::truth_claim`), and C's `a == b` over two `bool`s
 is their logical equality (C1a). A `Bool` binder instantiated with a word
 takes that word's truth (substitution of a condition variable, and the
 same replacement in the rewriter when a `match` binds one). A `Bool` equality fact is filed under both operands
@@ -1169,26 +1224,29 @@ carry the extent, and store, free and history checks take the extent rather than
 byte count. Only the checks that take an extent can carry such an access:
 a stated separation, the owner of a whole object found by its base, a span
 in the separated-address index keyed by the size term (`SpanWidth`), or the
-layout lookups above. A rigid library instance such as `Vec<uint32>` is
-opaque like `T` but keeps its model's fixed width
-(`TypeParameterName::declare_library_instance`).
+layout lookups above. An opaque library instance such as `Vec<uint32>` carries a
+typed `TypeApplication` with a fixed model width. Its program carrier
+retains that application for raising (`TypeParameterName::primitive_instance`).
+Registering a spelling cannot turn a rigid parameter into a library instance.
+See [the kernel type language](https://github.com/clicklang/click/blob/master/design/kernel-types.md) for declaration
+formation, scope, substitution and the distinction between identity and
+field evidence.
 
 ### Index and offset arithmetic
 
 Two number systems meet in every memory rule, and confusing them is a
 soundness bug rather than an imprecision.
 
-Before either of them: **`OldMachineTerm::as_const` answers `u32`, and every
-`int32` quantity the kernel orders is a signed number held in those bits.**
-An element index, a range endpoint, a block size, an owned quantity — read
-any of them through `as_const` and compare the result, and `-1` becomes the
-largest number there is. That single confusion is what `e219bbc8` (range
+**`MachineOperandView::word32_constant` returns `u32` bits.** Interpret
+an `int32` quantity as signed before ordering it. Comparing the raw bits of
+an element index, a range endpoint, a block size or an owned quantity
+makes `-1` the largest possible number. That single confusion is what `e219bbc8` (range
 endpoints), `a98a05e4` (a block size and a fold quantity) and the commits
 beside them each found admitting a false theorem.
 
 So a rule that wants a *number* asks `signed_bitvector_constant`, which is the
 one blessed reader for the signed value of a constant `int32` term, or
-`exact_signed_constant` where a recorded exact equality may name that value
+`exact_signed_constant_view` where a recorded exact equality may name that value
 instead — it is `signed_bitvector_constant` plus one hop through the condition
 facts, and nothing else may be asked in its place. The hop is a keyed lookup
 in `exact_constant_equalities`, which files each true equality with a
@@ -1215,7 +1273,7 @@ still is, which is the documented remaining gap rather than a claim of
 exactness: `count + 1` overflows at `i32::MAX` like anything else, it is the
 merge every refcount contract is written with, and the ledger's own
 accumulation across a call is unguarded beside it, so withdrawing it here
-would close nothing. Adding two quantities with the modular `OldMachineTerm::add`
+would close nothing. Adding two quantities with modular 32-bit arithmetic
 instead made two `produces 2000000000 of tok(o)` clauses a population of
 `-294967296`, and every quantity rule beneath reads a quantity as signed, so
 `ensures count(tok(o)) < 0` verified over four billion produced units.
@@ -1243,22 +1301,19 @@ arithmetic that is modular by definition. A key that *is* ordered — the
 pairwise scan — is an ordering question wearing a key's clothes, and takes the
 signed reading.
 
-A **byte offset** is mathematical. `AddressOffset` adds exactly, and
-`AddressOffset::scale_int32` sign-extends its index before multiplying by
-the element width, so a pointer's displacement from its block is an `i64` that
-never wraps. An **element index** is modular. `OldMachineTerm` is a 32-bit
-machine value, so `OldMachineTerm::add` and `OldMachineTerm::subtract` wrap:
-`i + 1` is the successor of `i` only while that add does not carry out, and at
-`i == i32::MAX` it is `i32::MIN`.
+A **byte offset** is mathematical. `AddressOffset` adds exactly.
+`scaled_index_offset` sign-extends a signed 32-bit index before multiplying
+by the element width, so a pointer's displacement from its block is an
+`i64` that never wraps. A **32-bit element index** is modular. At
+`i == i32::MAX`, wrapping addition gives `i + 1 == i32::MIN`.
 
-The two meet in `element_index_from_offset`, which divides a byte offset by an
-element width and folds the pieces with the *modular* add. What it returns is
-therefore the element delta only **modulo `2^32`**, and the same is true of
-`Address::element_index_from_base_with_width` and of every endpoint a rule
-builds with `OldMachineTerm::add(base_index, range.start())`. So is
-`affine_bitvector_difference_constant`, which walks two index terms as affine
-forms in `i64`: the constant it returns is the true difference modulo `2^32`,
-no more.
+`shared_element_index_from_offset` divides a byte offset by an element
+width and combines the pieces with modular addition. The resulting
+element delta is exact only **modulo `2^32`**. The same limit applies to
+`Address::shared_element_index_from_base_with_width` and to a range endpoint
+built by adding two machine indices. The constant returned by
+`affine_bitvector_difference_constant_views` is also a residue, even though
+the affine calculation uses `i64`.
 
 A residue is enough for a **disequality** — nonzero modulo `2^32` is nonzero —
 and enough for an **exclusion**: an index whose residue from a range's start
@@ -1454,9 +1509,9 @@ or produced variable, orders after every variable that is not a count, and
 hashes as `v` plus one word. It raises as `s.len()` of the value that
 names `v` (`surface_synthesis/slices.rs`).
 
-A slice binder uses `Sort::ProgramPointer` with that wide pointer type.
-A quantifier, a choice witness or a `match` payload binds such a variable, and
-every pass over it carries the count with it (step 2b-iii-b-i).
+A quantified variable, choice witness or `match` payload bound at
+`Sort::Pointer(domain)` with `domain.program_type().is_slice_pointer()`
+carries the count with it through every pass (step 2b-iii-b-i).
 `quantifiers::rename_slice_count` renames `v.element_count()` beside each
 rename of `v` (`rename_quantified_variable`, so closing, opening and
 canonical heights; choice opening; alpha comparison and capture-free
@@ -1471,16 +1526,17 @@ mentions its slice for capture. A substitution of `v` by a thin address
 A slice-valued pure application `f(x)` (step 2b-iii-b-ii,
 `spec::pure_slice_application_value`) has thin part
 `AddressBase::PureFunctionApplication(app)` at the element's pointer type and
-count `OldMachineTerm::PureApplicationCount(app)`, `f(x).len()`: a `UInt64`
+count `f(x).len()`. Its `KernelTermNode::ApplicationCount` is a `UInt64`
 term keyed by the application's identity, never the integer application of
 `f`, which would be another function of that name. In the e-graph the count
 is the `PointerCallCount` projection of the application's
 `PointerFunctionIdentity` node, beside its provenance and bounds, so the counts
 of applications to equal arguments are equal. It imports as an exact scalar
 leaf of the `PointerCall` term's metadata, transports unchanged as its
-application block does, and every rewrite (`TermRewrite::bits`,
-`substitute_bitvector_variable`) rewrites its application's arguments and
-names the count of the rewritten application. A definitional unfolding
+application block does. `TermRewrite::rewrite_application` and
+`BitvectorSubstitution::counted_application` rewrite the arguments of the
+slice call. Both paths rebuild the count from the new call with
+`KernelTerm::application_count`. A definitional unfolding
 `f(x) == body` at slice type is a complete pointer equality, so
 `add_pointer_equality` joins both components with the body's. The count
 raises as `f(x).len()`.
@@ -1912,10 +1968,9 @@ variable (`mdtests/an_introduced_binder_is_not_the_identity_a_later_quantifier_b
 Opening or closing a quantifier is a renaming, so it must not change what the proposition
 says *or its form*: a proof state matches a goal against a fact
 syntactically, and a goal that quietly moves to another canonical form stops
-matching the surface's re-lowering of the same written range. That is why a
-range's byte span has exactly one constructor — `memory_range_byte_count`
-folds through `OldMachineTerm::subtract`, the same one substitution rebuilds
-terms with — rather than a private near-copy that cancels a little less.
+matching the surface's re-lowering of the same written range. Range construction and substitution must use
+the same folding rules for subtraction so the two spans have identical
+syntax after the same cancellations.
 
 ### Automatic object identity
 
@@ -2299,7 +2354,7 @@ large heuristic. Good rules usually belong near:
 
 ## Fold and stdlib reasoning
 
-`OldMachineTerm::RangeFold` is the symbolic representation for pure Click
+`KernelTermNode::Fold` represents pure Click
 folds with symbolic bounds. The constructor performs basic simplification:
 
 - equal start/end -> initial value

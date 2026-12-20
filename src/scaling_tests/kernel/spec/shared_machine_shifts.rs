@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_var, int64_literal};
 
 // Keep both count-width promotion and signed shifts in the gate, at three
 // sizes. The complete type/operator matrix and longer chains run nightly.
@@ -44,18 +45,21 @@ fn check_c_shift_prefix_scaling(
         let _session = VerificationSession::enter();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
-        let SpecValue::Shared(mut left) = input(a, &OldMachineTerm::var(Variable(995476)), true)
-        else {
+        let SpecValue::Shared(mut left) = input(
+            a,
+            &crate::kernel::test_terms::int32_var(Variable(995476)),
+            true,
+        ) else {
             panic!()
         };
-        let SpecValue::Shared(mut count) = input(b, &OldMachineTerm::var(Variable(995477)), true)
-        else {
-            panic!()
-        };
-        let one = KernelTermImport::default().machine(
+        let SpecValue::Shared(mut count) = input(
             b,
-            &crate::kernel::machine_integer::range::constant_word(b, &1.into()).unwrap(),
-        );
+            &crate::kernel::test_terms::int32_var(Variable(995477)),
+            true,
+        ) else {
+            panic!()
+        };
+        let one = crate::kernel::test_terms::machine_literal(b, 1);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -86,9 +90,8 @@ fn retained_int64_order_uses_root_width_bounds_without_walking_prefixes() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int64;
-        let mut root =
-            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(995478)));
-        let one = KernelTermImport::default().machine(format, &OldMachineTerm::int64_constant(1));
+        let mut root = int32_var(Variable(995478)).with_machine_observation_type(format);
+        let one = int64_literal(1).with_machine_observation_type(format);
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,
@@ -96,7 +99,7 @@ fn retained_int64_order_uses_root_width_bounds_without_walking_prefixes() {
                 [root, one.clone()],
             );
         }
-        let maximum = OldMachineTerm::int64_constant(i64::MAX);
+        let maximum = int64_literal(i64::MAX);
         let exports = KernelTermExport::machine_export_count();
         let (condition, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -104,7 +107,7 @@ fn retained_int64_order_uses_root_width_bounds_without_walking_prefixes() {
                 CompareRelation::LessEqual,
                 [
                     MachineOperandView::Shared(&root),
-                    MachineOperandView::Old(&maximum),
+                    MachineOperandView::Shared(&maximum),
                 ],
             )
         });
@@ -127,10 +130,14 @@ fn rust_shift_chains_keep_original_formats_without_exports() {
             let mut previous = None;
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
-                let mut root = input(format, &OldMachineTerm::var(Variable(995493)), true);
+                let mut root = input(
+                    format,
+                    &crate::kernel::test_terms::int32_var(Variable(995493)),
+                    true,
+                );
                 let count = input(
                     MachineIntegerType::UInt64,
-                    &OldMachineTerm::var(Variable(995494)),
+                    &crate::kernel::test_terms::int32_var(Variable(995494)),
                     true,
                 );
                 let exports = KernelTermExport::machine_export_count();

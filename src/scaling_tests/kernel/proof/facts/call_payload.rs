@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::click_call;
 
 #[test]
 fn call_payload_selection_skips_fold_syntax() {
@@ -48,29 +49,22 @@ fn call_payload_selection_skips_fold_syntax() {
         let Proposition::ConditionIs(stored, _) = proposition else {
             panic!("stored fold comparison");
         };
-        assert!(stored.root().unwrap().cached_predicate_operands().is_none());
+        assert!(!stored.root().unwrap().has_cached_machine_leaf());
         work
     });
     assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
 
     let count_format = MachineIntegerType::UInt64;
     let application = SharedPureApplication::intern("selected_slice".into(), vec![]);
-    let count = KernelTerm::owned_written_machine_operand(
-        count_format,
-        OldMachineTerm::PureApplicationCount(application),
-    );
-    assert!(call_payload_identity_key(&compare(count_format, count.clone())).is_none());
-    let Some(WrittenWordSlot::Count(_, written)) = count.node().written_word_slot() else {
-        panic!("written count slot");
-    };
-    assert!(written.get().is_none());
+    let count = KernelTerm::application_count(&application);
+    assert!(call_payload_identity_key(&compare(count_format, count)).is_none());
 
-    let call = OldMachineTerm::ClickFunctionApplication {
-        name: "written_call".into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::Void)],
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
-    let call_root = KernelTerm::written_machine_operand(format, &call);
+    let call = click_call(
+        "written_call",
+        vec![PureFunctionArgument::from(ProgramValue::Void)],
+        crate::kernel::DeclaredResultType::int32(),
+    );
+    let call_root = call.with_machine_observation_type(format);
     let comparison = compare(format, call_root.clone());
     let expected = [call_root, KernelTerm::written_machine_literal(format, 7)]
         .each_ref()

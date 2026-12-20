@@ -1,10 +1,11 @@
 //! External copies capture immutable typed bytes without allocating one cell per lane.
 use super::*;
+use crate::kernel::test_terms::*;
 
 fn external(id: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+        scale_int32(int32_var(Variable(id)), 4),
     )
 }
 fn copy(memory: SymbolicMemory, target: &Address, source: &Address, count: u32) -> SymbolicMemory {
@@ -23,13 +24,14 @@ fn copy(memory: SymbolicMemory, target: &Address, source: &Address, count: u32) 
 fn typed_load(memory: &SymbolicMemory, pointer: &Address) -> ProgramValue {
     match memory.load(pointer) {
         ExpressionOutcome::Value(value) => value,
-        _ => ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            crate::kernel::eval::canonical_form_of_load(
+        _ => ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_exact_root(&canonical_load(
                 crate::kernel::intern_memory(memory.clone()),
-                pointer.clone(),
+                pointer,
                 crate::kernel::primitives::LoadKind::UInt32,
-            ),
-        )),
+            ))
+            .expect("a selected uint32 read"),
+        ),
     }
 }
 
@@ -44,16 +46,14 @@ fn external_array_read_is_not_a_reserved_variable_occurrence() {
     };
     // A legacy alias for a read is not an occurrence in the copied bytes.
     // Substitution must not turn that alias into a write to the array.
-    let variable = crate::kernel::load_variable_for_term(&read.export_written_word().unwrap())
-        .unwrap()
-        .0;
+    let variable = crate::kernel::test_terms::name_integer_read(read.operand_root()).0;
     let previous = typed_load(&memory, &target);
     let following = typed_load(&memory, &target.offset_by_bytes(8));
     let (changed, work) = crate::instrumentation::measure_deterministic_work(|| {
         crate::kernel::reasoning::substitute_bitvector_variable_in_memory(
             &memory,
             variable,
-            &23u32.into(),
+            &crate::kernel::test_terms::int32_literal(23),
         )
     });
     assert_eq!(
@@ -77,7 +77,7 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
             source.clone(),
             SymbolicMemory::new().store(
                 source.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1.into())),
+                crate::kernel::test_terms::int32_literal_value(1),
             ),
         ),
         (
@@ -110,9 +110,7 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
                 &target,
                 ProgramType::UInt32,
                 0,
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    1u32.into()
-                )),
+                uint32_value(int32_literal(1)),
                 true,
                 false,
                 &context

@@ -209,8 +209,7 @@ impl Words<'_, '_> {
         if a != b {
             self.written_steps = self.written_steps.saturating_add(body.len() + 2);
             self.charge(0)?;
-            self.steps
-                .push(super::super::wide_arithmetic::have(eq(a, b), body));
+            self.steps.push(have(eq(a, b), body));
         }
         Ok(())
     }
@@ -229,13 +228,7 @@ impl Words<'_, '_> {
             a,
             b,
             vec![
-                ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: format!("click::integer::{name}"),
-                        arguments,
-                    },
-                    premises,
-                },
+                integer_application(name, arguments, premises),
                 ProofStep::CloseByFact,
             ],
         )
@@ -368,9 +361,7 @@ impl Words<'_, '_> {
             };
             let expanded = address(add(
                 pointer,
-                E::ProgramExpression(ProgramExpression::value(int32(OldMachineTerm::constant(
-                    index as u32,
-                )))),
+                E::ProgramExpression(ProgramExpression::value(int32(index as u32))),
             ));
             // This is discovery of an equality between already expressible
             // terms, not selection of a spelling for an unnamed kernel term.
@@ -760,10 +751,7 @@ impl Words<'_, '_> {
             return Ok(Rewritten::Done(number(0)));
         }
         if let Some(fact) = self.aligned(&inner, mask)? {
-            self.steps.push(super::super::wide_arithmetic::have(
-                fact,
-                vec![ProofStep::CloseByFact],
-            ));
+            self.steps.push(have(fact, vec![ProofStep::CloseByFact]));
             return Ok(Rewritten::Done(number(0)));
         }
         if let E::BitwiseAnd(a, b) = &inner
@@ -877,7 +865,7 @@ impl Words<'_, '_> {
         Ok(Rewritten::Done(original))
     }
 }
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Name the allocation underlying an aligned pointer read before using
     /// the intrinsic alignment of its concrete address.
     pub(in crate::surface::proof) fn try_recorded_allocation_alignment(
@@ -902,7 +890,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }) else {
             return Ok(None);
         };
-        let Some(SyntaxProposition::Comparison { left, right, .. }) = input.surface_goal() else {
+        let goal_spelling = input.goal_spelling();
+        let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let Some(pointer_source) = [left, right].into_iter().find_map(|expression| {
@@ -954,17 +943,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
                 field.producer_view(),
             )
-            .is_some_and(|view| view.format.format().bits() == 64)
+            .is_some_and(|view| view.format.bits() == 64)
         };
         if !matches!(input.goal(), Some(Proposition::ConditionIs(field, _)) if is_wide_word(field))
         {
             return Ok(None);
         }
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             right,
             operator,
-        }) = input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
@@ -994,15 +984,50 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 },
                 _ => None,
             };
-            word.filter(|word| {
+            let is_word = |word: &E| {
                 program_value(input, word).is_some_and(|value| {
                     matches!(
                         value.retained().numeric_value().value().written_machine(),
                         Some((MachineIntegerType::UInt64, _))
                     )
                 })
-            })
-            .unwrap_or_else(|| e.clone())
+            };
+            // A `uint64` cast of a word that is already `uint64` restates
+            // its type: `to_integer((w as uint64))` observes `w`.
+            let uncast = |word: E| match word {
+                E::CUnary {
+                    operand,
+                    op:
+                        CUnaryOp::Cast(CastShape {
+                            target_type: ProgramType::UInt64,
+                            ..
+                        }),
+                } if is_word(&operand) => *operand,
+                E::At {
+                    selector,
+                    expression,
+                } => match *expression {
+                    E::CUnary {
+                        operand,
+                        op:
+                            CUnaryOp::Cast(CastShape {
+                                target_type: ProgramType::UInt64,
+                                ..
+                            }),
+                    } if is_word(&operand) => E::At {
+                        selector,
+                        expression: operand,
+                    },
+                    expression => E::At {
+                        selector,
+                        expression: Box::new(expression),
+                    },
+                },
+                word => word,
+            };
+            word.filter(is_word)
+                .map(uncast)
+                .unwrap_or_else(|| e.clone())
         };
         let (left, right) = (observe_word(left), observe_word(right));
         let (left, right) = (&left, &right);
@@ -1102,10 +1127,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 operator: ComparisonOperator::NotEqual,
                 right: cast_word(y.clone()),
             };
-            words.steps.push(super::super::wide_arithmetic::have(
-                distinct,
-                vec![ProofStep::CloseByFact],
-            ));
+            words
+                .steps
+                .push(have(distinct, vec![ProofStep::CloseByFact]));
             words.steps.push(ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::integer::uint64_add_distinct".into(),
@@ -1125,6 +1149,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             proof = super::super::without_implicit_solve(|| match step {
                 ProofStep::Have {
+                    name: None,
                     proposition,
                     proof: body,
                 } => {

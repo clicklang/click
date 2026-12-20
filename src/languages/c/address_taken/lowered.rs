@@ -7,23 +7,7 @@ use crate::kernel::{ProgramExpression, ProgramFunction, ProgramStatement, Progra
 
 fn declare(summary: &mut AddressTakenSummary, name: &crate::kernel::BindingName, ty: ProgramType) {
     // A slice is one value, as a pointer is (`design/rust-slice-values.md`).
-    if ty.is_pointer()
-        || ty.is_slice_pointer()
-        || matches!(
-            ty,
-            ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Float32
-                | ProgramType::Float64
-        )
-    {
+    if ty.is_pointer() || ty.is_bool_or_numeric_up_to_64_bits() {
         summary.scalar_declarations.insert(name.to_owned());
     } else {
         summary.taken.insert(name.to_owned());
@@ -165,52 +149,13 @@ pub(super) fn summarize(function: &ProgramFunction, summary: &mut AddressTakenSu
                     summary.taken.insert(name.clone());
                 }
             }
-            ProgramExpression::StringLiteral(_)
-            | ProgramExpression::FunctionAddress(_)
-            | ProgramExpression::StepResult { .. } => {}
             ProgramExpression::AddressOf(value)
             | ProgramExpression::CheckedObjectAddress(_, value) => {
                 expressions.push((value, true));
             }
-            ProgramExpression::Cast {
-                expression: value, ..
-            }
-            | ProgramExpression::Negate(value)
-            | ProgramExpression::FloatNegate(value)
-            | ProgramExpression::FloatClassification {
-                expression: value, ..
-            }
-            | ProgramExpression::PointerOffsetBytes { pointer: value, .. }
-            | ProgramExpression::Subobject { pointer: value, .. }
-            | ProgramExpression::Not(value)
-            | ProgramExpression::BitwiseNot(value)
-            | ProgramExpression::Load(value)
-            | ProgramExpression::TypedLoad { pointer: value, .. }
-            | ProgramExpression::EnumField { value, .. }
-            | ProgramExpression::EnumIs { value, .. }
-            | ProgramExpression::SliceLength(value)
-            | ProgramExpression::SliceData(value) => expressions.push((value, addressed)),
-            ProgramExpression::EnumConstruct { fields, .. } => {
-                expressions.extend(fields.iter().map(|field| (field, addressed)))
-            }
-            ProgramExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                expressions.extend([
-                    (condition.as_ref(), addressed),
-                    (then_branch.as_ref(), addressed),
-                    (else_branch.as_ref(), addressed),
-                ]);
-            }
-            crate::kernel::binary_c_expression!(left, right)
-            | ProgramExpression::SliceFromRawParts {
-                data: left,
-                count: right,
-            } => {
-                expressions.extend([(left.as_ref(), addressed), (right.as_ref(), addressed)]);
-            }
+            _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+                expressions.push((child, addressed));
+            }),
         }
     }
     true

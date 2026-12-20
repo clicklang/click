@@ -23,7 +23,7 @@ void copy(const struct callbacks* cb, struct callbacks* out) {
         deduce(separate(memory(out->call), memory(cb->call)));
     }
     have table.call == at(statement(0).entry, table.call) by {
-        preserve(memory(table.call), statement(0));
+        close();
     }
     have at(statement(0).entry, cb->call) == table.call by {
         rewrite(table.call, at(statement(0).entry, table.call));

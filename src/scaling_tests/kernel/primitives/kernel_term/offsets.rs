@@ -130,7 +130,7 @@ fn offset_condition_rewrites_preserve_shared_offset_dags() {
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                         &source,
                         Variable(998201),
-                        &OldMachineTerm::constant(1),
+                        &crate::kernel::test_terms::int32_literal(1),
                     )
                     .unwrap();
                 let transported = crate::kernel::memory_history::transport_framed_common_condition(
@@ -159,8 +159,7 @@ fn growing_offset_guards_reuse_observation_normalization() {
         .into_shared()
         .unwrap();
         let zero = KernelAddressOffset::Constant(0).into_shared().unwrap();
-        let word = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
+        let word = crate::kernel::test_terms::int32_literal(1);
         let exports = KernelTermExport::machine_export_count();
         let mut retained = Vec::new();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -245,8 +244,8 @@ fn written_offsets_compare_and_order_without_walking_shared_prefixes() {
         for i in 0..size {
             prefix = AddressOffset::raw_add(
                 prefix,
-                AddressOffset::scaled_int32_node(
-                    OldMachineTerm::var(Variable(998401 + i as u64)),
+                crate::kernel::test_terms::scaled_int32_root(
+                    crate::kernel::test_terms::int32_var(Variable(998401 + i as u64)),
                     4,
                 ),
             );

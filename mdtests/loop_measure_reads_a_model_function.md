@@ -102,6 +102,7 @@ void countdown(int32 n) {
                     }
                     match rest_model {
                         Chain::Nil => {
+                            finish();
                             apply(chain_len_is_nonnegative(Chain::Nil));
                             have chain_len(c.model) == chain_len(Chain::Nil) + 1 by {
                                 rewrite(c.model, Chain::Link(rest_model));
@@ -123,6 +124,7 @@ void countdown(int32 n) {
                             let c = fold(chain(n), { model: Chain::Nil });
                         },
                         Chain::Link(rest2_model) => {
+                            finish();
                             apply(chain_len_is_nonnegative(rest2_model));
                             have chain_len(rest_model) == chain_len(rest2_model) + 1 by {
                                 rewrite(rest_model, Chain::Link(rest2_model));

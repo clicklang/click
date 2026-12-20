@@ -1,5 +1,6 @@
 //! Symbolic boundary checking retains endpoint evidence without discovery.
 use super::*;
+use crate::kernel::test_terms as t;
 
 fn assert_without_discovery(operation: impl FnOnce()) {
     let _fast = crate::kernel::search::FastOperationScope::enter("symbolic boundary check");
@@ -8,25 +9,23 @@ fn assert_without_discovery(operation: impl FnOnce()) {
 
 fn partition() -> (PureFactContext, ResourceFact, ResourceFact) {
     let p = Address::symbolic(Variable(8_915_000));
-    let n = OldMachineTerm::var(Variable(8_915_001));
+    let n = t::int32_variable(8_915_001);
     let facts = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
+            t::root_condition::signed_less_equal(t::int32_literal(1), n.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
+            t::root_condition::signed_less_equal(n.clone(), t::int32_literal(8)),
             true,
         );
-    let range = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            p.clone(),
-            start,
-            end,
-            1,
-        ))
-    };
-    (facts, range(0u32.into(), n.clone()), range(n, 16u32.into()))
+    let range =
+        |start, end| ResourceFact::own_memory(t::int32_width_range(p.clone(), start, end, 1));
+    (
+        facts,
+        range(t::int32_literal(0), n.clone()),
+        range(n, t::int32_literal(16)),
+    )
 }
 
 #[test]
@@ -87,10 +86,10 @@ fn fallback_inventory_constant_return_partition_is_already_search_free() {
     for (start, end) in [(0u32, 4u32), (4, 8)] {
         outputs = outputs
             .admit(
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                     p.clone(),
-                    start.into(),
-                    end.into(),
+                    start,
+                    end,
                     1,
                 )),
                 ReturnOwnershipOrigin::Description,
@@ -156,6 +155,7 @@ fn body_returns_use_actual_joint_custody_for_their_output_partition() {
             &actual,
             &actual,
             &function,
+            &[],
             None,
             &ConsumedCellReturns::default(),
             &facts,
@@ -297,9 +297,7 @@ fn return_coordinates_include_emitted_fields_but_defer_live_counts() {
     let comparison = |left| SpecProposition::Comparison {
         left,
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(ProgramValue::Int32(
-            crate::kernel::RetainedInt32::from_written_word(0u32.into()),
-        )),
+        right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
     };
     assert!(return_coordinate_ensure(&comparison(
         SpecExpression::ResourceField {

@@ -3,6 +3,7 @@
 //! 8-bit sign cast when they read the same byte (R-mem).
 
 use super::*;
+use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn byte(offset: i64) -> Address {
@@ -12,21 +13,35 @@ fn byte(offset: i64) -> Address {
     )
 }
 
-fn read(offset: i64, kind: LoadKind) -> OldMachineTerm {
+fn read(offset: i64, kind: LoadKind) -> KernelTerm {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    OldMachineTerm::memory_read(memory, byte(offset), kind)
+    read_word(ProgramPoint::at(&memory), byte(offset), kind)
 }
 
-fn constant(format: MachineIntegerType, value: i64) -> OldMachineTerm {
-    OldMachineTerm::narrow_constant(format, value as u128)
+fn signed_byte(unsigned: &KernelTerm) -> KernelTerm {
+    KernelTerm::machine_cast_folded(
+        crate::kernel::MachineCastSpelling::Generic,
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int8,
+        view(unsigned),
+    )
+}
+
+fn constant(format: MachineIntegerType, value: i64) -> KernelTerm {
+    let bits = format.bits();
+    machine_literal(format, value as u128 & ((1u128 << bits) - 1))
 }
 
 fn equal(
     format: MachineIntegerType,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
 ) -> crate::kernel::StoredConditionTerm {
-    crate::kernel::StoredConditionTerm::machine_compare(format, CompareRelation::Equal, left, right)
+    crate::kernel::StoredConditionTerm::machine_compare(
+        format,
+        CompareRelation::Equal,
+        [view(&left), view(&right)],
+    )
 }
 
 /// The signed/unsigned pairs every byte test checks: both halves of the
@@ -45,21 +60,28 @@ const BYTE_PAIRS: [(i64, i64); 7] = [
 fn a_signed_byte_read_is_its_own_load() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    let signed = OldMachineTerm::memory_read(memory.clone(), byte(0), LoadKind::Int8);
-    assert!(matches!(
-        signed,
-        OldMachineTerm::MemoryLoad(_, _, LoadKind::Int8)
-    ));
-    assert_eq!(signed.signed_byte_operand(), None);
-    // Its canonical form is its own load's, and the read is named.
-    assert_ne!(
-        crate::kernel::canonical_form_of_load(memory.clone(), byte(0), LoadKind::Int8),
-        crate::kernel::canonical_form_of_load(memory, byte(0), LoadKind::UInt8)
+    let signed = crate::kernel::test_terms::read_word(
+        crate::kernel::ProgramPoint::at(&memory),
+        byte(0),
+        LoadKind::Int8,
     );
-    assert!(crate::kernel::eval::load_variable_for_term(&signed).is_some());
+    let operand = crate::kernel::test_terms::view(&signed);
+    let (_, pointer, kind) = operand.written_read_parts().expect("a direct byte read");
+    assert_eq!((pointer, kind), (&byte(0), LoadKind::Int8));
+    assert!(operand.cast().is_none());
+    assert_ne!(
+        crate::kernel::test_terms::canonical_load(memory.clone(), &byte(0), LoadKind::Int8),
+        crate::kernel::test_terms::canonical_load(memory, &byte(0), LoadKind::UInt8)
+    );
+    let (name, _) = crate::kernel::test_terms::name_integer_read(&signed);
+    assert_eq!(
+        crate::kernel::eval::registered_load_kind_for_variable(&name),
+        Some(LoadKind::Int8)
+    );
+    assert!(!signed.has_cached_machine_leaf());
     // The native sign cast still folds a constant: the byte 0xC8 is -56.
     assert_eq!(
-        OldMachineTerm::signed_byte(constant(MachineIntegerType::UInt8, 0xC8)),
+        signed_byte(&constant(MachineIntegerType::UInt8, 0xC8)),
         constant(MachineIntegerType::Int8, -56)
     );
 }
@@ -93,13 +115,7 @@ fn signed_and_unsigned_symbolic_reads_of_one_byte_are_two_loads() {
     let ProgramValue::Int8(signed) = read(ProgramType::Int8) else {
         panic!("a signed byte read is int8");
     };
-    assert_eq!(
-        signed
-            .export_written_word()
-            .expect("written signed byte")
-            .signed_byte_operand(),
-        None,
-    );
+    assert!(signed.operand_view().cast().is_none());
 }
 
 /// R-mem: a constant known of either read of a byte decides the other, and
@@ -172,8 +188,8 @@ fn reads_of_different_bytes_are_not_related() {
 fn a_native_sign_cast_constant_decides_its_operand() {
     use MachineIntegerType::{Int8, UInt8};
     let _session = crate::kernel::VerificationSession::enter();
-    let operand = OldMachineTerm::var(Variable(612_201));
-    let signed = OldMachineTerm::signed_byte(operand.clone());
+    let operand = machine_variable(UInt8, Variable(612_201));
+    let signed = signed_byte(&operand);
     for (signed_value, unsigned_value) in BYTE_PAIRS {
         let context = PureFactContext::new().assume_condition_field(
             equal(Int8, signed.clone(), constant(Int8, signed_value)),

@@ -4,7 +4,7 @@
 //! keeps each one: `resource_compositions` grows with the path. Separation
 //! by ownership asks for a composition holding two given objects as distinct
 //! owned members, and scanning every stated composition for one made each
-//! such question linear in the path (`roadmap/scaling.md`). This index names
+//! such question linear in the path. This index names
 //! the compositions that can answer instead.
 //!
 //! **Keys.** A composition is listed under the base and block of owned
@@ -75,14 +75,18 @@ impl std::fmt::Debug for CompositionMemberIndex {
 impl CompositionMemberIndex {
     /// Lists `resources`, a composition just stated, under the owned members
     /// it added since the last state of its origin admitted here.
-    pub(in crate::kernel) fn admit(&mut self, resources: &ResourceContext) {
+    pub(in crate::kernel) fn admit(
+        &mut self,
+        changes: &mut super::resource_algebra::AdmissionChanges<'_>,
+    ) {
+        let resources = changes.source;
         let ordinal = self.next;
         self.next += 1;
         let origin = std::sync::Arc::as_ptr(&resources.storage.origin) as usize;
         let added = self
             .checkpoints
             .get(&origin)
-            .and_then(|prior| resources.changed_owned_inputs_from(prior))
+            .and_then(|prior| changes.owned_since(prior))
             .map(|changed| {
                 changed
                     .into_iter()

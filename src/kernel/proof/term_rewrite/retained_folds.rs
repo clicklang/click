@@ -33,7 +33,7 @@ impl TermRewrite<'_> {
             variables.program_values.insert(fold.accumulator);
             variables.program_values.insert(fold.item);
             for child in &fold.arguments {
-                collect_machine_operand_carriers(MachineOperandView::Shared(child), &mut variables);
+                collect_machine_operand_carriers(child, &mut variables);
                 if variables.exhausted() {
                     break;
                 }
@@ -58,13 +58,7 @@ impl TermRewrite<'_> {
             } else {
                 self.shared_machine_operand(&fold.arguments[3])?
             };
-            Some(KernelFold {
-                index: fold.index,
-                accumulator,
-                item,
-                arguments: [start, end, initial, body],
-                names: fold.names.clone(),
-            })
+            fold.rewritten(accumulator, item, [start, end, initial, body])
         })();
         self.restore_scope(&changes, saved_scope_id, saved_shadowed);
         result
@@ -74,30 +68,28 @@ impl TermRewrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{
+        int32_add, int32_index, int32_literal, int32_read, int32_value, int32_var, machine_if,
+    };
 
     #[test]
     fn mixed_integer_call_replay_preserves_slots_inside_fold_scope() {
         let _session = crate::kernel::VerificationSession::enter();
-        let source = OldMachineTerm::var(Variable(225));
+        let source = int32_var(Variable(225));
         let item = Variable(226);
-        let replacement = OldMachineTerm::var(item);
-        let format = MachineIntegerType::Int32;
+        let replacement = int32_var(item);
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_indexed_cell_read();
-        let read = OldMachineTerm::read_named(
-            point.clone(),
-            Address::symbolic(Variable(227)),
-            LoadKind::Int32,
-        );
-        let application = SharedPureApplication::intern(
+        let read = int32_read(point.clone(), Address::symbolic(Variable(227)));
+        let application = SharedPureApplication::retained_slot_fixture(
             "mixed_integer_body".into(),
-            vec![
-                PureFunctionArgument::Value(crate::kernel::int32(source.clone())),
-                PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::index(
-                    format,
+            &[
+                crate::kernel::ApplicationSlot::scalar_fixture(int32_value(source.clone())),
+                crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(int32_index(
                     replacement.clone(),
-                )),
-                PureFunctionArgument::Value(crate::kernel::int32(read)),
+                ))),
+                crate::kernel::ApplicationSlot::scalar_fixture(int32_value(read)),
             ],
+            crate::kernel::DeclaredResultType::none(),
         );
         let body =
             SharedIntegerTerm::from(IntegerTerm::PureFunctionApplication(application.clone()));
@@ -128,7 +120,8 @@ mod tests {
             .producer_root()
             .unwrap();
         assert_eq!(MachineOperandView::Shared(&boxed).variable(), Some(&item));
-        let Some(PureFunctionArgument::SharedMachine(bound)) = rewritten.descriptor_argument(1)
+        let Some(PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(bound))) =
+            rewritten.descriptor_argument(1)
         else {
             panic!("shared machine argument at original index");
         };
@@ -156,98 +149,83 @@ mod tests {
     }
 
     #[test]
-    fn common_machine_fold_rewrite_matches_native_capture_and_scope() {
-        let source = OldMachineTerm::var(Variable(31));
-        for replacement in [
-            OldMachineTerm::constant(7),
-            OldMachineTerm::var(Variable(32)),
-        ] {
-            let native = OldMachineTerm::RangeFold {
-                start: Box::new(source.clone()),
-                end: Box::new(OldMachineTerm::constant(9)),
-                initial: Box::new(OldMachineTerm::var(Variable(32))),
-                accumulator: Variable(32),
-                item: Variable(33),
-                body: Box::new(binary_node!(
-                    Int32,
-                    Add,
-                    source.clone(),
-                    OldMachineTerm::var(Variable(32)),
-                )),
-            };
-            let fold = KernelFold::import_machine(&native).unwrap();
-            let mut old = TermRewrite::for_bits(&source, &replacement);
-            let expected = old.bits(&native);
-            assert_eq!(old.refusal(), None);
-            let mut new = TermRewrite::for_bits(&source, &replacement);
-            let actual = new.retained_fold(&fold).unwrap();
-            assert_eq!(actual.export_machine().unwrap(), expected);
-            assert!(new.scope.program_values.is_empty());
+    fn machine_fold_rewrites_free_inputs_and_renames_only_a_captured_binder() {
+        let _session = VerificationSession::enter();
+        let source = int32_var(Variable(31));
+        let accumulator = Variable(32);
+        let item = Variable(33);
+        let initial = int32_var(accumulator);
+        let fold = KernelFold::new(
+            KernelFoldIndex::Int32,
+            accumulator,
+            item,
+            [
+                source.clone(),
+                int32_literal(9),
+                initial.clone(),
+                int32_add(source.clone(), initial.clone()),
+            ],
+        )
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        for replacement in [int32_literal(7), initial.clone()] {
+            let mut rewrite = TermRewrite::for_bits(&source, &replacement);
+            let actual = rewrite.retained_fold(&fold).unwrap();
+            assert_eq!(actual.accumulator != accumulator, replacement == initial);
+            assert_ne!(actual.accumulator, item);
+            assert_eq!(actual.item, item);
+            assert_eq!(actual.index, KernelFoldIndex::Int32);
+            assert_eq!(
+                actual.arguments,
+                [
+                    replacement.clone(),
+                    int32_literal(9),
+                    initial.clone(),
+                    int32_add(replacement.clone(), int32_var(actual.accumulator)),
+                ]
+            );
+            assert!(rewrite.scope.program_values.is_empty());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn common_fold_pointer_transport_preserves_state_and_condition_scope() {
-        let _session = crate::kernel::VerificationSession::enter();
+        let _session = VerificationSession::enter();
         let memory = SymbolicMemory::new();
         let source = Variable(55);
         let replacement = Address::symbolic(Variable(56));
-        let read = OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-            Box::new(Address::symbolic(source)),
-            LoadKind::Int32,
-        );
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::constant(9)),
-            initial: Box::new(read.clone()),
-            accumulator: Variable(57),
-            item: Variable(58),
-            body: Box::new(read),
+        let point = ProgramPoint::at(&crate::kernel::intern_memory_ref(&memory));
+        let fold = |initial: KernelTerm, body| {
+            KernelFold::new(
+                KernelFoldIndex::Int32,
+                Variable(57),
+                Variable(58),
+                [int32_literal(0), int32_literal(9), initial, body],
+            )
+            .unwrap()
         };
-        let fold = KernelFold::import_machine(&native).unwrap();
-        let mut old = TermRewrite::for_pointer_variable(source, &replacement);
-        let expected = old.bits(&native);
-        assert_eq!(old.refusal(), None);
-        let mut new = TermRewrite::for_pointer_variable(source, &replacement);
-        let result = new.retained_fold(&fold).unwrap();
-        assert_eq!(result.export_machine().unwrap(), expected);
-        let OldMachineTerm::RangeFold { body, .. } = expected else {
-            unreachable!()
-        };
-        let OldMachineTerm::MemoryLoad(retained_state, pointer, _) = *body else {
-            unreachable!()
-        };
-        assert_eq!(
-            ProgramPoint::from(retained_state),
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory)))
-        );
-        assert_eq!(*pointer, replacement);
+        let read = int32_read(point.clone(), Address::symbolic(source));
+        let input = fold(read.clone(), read);
+        let exports = KernelTermExport::machine_export_count();
+        let mut transport = TermRewrite::for_pointer_variable(source, &replacement);
+        let result = transport.retained_fold(&input).unwrap();
+        let expected = int32_read(point.clone(), replacement.clone());
+        assert_eq!(result, fold(expected.clone(), expected));
+        let (state, pointer, kind) = result.arguments[3].borrowed_read_descriptor().unwrap();
+        assert_eq!(state, &point);
+        assert_eq!(pointer, &replacement);
+        assert_eq!(kind, LoadKind::Int32);
 
-        let condition = crate::kernel::StoredConditionTerm::variable(Variable(59));
-        let conditional = OldMachineTerm::If {
-            condition: condition.clone(),
-            then_term: Box::new(OldMachineTerm::constant(1)),
-            else_term: Box::new(OldMachineTerm::constant(2)),
-        };
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::constant(9)),
-            initial: Box::new(conditional.clone()),
-            accumulator: Variable(57),
-            item: Variable(58),
-            body: Box::new(conditional),
-        };
-        let fold = KernelFold::import_machine(&native).unwrap();
+        let condition = StoredConditionTerm::variable(Variable(59));
+        let conditional = machine_if(&condition, int32_literal(1), int32_literal(2));
+        let input = fold(conditional.clone(), conditional.clone());
         let conditions = HashMap::from([(condition, true)]);
         let native_conditions = HashMap::new();
-        let mut old = TermRewrite::for_decided_guards(&native_conditions, &conditions);
-        let expected = old.bits(&native);
-        assert_eq!(old.refusal(), None);
-        let mut new = TermRewrite::for_decided_guards(&native_conditions, &conditions);
-        let result = new.retained_fold(&fold).unwrap();
-        assert_eq!(result.arguments[3], fold.arguments[3]);
-        assert_eq!(result.export_machine().unwrap(), expected);
+        let mut rewrite = TermRewrite::for_decided_guards(&native_conditions, &conditions);
+        let result = rewrite.retained_fold(&input).unwrap();
+        assert_eq!(result, fold(int32_literal(1), conditional));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -273,7 +251,7 @@ mod tests {
         let renamings = BTreeMap::new();
         let mut rewrite = TermRewrite::for_integer_variables(from, &replacement, false, &renamings);
         let rewritten = rewrite.retained_fold(&fold).unwrap();
-        let [start, end, initial, body] = rewritten.arguments;
+        let [start, end, initial, body] = rewritten.arguments.clone();
         assert_eq!(
             [start, end, initial],
             [var(accumulator), var(accumulator), var(accumulator)]
@@ -306,12 +284,7 @@ mod tests {
                 } else {
                     MachineIntegerType::UInt64
                 };
-                [0, 9].map(|v| {
-                    KernelTerm::retained_machine_operand(
-                        format,
-                        MachineOperandView::Old(&OldMachineTerm::constant(v)),
-                    )
-                })
+                [0, 9].map(|v| int32_literal(v).with_machine_observation_type(format))
             };
             let variable = KernelTerm::variable(KernelType::Integer, Variable(40));
             let fold = KernelFold::new(
@@ -326,24 +299,17 @@ mod tests {
                 ],
             )
             .unwrap();
-            let native = fold
-                .export_integer(&mut KernelTermExport::default())
-                .unwrap();
+            let native = fold.integer_compatibility().unwrap();
             let replacement = IntegerTerm::Variable(Variable(41));
             let renamings = BTreeMap::new();
             let mut old =
                 TermRewrite::for_integer_variables(Variable(40), &replacement, false, &renamings);
-            let expected = old.integer_shared(&native.clone().into());
+            let expected = old.integer(&native);
             assert_eq!(old.refusal(), None);
             let mut new =
                 TermRewrite::for_integer_variables(Variable(40), &replacement, false, &renamings);
             let actual = new.retained_fold(&fold).unwrap();
-            assert_eq!(
-                actual
-                    .export_integer(&mut KernelTermExport::default())
-                    .unwrap(),
-                expected
-            );
+            assert_eq!(actual.integer_compatibility().unwrap(), expected);
             let from: SharedIntegerTerm = IntegerTerm::Variable(Variable(40)).into();
             let to: SharedIntegerTerm = replacement.clone().into();
             let mut refusing = TermRewrite::for_integer_exact(&from, &to);

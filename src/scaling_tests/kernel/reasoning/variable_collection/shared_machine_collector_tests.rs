@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as roots;
 #[test]
 fn shared_machine_collector_dag_work_is_linear() {
     use crate::kernel::{KernelTerm, KernelType};
@@ -32,12 +33,12 @@ fn shared_machine_collector_dag_work_is_linear() {
             );
             assert_eq!(variables, BTreeSet::from([variable]));
             let (mut integers, mut machines) = Default::default();
-            collect_integer_binder_variables_seen(
-                &term,
-                &mut integers,
-                &mut machines,
-                &mut SeenTerms::default(),
-            );
+            BinderVariables {
+                integers: &mut integers,
+                machines: &mut machines,
+                seen: &mut SeenTerms::default(),
+            }
+            .integer(&term);
             assert!(integers.is_empty() && machines.is_empty());
             assert_eq!(
                 collect_integer_scope_summary(&term, &mut Default::default()).max,
@@ -106,20 +107,15 @@ fn shared_conversion_collectors_visit_common_integer_payloads_once() {
         for _ in 0..size {
             common = IntegerTerm::Add(common.clone(), common).into();
         }
-        let mut importer = KernelTermImport::default();
-        let mut root = importer
-            .machine_arithmetic(format, &OldMachineTerm::constant(0))
-            .unwrap();
+        let mut root = roots::machine_literal(format, 0);
         for index in 0..size {
-            let conversion = OldMachineTerm::IntegerToMachine {
-                destination: format,
-                value: IntegerTerm::Add(
+            let leaf = roots::integer_to_machine(
+                format,
+                IntegerTerm::Add(
                     common.clone(),
                     IntegerTerm::constant_i64(index as i64).into(),
-                )
-                .into(),
-            };
-            let leaf = importer.machine_arithmetic(format, &conversion).unwrap();
+                ),
+            );
             root = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [root, leaf]);
         }
         let term =
@@ -211,12 +207,12 @@ fn pointer_index_collectors_keep_cold_dags_shared() {
                 collect_pointer_offset_bitvector_variables(&offset.clone(), &mut variables);
                 assert_eq!(variables, BTreeSet::from([var]));
                 let (mut integers, mut machines) = Default::default();
-                collect_pointer_offset_binder_variables(
-                    &offset.clone(),
-                    &mut integers,
-                    &mut machines,
-                    &mut SeenTerms::default(),
-                );
+                BinderVariables {
+                    integers: &mut integers,
+                    machines: &mut machines,
+                    seen: &mut SeenTerms::default(),
+                }
+                .pointer_offset(&offset.clone());
                 assert!(integers.is_empty() && machines.is_empty());
                 assert_eq!(
                     collect_pointer_offset_scope_summary(&offset.clone(), &mut Default::default())
@@ -231,4 +227,58 @@ fn pointer_index_collectors_keep_cold_dags_shared() {
             assert!(pair[1] <= pair[0] * 5, "{samples:?}");
         }
     }
+}
+
+#[test]
+fn nested_call_slots_keep_each_variable_scope_without_opening_the_word() {
+    use crate::kernel::WrittenWordSlot as Slot;
+    let mut work = Vec::new();
+    for depth in [8, 32, 128] {
+        let _session = VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let [machine_variable, integer_variable, read_address] =
+            [991021, 991022, 991023].map(Variable);
+        let leaf = Slot::rewritten_argument(terms::int32_var(machine_variable)).unwrap();
+        let mut nested = leaf;
+        for _ in 0..depth {
+            nested = Slot::untyped_call("nested_index".into(), [nested]);
+        }
+        let read = crate::kernel::WrittenMachineRead::named(
+            ProgramPoint::starting_at(&SymbolicMemory::new()),
+            Box::new(Address::symbolic(read_address)),
+            LoadKind::Int32,
+        );
+        let call = KernelTerm::written_word_call(
+            ty,
+            "scoped_index".into(),
+            [
+                nested,
+                Slot::IntegerConversion(
+                    IntegerTerm::var(integer_variable).into(),
+                    ty,
+                    Default::default(),
+                ),
+                Slot::Read(read, Default::default()),
+            ],
+        );
+        let selected = machine(call.clone(), ty);
+        let expected = Expected {
+            integer: set([integer_variable]),
+            expression: set([machine_variable, integer_variable, read_address]),
+            capture: set([machine_variable, read_address]),
+            binders: (set([]), set([])),
+            maximum: read_address.0,
+        };
+        assert!(!call.node().written_call_has_native_output());
+        let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            check_pointer_index_collectors(&selected, &expected);
+        });
+        assert!(!call.node().written_call_has_native_output());
+        work.push(cost);
+    }
+    assert!(
+        work.windows(2)
+            .all(|pair| pair[0] < pair[1] && pair[1] <= 5 * pair[0]),
+        "{work:?}"
+    );
 }

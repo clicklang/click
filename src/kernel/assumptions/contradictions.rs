@@ -13,7 +13,7 @@
 //! - a variable whose constant bounds leave no admissible value.
 //!
 //! An equality class is a union-find over order-endpoint keys
-//! (`order_endpoint_key`), joined by the scalar evidence edges of the
+//! (`EndpointKeys`), joined by the scalar evidence edges of the
 //! context's equalities (`offset_evidence_pair`). Order edges are filed
 //! under their endpoints' class roots; a merge moves the smaller class's
 //! edges to the larger root, so each edge moves at most logarithmically
@@ -30,14 +30,12 @@ use super::proposition_reasoning::normalized_contradiction_condition;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::MachineOperandView as V;
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
 use crate::kernel::equality_graph::offset_evidence_pair;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        ComparisonOperand, NativeComparisonView, machine_comparison_view,
-        native_comparison_from_integer_operands, written_integer_comparison,
+        NativeComparisonView, directed_machine_comparison, native_comparison_from_integer_operands,
+        written_integer_comparison,
     },
 };
 use crate::kernel::primitives::WrittenConditionKey;
@@ -158,9 +156,15 @@ impl Contradictions {
                 native_comparison_from_integer_operands(op, operands.each_ref(), value)
             {
                 if matches!(view.relation, Relation::Less | Relation::LessEqual) {
-                    self.adjust_order(view.widened().unwrap_or(view));
+                    self.adjust_view(&view.widened().unwrap_or(view));
                 } else {
-                    self.adjust_equalities(view, true);
+                    // Admit the written equation and each cancellation
+                    // without filing additional facts.
+                    let mut current = Some(view);
+                    while let Some(view) = current {
+                        self.adjust_view(&view);
+                        current = view.cancelled_equality();
+                    }
                 }
             }
             return;
@@ -171,35 +175,25 @@ impl Contradictions {
             normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone()),
             value,
         );
-        if let Some((format, relation, operands)) = view.comparison()
-            && super::is_opaque_machine_match_comparison(format, relation, operands)
-        {
-            if let Some(view) =
-                crate::kernel::machine_integer::comparison::comparison_field_view(view, value)
+        if let Some((format, relation, operands)) = view.comparison() {
+            // Keep the order and opaque match observation rules. An
+            // equality otherwise names the two producers as written,
+            // including the spelling of a narrowing or widening cast.
+            if relation != CompareRelation::Equal
+                || super::is_opaque_machine_match_comparison(format, relation, operands)
             {
-                if matches!(view.relation, Relation::Less | Relation::LessEqual) {
-                    self.adjust_order(view);
-                } else {
-                    self.adjust_equalities(view, false);
+                if let Some(observed) =
+                    crate::kernel::machine_integer::comparison::comparison_field_view(view, value)
+                {
+                    self.adjust_view(&observed);
+                    return;
                 }
-                return;
+                if relation == CompareRelation::Equal {
+                    return;
+                }
             }
-            if relation == CompareRelation::Equal {
-                return;
-            }
-        }
-        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
-            let view = machine_comparison_view(
-                format,
-                relation,
-                operands.map(ComparisonOperand::Written),
-                value,
-            );
-            if matches!(view.relation, Relation::Less | Relation::LessEqual) {
-                self.adjust_order(view);
-            } else {
-                self.adjust_equalities(view, false);
-            }
+            let (relation, pair) = directed_machine_comparison(relation, operands, value);
+            self.adjust_comparison(format, relation, pair);
             return;
         }
         if !value {
@@ -225,22 +219,27 @@ impl Contradictions {
         }
     }
 
-    fn adjust_equalities(&mut self, view: NativeComparisonView<'_>, cancel: bool) {
-        let mut comparison = Some(view);
-        while let Some(view) = comparison {
-            // The old native copy admitted both the written equation and each
-            // cancellation. Keep those endpoint classes without filing facts.
-            comparison = cancel.then(|| view.cancelled_equality()).flatten();
-            if view.format.format().bits() != 32
-                || !matches!(view.relation, Relation::Equal | Relation::NotEqual)
-            {
-                continue;
-            }
-            let [left, right] = view
-                .operands
+    fn adjust_view(&mut self, view: &NativeComparisonView) {
+        self.adjust_comparison(
+            view.format,
+            view.relation,
+            view.operands
                 .each_ref()
-                .map(|operand| operand.operand_view());
-            let equal = view.relation == Relation::Equal;
+                .map(|operand| operand.operand_view()),
+        );
+    }
+
+    fn adjust_comparison(
+        &mut self,
+        format: MachineIntegerType,
+        relation: Relation,
+        [left, right]: [V<'_>; 2],
+    ) {
+        if matches!(relation, Relation::Equal | Relation::NotEqual) {
+            if format.bits() != 32 {
+                return;
+            }
+            let equal = relation == Relation::Equal;
             if equal {
                 let left = self.register(left);
                 let right = self.register(right);
@@ -261,16 +260,8 @@ impl Contradictions {
                     }
                 });
             }
-        }
-    }
-
-    fn adjust_order(&mut self, view: NativeComparisonView<'_>) {
-        if view.format == MachineIntegerType::Int32 {
-            let [left, right] = view
-                .operands
-                .each_ref()
-                .map(|operand| operand.operand_view());
-            let strict = view.relation == Relation::Less;
+        } else if format == MachineIntegerType::Int32 {
+            let strict = relation == Relation::Less;
             let (left_key, right_key) = (self.register(left), self.register(right));
             let from = self.find(&left_key);
             let to = self.find(&right_key);
@@ -341,25 +332,8 @@ impl Contradictions {
 
     /// An endpoint and its key name one value, so they share a class.
     fn register(&mut self, endpoint: V<'_>) -> Key {
-        let (graph_key, key) = match endpoint {
-            V::Old(term) => {
-                let graph = super::equality_graph_term_key(term);
-                if let Some(root) = crate::kernel::KernelTermImport::default()
-                    .machine_arithmetic(MachineIntegerType::Int32, &graph)
-                {
-                    (
-                        Key::new(V::Shared(&root)),
-                        self.endpoints.key(V::Shared(&root)),
-                    )
-                } else {
-                    (
-                        Key::written(&graph),
-                        Key::written(&super::proposition_reasoning::order_endpoint_key(term)),
-                    )
-                }
-            }
-            V::Shared(_) => (Key::new(endpoint), self.endpoints.key(endpoint)),
-        };
+        let graph_key = Key::new(endpoint);
+        let key = self.endpoints.key(endpoint.root());
         if graph_key == key {
             return key;
         }
@@ -547,31 +521,36 @@ impl ContextContradictions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::KernelTerm;
     use crate::kernel::PureFactContext;
+    use crate::kernel::test_terms::root_condition::*;
+    use crate::kernel::test_terms::*;
 
-    fn var(index: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(986_100 + index))
+    fn var(index: u64) -> KernelTerm {
+        int32_variable(986_100 + index)
     }
 
     #[test]
     fn reversed_signed_match_bounds_keep_their_contradiction_and_retained_operands() {
-        use crate::kernel::{
-            AlgebraicBitvectorMatchArm, KernelMatch, KernelTerm, KernelTermExport,
-            VerificationSession,
-        };
+        use crate::kernel::{KernelMatch, KernelTerm, KernelTermExport, VerificationSession};
 
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let matched = KernelMatch::from_written_machine_arms(
-            format,
-            &KernelMatch::test_scrutinee(vec![]),
-            vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                body: var(4),
-                binding_names: Default::default(),
-            }],
+        let scrutinee = crate::kernel::KernelTermImport::default()
+            .algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::fixture(
+            crate::kernel::KernelType::Program(format.program_type()),
+            scrutinee,
+            vec![(
+                crate::kernel::KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                var(4),
+            )],
         )
+        .unwrap()
         .into_term();
         let limit = KernelTerm::written_machine_literal(format, 7);
         let bound = StoredConditionTerm::machine_compare_views(
@@ -606,12 +585,12 @@ mod tests {
                 .wrapping_add(1);
             self.0 >> 33
         }
-        fn term(&mut self) -> OldMachineTerm {
+        fn term(&mut self) -> KernelTerm {
             match self.next() % 6 {
                 0 | 1 => var(self.next() % 4),
-                2 => OldMachineTerm::constant((self.next() % 7) as u32),
-                3 => OldMachineTerm::constant(u32::MAX - (self.next() % 2) as u32),
-                4 => OldMachineTerm::add(var(self.next() % 4), OldMachineTerm::constant(1)),
+                2 => int32_literal((self.next() % 7) as u32),
+                3 => int32_literal(u32::MAX - (self.next() % 2) as u32),
+                4 => int32_add(var(self.next() % 4), int32_literal(1)),
                 _ => var(self.next() % 4),
             }
         }
@@ -619,40 +598,18 @@ mod tests {
             let (left, right) = (self.term(), self.term());
             let value = !self.next().is_multiple_of(3);
             let condition = match self.next() % 12 {
-                0..=2 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessThan,
-                    [&left, &right],
-                ),
-                3..=5 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessEqual,
-                    [&left, &right],
-                ),
-                6 | 7 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::GreaterThan,
-                    [&left, &right],
-                ),
-                8 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::GreaterEqual,
-                    [&left, &right],
-                ),
-                9 | 10 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    [&left, &right],
-                ),
-                _ => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessThan,
-                    [
-                        &OldMachineTerm::var(Variable(
+                0..=2 => signed_less_than(left.clone(), right.clone()),
+                3..=5 => signed_less_equal(left.clone(), right.clone()),
+                6 | 7 => signed_greater_than(left.clone(), right.clone()),
+                8 => signed_greater_equal(left.clone(), right.clone()),
+                9 | 10 => int32_equal(left.clone(), right.clone()),
+                _ => signed_less_than(
+                    {
+                        int32_variable(
                             crate::kernel::eval::LOAD_VARIABLE_RANGE.start + self.next() % 2,
-                        )),
-                        &right,
-                    ],
+                        )
+                    },
+                    right.clone(),
                 ),
             };
             (condition, value)
@@ -666,7 +623,7 @@ mod tests {
     fn opposite_stored_call_facts_conflict_incrementally_and_on_rebuild() {
         use crate::kernel::{KernelTerm, KernelType, VerificationSession};
         let _session = VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "conflict_call".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "conflict_call".into(), vec![]);
         let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
         let written = crate::kernel::SharedPureApplication::intern("conflict_call".into(), vec![]);
         let second = StoredConditionTerm::from_written_call(&written);
@@ -685,12 +642,10 @@ mod tests {
 
     #[test]
     fn stored_overflow_contradictions_keep_the_written_operand_order() {
-        use crate::kernel::{KernelTerm, KernelTermImport, OverflowOperation, VerificationSession};
+        use crate::kernel::{OverflowOperation, VerificationSession};
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let mut import = KernelTermImport::default();
-        let operands = [8_758_301, 8_758_302]
-            .map(|id| import.machine(format, &OldMachineTerm::var(Variable(id))));
+        let operands = [8_758_301, 8_758_302].map(int32_variable);
         let written =
             KernelTerm::boolean_overflow_raw(format, OverflowOperation::Subtract, operands.clone());
         let reversed = KernelTerm::boolean_overflow_raw(
@@ -711,7 +666,7 @@ mod tests {
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.2s in the parallel gate"]
-    fn the_incremental_index_agrees_with_the_reference_scan() {
+    fn the_incremental_index_agrees_with_a_rebuilt_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut contradictory = 0usize;
         for seed in 0..40u64 {
@@ -750,14 +705,8 @@ mod tests {
                     ContextContradictions(std::sync::Arc::new(std::sync::OnceLock::new()))
                         .index(facts_of)
                         .is_contradictory();
-                let reference = context.reference_inconsistency_scan();
                 assert_eq!(
                     answer, rebuilt,
-                    "seed {seed}: {:?}",
-                    context.condition_facts
-                );
-                assert_eq!(
-                    answer, reference,
                     "seed {seed}: {:?}",
                     context.condition_facts
                 );
@@ -771,26 +720,12 @@ mod tests {
         );
     }
 
-    fn less(left: OldMachineTerm, right: OldMachineTerm) -> (StoredConditionTerm, bool) {
-        (
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [&left, &right],
-            ),
-            true,
-        )
+    fn less(left: KernelTerm, right: KernelTerm) -> (StoredConditionTerm, bool) {
+        (signed_less_than(left.clone(), right.clone()), true)
     }
 
-    fn equal(left: OldMachineTerm, right: OldMachineTerm) -> (StoredConditionTerm, bool) {
-        (
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&left, &right],
-            ),
-            true,
-        )
+    fn equal(left: KernelTerm, right: KernelTerm) -> (StoredConditionTerm, bool) {
+        (int32_equal(left.clone(), right.clone()), true)
     }
 
     /// Each sequence closes a cycle only through an equality class, and
@@ -841,30 +776,18 @@ mod tests {
             let mut context = PureFactContext::new();
             for index in 0..size {
                 context = context.assume_condition_field(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::LessEqual,
-                        [&var(index), &var(index + 1)],
-                    ),
+                    signed_less_equal(var(index).clone(), var(index + 1).clone()),
                     true,
                 );
                 context = context.assume_condition_field(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::Equal,
-                        [&var(10_000 + index), &var(10_001 + index)],
-                    ),
+                    int32_equal(var(10_000 + index).clone(), var(10_001 + index).clone()),
                     true,
                 );
             }
             assert!(!context.is_inconsistent());
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
                 let next = context.assume_condition_field(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::LessThan,
-                        [&var(size + 1), &OldMachineTerm::constant(7)],
-                    ),
+                    signed_less_than(var(size + 1).clone(), int32_literal(7)),
                     true,
                 );
                 assert!(!next.is_inconsistent());

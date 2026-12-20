@@ -35,52 +35,6 @@ impl RetainedConditionalWord {
         }
     }
 
-    pub(super) fn from_written<const SIGNED: bool>(
-        word: OldMachineTerm,
-    ) -> Option<RetainedWord64<SIGNED>> {
-        enum Task {
-            Word(OldMachineTerm),
-            Finish(StoredConditionTerm),
-        }
-        let mut pending = vec![Task::Word(word)];
-        let mut values = Vec::new();
-        while let Some(task) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            match task {
-                Task::Word(OldMachineTerm::If {
-                    condition,
-                    then_term,
-                    else_term,
-                }) => {
-                    if !RetainedWord64::<SIGNED>::accepts_boolean_guard(&condition.kernel_operand())
-                    {
-                        return None;
-                    }
-                    pending.extend([
-                        Task::Finish(condition),
-                        Task::Word(*else_term),
-                        Task::Word(*then_term),
-                    ]);
-                }
-                Task::Word(word) => values.push(RetainedWord64::<SIGNED>::from_exact_word(word)?),
-                Task::Finish(guard) => {
-                    let no: RetainedWord64<SIGNED> = values.pop()?;
-                    let yes: RetainedWord64<SIGNED> = values.pop()?;
-                    let root = KernelTerm::machine_if_shared(
-                        RetainedWord64::<SIGNED>::FORMAT,
-                        [
-                            guard.kernel_operand(),
-                            yes.operand_root().clone(),
-                            no.operand_root().clone(),
-                        ],
-                    );
-                    values.push(Self::key(root, guard, [yes, no]));
-                }
-            }
-        }
-        values.pop()
-    }
-
     pub(super) fn from_root<const SIGNED: bool>(
         root: &KernelTerm,
     ) -> Option<RetainedWord64<SIGNED>> {
@@ -91,7 +45,7 @@ impl RetainedConditionalWord {
                 continue;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let KernelTermNode::MachineIf {
+            let KernelTermNode::If {
                 arguments: [condition, yes, no],
             } = term.node()
             else {

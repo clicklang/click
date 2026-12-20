@@ -134,8 +134,8 @@ pub(crate) trait ProofDiagnosticState: Send + Sync {
 
     fn kernel_goal(&self) -> Option<&Proposition>;
 
-    /// Source retained when the current goal was lowered or refined.
-    fn written_goal(&self) -> Option<&super::SyntaxProposition> {
+    /// The author's spelling of the current goal, as source text.
+    fn written_goal_text(&self) -> Option<String> {
         None
     }
 
@@ -288,9 +288,9 @@ impl ProofFailureDiagnostic {
         // written goal can hide the historical state of a read. Keep the
         // checked goal's state labels in the general case.
         if render::pointer_comparison_needs_source(goal)
-            && let Some(written) = state.written_goal()
+            && let Some(written) = state.written_goal_text()
         {
-            return Some(super::printing::source_click_proposition(written));
+            return Some(written);
         }
         Some(render::render_proposition_labeled(goal, labels))
     }
@@ -891,12 +891,12 @@ mod tests {
 
     #[test]
     fn trace_context_retains_a_refined_integer_goal_without_a_source_spelling() {
-        use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, Variable};
+        use crate::kernel::{IntegerTerm, MachineIntegerType};
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::var(Variable(981_701)),
+                    (&crate::kernel::test_terms::int32_variable(981_701)).into(),
                 )
                 .unwrap(),
                 IntegerTerm::constant_i64(7),
@@ -978,7 +978,7 @@ mod tests {
 
     #[test]
     fn reported_trace_uses_the_goals_state_labels() {
-        use crate::kernel::{Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory};
+        use crate::kernel::{Address, AddressBase, AddressOffset, SymbolicMemory};
 
         struct TracedState(Proposition);
         impl ProofDiagnosticState for TracedState {
@@ -1023,7 +1023,7 @@ mod tests {
             point: Default::default(),
             memory,
             base: Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         };
         crate::surface::with_proof_trace("f", || {
@@ -1032,22 +1032,10 @@ mod tests {
                 1,
                 crate::surface::proof_trace::TraceStep {
                     header: "\n    source tactic 0: step".into(),
-                    source_tactic_path: None,
-                    call_source: None,
                     facts: vec![crate::surface::proof_trace::TraceFact {
                         kernel: at(memory.clone()),
                     }],
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
-                    transport: None,
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             let diagnostic = ProofFailureDiagnostic {
@@ -1132,16 +1120,13 @@ mod tests {
         assert!(report.contains("goal: true"));
     }
     fn unspelled_test_fact(variable: crate::kernel::Variable) -> Proposition {
-        use crate::kernel::{
-            CompareRelation, MachineIntegerType, MachineOperandView, OldMachineTerm,
-            StoredConditionTerm,
-        };
+        use crate::kernel::{CompareRelation, MachineIntegerType, test_terms as t};
         Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(variable), &OldMachineTerm::constant(0)]
-                    .map(MachineOperandView::Old),
+                &t::int32_var(variable),
+                &t::int32_literal(0),
             ),
             true,
         )
@@ -1176,13 +1161,16 @@ mod tests {
 
     #[test]
     fn unspelled_premises_keep_entry_names_after_the_session_unwinds() {
-        use crate::kernel::{OldMachineTerm, ProgramExpression, Variable};
+        use crate::kernel::{ProgramExpression, Variable};
         use crate::languages::interface::{ImportedParameter, InterfaceType};
 
         let variable = Variable(786_901);
         let parameters = [ImportedParameter::new(InterfaceType::Int32, "input".into())];
         let arguments = [ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(variable),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                variable,
+            ),
         ))];
         render::enter_ambient_naming(
             crate::surface::ParameterBinding::new(&parameters, &arguments),

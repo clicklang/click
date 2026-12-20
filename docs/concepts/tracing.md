@@ -137,7 +137,7 @@ If a documented rule already covers the link and refuses it, use
 
 ### One-step preservation must be fast
 
-Write `preserve(B, region);` under a read-equality goal.
+Write `close()` under a read-equality goal.
 It proves equality between the entry and exit reads in either order. The execution-produced
 footprint includes writes, call effects and allocation release. Establish its
 separation with explicitly supplied evidence. When a checked call publishes
@@ -247,7 +247,7 @@ that obligation.
    unproved part of the link.
 6. **On a search miss, prove the missing link explicitly.** Under
    `unsuccessful search`, the report may name the tactic on a `refused by:`
-   line. For a transport miss, prove the frame with `have`, `preserve`,
+   line. For a transport miss, prove the frame with `have`, `close()`,
    and `rewrite`.
 
 Before each run, say in one line which link is new and why it should hold.
@@ -492,7 +492,7 @@ this from the step's own memory delta (the cells the two memories differ on,
 at most four pairs listed); the store itself records nothing. A later read
 of the cell compares versions in the touch index and walks no history, so the
 trace prints no history stop for it: carry a value across a store or call the
-index cannot rule out with `preserve(...)`, or state the fact before the
+index cannot rule out with `close()`, or state the fact before the
 intervening statement.
 
 When the implicit tail's store search could not prove that disequality, a
@@ -501,7 +501,7 @@ and the fact as the search stated it (in a trace, a `store search:` line
 under the memory-history check). Where the refusal's own facts already hold
 that fact, a case split learned it after the statement; the line then says it
 holds here but was not known before the statement, and asks for the split
-before it or a `preserve` across it. A proof `if` is recorded at its own line, so
+before it or a read equality across it. A proof `if` is recorded at its own line, so
 `--trace-to` a tactic in either arm selects that arm.
 
 A step that a search produced says which one. A step that smart work checked

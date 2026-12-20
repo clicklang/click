@@ -6,9 +6,9 @@ pub(in crate::kernel) use computation::{
     closed_algebraic_if_comparison, closed_integer_if_comparison, is_literal_value_if_guard_root,
     literal_value_if_guard, reduce_known_int32_match_comparison,
 };
-pub(crate) use computation::{computes_leaf, trivial_condition_value};
-pub(crate) use known_bridges::literal_mask_bounds;
-pub(crate) use known_bridges::{
+pub use computation::{computes_leaf, trivial_condition_value};
+pub use known_bridges::literal_mask_bounds;
+pub use known_bridges::{
     is_quotient_remainder_order, known_bridge_leaf, known_shifted_one, pointer_projection_source,
 };
 pub(in crate::kernel) use known_bridges::{
@@ -16,28 +16,22 @@ pub(in crate::kernel) use known_bridges::{
 };
 
 use crate::kernel::CompareRelation;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::*;
 
-pub(crate) fn normalizes_context_free(goal: &Proposition) -> bool {
+pub fn normalizes_context_free(goal: &Proposition) -> bool {
     if let Some(reduced) = closed_algebraic_if_comparison(goal)
         && normalizes_context_free(&reduced)
     {
         return true;
     }
     if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = goal {
-        let reduced_left = super::term_rewrite::TermRewrite::normalize_algebraic(left.old_form());
-        let reduced_right = super::term_rewrite::TermRewrite::normalize_algebraic(right.old_form());
+        let reduced_left = super::term_rewrite::TermRewrite::normalize_algebraic(left);
+        let reduced_right = super::term_rewrite::TermRewrite::normalize_algebraic(right);
         if reduced_left.is_some() || reduced_right.is_some() {
             return normalizes_context_free_reduced(&Proposition::Equal(
-                Term::Algebraic(reduced_left.map(Into::into).unwrap_or_else(|| left.clone())),
-                Term::Algebraic(
-                    reduced_right
-                        .map(Into::into)
-                        .unwrap_or_else(|| right.clone()),
-                ),
+                Term::Algebraic(reduced_left.unwrap_or_else(|| left.clone())),
+                Term::Algebraic(reduced_right.unwrap_or_else(|| right.clone())),
             ));
         }
     }
@@ -224,7 +218,7 @@ fn retained_affine_proofs_keep_shared_work_and_read_selection() {
 /// top-level conjunction, disjunction, and implication construction must be
 /// explicit, while the remaining logical constructors continue through the
 /// compatibility path below.
-pub(crate) fn normalizes_context_free_leaf(goal: &Proposition) -> bool {
+pub fn normalizes_context_free_leaf(goal: &Proposition) -> bool {
     if matches!(
         goal,
         Proposition::And(_, _)
@@ -263,36 +257,73 @@ pub(crate) fn missing_enumerated_obligation<'a>(
 /// Form the other orientation of a positive equality leaf. Swap its
 /// retained operands so the comparison keeps its exact type and program points.
 pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> {
+    if let Proposition::ConditionIs(condition, truth) = leaf {
+        if !truth {
+            return None;
+        }
+        match condition.root()?.node() {
+            KernelTermNode::BoolCompare { relation, .. } if *relation != CompareRelation::Equal => {
+                return None;
+            }
+            KernelTermNode::IntegerCompare { operator, .. }
+                if *operator != IntegerComparisonOperator::Equal =>
+            {
+                return None;
+            }
+            KernelTermNode::FloatCompare { operator, .. }
+                if *operator != ComparisonOperator::Equal =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    mirrored_comparison_leaf(leaf)
+}
+
+/// Exchange operands and mirror the relation without changing polarity.
+/// This also works for float orders with NaNs, unlike taking a complement.
+pub fn mirrored_comparison_leaf(leaf: &Proposition) -> Option<Proposition> {
     if let Proposition::Equal(left, right) = leaf {
         return Some(Proposition::Equal(right.clone(), left.clone()));
     }
-    let Proposition::ConditionIs(condition, true) = leaf else {
+    let Proposition::ConditionIs(condition, truth) = leaf else {
         return None;
     };
     let root = condition.root()?;
     let mirror = match root.node() {
         KernelTermNode::BoolCompare {
             format,
-            relation: CompareRelation::Equal,
-            arguments: [a, b],
-        } => KernelTerm::boolean_comparison_raw(
-            *format,
-            CompareRelation::Equal,
-            [b.clone(), a.clone()],
-        ),
-        KernelTermNode::IntegerCompare {
-            operator: IntegerComparisonOperator::Equal,
+            relation,
             arguments: [a, b],
         } => {
-            KernelTerm::integer_comparison(IntegerComparisonOperator::Equal, [b.clone(), a.clone()])
-                .ok()?
+            KernelTerm::boolean_comparison_raw(*format, relation.mirrored(), [b.clone(), a.clone()])
+        }
+        KernelTermNode::IntegerCompare {
+            operator,
+            arguments: [a, b],
+        } => {
+            use IntegerComparisonOperator::*;
+            let reversed = match operator {
+                Equal => Equal,
+                NotEqual => NotEqual,
+                LessThan => GreaterThan,
+                LessEqual => GreaterEqual,
+                GreaterThan => LessThan,
+                GreaterEqual => LessEqual,
+            };
+            KernelTerm::integer_comparison(reversed, [b.clone(), a.clone()]).ok()?
         }
         KernelTermNode::FloatCompare {
             format,
-            operator: ComparisonOperator::Equal,
+            operator,
             arguments: [a, b],
-        } => KernelTerm::float_compare(*format, ComparisonOperator::Equal, [b.clone(), a.clone()])
-            .ok()?,
+        } => KernelTerm::float_compare(
+            *format,
+            mirrored_float_operator(*operator),
+            [b.clone(), a.clone()],
+        )
+        .ok()?,
         KernelTermNode::FloatIdentity { .. } => root.mirrored_float_identity()?,
         KernelTermNode::BoolEqual { arguments: [a, b] } => {
             KernelTerm::boolean_equal_raw([b.clone(), a.clone()])
@@ -303,13 +334,13 @@ pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> 
         _ => {
             return Some(Proposition::condition_is(
                 condition.mirrored_pointer_equality()?,
-                true,
+                *truth,
             ));
         }
     };
     Some(Proposition::condition_is(
         StoredConditionTerm::from_root(mirror)?,
-        true,
+        *truth,
     ))
 }
 
@@ -328,7 +359,7 @@ fn instance_guard_folds_to_true(guard: &Proposition) -> bool {
 /// Whether an instance guard folds to false the same way: one false conjunct
 /// refutes a conjunction, and a disjunction needs both sides refuted. Each
 /// leaf is refuted through the normalization leaf on its negation.
-pub(crate) fn instance_guard_folds_to_false(guard: &Proposition) -> bool {
+pub fn instance_guard_folds_to_false(guard: &Proposition) -> bool {
     match guard {
         Proposition::And(left, right) => {
             instance_guard_folds_to_false(left) || instance_guard_folds_to_false(right)
@@ -340,12 +371,12 @@ pub(crate) fn instance_guard_folds_to_false(guard: &Proposition) -> bool {
     }
 }
 
-pub(crate) use crate::kernel::spec::is_single_normalization_condition;
+pub use crate::kernel::spec::is_single_normalization_condition;
 
 /// Reduce checked, explicitly cited conditions and equalities established by
 /// the current trusted graph, then normalize the resulting leaf.
 /// Graph queries use the maintained context; they never scan ambient facts.
-pub(crate) fn normalize_using_conditions(
+pub fn normalize_using_conditions(
     goal: &Proposition,
     premises: &[Proposition],
     facts: &super::PureFactStore,
@@ -667,10 +698,10 @@ fn normalize_condition_selection(
         return Ok(());
     }
     if let Some((field, true)) = &stored_goal
-        && let Some((format, CompareRelation::Equal, operands)) = field.producer_view().comparison()
-        && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
+        && let Some((format, CompareRelation::Equal, [left, right])) =
+            field.producer_view().comparison_roots()
+        && (format.bits() <= 32 || format == MachineIntegerType::Int64)
     {
-        let [left, right] = operands;
         let recorded = if format == MachineIntegerType::Int64 {
             crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
         } else {
@@ -895,17 +926,6 @@ fn constant_comparison_subject(
             operand = child;
         }
         let identity = match operand {
-            MachineOperandView::Old(term) => {
-                SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, term.clone())
-            }
-            MachineOperandView::Shared(term) if term.machine_conversion_leaf().is_some() => {
-                SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    term.machine_conversion_leaf()
-                        .expect("opaque subject")
-                        .clone(),
-                )
-            }
             MachineOperandView::Shared(term) => SharedMachineIntegerTerm::observe_shared(
                 MachineIntegerType::Int32,
                 term.with_machine_observation_type(MachineIntegerType::Int32),
@@ -919,11 +939,15 @@ fn constant_comparison_subject(
     if let Some(view) =
         crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(condition)
     {
-        let [left, right] = view
-            .operands
-            .each_ref()
-            .map(|operand| operand.operand_view());
-        match (left.literal().is_some(), right.literal().is_some()) {
+        use crate::kernel::machine_integer::comparison::ComparisonOperand;
+        let [left, right] = view.operands.each_ref().map(|operand| match operand {
+            ComparisonOperand::Observation(machine) => machine.operand_view(),
+            _ => operand.operand_view(),
+        });
+        match (
+            left.direct_literal().is_some(),
+            right.direct_literal().is_some(),
+        ) {
             (false, true) => return Some(retained_subject(left)),
             (true, false) => return Some(retained_subject(right)),
             _ => {}
@@ -945,13 +969,13 @@ enum ConstantComparisonSubject {
 }
 
 #[derive(Debug)]
-pub(crate) enum ConditionalNormalizationError {
+pub enum ConditionalNormalizationError {
     UnavailablePremise(#[cfg_attr(not(test), allow(dead_code))] usize),
     UnsupportedPremise(#[cfg_attr(not(test), allow(dead_code))] usize),
     DoesNotNormalize,
 }
 
-pub(crate) enum ForallInstantiationError {
+pub enum ForallInstantiationError {
     RequiresUniversal,
     /// The argument's carrier is not the binder's sort.
     ArgumentSort,
@@ -965,26 +989,25 @@ pub(crate) enum ForallInstantiationError {
 /// carrier. Machine words retain their width and signedness, and pointers
 /// retain their subobject provenance.
 #[derive(Clone, Debug)]
-pub(crate) enum InstanceArgument {
+pub enum InstanceArgument {
     Machine(StoredProgramValue),
     Algebraic(AlgebraicTerm),
-    Integer(IntegerTerm),
+    Integer(SharedIntegerTerm),
     Pointer(Pointer),
 }
 
-pub(crate) fn discharge_instantiated_guards(
+pub fn discharge_instantiated_guards(
     instantiated: Proposition,
     premises: &[Proposition],
 ) -> Result<(Vec<Proposition>, Proposition), ForallInstantiationError> {
     let premise_assumptions = assumptions_from_propositions(premises);
-    let mut premise_conjuncts = Vec::new();
-    for premise in premises {
-        atomic_conjuncts(premise, &mut premise_conjuncts);
-    }
-    let premise_conjuncts = premise_conjuncts.into_iter().cloned().collect::<Vec<_>>();
+    let premise_conjuncts = premises
+        .iter()
+        .flat_map(atomic_conjuncts)
+        .collect::<Vec<_>>();
     let discharges = |conjunct: &Proposition| {
         normalizes_context_free(conjunct)
-            || premise_conjuncts.iter().any(|premise| {
+            || premise_conjuncts.iter().any(|&premise| {
                 premise == conjunct || condition_polarity_equivalent(premise, conjunct)
             })
             || premise_assumptions.proves_atomic_for_derivation(conjunct, false)
@@ -993,10 +1016,8 @@ pub(crate) fn discharge_instantiated_guards(
     let mut guards = Vec::new();
     let mut current = instantiated;
     while let Proposition::Implies(guard, body) = current {
-        let mut conjuncts = Vec::new();
-        atomic_conjuncts(&guard, &mut conjuncts);
-        if let Some(missing) = conjuncts.iter().find(|conjunct| !discharges(conjunct)) {
-            return Err(ForallInstantiationError::MissingGuard((*missing).clone()));
+        if let Some(missing) = atomic_conjuncts(&guard).find(|conjunct| !discharges(conjunct)) {
+            return Err(ForallInstantiationError::MissingGuard(missing.clone()));
         }
         guards.push(*guard);
         current = *body;
@@ -1019,9 +1040,10 @@ pub(crate) fn instantiate_universal(
     };
     match (sort, argument) {
         (sort, InstanceArgument::Machine(value)) => {
-            let word = sort
-                .machine_integer_type()
-                .and_then(|format| value.machine_word(format))
+            let (_, word) = value
+                .value()
+                .machine()
+                .filter(|(format, _)| Some(*format) == sort.machine_integer_type())
                 .ok_or(ForallInstantiationError::ArgumentSort)?;
             Ok(
                 crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
@@ -1039,19 +1061,12 @@ pub(crate) fn instantiate_universal(
             )
         }
         (Sort::Integer, InstanceArgument::Integer(value)) => {
-            crate::kernel::substitute_integer_variable_in_pure_proposition(body, **var, value)
-                .map_err(|error| ForallInstantiationError::SubstitutionRefused(error.to_string()))
+            crate::kernel::substitute_shared_integer_variable_in_pure_proposition(
+                body, **var, value,
+            )
+            .map_err(|error| ForallInstantiationError::SubstitutionRefused(error.to_string()))
         }
-        (Sort::ProgramPointer(program_type), InstanceArgument::Pointer(pointer))
-            if program_type.accepts(&ProgramValue::Pointer(pointer.clone())) =>
-        {
-            crate::kernel::substitute_pointer_value_in_proposition(body, **var, pointer)
-                .map_err(ForallInstantiationError::SubstitutionRefused)
-        }
-        (Sort::ProgramObjectPointer(program_type, class), InstanceArgument::Pointer(pointer))
-            if crate::kernel::AlgebraicValueType::ObjectPointer(*program_type, class.clone())
-                .accepts_program_value(&ProgramValue::Pointer(pointer.clone())) =>
-        {
+        (Sort::Pointer(domain), InstanceArgument::Pointer(pointer)) if domain.accepts(pointer) => {
             crate::kernel::substitute_pointer_value_in_proposition(body, **var, pointer)
                 .map_err(ForallInstantiationError::SubstitutionRefused)
         }
@@ -1088,7 +1103,7 @@ pub(crate) fn is_implicit_fact_transport_context(proposition: &Proposition) -> b
 /// The fixed set of condition forms accepted by
 /// `condition_polarity_equivalent`. Callers can probe an exact index for these
 /// instead of maintaining another project-sized index.
-pub(crate) fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposition> {
+pub fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposition> {
     polarity_forms_by(proposition, OrderFamilies::Word32)
 }
 
@@ -1097,7 +1112,7 @@ pub(crate) fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposi
 /// closers (`close()`, and the written step that adds the goal under its
 /// other spelling) probe an exact index for these; the planners and
 /// availability paths keep [`condition_polarity_forms`].
-pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
+pub fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
     let Some((source, value)) = condition_claim(proposition) else {
         return polarity_forms_by(proposition, OrderFamilies::All);
     };
@@ -1218,8 +1233,8 @@ enum OrderFamilies {
 impl OrderFamilies {
     fn includes(self, format: MachineIntegerType) -> bool {
         match self {
-            Self::Word32 => format.format().bits() == 32,
-            Self::All => format.format().bits() <= 64,
+            Self::Word32 => format.bits() == 32,
+            Self::All => format.bits() <= 64,
         }
     }
 }
@@ -1330,7 +1345,7 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
     forms
 }
 
-pub(crate) fn exact_fact_is_available(
+pub fn exact_fact_is_available(
     required: &Proposition,
     available: &(impl super::PropositionSource + ?Sized),
 ) -> bool {
@@ -1341,7 +1356,7 @@ pub(crate) fn exact_fact_is_available(
 /// Native/shared equality aliases belong at these explicit checking boundaries;
 /// exposing them to general candidate matching creates new search branches.
 /// Traverse each listed conjunction once, without rebuilding a fact context.
-pub(crate) fn listed_comparison_fact_is_available(
+pub fn listed_comparison_fact_is_available(
     required: &Proposition,
     available: &[Proposition],
 ) -> bool {
@@ -1429,137 +1444,77 @@ pub(crate) fn propositions_equal_modulo_proven_states(
     }
 }
 
-/// Proves that one already-selected structural candidate is the same fact as
-/// `required` across certified memory states. Candidate selection remains
-/// the caller's responsibility; this operation never searches a context.
-/// Resolves load variables in comparison term positions only:
-/// condition terms and pointer offsets, never descending into embedded
-/// memory states. The full resolver walks whole states and is far too
-/// expensive for per-candidate comparison paths.
-fn expand_load_variables_shallow(bits: &OldMachineTerm) -> OldMachineTerm {
-    match bits {
-        OldMachineTerm::RetainedVariable(variable)
-            if crate::kernel::is_load_variable(variable.variable()) =>
-        {
-            let variable = variable.variable();
-            crate::kernel::registered_load_read_for_variable(variable)
-                .map(WrittenMachineRead::into_word)
-                .unwrap_or_else(|| bits.clone())
-        }
-        binary_term!(Bits32 @ format32, Add, left, right) => binary_node!(
-                @ *format32,
-                Add,
-            expand_load_variables_shallow(left),
-            expand_load_variables_shallow(right),
-        ),
-        binary_term!(Bits32 @ format32, Subtract, left, right) => binary_node!(
-                @ *format32,
-                Subtract,
-            expand_load_variables_shallow(left),
-            expand_load_variables_shallow(right),
-        ),
-        binary_term!(Bits32 @ format32, Multiply, left, right) => binary_node!(
-                @ *format32,
-                Multiply,
-            expand_load_variables_shallow(left),
-            expand_load_variables_shallow(right),
-        ),
-        _ => bits.clone(),
-    }
-}
-
-fn expand_index_load_variables_shallow(
-    value: &SharedMachineIntegerTerm,
-    admits_leaf: impl Fn(&KernelTerm) -> bool,
-) -> Option<SharedMachineIntegerTerm> {
-    crate::kernel::memory_history::map_shared_pointer_index_with_borrowed_leaves(
-        value,
-        |leaf| Some(expand_load_variables_shallow(leaf)),
-        |node| {
-            if !admits_leaf(node) {
-                return Err(());
+/// A separation comparison may name a registered load through sums,
+/// differences and products of 32-bit indices. Keep every other operand
+/// opaque, including the memory carried by a read.
+fn expand_load_variables_shallow(root: &KernelTerm) -> Option<KernelTerm> {
+    let arithmetic = |node: &KernelTerm| {
+        matches!(
+            node.node(),
+            KernelTermNode::MachineBinary {
+                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                operator: MachineBinaryOp::Add
+                    | MachineBinaryOp::Subtract
+                    | MachineBinaryOp::Multiply,
+                ..
             }
-            let resolve = || {
-                let KernelType::Program(ty) = node.ty() else {
-                    return None;
-                };
-                let format = MachineIntegerType::from_program_type(*ty)?;
-                let name = MachineOperandView::Shared(node).variable()?;
-                let read = registered_load_read_for_variable(name)?;
-                Some(KernelTerm::from_owned_machine_read(format, read))
-            };
-            Ok(resolve().unwrap_or_else(|| node.clone()))
-        },
+        )
+    };
+    crate::kernel::memory_history::map_machine_root(
+        root,
+        |_| None,
         crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
+        arithmetic,
         |node| {
-            matches!(
-                node.node(),
-                KernelTermNode::MachineBinary {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    operator: MachineBinaryOp::Add
-                        | MachineBinaryOp::Subtract
-                        | MachineBinaryOp::Multiply,
-                    ..
-                }
-            )
+            if arithmetic(node) {
+                return Ok(None);
+            }
+            let view = crate::kernel::MachineOperandView::Shared(node);
+            let Some(read) = view.variable().and_then(registered_load_read_for_variable) else {
+                return Ok(Some(node.clone()));
+            };
+            let KernelType::Program(ty) = node.ty() else {
+                return Err(());
+            };
+            let format = MachineIntegerType::from_program_type(*ty).ok_or(())?;
+            Ok(Some(KernelTerm::from_owned_machine_read(format, read)))
         },
+        |_| None,
+        &mut std::collections::HashMap::new(),
     )
 }
 
-fn expand_offset_load_variables_shallow(value: &AddressOffset) -> AddressOffset {
-    match value.view() {
+fn expand_offset_load_variables_shallow(value: &AddressOffset) -> Option<AddressOffset> {
+    Some(match value.view() {
         OffsetView::Int32Scaled { index, byte_width } => {
-            let expanded = expand_index_load_variables_shallow(&index, |_| true).unwrap_or(index);
-            AddressOffset::int32_scaled(expanded, byte_width)
+            let expanded = expand_load_variables_shallow(index.producer())?;
+            AddressOffset::int32_scaled(
+                SharedMachineIntegerTerm::from_shared(index.ty(), expanded)?,
+                byte_width,
+            )
         }
         OffsetView::Add(left, right) => AddressOffset::raw_add(
-            expand_offset_load_variables_shallow(left),
-            expand_offset_load_variables_shallow(right),
+            expand_offset_load_variables_shallow(left)?,
+            expand_offset_load_variables_shallow(right)?,
         ),
         _ => value.clone(),
-    }
+    })
 }
 
-fn separation_endpoint_condition(bound: &StoredMachineTerm) -> StoredConditionTerm {
-    let format = MachineIntegerType::Int32;
-    if let MachineOperandView::Shared(root) = bound.operand_view()
-        && let Some(index) = SharedMachineIntegerTerm::from_shared(format, root.clone())
-        && let Some(expanded) = expand_index_load_variables_shallow(&index, |node| {
-            // Written wrappers may conceal an operation that the native
-            // branch expands. Only explicit leaves and operators can use
-            // the retained traversal here.
-            !matches!(
-                node.node(),
-                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
-            )
-        })
-    {
-        let zero = KernelTerm::int32_literal(0);
-        return StoredConditionTerm::written_machine_comparison_with_raw_reads(
-            format,
+fn separation_endpoint_condition(bound: &StoredMachineTerm) -> Option<StoredConditionTerm> {
+    let expanded = expand_load_variables_shallow(bound.operand_root())?;
+    let zero = KernelTerm::int32_literal(0);
+    Some(
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [expanded.operand_view(), MachineOperandView::Shared(&zero)],
-        );
-    }
-    StoredConditionTerm::from_written_machine_comparison(
-        format,
-        CompareRelation::Equal,
-        [
-            &expand_load_variables_shallow(bound.old_form()),
-            &OldMachineTerm::constant(0),
-        ],
+            [&expanded, &zero].map(crate::kernel::MachineOperandView::Shared),
+        ),
     )
 }
 
-/// Bridged availability for a separation, reasoning in the assumption
-/// context the caller supplies.
-///
-/// Candidates still come only from `available`, so widening the assumptions
-/// cannot make an unlisted fact available — the wider context only decides
-/// whether two forms denote one fact.
-/// A separation required at one state is available when an available
-/// separation names the same regions modulo the certified frame. Condition
-/// facts use [`condition_bridged_fact_is_available`] for the same purpose.
+/// Proves that one already selected structural candidate is the same fact as
+/// `required` across certified memory states. The caller selects the candidate.
 pub(crate) fn separation_bridged_fact_is_available(
     required: &Proposition,
     available: &[Proposition],
@@ -1570,7 +1525,7 @@ pub(crate) fn separation_bridged_fact_is_available(
         && separation_bridged_available(required, available, assumptions, framing)
 }
 
-pub(crate) fn exact_fact_contains_conjunct(fact: &Proposition, required: &Proposition) -> bool {
+pub fn exact_fact_contains_conjunct(fact: &Proposition, required: &Proposition) -> bool {
     condition_polarity_equivalent(fact, required)
         || matches!((fact, required),
             (Proposition::ForAll { .. }, Proposition::ForAll { .. })
@@ -1581,7 +1536,7 @@ pub(crate) fn exact_fact_contains_conjunct(fact: &Proposition, required: &Propos
                 || exact_fact_contains_conjunct(right, required))
 }
 
-pub(crate) fn propositions_are_exact_negations(left: &Proposition, right: &Proposition) -> bool {
+pub fn propositions_are_exact_negations(left: &Proposition, right: &Proposition) -> bool {
     match (left, right) {
         (
             Proposition::ConditionIs(left_condition, left_value),
@@ -1607,7 +1562,7 @@ pub(crate) fn propositions_are_exact_negations(left: &Proposition, right: &Propo
 /// `b >= a`, `a < b` and `not (a >= b)`). This is the equivalence every
 /// availability path and planner accepts; [`order_claim_equivalent`] extends
 /// it to the other order families for the explicit closers.
-pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposition) -> bool {
+pub fn condition_polarity_equivalent(left: &Proposition, right: &Proposition) -> bool {
     if shared_orders_match(left, right, true) || left == right {
         return true;
     }
@@ -1643,7 +1598,7 @@ pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposit
 /// mirrored or complemented over the same operands. Two
 /// [`condition_polarity_equivalent`] propositions that differ in anything
 /// else, such as an operand or the comparison kind, do not.
-pub(crate) fn differs_only_in_polarity(left: &Proposition, right: &Proposition) -> bool {
+pub fn differs_only_in_polarity(left: &Proposition, right: &Proposition) -> bool {
     shared_orders_match(left, right, false)
         || matches!(
             (condition_claim(left), condition_claim(right)),
@@ -1655,7 +1610,7 @@ pub(crate) fn differs_only_in_polarity(left: &Proposition, right: &Proposition) 
 /// [`condition_polarity_equivalent`] over every order family the kernel
 /// lowers to: 32-bit and 64-bit machine orders and the `Integer` order. Each
 /// side is normalized once and the results compared; nothing is searched.
-pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
+pub fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
     shared_orders_match(left, right, false)
         || mirrored_float_claims_match(left, right)
         || polarity_equivalent_by(left, right, OrderFamilies::All)
@@ -1672,8 +1627,8 @@ fn shared_orders_match(left: &Proposition, right: &Proposition, word32_only: boo
                 format,
                 relation,
                 arguments,
-            } if matches!(format.format().bits(), 8 | 16 | 32 | 64)
-                && (!word32_only || format.format().bits() == 32) =>
+            } if matches!(format.bits(), 8 | 16 | 32 | 64)
+                && (!word32_only || format.bits() == 32) =>
             {
                 (
                     Some(*format),
@@ -1718,7 +1673,7 @@ fn polarity_equivalent_by(
     let matches_as_written = |condition: &SingleCondition| {
         matches!(condition, SingleCondition::Stored(field) if {
             let view = field.producer_view();
-            view.overflow().is_some() || view.float_predicate().is_some()
+            view.pointer_term_operands().is_some() || view.overflow().is_some() || view.float_predicate().is_some()
         })
     };
     if matches_as_written(&left_condition) || matches_as_written(&right_condition) {
@@ -1736,39 +1691,18 @@ fn polarity_equivalent_by(
     }
     if let (SingleCondition::Stored(left), SingleCondition::Stored(right)) =
         (&left_condition, &right_condition)
-        && let (Some((af, ar, a)), Some((bf, br, b))) = (
-            left.written_comparison_operands(),
-            right.written_comparison_operands(),
+        && let (
+            Some((crate::kernel::BitvectorComparisonOp::Compare(af, ar), a)),
+            Some((crate::kernel::BitvectorComparisonOp::Compare(bf, br), b)),
+        ) = (
+            left.root().and_then(KernelTerm::machine_predicate_roots),
+            right.root().and_then(KernelTerm::machine_predicate_roots),
         )
     {
-        if left_value == right_value && left.matches_written_field(right) {
-            return true;
-        }
-        // Independently lowered calls may have different producer handles but
-        // the same application identity. Only compare calls at the written polarity.
+        // Operand roots are interned, so independently lowered calls with the
+        // same application identity share one root.
         if left_value == right_value
-            && (af, ar) == (bf, br)
-            && a.into_iter().zip(b).all(|(a, b)| {
-                a == b
-                    || match (a, b) {
-                        (
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: an,
-                                arguments: aa,
-                                ..
-                            },
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: bn,
-                                arguments: ba,
-                                ..
-                            },
-                        ) if an == bn => {
-                            crate::kernel::SharedPureApplication::identity_for(an, aa)
-                                == crate::kernel::SharedPureApplication::identity_for(bn, ba)
-                        }
-                        _ => false,
-                    }
-            })
+            && ((af, ar) == (bf, br) && a == b || left.matches_written_field(right))
         {
             return true;
         }
@@ -1776,8 +1710,8 @@ fn polarity_equivalent_by(
             && families.includes(af)
             && matches!((OrderOperator::from_relation(ar), OrderOperator::from_relation(br)),
                 (Some(ao), Some(bo)) if
-                    canonical_order(ao, OrderOperands::Machine(af, a[0], a[1]), left_value)
-                    == canonical_order(bo, OrderOperands::Machine(bf, b[0], b[1]), right_value));
+                    canonical_order(ao, OrderOperands::MachineRoots(af, a[0], a[1]), left_value)
+                    == canonical_order(bo, OrderOperands::MachineRoots(bf, b[0], b[1]), right_value));
     }
     match (
         left_condition.algebraic_operands(),
@@ -1840,19 +1774,18 @@ fn retained_comparison_equivalent(
     if relation != integer.relation || machine_value != (integer_value ^ integer.negated) {
         return false;
     }
-    let format = if relation == CompareRelation::Equal
-        && machine_format.format().bits() == integer.format.format().bits()
-    {
-        match machine_format.format().bits() {
-            32 => MachineIntegerType::Int32,
-            64 => MachineIntegerType::Int64,
-            _ => return false,
-        }
-    } else if machine_format == integer.format {
-        machine_format
-    } else {
-        return false;
-    };
+    let format =
+        if relation == CompareRelation::Equal && machine_format.bits() == integer.format.bits() {
+            match machine_format.bits() {
+                32 => MachineIntegerType::Int32,
+                64 => MachineIntegerType::Int64,
+                _ => return false,
+            }
+        } else if machine_format == integer.format {
+            machine_format
+        } else {
+            return false;
+        };
     operands.into_iter().zip(&integer.operands).all(|(a, b)| {
         let retained;
         let a = match a {
@@ -1860,7 +1793,7 @@ fn retained_comparison_equivalent(
                 if root.ty()
                     == &crate::kernel::KernelType::Program(machine_format.program_type())
                     && root.is_shared_machine_operand()
-                    && (a.variable().is_some() || a.literal().is_some()) =>
+                    && (a.variable().is_some() || a.direct_literal().is_some()) =>
             {
                 a
             }
@@ -1871,7 +1804,6 @@ fn retained_comparison_equivalent(
                 retained = observation;
                 retained.operand_view()
             }
-            MachineOperandView::Old(_) => a,
         };
         let b = b.operand_view();
         // A variable is its name, and cannot have the syntax of a compound
@@ -1882,8 +1814,8 @@ fn retained_comparison_equivalent(
             (Some(_), None) | (None, Some(_)) => return false,
             _ => {}
         }
-        match (a.literal(), b.literal()) {
-            (Some(a), Some(b)) if a == b => return true,
+        match (a.direct_literal(), b.direct_literal()) {
+            (Some(a), Some(b)) if a.written_bits() == b.written_bits() => return true,
             (Some(_), None) | (None, Some(_)) => return false,
             _ => {}
         }
@@ -1941,7 +1873,6 @@ impl OrderOperator {
 /// one claim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OrderOperands<'a> {
-    Machine(MachineIntegerType, &'a OldMachineTerm, &'a OldMachineTerm),
     /// A stored machine comparison's own operand roots, reused as they are.
     MachineRoots(MachineIntegerType, &'a KernelTerm, &'a KernelTerm),
     Integer(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
@@ -1951,7 +1882,6 @@ impl OrderOperands<'_> {
     /// The same sides read from the other end: `b ? a` for `a ? b`.
     fn mirrored(self) -> Self {
         match self {
-            Self::Machine(format, left, right) => Self::Machine(format, right, left),
             Self::MachineRoots(format, left, right) => Self::MachineRoots(format, right, left),
             Self::Integer(left, right) => Self::Integer(right, left),
         }
@@ -1967,13 +1897,6 @@ impl OrderOperands<'_> {
             GreaterEqual => CompareRelation::GreaterEqual,
         };
         match self {
-            Self::Machine(format, left, right) => {
-                StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                    format,
-                    relation,
-                    [left, right].map(MachineOperandView::Old),
-                )
-            }
             Self::MachineRoots(format, left, right) => {
                 StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format,
@@ -2055,7 +1978,7 @@ fn canonical_order(
     }
 }
 
-pub(crate) fn quantified_equivalent_available_fact(
+pub fn quantified_equivalent_available_fact(
     required: &Proposition,
     available: &[Proposition],
 ) -> Option<Proposition> {
@@ -2275,29 +2198,38 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
             let left = substitute_int32_variable_in_proposition(
                 left_body,
                 *left_var,
-                OldMachineTerm::var(fresh),
+                crate::kernel::StoredMachineTerm::from_root(KernelTerm::variable(
+                    KernelType::Program(ProgramType::Int32),
+                    fresh,
+                ))
+                .expect("an int32 variable"),
             );
             let right = substitute_int32_variable_in_proposition(
                 right_body,
                 *right_var,
-                OldMachineTerm::var(fresh),
+                crate::kernel::StoredMachineTerm::from_root(KernelTerm::variable(
+                    KernelType::Program(ProgramType::Int32),
+                    fresh,
+                ))
+                .expect("an int32 variable"),
             );
             substituted_body_retained_order_equivalent(&left, &right)
         }
     }
 }
 
-pub(crate) fn atomic_conjuncts<'a>(
-    proposition: &'a Proposition,
-    output: &mut Vec<&'a Proposition>,
-) {
-    match proposition {
-        Proposition::And(left, right) => {
-            atomic_conjuncts(left, output);
-            atomic_conjuncts(right, output);
+pub fn atomic_conjuncts(proposition: &Proposition) -> impl Iterator<Item = &Proposition> {
+    let mut next = Some(proposition);
+    let mut pending = Vec::new();
+    std::iter::from_fn(move || {
+        let mut node = next.take()?;
+        while let Proposition::And(left, right) = node {
+            pending.push(right.as_ref());
+            node = left;
         }
-        proposition => output.push(proposition),
-    }
+        next = pending.pop();
+        Some(node)
+    })
 }
 
 /// The available fact, or conjunct of one, exactly equal to `required`.
@@ -2320,7 +2252,7 @@ pub(crate) fn exactly_available_fact(
         .find_map(|fact| matching_conjunct(fact, required))
 }
 
-pub(crate) fn directly_matching_separation_fact(
+pub fn directly_matching_separation_fact(
     required: &Proposition,
     available: &(impl super::PropositionSource + ?Sized),
 ) -> Option<Proposition> {
@@ -2358,7 +2290,7 @@ pub(crate) fn directly_matching_separation_fact_under(
     })
 }
 
-pub(crate) fn directly_covering_loadability_fact(
+pub fn directly_covering_loadability_fact(
     required: &Proposition,
     available: &(impl super::PropositionSource + ?Sized),
 ) -> Option<Proposition> {
@@ -2378,14 +2310,14 @@ pub(crate) fn directly_covering_loadability_fact(
 /// decide this against a whole fact list through the list's conjunct index
 /// (`PureFactList::directly_conflicts_with`); this pairwise form is its
 /// specification, which the list's tests check it against.
-#[cfg(test)]
-pub(crate) fn exact_facts_directly_conflict(left: &Proposition, right: &Proposition) -> bool {
+#[cfg(any(test, feature = "test-support"))]
+pub fn exact_facts_directly_conflict(left: &Proposition, right: &Proposition) -> bool {
     let left = left.clone();
     let right = right.clone();
     normalized_exact_facts_directly_conflict(&left, &right)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn normalized_exact_facts_directly_conflict(left: &Proposition, right: &Proposition) -> bool {
     match (left, right) {
         (Proposition::And(first, second), _) => {
@@ -2416,10 +2348,7 @@ fn normalized_exact_facts_directly_conflict(left: &Proposition, right: &Proposit
 /// retained atomic memory/resource checker. There is no logical search, so a
 /// contradiction that needs a derivation is reported as "no conflict" and the
 /// fact stays; the consumers all treat this as a suppression or vacuity hint.
-pub(crate) fn fact_conflicts_with_assumptions(
-    fact: &Proposition,
-    assumptions: &PureFactContext,
-) -> bool {
+pub fn fact_conflicts_with_assumptions(fact: &Proposition, assumptions: &PureFactContext) -> bool {
     let refuted = |goal: Proposition| {
         crate::kernel::prelude::required_obligation_is_exactly_discharged(assumptions, &goal)
     };
@@ -2438,13 +2367,90 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn branch_lookup_preserves_each_spelling_and_operand() {
+        use super::*;
+        use crate::kernel::test_terms::{int32_var, root_condition::int32_equal};
+        let _session = VerificationSession::enter();
+        let condition = int32_equal(int32_var(Variable(1)), int32_var(Variable(2)));
+        let positive = Proposition::condition_is(condition.clone(), true);
+        let negative = Proposition::Not(Box::new(positive.clone()));
+        let inverted = Proposition::condition_is(condition, false);
+        let other = Proposition::condition_is(StoredConditionTerm::constant(true), true);
+        for facts in [
+            vec![],
+            vec![positive.clone()],
+            vec![negative.clone()],
+            vec![inverted.clone()],
+            vec![positive.clone(), negative.clone()],
+        ] {
+            let context = facts
+                .into_iter()
+                .fold(PureFactContext::new(), PureFactContext::assume_proposition);
+            let mut lookup = branch_fact_lookup(&context);
+            for fact in [&positive, &negative, &inverted, &other, &negative] {
+                assert_eq!(lookup(fact), holds_by_lookup_or_decision(&context, fact));
+            }
+        }
+    }
+
+    #[test]
+    fn constant_comparison_subject_keeps_calls_and_conversions_on_their_producers() {
+        use super::*;
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView::Shared};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let call = |id| {
+            KernelTerm::fixture_call(
+                KernelType::Program(ty.program_type()),
+                "subject".into(),
+                vec![int32_variable(id)],
+            )
+        };
+        let subject = |left: &KernelTerm, right: &KernelTerm| {
+            let field = StoredConditionTerm::written_machine_comparison(
+                ty,
+                crate::kernel::CompareRelation::LessThan,
+                [Shared(left), Shared(right)],
+            );
+            constant_comparison_subject(field.producer_view()).expect("one constant operand")
+        };
+        let guard = StoredConditionTerm::written_machine_comparison(
+            ty,
+            crate::kernel::CompareRelation::LessThan,
+            [Shared(&int32_variable(895165)), Shared(&int32_literal(3))],
+        );
+        let producers = [
+            call(895165),
+            call(895166),
+            KernelTerm::bool_cast(ty, guard.kernel_operand()).unwrap(),
+            KernelTerm::integer_to_machine(
+                ty,
+                KernelTerm::variable(KernelType::Integer, Variable(895165)),
+            )
+            .unwrap(),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        let mut previous = Vec::new();
+        for (case, producer) in producers.iter().enumerate() {
+            assert!(!producer.has_machine_leaf_output(), "input {case}");
+            let key = subject(producer, &int32_literal(1));
+            assert!(key == subject(&int32_literal(0), producer));
+            assert!(!previous.contains(&key));
+            previous.push(key);
+            assert!(!producer.has_machine_leaf_output(), "observed {case}");
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn overflow_polarity_forms_keep_the_written_operands_without_export() {
         use super::*;
         let _session = VerificationSession::enter();
-        let operands = [895163, 895164].map(|id| OldMachineTerm::var(Variable(id)));
-        let [left, right] = operands.each_ref().map(MachineOperandView::Old);
+        let operands =
+            [895163, 895164].map(|id| crate::kernel::test_terms::int32_var(Variable(id)));
+        let [left, right] = operands.each_ref().map(MachineOperandView::Shared);
         let field = StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
@@ -2594,12 +2600,7 @@ mod tests {
     fn mirrored_word_equality_forms_preserve_the_written_format() {
         use super::*;
         let _session = VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let [left, right] = [895041, 895042].map(|id| {
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
             });
@@ -2630,18 +2631,15 @@ mod tests {
         let _session = VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let [nan, other_nan, negative_zero, positive_zero] = match format {
-                KernelFloatType::Float32 => {
-                    [0x7fc01234, 0x7fc01235, 0x80000000, 0].map(OldMachineTerm::uint32_constant)
-                }
+                KernelFloatType::Float32 => [0x7fc01234, 0x7fc01235, 0x80000000, 0],
                 KernelFloatType::Float64 => [
                     0x7ff8000000001234,
                     0x7ff8000000001235,
                     0x8000000000000000,
                     0,
-                ]
-                .map(OldMachineTerm::uint64_constant),
+                ],
             }
-            .map(|word| KernelTermImport::for_exact_field_inputs().float(format, &word));
+            .map(|bits| format.literal_from_bits(bits));
             let compare = |op, a: &KernelTerm, b: &KernelTerm| {
                 StoredConditionTerm::from_root(
                     KernelTerm::float_compare(format, op, [a.clone(), b.clone()]).unwrap(),
@@ -2671,36 +2669,6 @@ mod tests {
                     assert!(!order_claim_equivalent(&claim, &wrong));
                     assert!(!order_claim_forms(&claim).contains(&wrong));
                 }
-            }
-
-            // An imported opaque scalar has an exact producer handle. Exporting
-            // the predicate supplies readable syntax without replacing the handle.
-            let opaque = KernelTermImport::for_exact_field_inputs().float(
-                format,
-                &OldMachineTerm::PureFunctionApplication {
-                    name: "opaque_float_operand".into(),
-                    arguments: vec![OldMachineTerm::var(Variable(895013))],
-                },
-            );
-            let field = compare(LessThan, &opaque, &nan);
-            let expected = compare(GreaterThan, &nan, &opaque);
-            let claim = Proposition::condition_is(field.clone(), false);
-            for exported in [false, true] {
-                if exported {
-                    field.export_float_predicate();
-                }
-                let forms = order_claim_forms(&claim);
-                let (mirrored, false) = condition_claim(&forms[2]).unwrap() else {
-                    panic!("expected negative mirror")
-                };
-                assert_eq!(mirrored.root(), expected.root());
-                let unused = OldMachineTerm::var(Variable(895014));
-                let rewritten = super::super::term_rewrite::TermRewrite::for_bits(&unused, &unused)
-                    .proposition(&claim);
-                let (result, false) = condition_claim(&rewritten).unwrap() else {
-                    panic!("expected original claim")
-                };
-                assert_eq!(result.root(), field.root());
             }
         }
     }
@@ -2796,15 +2764,16 @@ mod tests {
     fn listed_signed_order_chain_requires_connected_edges_and_strictness() {
         use super::*;
 
-        let terms = [701, 702, 703, 704].map(|id| OldMachineTerm::var(Variable(id)));
+        let terms =
+            [701, 702, 703, 704].map(|id| crate::kernel::test_terms::int32_var(Variable(id)));
         let order = |from: usize, to: usize, strict| {
             let left = terms[from].clone();
             let right = terms[to].clone();
             Proposition::condition_is(
                 if strict {
-                    StoredConditionTerm::signed_less_than(left, right)
+                    crate::kernel::test_terms::root_condition::signed_less_than(left, right)
                 } else {
-                    StoredConditionTerm::signed_less_equal(left, right)
+                    crate::kernel::test_terms::root_condition::signed_less_equal(left, right)
                 },
                 true,
             )
@@ -2828,8 +2797,8 @@ mod tests {
     fn scalar_read_bridge_selects_only_positive_word32_equalities_without_export() {
         use super::*;
         let _session = VerificationSession::enter();
-        let left = OldMachineTerm::var(Variable(1005260));
-        let right = OldMachineTerm::var(Variable(1005261));
+        let left = crate::kernel::test_terms::int32_var(Variable(1005260));
+        let right = crate::kernel::test_terms::int32_var(Variable(1005261));
         for (format, relation, truth, accepts) in [
             (
                 MachineIntegerType::UInt32,
@@ -2862,17 +2831,72 @@ mod tests {
                 false,
             ),
         ] {
-            let condition = StoredConditionTerm::from_written_machine_comparison(
+            let condition = crate::kernel::test_terms::root_condition::written_comparison(
                 format,
                 relation,
                 [&right, &left],
             );
             let fact = Proposition::condition_is(condition.clone(), truth);
+            let exports = KernelTermExport::machine_export_count();
+            let selected = Word32BridgeSide::equality_sides(&fact)
+                .map(|(a, b)| (a.0.variable().copied(), b.0.variable().copied()));
             assert_eq!(
-                OldMachineTerm::equality_sides(&fact),
-                accepts.then(|| (right.clone(), left.clone()))
+                selected,
+                accepts.then_some((Some(Variable(1005261)), Some(Variable(1005260))))
             );
+            assert!(!condition.root().unwrap().has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn scalar_read_bridge_keeps_compound_endpoints_and_requires_a_read_edge() {
+        use super::*;
+        use crate::kernel::test_terms as t;
+
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new().program_point().for_exact_read();
+        let read = t::int32_read(point, Address::symbolic(Variable(1005262)));
+        let name = t::int32_variable(1005263);
+        let sum = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [name.clone(), t::int32_literal(1)],
+        );
+        let other = t::int32_variable(1005264);
+        let equal = |left, right, truth| {
+            Proposition::condition_is(
+                t::root_condition::written_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [left, right],
+                ),
+                truth,
+            )
+        };
+        let premise = equal(&sum, &other, true);
+        let first = equal(&sum, &read, true);
+        let second = equal(&other, &read, true);
+        let facts = [first, second];
+        let unrelated = [equal(&sum, &name, true), equal(&other, &name, true)];
+        let negated = [facts[0].clone(), equal(&other, &read, false)];
+        let context = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(plan_load_variable_bridge(&premise, &facts, &context));
+        assert!(!plan_load_variable_bridge(&premise, &unrelated, &context));
+        assert!(!plan_load_variable_bridge(&premise, &negated, &context));
+        assert!(!load_variable_bridge(&premise, &facts, &context, |_| true));
+        for fact in std::iter::once(&premise)
+            .chain(&facts)
+            .chain(&unrelated)
+            .chain(&negated)
+        {
+            let Proposition::ConditionIs(field, _) = fact else {
+                unreachable!()
+            };
+            assert!(!field.root().unwrap().has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -2880,12 +2904,13 @@ mod tests {
         use super::*;
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let x = OldMachineTerm::var(Variable(1005250));
-        let y = OldMachineTerm::var(Variable(1005251));
-        let observed = |word| IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, word));
+        let x = crate::kernel::test_terms::int32_var(Variable(1005250));
+        let y = crate::kernel::test_terms::int32_var(Variable(1005251));
+        let observed =
+            |root| IntegerTerm::Machine(crate::kernel::test_terms::shared_machine(format, root));
         let retained = crate::kernel::IntegerComparisonOperator::LessThan
             .condition(observed(x.clone()), observed(y.clone()));
-        let native = StoredConditionTerm::signed_less_than(x, y);
+        let native = crate::kernel::test_terms::root_condition::signed_less_than(x, y);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..32 {
                 assert!(retained_comparison_equivalent(
@@ -2914,13 +2939,16 @@ mod tests {
     fn listed_remainder_disequality_does_not_expand_general_candidate_matching() {
         use super::*;
         use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
-        let remainder = OldMachineTerm::machine_binary(
+        let remainder = crate::kernel::test_terms::machine_arithmetic(
             MachineIntegerType::Int32,
             MachineBinaryOp::Remainder,
-            OldMachineTerm::var(Variable(1005290)),
-            OldMachineTerm::constant(2),
+            crate::kernel::test_terms::int32_var(Variable(1005290)),
+            crate::kernel::test_terms::int32_literal(2),
         );
-        let native = StoredConditionTerm::int32_equal(remainder, OldMachineTerm::constant(0));
+        let native = crate::kernel::test_terms::root_condition::int32_equal(
+            remainder,
+            crate::kernel::test_terms::int32_literal(0),
+        );
         let shared = retained_arithmetic_comparison(native.producer_view()).unwrap();
         let written = Proposition::condition_is(native, false);
         let retained = Proposition::condition_is(shared.clone(), false);
@@ -2949,19 +2977,13 @@ mod tests {
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let constant = |n| match format {
-                MachineIntegerType::Int32 => OldMachineTerm::constant(n as u32),
-                _ => OldMachineTerm::uint64_constant(n),
-            };
-            let native = OldMachineTerm::machine_binary(
+            let constant = |n: u64| crate::kernel::test_terms::machine_literal(format, n.into());
+            let root = crate::kernel::test_terms::machine_arithmetic(
                 format,
                 MachineBinaryOp::Subtract,
-                OldMachineTerm::var(Variable(1005200)),
+                crate::kernel::test_terms::machine_variable(format, Variable(1005200)),
                 constant(1),
             );
-            let root = KernelTermImport::default()
-                .machine_arithmetic(format, &native)
-                .unwrap();
             let bound = constant(17);
             let exports = KernelTermExport::machine_export_count();
             for relation in [
@@ -2973,15 +2995,14 @@ mod tests {
                     StoredConditionTerm::machine_compare(
                         format,
                         relation,
-                        native.clone(),
-                        bound.clone(),
+                        [V::Shared(&root), V::Shared(&bound)],
                     ),
                     true,
                 );
                 let retained = condition_for_operand_views(
                     format,
                     relation,
-                    [V::Shared(&root), V::Old(&bound)],
+                    [V::Shared(&root), V::Shared(&bound)],
                 );
                 let required = Proposition::condition_is(retained.clone(), true);
                 assert!(
@@ -3004,7 +3025,7 @@ mod tests {
                 let changed = condition_for_operand_views(
                     format,
                     relation,
-                    [V::Shared(&root), V::Old(&constant(18))],
+                    [V::Shared(&root), V::Shared(&constant(18))],
                 );
                 assert!(!listed_comparison_fact_is_available(
                     &Proposition::condition_is(changed, true),
@@ -3018,7 +3039,7 @@ mod tests {
     use crate::kernel::proof::facts::PureFactStore;
     use crate::kernel::proof::quantified_equivalence_index_key;
     use crate::kernel::{
-        Address, AddressOffset, MemoryRange, Resource, SymbolicMemory, Variable, intern_memory,
+        Address, AddressOffset, Resource, SymbolicMemory, Variable, intern_memory,
     };
 
     fn footprint_alias_fixture() -> (Proposition, Proposition, Proposition) {
@@ -3039,11 +3060,8 @@ mod tests {
             &after,
         ));
         let range = |pointer, bytes: u32| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                pointer,
-                0u32.into(),
-                bytes.into(),
-                1,
+            Resource::Memory(crate::kernel::test_terms::int32_width_range(
+                pointer, 0, bytes, 1,
             ))
         };
         let separation = Proposition::ResourceSeparate {
@@ -3078,10 +3096,10 @@ mod tests {
         let Proposition::ResourceSeparate { right, .. } = &mut short else {
             unreachable!()
         };
-        **right = Resource::Memory(MemoryRange::new_with_element_width(
+        **right = Resource::Memory(crate::kernel::test_terms::int32_width_range(
             Address::symbolic(Variable(96_142)),
-            0u32.into(),
-            4u32.into(),
+            0,
+            4,
             1,
         ));
         let branch = branch.with_fact(short.clone());
@@ -3090,13 +3108,11 @@ mod tests {
 
     #[test]
     fn context_free_normalization_checks_uint64_constant_disequality() {
-        let equality = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        use crate::kernel::test_terms::{int64_literal, int64_var, root_condition, uint64_literal};
+        let equality = root_condition::written_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::uint64_constant(1),
-                &OldMachineTerm::uint64_constant(0),
-            ],
+            [&uint64_literal(1), &uint64_literal(0)],
         );
         assert!(normalizes_context_free_leaf(&Proposition::condition_is(
             equality.clone(),
@@ -3106,25 +3122,19 @@ mod tests {
             equality, true,
         )));
 
-        let same_bits = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let same_bits = root_condition::written_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::uint64_constant(u64::MAX),
-                &OldMachineTerm::int64_constant(-1),
-            ],
+            [&uint64_literal(u64::MAX), &int64_literal(-1)],
         );
         assert!(normalizes_context_free_leaf(&Proposition::condition_is(
             same_bits, true,
         )));
 
-        let symbolic = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let symbolic = root_condition::written_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::var(Variable(90_000)),
-                &OldMachineTerm::uint64_constant(0),
-            ],
+            [&int64_var(Variable(90_000)), &uint64_literal(0)],
         );
         assert!(!normalizes_context_free_leaf(&Proposition::condition_is(
             symbolic, false,
@@ -3135,9 +3145,9 @@ mod tests {
     fn quantified_structural_matching_preserves_scope_and_rejects_logic() {
         let eq = |a, b| {
             Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(a)),
-                    OldMachineTerm::var(Variable(b)),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(a)),
+                    crate::kernel::test_terms::int32_var(Variable(b)),
                 ),
                 true,
             )
@@ -3146,7 +3156,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(v),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 body,
             )
         };
@@ -3180,7 +3190,7 @@ mod tests {
         let exists = crate::kernel::quantifiers::test_exists(
             "witness".into(),
             Variable(2),
-            Sort::ProgramInt32,
+            Sort::INT32,
             eq(2, 2),
         );
         assert!(!quantified_binder_equivalent(&forall(1, eq(1, 1)), &exists));
@@ -3188,7 +3198,7 @@ mod tests {
         let wrong_sort = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(1),
-            Sort::ProgramInt64,
+            Sort::INT64,
             eq(1, 1),
         );
         assert!(!quantified_binder_equivalent(&reflexive, &wrong_sort));
@@ -3208,25 +3218,31 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 outer,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::And(
                     Box::new(Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::test_terms::root_condition::written_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [&OldMachineTerm::var(outer), &OldMachineTerm::var(free)],
+                            [
+                                &crate::kernel::test_terms::int32_var(outer),
+                                &crate::kernel::test_terms::int32_var(free),
+                            ],
                         ),
                         true,
                     )),
                     Box::new(crate::kernel::quantifiers::test_exists(
                         name.to_string(),
                         inner,
-                        Sort::ProgramInt32,
+                        Sort::INT32,
                         Proposition::condition_is(
-                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                            crate::kernel::test_terms::root_condition::written_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::Equal,
-                                [&OldMachineTerm::var(inner), &OldMachineTerm::var(outer)],
+                                [
+                                    &crate::kernel::test_terms::int32_var(inner),
+                                    &crate::kernel::test_terms::int32_var(outer),
+                                ],
                             ),
                             true,
                         ),
@@ -3270,12 +3286,12 @@ mod tests {
     fn guarded_quantifier_matches_its_alpha_variant_only() {
         let guard = |value: u32| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::test_terms::root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(1)),
-                        &OldMachineTerm::constant(value),
+                        &crate::kernel::test_terms::int32_var(Variable(1)),
+                        &crate::kernel::test_terms::int32_literal(value),
                     ],
                 ),
                 true,
@@ -3287,12 +3303,15 @@ mod tests {
                 Box::new(crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     binder,
-                    Sort::ProgramInt32,
+                    Sort::INT32,
                     Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::test_terms::root_condition::written_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::LessThan,
-                            [&OldMachineTerm::var(binder), &OldMachineTerm::var(bound)],
+                            [
+                                &crate::kernel::test_terms::int32_var(binder),
+                                &crate::kernel::test_terms::int32_var(bound),
+                            ],
                         ),
                         true,
                     ),
@@ -3339,16 +3358,16 @@ mod tests {
                 Variable(binder),
                 Sort::Algebraic(ty.clone()),
                 Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::ClickFunctionApplication {
-                            name: "observe".into(),
-                            arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::click_call(
+                            "observe",
+                            vec![PureFunctionArgument::algebraic(AlgebraicTerm {
                                 algebraic_type: ty.clone(),
                                 node: AlgebraicTermNode::Variable(Variable(argument)),
                             })],
-                            declared: crate::kernel::DeclaredResultType::int32(),
-                        },
-                        crate::kernel::OldMachineTerm::read_named(
+                            crate::kernel::DeclaredResultType::int32(),
+                        ),
+                        crate::kernel::test_terms::read_word(
                             ProgramPoint::at(&memory),
                             pointer.clone(),
                             LoadKind::Int32,
@@ -3381,35 +3400,38 @@ mod tests {
         // and with the same universal written in load terms.
         let memory = intern_memory(SymbolicMemory::new().with_block("p", 12));
         let cell = |index: Variable| {
-            crate::kernel::OldMachineTerm::read_named(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&memory),
                 Address::new(
                     "p".into(),
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(index), 4),
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::int32_var(index),
+                        4,
+                    ),
                 ),
                 crate::kernel::LoadKind::Int32,
             )
         };
-        let universal = |index: Variable, term: OldMachineTerm| {
+        let universal = |index: Variable, term: KernelTerm| {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 index,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    crate::kernel::test_terms::root_condition::written_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [&term, &OldMachineTerm::var(index)],
+                        [&term, &crate::kernel::test_terms::int32_var(index)],
                     ),
                     true,
                 ),
             )
         };
-        let named = |index: Variable| crate::kernel::canonical_term(&cell(index));
-        assert!(matches!(
-            named(Variable(3_000_000)),
-            OldMachineTerm::MemoryLoad(..)
-        ));
+        let named = |index: Variable| {
+            let read = cell(index);
+            assert!(matches!(read.node(), KernelTermNode::MemoryLoad { .. }));
+            read
+        };
         let left = universal(Variable(3_000_000), named(Variable(3_000_000)));
         let renamed = universal(Variable(2_000_000), named(Variable(2_000_000)));
         let written = universal(Variable(3_000_001), cell(Variable(3_000_001)));
@@ -3427,20 +3449,21 @@ mod tests {
     #[test]
     fn quantified_check_key_canonicalizes_range_fold_binders() {
         let universal = |index: Variable, accumulator: Variable, item: Variable| {
-            let fold = crate::kernel::KernelFold::checked_machine_word(
-                OldMachineTerm::var(index),
-                OldMachineTerm::add(OldMachineTerm::var(index), OldMachineTerm::constant(4)),
-                OldMachineTerm::constant(0),
+            use crate::kernel::test_terms::{folded_add, int32_fold, int32_literal, int32_var};
+            let fold = int32_fold(
+                int32_var(index),
+                folded_add(int32_var(index), int32_literal(4)),
+                int32_literal(0),
                 accumulator,
                 item,
-                OldMachineTerm::add(OldMachineTerm::var(accumulator), OldMachineTerm::var(item)),
+                folded_add(int32_var(accumulator), int32_var(item)),
             );
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 index,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(fold, OldMachineTerm::constant(0)),
+                    crate::kernel::test_terms::root_condition::int32_equal(fold, int32_literal(0)),
                     true,
                 ),
             )
@@ -3469,97 +3492,63 @@ mod tests {
     }
 }
 
-/// One side of an equality whose selected scalar reads can be related.
-///
-/// The bridging argument is identical for pointer-offset and int32
-/// equalities — only the shape of a side and of the equality differ — so one
-/// implementation serves both.
-trait ScalarReadBridgeSide: Clone + PartialEq + Sized {
-    /// The structural read this side represents, when it represents one.
-    fn scalar_read(&self) -> Option<WrittenMachineRead>;
-    /// The two sides of an equality of this shape.
-    fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)>;
-    /// An equality of this shape over the two sides.
-    fn equality(left: Self, right: Self) -> Proposition;
+/// Both word and offset equalities lend their endpoints to the same search.
+/// Keep the checked operands alive for the entire search, including when
+/// comparing alternative names for a read at an unchanged origin.
+trait ScalarReadBridgeSide<'a>: Copy + PartialEq {
+    fn scalar_read(self) -> Option<WrittenMachineRead>;
+    fn equality_sides(proposition: &'a Proposition) -> Option<(Self, Self)>;
 }
 
-impl ScalarReadBridgeSide for AddressOffset {
-    fn scalar_read(&self) -> Option<WrittenMachineRead> {
+impl<'a> ScalarReadBridgeSide<'a> for &'a AddressOffset {
+    fn scalar_read(self) -> Option<WrittenMachineRead> {
         let OffsetView::Int32Scaled { index: value, .. } = self.view() else {
             return None;
         };
-        value.operand_view().read_source()?.scalar_read()
+        let operand = value.operand_view();
+        if !operand.has_read_source() {
+            return None;
+        }
+        crate::kernel::eval::written_read_operand(operand)
     }
 
-    fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)> {
+    fn equality_sides(proposition: &'a Proposition) -> Option<(Self, Self)> {
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        let (left, right) = condition.true_pointer_offset_sides()?;
-        Some((left.clone(), right.clone()))
-    }
-
-    fn equality(left: Self, right: Self) -> Proposition {
-        Proposition::condition_is(
-            WrittenPointerEquality::Offset([&left, &right]).stored(),
-            true,
-        )
+        condition.true_pointer_offset_sides()
     }
 }
 
-impl ScalarReadBridgeSide for OldMachineTerm {
-    /// A side represents a load either with its load variable or with the
-    /// load term itself; both forms denote one atom, so both answer here.
-    fn scalar_read(&self) -> Option<WrittenMachineRead> {
-        crate::kernel::eval::viewed_as_written_read(self)
+#[derive(Clone, Copy)]
+struct Word32BridgeSide<'a>(MachineOperandView<'a>);
+
+impl PartialEq for Word32BridgeSide<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_predicate_operand(other.0)
+    }
+}
+
+impl<'a> ScalarReadBridgeSide<'a> for Word32BridgeSide<'a> {
+    fn scalar_read(self) -> Option<WrittenMachineRead> {
+        crate::kernel::eval::written_read_operand(self.0)
     }
 
-    fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)> {
+    fn equality_sides(proposition: &'a Proposition) -> Option<(Self, Self)> {
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-        ) = condition.written_comparison_operands()?
-        else {
-            return None;
-        };
-        Some((left.clone(), right.clone()))
-    }
-
-    fn equality(left: Self, right: Self) -> Proposition {
-        Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&left, &right],
-            ),
-            true,
-        )
+        let [left, right] = condition.word32_equality_operand_views()?;
+        Some((Self(left), Self(right)))
     }
 }
 
-/// Whether an equality premise follows from recorded equalities through
-/// selected read endpoints. The existing bounded closure visits each side once;
-/// it no longer needs to create a reserved name to recognize a read.
-fn bridged_by_load_variable_edges<S: ScalarReadBridgeSide>(
-    premise: &Proposition,
-    facts: &[Proposition],
+fn bridged_by_load_variable_edges<S: Copy + PartialEq>(
+    start: S,
+    goal: S,
+    edges: &[(S, S)],
     exceeds_budget: fn(usize) -> bool,
 ) -> bool {
-    if exceeds_budget(facts.len()) {
-        return false;
-    }
-    let Some((start, goal)) = S::equality_sides(premise) else {
-        return false;
-    };
-    let edges: Vec<(S, S)> = facts
-        .iter()
-        .filter_map(S::equality_sides)
-        .filter(|(left, right)| left.scalar_read().is_some() || right.scalar_read().is_some())
-        .collect();
     if edges.is_empty() {
         return false;
     }
@@ -3575,12 +3564,12 @@ fn bridged_by_load_variable_edges<S: ScalarReadBridgeSide>(
         if exceeds_budget(edges.len() + visited.len()) {
             return false;
         }
-        visited.push(current.clone());
-        for (left, right) in &edges {
+        visited.push(current);
+        for (left, right) in edges {
             if left == &current && !visited.contains(right) {
-                frontier.push(right.clone());
+                frontier.push(*right);
             } else if right == &current && !visited.contains(left) {
-                frontier.push(left.clone());
+                frontier.push(*left);
             }
         }
     }
@@ -3670,7 +3659,7 @@ impl<'a> OriginsUnchanged<'a> {
 
     fn compute(&self, left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
         let origin = |read: &WrittenMachineRead| {
-            let read = crate::kernel::eval::written_read_observation(read);
+            let read = crate::kernel::eval::read_observation_at(read.written_read_parts());
             let origin = read.origin?;
             let point = origin
                 .point_for_read(&read.pointer, read.kind)
@@ -3698,42 +3687,42 @@ impl<'a> OriginsUnchanged<'a> {
                 ))
                 || left_pointer == right_pointer
                     && crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                        &left_load.written_scalar(left_kind),
-                        &right_load.written_scalar(right_kind),
+                        &left_load.written_read(left_kind),
+                        &right_load.written_read(right_kind),
                         self.assumptions,
                     ))
     }
 }
 
 /// The forms of `side` that represent the same cell as one of `endpoints`.
-fn origin_renamings<S: ScalarReadBridgeSide>(
-    side: &S,
+fn origin_renamings<'a, S: ScalarReadBridgeSide<'a>>(
+    side: S,
     endpoints: &[S],
     origins: &mut OriginsUnchanged<'_>,
     exceeds_budget: fn(usize) -> bool,
 ) -> Vec<S> {
     let Some(variable) = side.scalar_read() else {
-        return vec![side.clone()];
+        return vec![side];
     };
-    let mut forms = vec![side.clone()];
-    for endpoint in endpoints {
+    let mut forms = vec![side];
+    for &endpoint in endpoints {
         if exceeds_budget(1) {
             break;
         }
         let candidate = endpoint.scalar_read().expect("filtered by the caller");
         if candidate != variable
             && origins.decide(&variable, &candidate)
-            && !forms.contains(endpoint)
+            && !forms.contains(&endpoint)
         {
-            forms.push(endpoint.clone());
+            forms.push(endpoint);
         }
     }
     forms
 }
 
-fn bridged_with_origins<S: ScalarReadBridgeSide>(
-    premise: &Proposition,
-    facts: &[Proposition],
+fn bridge_scalar_reads<'a, S: ScalarReadBridgeSide<'a>>(
+    premise: &'a Proposition,
+    facts: &'a [Proposition],
     assumptions: &PureFactContext,
     exceeds_budget: fn(usize) -> bool,
 ) -> bool {
@@ -3743,36 +3732,39 @@ fn bridged_with_origins<S: ScalarReadBridgeSide>(
     let Some((start, goal)) = S::equality_sides(premise) else {
         return false;
     };
+    let edges: Vec<_> = facts
+        .iter()
+        .filter_map(S::equality_sides)
+        .filter(|(left, right)| left.scalar_read().is_some() || right.scalar_read().is_some())
+        .collect();
+    if bridged_by_load_variable_edges(start, goal, &edges, exceeds_budget) {
+        return true;
+    }
+    if exceeds_budget(facts.len()) {
+        return false;
+    }
     let mut origins = OriginsUnchanged::new(assumptions);
-    // Two load variables for one unchanged cell need no fact edge at all:
-    // when the premise equates them directly, the origins-unchanged proof is
-    // the whole content.
     if let (Some(start_variable), Some(goal_variable)) = (start.scalar_read(), goal.scalar_read())
         && origins.decide(&start_variable, &goal_variable)
     {
         return true;
     }
-    // One implicit hop only: restate the premise's load-variable endpoints as
-    // fact endpoints naming the same cell, with `OriginsUnchanged` providing
-    // the contextual evidence, then ask the plain fact-edge closure.
-    let endpoints: Vec<S> = facts
+
+    let endpoints: Vec<_> = edges
         .iter()
-        .filter_map(S::equality_sides)
-        .flat_map(|(left, right)| [left, right])
+        .flat_map(|&(left, right)| [left, right])
         .filter(|side| side.scalar_read().is_some())
         .collect();
-    let start_forms = origin_renamings(&start, &endpoints, &mut origins, exceeds_budget);
-    let goal_forms = origin_renamings(&goal, &endpoints, &mut origins, exceeds_budget);
-    for start_form in &start_forms {
-        for goal_form in &goal_forms {
+    let start_forms = origin_renamings(start, &endpoints, &mut origins, exceeds_budget);
+    let goal_forms = origin_renamings(goal, &endpoints, &mut origins, exceeds_budget);
+    for &start_form in &start_forms {
+        for &goal_form in &goal_forms {
             if exceeds_budget(1) {
                 return false;
             }
-            if start_form == goal_form {
-                return true;
-            }
-            let candidate = S::equality(start_form.clone(), goal_form.clone());
-            if bridged_by_load_variable_edges::<S>(&candidate, facts, exceeds_budget) {
+            if start_form == goal_form
+                || bridged_by_load_variable_edges(start_form, goal_form, &edges, exceeds_budget)
+            {
                 return true;
             }
         }
@@ -3780,8 +3772,6 @@ fn bridged_with_origins<S: ScalarReadBridgeSide>(
     false
 }
 
-/// A planner probe charges edge visits and origin comparisons to the active
-/// search budget. Its answer has no checking authority.
 pub(in crate::kernel) fn plan_load_variable_bridge(
     premise: &Proposition,
     facts: &[Proposition],
@@ -3803,13 +3793,7 @@ fn load_variable_bridge(
 ) -> bool {
     match premise {
         Proposition::ConditionIs(condition, true) if condition.pointer_offset_sides().is_some() => {
-            bridged_by_load_variable_edges::<AddressOffset>(premise, facts, exceeds_budget)
-                || bridged_with_origins::<AddressOffset>(
-                    premise,
-                    facts,
-                    assumptions,
-                    exceeds_budget,
-                )
+            bridge_scalar_reads::<&AddressOffset>(premise, facts, assumptions, exceeds_budget)
         }
         Proposition::ConditionIs(condition, true)
             if matches!(
@@ -3821,13 +3805,7 @@ fn load_variable_bridge(
                 ))
             ) =>
         {
-            bridged_by_load_variable_edges::<OldMachineTerm>(premise, facts, exceeds_budget)
-                || bridged_with_origins::<OldMachineTerm>(
-                    premise,
-                    facts,
-                    assumptions,
-                    exceeds_budget,
-                )
+            bridge_scalar_reads::<Word32BridgeSide>(premise, facts, assumptions, exceeds_budget)
         }
         _ => false,
     }
@@ -3859,7 +3837,7 @@ pub(crate) fn condition_bridged_fact_is_available(
 /// candidates are the facts sharing the required proposition's state-blind
 /// key, selected by one pass over the slice, as the exact slice checks beside
 /// it already do.
-pub(crate) fn condition_bridged_fact_is_available_among(
+pub fn condition_bridged_fact_is_available_among(
     required: &Proposition,
     facts: &(impl super::PropositionSource + ?Sized),
     assumptions: &PureFactContext,
@@ -3952,24 +3930,31 @@ fn separations_equal_modulo_proven_states(
         return false;
     };
     let ranges_equal = |left: &MemoryRange, right: &MemoryRange| {
-        // The state transport below proves signed 32-bit equalities only.
-        left == right
-            || (left.kind() == RangeIndexKind::Int32
-                && right.kind() == RangeIndexKind::Int32
-                && left.element_width() == right.element_width()
-                && left.base().base == right.base().base
-                && assumptions.offsets_equal_modulo_proven_states(
-                    &expand_offset_load_variables_shallow(&left.base().offset),
-                    &expand_offset_load_variables_shallow(&right.base().offset),
-                )
-                && assumptions.stored_conditions_equal_modulo_proven_states(
-                    &separation_endpoint_condition(left.retained_bounds().0),
-                    &separation_endpoint_condition(right.retained_bounds().0),
-                )
-                && assumptions.stored_conditions_equal_modulo_proven_states(
-                    &separation_endpoint_condition(left.retained_bounds().1),
-                    &separation_endpoint_condition(right.retained_bounds().1),
-                ))
+        if left == right {
+            return true;
+        }
+        if left.kind() != RangeIndexKind::Int32
+            || right.kind() != RangeIndexKind::Int32
+            || left.element_width() != right.element_width()
+            || left.base().base != right.base().base
+        {
+            return false;
+        }
+        let compare = || {
+            Some(
+                assumptions.offsets_equal_modulo_proven_states(
+                    &expand_offset_load_variables_shallow(&left.base().offset)?,
+                    &expand_offset_load_variables_shallow(&right.base().offset)?,
+                ) && assumptions.stored_conditions_equal_modulo_proven_states(
+                    &separation_endpoint_condition(left.retained_bounds().0)?,
+                    &separation_endpoint_condition(right.retained_bounds().0)?,
+                ) && assumptions.stored_conditions_equal_modulo_proven_states(
+                    &separation_endpoint_condition(left.retained_bounds().1)?,
+                    &separation_endpoint_condition(right.retained_bounds().1)?,
+                ),
+            )
+        };
+        compare() == Some(true)
     };
     ranges_equal(left_a, right_a) && ranges_equal(left_b, right_b)
         || ranges_equal(left_a, right_b) && ranges_equal(left_b, right_a)
@@ -3979,21 +3964,19 @@ fn separations_equal_modulo_proven_states(
 mod integer_reflexivity_tests {
     use super::*;
     use crate::kernel::proof::PureFactStore;
+    use crate::kernel::test_terms::{
+        int32_literal, int32_var, integer_observation, read_word, root_condition, shared_machine,
+    };
     use crate::kernel::{
         Address, AddressOffset, IntegerRangeFoldIndex, IntegerTerm, MachineIntegerType,
-        OldMachineTerm, SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
-        Variable,
+        SharedIntegerRangeEndpoint, SymbolicMemory, Variable,
     };
 
     #[test]
     fn integer_reflexivity_normalization_checks_polarity_and_exact_terms() {
         for term in [
             IntegerTerm::Variable(Variable(920)),
-            IntegerTerm::from_machine(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(Variable(920)),
-            )
-            .unwrap(),
+            integer_observation(MachineIntegerType::Int32, int32_var(Variable(920))).unwrap(),
         ] {
             let equal =
                 IntegerComparisonOperator::Equal.written(term.clone().into(), term.clone().into());
@@ -4040,8 +4023,8 @@ mod integer_reflexivity_tests {
 
     fn int32_index() -> IntegerRangeFoldIndex {
         IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
+            start: SharedIntegerRangeEndpoint::from_shared(int32_literal(0)).unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(int32_literal(2)).unwrap(),
         }
     }
 
@@ -4093,9 +4076,9 @@ mod integer_reflexivity_tests {
             left_item,
             IntegerTerm::add(
                 IntegerTerm::var(left_accumulator),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(shared_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::var(left_item),
+                    int32_var(left_item),
                 )),
             ),
         );
@@ -4105,9 +4088,9 @@ mod integer_reflexivity_tests {
             right_item,
             IntegerTerm::add(
                 IntegerTerm::var(right_accumulator),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(shared_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::var(right_item),
+                    int32_var(right_item),
                 )),
             ),
         );
@@ -4131,20 +4114,21 @@ mod integer_reflexivity_tests {
             let accumulator = Variable(seed);
             let item = Variable(seed + 1);
             let pointer = Address::new("listed-fold".into(), AddressOffset::constant(0))
-                .offset_by_typed_elements(OldMachineTerm::var(item), 4, false, false);
+                .offset_by_typed_elements(
+                    crate::kernel::MachineOperandView::Shared(&int32_var(item)),
+                    4,
+                    false,
+                    false,
+                );
             integer_fold(
                 int32_index(),
                 accumulator,
                 item,
                 IntegerTerm::add(
                     IntegerTerm::var(accumulator),
-                    IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                    IntegerTerm::Machine(shared_machine(
                         MachineIntegerType::Int32,
-                        crate::kernel::OldMachineTerm::read_named(
-                            ProgramPoint::at(memory),
-                            pointer,
-                            LoadKind::Int32,
-                        ),
+                        read_word(ProgramPoint::at(memory), pointer, LoadKind::Int32),
                     )),
                 ),
             )
@@ -4257,12 +4241,17 @@ mod integer_reflexivity_tests {
     #[test]
     fn ordinary_domain_still_supplies_a_legacy_normalization_query() {
         let _session = crate::kernel::VerificationSession::enter();
-        let condition = StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::add(
-                OldMachineTerm::var(Variable(975011)),
-                OldMachineTerm::var(Variable(975012)),
-            ),
-            OldMachineTerm::var(Variable(975013)),
+        let sum = crate::kernel::test_terms::folded_add(
+            int32_var(Variable(975011)),
+            int32_var(Variable(975012)),
+        );
+        let condition = StoredConditionTerm::machine_overflows_views(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [
+                MachineOperandView::Shared(&sum),
+                MachineOperandView::Shared(&int32_var(Variable(975013))),
+            ],
         );
         let goal = Proposition::condition_is(condition, false);
         let bounds =
@@ -4349,7 +4338,7 @@ mod integer_reflexivity_tests {
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(96_110),
-            Sort::ProgramPointer(ProgramType::Int32.ptr()),
+            Sort::for_pointer(ProgramType::Int32.ptr(), None).unwrap(),
             normalization_pointer_equality(&a, &b),
         );
         assert!(normalize_using_conditions(&quantified, &[], &facts).is_err());
@@ -4414,9 +4403,9 @@ mod integer_reflexivity_tests {
                 int32_index(),
                 accumulator,
                 item,
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(shared_machine(
                     MachineIntegerType::Int32,
-                    crate::kernel::OldMachineTerm::read_named(
+                    read_word(
                         ProgramPoint::at(memory),
                         pointer.clone(),
                         crate::kernel::LoadKind::Int32,
@@ -4488,11 +4477,11 @@ mod integer_reflexivity_tests {
 
     #[test]
     fn normalize_using_reverses_int32_equality_and_disequality() {
-        let left = OldMachineTerm::var(Variable(95_302));
-        let right = OldMachineTerm::var(Variable(95_303));
+        let left = int32_var(Variable(95_302));
+        let right = int32_var(Variable(95_303));
         for value in [true, false] {
             let premise = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [&left, &right],
@@ -4500,7 +4489,7 @@ mod integer_reflexivity_tests {
                 value,
             );
             let goal = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [&right, &left],
@@ -4542,9 +4531,9 @@ mod integer_reflexivity_tests {
         assert!(!normalizes_context_free(&equality));
 
         let integer_item = Variable(99_000);
-        let machine_item = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let machine_item = IntegerTerm::Machine(shared_machine(
             MachineIntegerType::Int32,
-            OldMachineTerm::var(integer_item),
+            int32_var(integer_item),
         ));
         let integer_bound = integer_fold(
             integer_index(),
@@ -4578,19 +4567,39 @@ mod integer_reflexivity_tests {
 #[cfg(test)]
 mod uint64_loop_tests {
     use super::*;
-    use crate::kernel::{OldMachineTerm, Proposition, Variable};
+    use crate::kernel::test_terms::root_condition::{
+        int64_equal, uint64_equal, uint64_less_equal, uint64_less_than,
+    };
+    use crate::kernel::test_terms::{machine_arithmetic, uint64_literal, uint64_var};
+    use crate::kernel::{Proposition, Variable};
+
+    /// The folding `uint64` sum, the root `uint64_add` builds.
+    fn uint64_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        machine_arithmetic(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add,
+            left,
+            right,
+        )
+    }
+
+    /// The folding `uint64` difference, the root `uint64_subtract` builds.
+    fn uint64_subtract(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        machine_arithmetic(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Subtract,
+            left,
+            right,
+        )
+    }
 
     #[test]
     fn uint64_equality_certificate_requires_both_order_premises() {
-        let a = OldMachineTerm::var(Variable(981001));
-        let b = OldMachineTerm::var(Variable(981002));
-        let goal =
-            Proposition::condition_is(StoredConditionTerm::int64_equal(a.clone(), b.clone()), true);
-        let le = Proposition::condition_is(
-            StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
-            true,
-        );
-        let not_lt = Proposition::condition_is(StoredConditionTerm::uint64_less_than(a, b), false);
+        let a = uint64_var(Variable(981001));
+        let b = uint64_var(Variable(981002));
+        let goal = Proposition::condition_is(int64_equal(a.clone(), b.clone()), true);
+        let le = Proposition::condition_is(uint64_less_equal(a.clone(), b.clone()), true);
+        let not_lt = Proposition::condition_is(uint64_less_than(a, b), false);
         let premises = [le, not_lt];
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
         normalize_using_conditions(&goal, &premises, &facts).unwrap();
@@ -4601,23 +4610,20 @@ mod uint64_loop_tests {
 
     #[test]
     fn uint64_subtraction_upper_bound_requires_no_wrap_and_the_upper_bound() {
-        let length = OldMachineTerm::var(Variable(981_011));
-        let removed = OldMachineTerm::var(Variable(981_012));
-        let upper = OldMachineTerm::var(Variable(981_013));
-        let difference = OldMachineTerm::written_binary(
+        let length = uint64_var(Variable(981_011));
+        let removed = uint64_var(Variable(981_012));
+        let upper = uint64_var(Variable(981_013));
+        let difference = crate::kernel::test_terms::binary(
             MachineIntegerType::UInt64,
             MachineBinaryOp::Subtract,
             length.clone(),
             removed.clone(),
         );
-        let condition = StoredConditionTerm::uint64_less_equal(difference, upper.clone());
+        let condition = uint64_less_equal(difference, upper.clone());
         let goal = Proposition::condition_is(condition.clone(), true);
         let premises = [
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(removed, length.clone()),
-                true,
-            ),
-            Proposition::condition_is(StoredConditionTerm::uint64_less_equal(length, upper), true),
+            Proposition::condition_is(uint64_less_equal(removed, length.clone()), true),
+            Proposition::condition_is(uint64_less_equal(length, upper), true),
         ];
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
         normalize_using_conditions(&goal, &premises, &facts).unwrap();
@@ -4645,14 +4651,10 @@ mod uint64_loop_tests {
             Some(true)
         );
         // A full-width subtrahend must not be truncated into an apparent zero.
-        let wrapped = OldMachineTerm::uint64_subtract(
-            OldMachineTerm::uint64_constant(1),
-            OldMachineTerm::uint64_constant(1u64 << 32),
-        );
+        let wrapped = uint64_subtract(uint64_literal(1), uint64_literal(1u64 << 32));
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::uint64_less_equal(wrapped, OldMachineTerm::uint64_constant(1),)
-                    .producer_view()
+                uint64_less_equal(wrapped, uint64_literal(1)).producer_view()
             ),
             Some(false)
         );
@@ -4660,31 +4662,22 @@ mod uint64_loop_tests {
 
     #[test]
     fn uint64_partial_restoration_requires_both_subtraction_and_addition_bounds() {
-        let whole = OldMachineTerm::var(Variable(981_021));
-        let removed = OldMachineTerm::var(Variable(981_022));
-        let restored = OldMachineTerm::var(Variable(981_023));
-        let upper = OldMachineTerm::var(Variable(981_024));
-        let difference = OldMachineTerm::uint64_subtract(whole.clone(), removed.clone());
+        let whole = uint64_var(Variable(981_021));
+        let removed = uint64_var(Variable(981_022));
+        let restored = uint64_var(Variable(981_023));
+        let upper = uint64_var(Variable(981_024));
+        let difference = uint64_subtract(whole.clone(), removed.clone());
         let premises = [
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(removed.clone(), whole.clone()),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(restored.clone(), removed),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(whole, upper.clone()),
-                true,
-            ),
+            Proposition::condition_is(uint64_less_equal(removed.clone(), whole.clone()), true),
+            Proposition::condition_is(uint64_less_equal(restored.clone(), removed), true),
+            Proposition::condition_is(uint64_less_equal(whole, upper.clone()), true),
         ];
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
         for sum in [
-            OldMachineTerm::uint64_add(difference.clone(), restored.clone()),
-            OldMachineTerm::uint64_add(restored, difference),
+            uint64_add(difference.clone(), restored.clone()),
+            uint64_add(restored, difference),
         ] {
-            let condition = StoredConditionTerm::uint64_less_equal(sum, upper.clone());
+            let condition = uint64_less_equal(sum, upper.clone());
             let goal = Proposition::condition_is(condition.clone(), true);
             normalize_using_conditions(&goal, &premises, &facts).unwrap();
             for omitted in 0..premises.len() {
@@ -4731,18 +4724,9 @@ mod wide_range_reader_tests {
     #[test]
     fn wide_separations_compare_structurally_without_signed_state_transport() {
         let base = Address::symbolic(Variable(984_800));
-        let wide = MemoryRange::new_wide(
-            base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
-            4,
-        );
-        let other = MemoryRange::new_wide(
-            base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(2 << 33),
-            4,
-        );
+        use crate::kernel::test_terms::{uint64_literal, uint64_range};
+        let wide = uint64_range(base.clone(), uint64_literal(0), uint64_literal(1 << 33), 4);
+        let other = uint64_range(base, uint64_literal(0), uint64_literal(2 << 33), 4);
         let separation = |range| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(range)),
             right: Box::new(Resource::Memory(wide.clone())),
@@ -4774,6 +4758,13 @@ mod range_width_state_tests {
         let (name, registered) = crate::kernel::eval::name_written_load(&selected);
         let name = KernelTerm::variable(KernelType::Program(format.program_type()), name);
         let one = KernelTerm::int32_literal(1);
+        // The same name under a non-arithmetic operator stays opaque.
+        let masked = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::BitwiseAnd,
+            [name.clone(), one.clone()],
+        );
+        assert_eq!(expand_load_variables_shallow(&masked), Some(masked));
         let index = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Subtract,
@@ -4786,7 +4777,7 @@ mod range_width_state_tests {
         );
 
         let exports = KernelTermExport::machine_export_count();
-        let expanded = expand_offset_load_variables_shallow(&offset);
+        let expanded = expand_offset_load_variables_shallow(&offset).unwrap();
         let OffsetView::Int32Scaled {
             index,
             byte_width: 4,
@@ -4807,7 +4798,7 @@ mod range_width_state_tests {
         assert_eq!(read.identity(), registered.identity());
         assert_eq!(read.written_read_parts(), registered.written_read_parts());
         assert!(!left.has_cached_machine_leaf());
-        let endpoint = separation_endpoint_condition(&bound);
+        let endpoint = separation_endpoint_condition(&bound).unwrap();
         let Some((MachineIntegerType::Int32, CompareRelation::Equal, [term, zero])) =
             endpoint.producer_view().comparison()
         else {
@@ -4833,15 +4824,8 @@ mod range_width_state_tests {
     #[test]
     fn separation_state_transport_keeps_element_widths() {
         let base = Address::symbolic(Variable(985_800));
-        let range = |width| {
-            MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 1u32.into(), width)
-        };
-        let right = MemoryRange::new_with_element_width(
-            base.offset_by_bytes(2),
-            0u32.into(),
-            1u32.into(),
-            1,
-        );
+        let range = |width| crate::kernel::test_terms::int32_width_range(base.clone(), 0, 1, width);
+        let right = crate::kernel::test_terms::int32_width_range(base.offset_by_bytes(2), 0, 1, 1);
         let separation = |width| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(range(width))),
             right: Box::new(Resource::Memory(right.clone())),
@@ -4866,23 +4850,24 @@ mod annotated_address_condition_tests {
 
     fn comparison_with_class(class: Option<CScalarClass>) -> StoredConditionTerm {
         let address = |id| {
-            OldMachineTerm::object_pointer_address(
-                Address::symbolic(Variable(id)),
+            KernelTerm::rewritten_integer_address(
+                MachineIntegerType::UInt64,
+                &Address::symbolic(Variable(id)),
                 class.map(CAccessClass::Scalar),
             )
         };
-        StoredConditionTerm::uint64_equal(address(981_020), address(981_021))
+        crate::kernel::test_terms::root_condition::uint64_equal(address(981_020), address(981_021))
     }
 
     fn choice(condition: crate::kernel::StoredConditionTerm, value: bool) -> Proposition {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::If {
-                    condition,
-                    then_term: Box::new(OldMachineTerm::constant(1)),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                },
-                OldMachineTerm::constant(u32::from(value)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::machine_if(
+                    &condition,
+                    crate::kernel::test_terms::int32_literal(1),
+                    crate::kernel::test_terms::int32_literal(0),
+                ),
+                crate::kernel::test_terms::int32_literal(u32::from(value)),
             ),
             true,
         )
@@ -4980,8 +4965,8 @@ mod annotated_address_condition_tests {
             use crate::kernel::effective_type::{CAccessClass, CScalarClass};
             let pointer = Address::new(
                 "annotated-address-target".into(),
-                AddressOffset::scale_int32(
-                    crate::kernel::OldMachineTerm::read_named(
+                crate::kernel::test_terms::scale_int32(
+                    crate::kernel::test_terms::read_word(
                         ProgramPoint::at(&memory),
                         cell.clone(),
                         LoadKind::Int32,
@@ -4995,12 +4980,13 @@ mod annotated_address_condition_tests {
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::object_pointer_address(
-                            pointer,
+                    crate::kernel::test_terms::root_condition::uint64_equal(
+                        KernelTerm::rewritten_integer_address(
+                            MachineIntegerType::UInt64,
+                            &pointer,
                             annotated.then_some(CAccessClass::Scalar(CScalarClass::Int)),
                         ),
-                        OldMachineTerm::integer_address(Address::new(
+                        crate::kernel::test_terms::integer_address(&Address::new(
                             "annotated-address-target".into(),
                             AddressOffset::constant(0),
                         )),
@@ -5073,21 +5059,25 @@ mod index_sum_offset_tests {
     use super::*;
     use crate::kernel::proof::PureFactStore;
 
-    pub(super) fn index(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    pub(super) fn index(id: u64) -> KernelTerm {
+        crate::kernel::test_terms::uint64_var(Variable(id))
     }
 
     pub(super) fn scaled(id: u64, byte_width: i64) -> AddressOffset {
-        AddressOffset::scaled_int64_node(index(id), byte_width, true)
+        crate::kernel::test_terms::scaled_int64_node(index(id), byte_width, true)
     }
 
     pub(super) fn observed(id: u64) -> IntegerTerm {
-        IntegerTerm::from_machine(MachineIntegerType::UInt64, index(id)).unwrap()
+        crate::kernel::test_terms::integer_observation(MachineIntegerType::UInt64, index(id))
+            .unwrap()
     }
 
     /// `base + shared... + prefix + suffix` against `base + shared... + total`.
     pub(super) fn address_goal(shared: u64, width: i64) -> Proposition {
-        let mut common = AddressOffset::scaled_int32_node(index(990_000), 1);
+        let mut common = crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::int32_var(Variable(990_000)),
+            1,
+        );
         for addend in 0..shared {
             common = AddressOffset::raw_add(common, scaled(991_000 + addend, 1));
         }
@@ -5122,9 +5112,14 @@ mod index_sum_offset_tests {
         // Cited premises only: the same fact, held but not cited, decides nothing.
         assert!(normalize_using_conditions(&address_goal(0, 4), &[], &facts).is_err());
         let native = Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
+            crate::kernel::test_terms::root_condition::uint64_equal(
                 index(3),
-                OldMachineTerm::uint64_add(index(1), index(2)),
+                crate::kernel::test_terms::machine_arithmetic(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Add,
+                    index(1),
+                    index(2),
+                ),
             ),
             true,
         );
@@ -5156,23 +5151,37 @@ mod index_sum_offset_tests {
 }
 
 /// Decide the supplied proposition without premise discovery.
-pub(crate) fn holds_by_lookup_or_decision(
-    context: &PureFactContext,
-    proposition: &Proposition,
-) -> bool {
-    if context.proves_exact(proposition) {
-        return true;
-    }
-    match proposition {
-        Proposition::ConditionIs(condition, value) => {
-            context.decide_boolean_operand(condition.producer_view()) == Some(*value)
+pub fn holds_by_lookup_or_decision(context: &PureFactContext, proposition: &Proposition) -> bool {
+    branch_fact_lookup(context)(proposition)
+}
+
+/// Check the alternatives of one split in a fixed context. Exact evidence
+/// belongs to each spelling separately. A Boolean decision (even unknown)
+/// belongs to the underlying operand and can serve either polarity.
+pub fn branch_fact_lookup(context: &PureFactContext) -> impl FnMut(&Proposition) -> bool + '_ {
+    let mut last = None;
+    move |proposition| {
+        if context.proves_exact(proposition) {
+            return true;
         }
-        Proposition::Not(body) => matches!(
-            body.as_ref(),
-            Proposition::ConditionIs(condition, value)
-                if context.decide_boolean_operand(condition.producer_view()) == Some(!*value)
-        ),
-        _ => false,
+        let (body, negated) = match proposition {
+            Proposition::Not(body) => (body.as_ref(), true),
+            other => (other, false),
+        };
+        let Proposition::ConditionIs(condition, value) = body else {
+            return false;
+        };
+        let view = condition.producer_view();
+        let id = view.root().id();
+        let decision = match last {
+            Some((previous, decision)) if previous == id => decision,
+            _ => {
+                let decision = context.decide_boolean_operand(view);
+                last = Some((id, decision));
+                decision
+            }
+        };
+        decision == Some(*value ^ negated)
     }
 }
 

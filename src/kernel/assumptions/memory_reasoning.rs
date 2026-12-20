@@ -1,23 +1,20 @@
 use super::*;
-use crate::kernel::binary_term;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::constant_u32;
+use crate::kernel::reasoning::element_count_from_byte_operand;
 use crate::kernel::{CompareRelation, MachineIntegerType, RangeIndexKind};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
-fn written_order_operand(
-    view: MachineOperandView<'_>,
-) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
-    view.read_source().or_else(|| {
-        let MachineOperandView::Shared(root) = view else {
-            return None;
-        };
-        crate::kernel::KernelTermExport::condition_machine_operand(root)
-            .ok()
-            .map(std::borrow::Cow::Owned)
-    })
+/// A root `int32` literal operand.
+fn int32_literal_root(value: u32) -> KernelTerm {
+    KernelTerm::written_machine_literal(MachineIntegerType::Int32, value.into())
 }
 
-#[cfg(test)]
+/// A root `uint64` literal operand.
+fn uint64_literal_root(value: u64) -> KernelTerm {
+    KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
+}
+
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PROOF_AWARE_POINTER_INDEX_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -145,17 +142,62 @@ fn endpoint_base_and_shift(term: MachineOperandView<'_>) -> (MachineOperandView<
 /// written from `0` — which is how a C contract usually writes one — from
 /// being a different kind of range to the rules than `p[a..b]` is.
 fn element_count_endpoints<'a>(
-    element_count: &'a OldMachineTerm,
-    zero: &'a OldMachineTerm,
-) -> (&'a OldMachineTerm, &'a OldMachineTerm) {
-    match element_count {
-        binary_term!(Int32, Subtract, end, start) => (start.as_ref(), end.as_ref()),
+    element_count: MachineOperandView<'a>,
+    zero: MachineOperandView<'a>,
+) -> (MachineOperandView<'a>, MachineOperandView<'a>) {
+    match element_count.binary() {
+        Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [end, start])) => (start, end),
         _ => (zero, element_count),
     }
 }
 
 /// Recover the selected 32-bit count. A width factor must have the signed
 /// literal spelling used when the byte product was constructed.
+/// A range bound [`PureFactContext::pointer_access_in_range`] reads: a
+/// held range's stored bound, read through its producer view, or a word a
+/// caller already holds.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum RangeBound<'a> {
+    Stored(&'a StoredMachineTerm),
+    View(MachineOperandView<'a>),
+}
+
+impl<'a> RangeBound<'a> {
+    pub(in crate::kernel) fn view(self) -> MachineOperandView<'a> {
+        match self {
+            Self::Stored(bound) => bound.operand_view(),
+            Self::View(view) => view,
+        }
+    }
+
+    /// The bound as a stored word, for a range built from it.
+    pub(in crate::kernel) fn stored(self) -> StoredMachineTerm {
+        match self {
+            Self::Stored(bound) => bound.clone(),
+            Self::View(view) => StoredMachineTerm::from_operand(view).expect("machine range bound"),
+        }
+    }
+
+    /// A signed 32-bit range's start bound.
+    #[track_caller]
+    pub(in crate::kernel) fn start_of(range: &'a MemoryRange) -> Self {
+        Self::Stored(Self::int32_bounds(range)[0])
+    }
+
+    /// A signed 32-bit range's end bound.
+    #[track_caller]
+    pub(in crate::kernel) fn end_of(range: &'a MemoryRange) -> Self {
+        Self::Stored(Self::int32_bounds(range)[1])
+    }
+
+    #[track_caller]
+    fn int32_bounds(range: &'a MemoryRange) -> [&'a StoredMachineTerm; 2] {
+        range
+            .int32_stored_bounds()
+            .expect("a signed 32-bit reader was given a wide memory range")
+    }
+}
+
 fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<StoredMachineTerm> {
     if width == 0 {
         return None;
@@ -179,17 +221,10 @@ fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<St
             .is_multiple_of(width)
             .then(|| (literal / width).into());
     };
-    match count {
-        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
-        MachineOperandView::Old(word) => Some(word.clone().into()),
-    }
+    StoredMachineTerm::from_operand(count)
 }
 
-/// The provisional read range supplied by an entry loadability premise.
-pub(crate) fn entry_loadability_read_range(
-    base: &Address,
-    bytes: &StoredMachineTerm,
-) -> MemoryRange {
+pub fn entry_loadability_read_range(base: &Address, bytes: &StoredMachineTerm) -> MemoryRange {
     let producer = bytes.producer_root();
     let bytes = producer
         .as_ref()
@@ -250,24 +285,21 @@ fn constant_element_count(element_count: MachineOperandView<'_>) -> Option<i64> 
 /// scaled once by an element width. Read only this expression, without facts
 /// or rewriting away the endpoints other range rules need. The cast and
 /// product use the span's own modular 32-bit arithmetic.
-fn structural_constant_byte_span(bytes: &OldMachineTerm) -> Option<u32> {
+fn structural_constant_byte_span(bytes: MachineOperandView<'_>) -> Option<u32> {
     crate::instrumentation::record_deterministic_work(1);
-    match bytes {
-        binary_term!(Int32, Multiply, left, right) => match (left.as_ref(), right.as_ref()) {
-            (count, literal_word) if let Some(width) = &literal_word.written_word32_bits() => {
-                constant_element_count(count.into())
-                    .map(|count| (count as u32).wrapping_mul(constant_u32(*width)))
+    match bytes.binary() {
+        Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) => {
+            if let Some(width) = right.written_word32_bits() {
+                constant_element_count(left)
+                    .map(|count| (count as u32).wrapping_mul(constant_u32(width)))
+            } else if let Some((MachineIntegerType::Int32, width)) = left.written_literal_bits() {
+                constant_element_count(right)
+                    .map(|count| (count as u32).wrapping_mul(constant_u32(width)))
+            } else {
+                None
             }
-            (literal_word, count)
-                if let Some((crate::kernel::MachineIntegerType::Int32, width)) =
-                    &literal_word.written_literal_bits() =>
-            {
-                constant_element_count(count.into())
-                    .map(|count| (count as u32).wrapping_mul(constant_u32(*width)))
-            }
-            _ => None,
-        },
-        _ => constant_element_count(bytes.into()).map(|count| count as u32),
+        }
+        _ => constant_element_count(bytes).map(|count| count as u32),
     }
 }
 
@@ -277,9 +309,9 @@ pub(in crate::kernel) fn signed_byte_sum_is_nonwrapping_views(
     sum: MachineOperandView<'_>,
     mut proves_signed_less_equal: impl FnMut(MachineOperandView<'_>, MachineOperandView<'_>) -> bool,
 ) -> bool {
-    let zero = OldMachineTerm::constant(0);
-    proves_signed_less_equal(MachineOperandView::Old(&zero), left)
-        && proves_signed_less_equal(MachineOperandView::Old(&zero), right)
+    let zero = int32_literal_root(0);
+    proves_signed_less_equal(MachineOperandView::Shared(&zero), left)
+        && proves_signed_less_equal(MachineOperandView::Shared(&zero), right)
         && proves_signed_less_equal(left, sum)
 }
 
@@ -524,24 +556,19 @@ impl PureFactContext {
         pointer: &Address,
         byte_width: u32,
     ) -> bool {
-        self.proves_memory_loadable(
-            memory,
-            point,
-            pointer,
-            &OldMachineTerm::constant(byte_width),
-        )
+        self.proves_memory_loadable(memory, point, pointer, &byte_width.into())
     }
 
     /// Carry a native liveness range, or a checked subrange, through
     /// memory states. Counts are compared as complete unsigned 64-bit
     /// values; this does not transport byte values. Retirement is checked at
     /// the evidence's address, just as for ordinary read ranges.
-    pub(crate) fn proves_native_memory_loadable(
+    pub fn proves_native_memory_loadable(
         &self,
         memory: &SymbolicMemory,
         point: &crate::kernel::program_point::PathLink,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: &StoredMachineTerm,
     ) -> bool {
         // Exact evidence is an indexed lookup even when its address holds
         // many other views. Choosing a different premise belongs to search.
@@ -550,21 +577,19 @@ impl PureFactContext {
             memory,
             point.clone(),
             base.clone(),
-            crate::kernel::StoredMachineTerm::new(
-                crate::kernel::MachineIntegerType::UInt64,
-                bytes.clone(),
-            ),
+            bytes.clone(),
             true,
         )) {
             return true;
         }
 
-        if bytes.uint64_as_const() == Some(0) {
+        let view = bytes.operand_view();
+        if view.uint64_constant() == Some(0) {
             return true;
         }
         // A constant count inside the base's own allocation is live by the
         // block rules the 32-bit prover uses; both read only that block.
-        if let Some(count) = bytes.uint64_as_const()
+        if let Some(count) = view.uint64_constant()
             && let Ok(count) = u32::try_from(count)
             && (memory.access_in_bounds(base, count)
                 || self.proves_access_from_memory_block(memory, base, count))
@@ -578,19 +603,14 @@ impl PureFactContext {
         let literal_cover = self
             .string_literal_loadable_span(memory, base)
             .filter(|(origin, _)| self.pointers_known_equal(base, origin))
-            .and_then(|(_, size)| size.as_const());
+            .and_then(|(_, size)| size.word32_constant());
         let narrow_cover = self
             .memory_loadable_exact_candidates_for_base(base)
             .filter_map(|fact| match fact {
                 Proposition::MemoryLoadable {
                     bytes, wide: false, ..
-                } => match bytes.old_form() {
-                    literal_word
-                        if let Some((crate::kernel::MachineIntegerType::Int32, held)) =
-                            &literal_word.written_literal_bits() =>
-                    {
-                        Some(constant_u32(*held))
-                    }
+                } => match bytes.operand_view().written_literal_bits() {
+                    Some((MachineIntegerType::Int32, held)) => Some(constant_u32(held)),
                     _ => None,
                 },
                 _ => None,
@@ -598,17 +618,18 @@ impl PureFactContext {
             .chain(literal_cover)
             .max();
         if let Some(held) = narrow_cover
-            && (bytes
-                .uint64_as_const()
+            && (view
+                .uint64_constant()
                 .is_some_and(|count| count <= u64::from(held))
                 || self.decide_boolean_operand(
-                    StoredConditionTerm::uint64_less_equal(
-                        bytes.clone(),
-                        OldMachineTerm::uint64_constant(u64::from(held)),
+                    StoredConditionTerm::unsigned_word64_order_views(
+                        CompareRelation::LessEqual,
+                        view,
+                        MachineOperandView::Shared(&uint64_literal_root(u64::from(held))),
                     )
                     .producer_view(),
                 ) == Some(true))
-            && self.proves_memory_loadable(memory, point, base, &OldMachineTerm::constant(held))
+            && self.proves_memory_loadable(memory, point, base, &held.into())
         {
             return true;
         }
@@ -627,11 +648,12 @@ impl PureFactContext {
                 };
                 crate::instrumentation::record_deterministic_work(1);
                 source_base == base
-                    && (source_bytes.old_form() == bytes
+                    && (source_bytes == bytes
                         || self.decide_boolean_operand(
-                            StoredConditionTerm::uint64_less_equal(
-                                bytes.clone(),
-                                source_bytes.old_form().clone(),
+                            StoredConditionTerm::unsigned_word64_order_views(
+                                CompareRelation::LessEqual,
+                                view,
+                                source_bytes.operand_view(),
                             )
                             .producer_view(),
                         ) == Some(true))
@@ -658,7 +680,7 @@ impl PureFactContext {
             let anchor = base.with_offset(offset);
             if self
                 .memory_loadable_exact_candidates_for_base(&anchor)
-                .any(|fact| self.native_loadable_subrange_from(fact, memory, base, bytes))
+                .any(|fact| self.native_loadable_subrange_from(fact, memory, base, view))
             {
                 return true;
             }
@@ -670,7 +692,7 @@ impl PureFactContext {
         let mut candidates = self.memory_loadable_candidates_for_base(base);
         let first = candidates.next();
         match (first, candidates.next()) {
-            (Some(source), None) => self.native_loadable_subrange_from(source, memory, base, bytes),
+            (Some(source), None) => self.native_loadable_subrange_from(source, memory, base, view),
             _ => false,
         }
     }
@@ -680,7 +702,7 @@ impl PureFactContext {
         fact: &Proposition,
         memory: &SymbolicMemory,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         let Proposition::MemoryLoadable {
@@ -706,7 +728,7 @@ impl PureFactContext {
             wide_index_comparison(
                 CompareRelation::LessEqual,
                 delta.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(i64::MAX as u64)),
+                MachineOperandView::Shared(&uint64_literal_root(i64::MAX as u64)),
             )
             .producer_view(),
         ) == Some(true)
@@ -718,7 +740,7 @@ impl PureFactContext {
                 )
                 .producer_view(),
             ) == Some(true)
-            && self.window_fits_after(delta.operand_view(), bytes, held.old_form())
+            && self.window_fits_after(delta.operand_view(), bytes, held.operand_view())
             && before.read_region_identity(source) == memory.read_region_identity(source)
             && memory_range_still_available(before, memory, source, self)
     }
@@ -729,47 +751,33 @@ impl PureFactContext {
     fn window_fits_after(
         &self,
         delta: MachineOperandView<'_>,
-        bytes: &OldMachineTerm,
-        held: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
+        held: MachineOperandView<'_>,
     ) -> bool {
-        let remaining = wide_index_binary(
-            MachineBinaryOp::Subtract,
-            MachineOperandView::Old(held),
-            delta,
-        );
+        let remaining = wide_index_binary(MachineBinaryOp::Subtract, held, delta);
         if self.decide_boolean_operand(
-            wide_index_comparison(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(bytes),
-                remaining.operand_view(),
-            )
-            .producer_view(),
+            wide_index_comparison(CompareRelation::LessEqual, bytes, remaining.operand_view())
+                .producer_view(),
         ) == Some(true)
         {
             return true;
         }
-        let OldMachineTerm::RetainedBinary {
-            op: MachineBinaryOp::Subtract,
-            format: MachineIntegerType::UInt64,
-            left: end,
-            right: start,
-        } = bytes
+        let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [end, start])) =
+            bytes.binary()
         else {
             return false;
         };
-        MachineOperandView::Old(start).retain(MachineIntegerType::UInt64)
-            == delta.retain(MachineIntegerType::UInt64)
+        start.retain(MachineIntegerType::UInt64) == delta.retain(MachineIntegerType::UInt64)
             && self.decide_boolean_operand(
-                wide_index_comparison(
-                    CompareRelation::LessEqual,
-                    delta,
-                    MachineOperandView::Old(end),
-                )
-                .producer_view(),
+                wide_index_comparison(CompareRelation::LessEqual, delta, end).producer_view(),
             ) == Some(true)
             && self.decide_boolean_operand(
-                StoredConditionTerm::uint64_less_equal(end.as_ref().clone(), held.clone())
-                    .producer_view(),
+                StoredConditionTerm::unsigned_word64_order_views(
+                    CompareRelation::LessEqual,
+                    end,
+                    held,
+                )
+                .producer_view(),
             ) == Some(true)
     }
 
@@ -778,7 +786,7 @@ impl PureFactContext {
         memory: &SymbolicMemory,
         point: &crate::kernel::program_point::PathLink,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: &StoredMachineTerm,
     ) -> bool {
         // The loadable prover is the one consumer of the extended DAG
         // bridging: a loadability fact carrying one memory state must
@@ -795,7 +803,7 @@ impl PureFactContext {
                     memory,
                     point.clone(),
                     base.clone(),
-                    bytes.clone().into(),
+                    bytes.clone(),
                     false,
                 ),
             );
@@ -808,7 +816,7 @@ impl PureFactContext {
         memory: &SymbolicMemory,
         point: &crate::kernel::program_point::PathLink,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: &StoredMachineTerm,
     ) -> bool {
         // Exact evidence is an indexed lookup even when its address holds
         // many other views. Choosing a different premise belongs to search.
@@ -817,7 +825,7 @@ impl PureFactContext {
             memory,
             point.clone(),
             base.clone(),
-            bytes.clone().into(),
+            bytes.clone(),
             false,
         )) {
             return true;
@@ -861,9 +869,9 @@ impl PureFactContext {
                 memory_range_still_available(range_memory, memory, range_base, self)
                     && self.proves_loadable_region_from_structural_range(
                         range_base,
-                        range_bytes.old_form(),
+                        range_bytes.operand_view(),
                         base,
-                        bytes,
+                        bytes.operand_view(),
                     )
             })
         {
@@ -896,7 +904,7 @@ impl PureFactContext {
                     return false;
                 };
                 let Some(elements) =
-                    crate::kernel::wide_loadable_element_count(range_bytes.old_form(), width)
+                    crate::kernel::wide_loadable_element_count(range_bytes.operand_view(), width)
                 else {
                     return false;
                 };
@@ -904,19 +912,23 @@ impl PureFactContext {
                 else {
                     return false;
                 };
-                let limit = OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width));
+                let limit = uint64_literal_root(i64::MAX as u64 / u64::from(width));
                 memory_range_still_available(range_memory, memory, range_base, self)
                     && self.decide_boolean_operand(
                         wide_index_comparison(
                             CompareRelation::LessThan,
                             index.operand_view(),
-                            MachineOperandView::Old(elements),
+                            elements,
                         )
                         .producer_view(),
                     ) == Some(true)
                     && self.decide_boolean_operand(
-                        StoredConditionTerm::uint64_less_equal(elements.clone(), limit)
-                            .producer_view(),
+                        StoredConditionTerm::unsigned_word64_order_views(
+                            CompareRelation::LessEqual,
+                            elements,
+                            MachineOperandView::Shared(&limit),
+                        )
+                        .producer_view(),
                     ) == Some(true)
             })
         {
@@ -955,7 +967,12 @@ impl PureFactContext {
             .collect::<Vec<_>>();
         ranges.sort_by_key(|(preferred, _, _)| !preferred);
         ranges.into_iter().any(|(_, range_base, range_bytes)| {
-            self.proves_loadable_region_from_range(range_base, range_bytes.old_form(), base, bytes)
+            self.proves_loadable_region_from_range(
+                range_base,
+                range_bytes.operand_view(),
+                base,
+                bytes.operand_view(),
+            )
         }) || bytes.as_const() == Some(4)
             && crate::kernel::api::contract_certification::quantified_int32_fact_certifies_loadable_cell(
                 self, memory, base,
@@ -970,7 +987,7 @@ impl PureFactContext {
         memory: &SymbolicMemory,
         point: &crate::kernel::program_point::PathLink,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: &StoredMachineTerm,
     ) -> Option<Vec<Proposition>> {
         let compatible_by_memory = |fact_memory: &SymbolicMemory, fact_base: &Address| {
             fact_memory == memory
@@ -997,20 +1014,24 @@ impl PureFactContext {
                     &fact_base.base,
                 ) == Some(true)
         };
-        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            let left = self.simplify_bitvector_under_assumptions(left);
-            let right = self.simplify_bitvector_under_assumptions(right);
+        let equal = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            let left =
+                self.simplify_machine_operand_under_assumptions(left, MachineIntegerType::Int32);
+            let right =
+                self.simplify_machine_operand_under_assumptions(right, MachineIntegerType::Int32);
             left == right
                 || self.decide_boolean_operand(
-                    StoredConditionTerm::from_written_machine_comparison(
+                    StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [&left, &right],
+                        [left.operand_view(), right.operand_view()],
                     )
                     .producer_view(),
                 ) == Some(true)
-                || crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                    &left, &right, self,
+                || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                    left.operand_view(),
+                    right.operand_view(),
+                    self,
                 )
         };
         let mut regions = self
@@ -1070,7 +1091,7 @@ impl PureFactContext {
                 || shared_pointer_byte_offset_from_base(prefix_base, &base).is_some_and(|offset| {
                     self.byte_operands_equal(
                         offset.operand_view(),
-                        MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        MachineOperandView::Shared(&int32_literal_root(0)),
                     )
                 });
             if !prefix_starts_at_goal {
@@ -1082,8 +1103,12 @@ impl PureFactContext {
                 .as_const()
                 .map(|width| base.offset_by_bytes(width))
                 .or_else(|| {
-                    int32_element_count_from_bytes(prefix_bytes.old_form())
-                        .map(|count| base.offset_by_int32_elements(count))
+                    element_count_from_byte_operand(prefix_bytes.operand_view(), 4).map(|count| {
+                        base.offset_by_shared_elements(
+                            MachineOperandView::Shared(&count).retain(MachineIntegerType::Int32),
+                            4,
+                        )
+                    })
                 });
             let Some(endpoint) = endpoint else {
                 continue;
@@ -1150,31 +1175,45 @@ impl PureFactContext {
                 };
                 let byte_concatenation = byte_adjacent
                     && equal(
-                        bytes,
-                        &OldMachineTerm::add(
-                            prefix_bytes.old_form().clone(),
-                            suffix_bytes.old_form().clone(),
-                        ),
+                        bytes.operand_view(),
+                        index_binary(
+                            MachineBinaryOp::Add,
+                            prefix_bytes.operand_view(),
+                            suffix_bytes.operand_view(),
+                        )
+                        .operand_view(),
                     );
-                let element_concatenation = int32_element_count_from_bytes(prefix_bytes.old_form())
-                    .zip(int32_element_count_from_bytes(suffix_bytes.old_form()))
-                    .zip(int32_element_count_from_bytes(bytes))
-                    .is_some_and(|((prefix_count, suffix_count), goal_count)| {
-                        if !self.assumed_span_covers_its_element_count((&prefix_count).into(), 4)
-                            || !self
-                                .assumed_span_covers_its_element_count((&suffix_count).into(), 4)
-                        {
-                            return false;
-                        }
-                        let expected_suffix = base.offset_by_int32_elements(prefix_count.clone());
-                        (suffix_base == &expected_suffix
+                let element_concatenation =
+                    element_count_from_byte_operand(prefix_bytes.operand_view(), 4)
+                        .zip(element_count_from_byte_operand(
+                            suffix_bytes.operand_view(),
+                            4,
+                        ))
+                        .zip(element_count_from_byte_operand(bytes.operand_view(), 4))
+                        .is_some_and(|((prefix_count, suffix_count), goal_count)| {
+                            let prefix_count = MachineOperandView::Shared(&prefix_count);
+                            let suffix_count = MachineOperandView::Shared(&suffix_count);
+                            if !self.assumed_span_covers_its_element_count(prefix_count, 4)
+                                || !self.assumed_span_covers_its_element_count(suffix_count, 4)
+                            {
+                                return false;
+                            }
+                            let expected_suffix = base.offset_by_shared_elements(
+                                prefix_count.retain(MachineIntegerType::Int32),
+                                4,
+                            );
+                            (suffix_base == &expected_suffix
                         || crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
                             suffix_base,
                             &expected_suffix,
                             self,
                         ))
-                        && equal(&goal_count, &OldMachineTerm::add(prefix_count, suffix_count))
-                    });
+                        && equal(
+                            MachineOperandView::Shared(&goal_count),
+                            index_binary(MachineBinaryOp::Add, prefix_count, suffix_count)
+                                .operand_view(),
+                        )
+                        });
                 if byte_concatenation || element_concatenation {
                     return Some(
                         [*prefix_fact, *suffix_fact]
@@ -1194,7 +1233,7 @@ impl PureFactContext {
         memory: &SymbolicMemory,
         point: &crate::kernel::program_point::PathLink,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: &StoredMachineTerm,
     ) -> bool {
         // Exact evidence is an indexed lookup even when its address holds
         // many other views. Choosing a different premise belongs to search.
@@ -1203,7 +1242,7 @@ impl PureFactContext {
             memory,
             point.clone(),
             base.clone(),
-            bytes.clone().into(),
+            bytes.clone(),
             false,
         )) {
             return true;
@@ -1216,7 +1255,12 @@ impl PureFactContext {
             return true;
         }
         if let Some((origin, extent)) = self.string_literal_loadable_span(memory, base)
-            && self.proves_loadable_region_from_structural_range(&origin, extent, base, bytes)
+            && self.proves_loadable_region_from_structural_range(
+                &origin,
+                extent,
+                base,
+                bytes.operand_view(),
+            )
         {
             return true;
         }
@@ -1244,9 +1288,9 @@ impl PureFactContext {
                 }
                 if self.same_base_and_loadable_span_match(
                     range_base,
-                    range_bytes.old_form(),
+                    range_bytes.operand_view(),
                     base,
-                    bytes,
+                    bytes.operand_view(),
                 ) {
                     return true;
                 }
@@ -1254,19 +1298,19 @@ impl PureFactContext {
                     return false;
                 };
                 let Some(element_count) =
-                    element_count_from_bytes(range_bytes.old_form(), byte_width)
+                    element_count_from_byte_operand(range_bytes.operand_view(), byte_width)
                 else {
                     return false;
                 };
-                if !self.assumed_span_covers_its_element_count((&element_count).into(), byte_width)
-                {
+                let element_count = MachineOperandView::Shared(&element_count);
+                if !self.assumed_span_covers_its_element_count(element_count, byte_width) {
                     return false;
                 }
                 pointer_in_range_for_memory_resolution(
                     base,
                     range_base,
-                    &OldMachineTerm::constant(0),
-                    &element_count,
+                    MachineOperandView::Shared(&int32_literal_root(0)),
+                    element_count,
                     byte_width,
                     self,
                 )
@@ -1279,7 +1323,7 @@ impl PureFactContext {
         &self,
         memory: &'m SymbolicMemory,
         base: &Address,
-    ) -> Option<(Address, &'m OldMachineTerm)> {
+    ) -> Option<(Address, MachineOperandView<'m>)> {
         let block = if matches!(base.base, AddressBase::StringLiteral { .. }) {
             base.base.clone()
         } else {
@@ -1294,20 +1338,18 @@ impl PureFactContext {
             .filter(|entry| entry.is_read_only())?;
         Some((
             Address::new(block, AddressOffset::constant(0)),
-            extent.size(),
+            extent.allocation_size().byte_operand(),
         ))
     }
 
     fn nonwrapping_signed_byte_sum_end(
         &self,
         left: MachineOperandView<'_>,
-        right: &OldMachineTerm,
+        right: MachineOperandView<'_>,
     ) -> Option<SharedMachineIntegerTerm> {
         let left = self.simplify_machine_operand_under_assumptions(left, MachineIntegerType::Int32);
-        let right = self.simplify_machine_operand_under_assumptions(
-            MachineOperandView::Old(right),
-            MachineIntegerType::Int32,
-        );
+        let right =
+            self.simplify_machine_operand_under_assumptions(right, MachineIntegerType::Int32);
         let sum = self.simplify_machine_operand_under_assumptions(
             index_binary(
                 MachineBinaryOp::Add,
@@ -1351,15 +1393,15 @@ impl PureFactContext {
     fn same_base_and_loadable_span_match(
         &self,
         range_base: &Address,
-        range_bytes: &OldMachineTerm,
+        range_bytes: MachineOperandView<'_>,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
     ) -> bool {
         range_base == base
             && (structural_constant_byte_span(range_bytes)
                 .zip(structural_constant_byte_span(bytes))
                 .is_some_and(|(left, right)| left == right)
-                || crate::kernel::reasoning::int32_values_proven_equal_for_memory_resolution(
+                || crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
                     range_bytes,
                     bytes,
                     self,
@@ -1369,9 +1411,9 @@ impl PureFactContext {
     fn proves_loadable_region_from_structural_range(
         &self,
         range_base: &Address,
-        range_bytes: &OldMachineTerm,
+        range_bytes: MachineOperandView<'_>,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
     ) -> bool {
         if base.blocks_proven_distinct(range_base) {
             return false;
@@ -1382,7 +1424,7 @@ impl PureFactContext {
         if self.same_base_and_loadable_span_match(range_base, range_bytes, base, bytes) {
             return true;
         }
-        if let Some(byte_width) = bytes.as_const()
+        if let Some(byte_width) = bytes.word32_constant()
             // A 64-bit index keeps its own form in the pointer; against
             // this 32-bit count it is read as one where it is proved to fit.
             && let Some(index) = base
@@ -1394,23 +1436,27 @@ impl PureFactContext {
                         self,
                     )
                 })
-            && let Some(element_count) = element_count_from_bytes(range_bytes, byte_width)
+            && let Some(element_count) = element_count_from_byte_operand(range_bytes, byte_width)
             // Every branch below reads the assumed span as `element_count`
             // elements and compares an index against it in signed arithmetic.
             // That reading is the fact's meaning only while the span is a
             // valid byte span; a wrapped one covers fewer bytes than its
             // count claims, and the cell would come from nothing.
-            && self.assumed_span_covers_its_element_count((&element_count).into(), byte_width)
+            && self.assumed_span_covers_its_element_count(
+                MachineOperandView::Shared(&element_count),
+                byte_width,
+            )
         {
+            let element_count = MachineOperandView::Shared(&element_count);
             let lower = index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&int32_literal_root(0)),
                 index.operand_view(),
             );
             let upper = index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
-                MachineOperandView::Old(&element_count),
+                element_count,
             );
             if self.selected_stored_comparison_value(&lower) == Some(true)
                 && self.selected_stored_comparison_value(&upper) == Some(true)
@@ -1420,15 +1466,11 @@ impl PureFactContext {
             if let Some(index_constant) =
                 super::exact_signed_constant_view(index.operand_view(), self)
             {
-                if let Some(element_count) = signed_bitvector_constant(&element_count) {
+                if let Some(element_count) = signed_index_constant(element_count) {
                     return 0 <= index_constant && index_constant < element_count;
                 }
                 if 0 <= index_constant
-                    && self.has_exact_order_path_views(
-                        index.operand_view(),
-                        MachineOperandView::Old(&element_count),
-                        true,
-                    )
+                    && self.has_exact_order_path_views(index.operand_view(), element_count, true)
                 {
                     return true;
                 }
@@ -1439,18 +1481,16 @@ impl PureFactContext {
                     MachineBinaryOp::Subtract,
                     [target_index, range_start],
                 )),
-                binary_term!(Int32, Subtract, range_end, count_start),
-            ) = (index.operand_view().binary(), &element_count)
+                Some((
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Subtract,
+                    [range_end, count_start],
+                )),
+            ) = (index.operand_view().binary(), element_count.binary())
                 && checked_scalar_facts::ScalarOperandKey::new(range_start)
-                    == checked_scalar_facts::ScalarOperandKey::new(MachineOperandView::Old(
-                        count_start,
-                    ))
+                    == checked_scalar_facts::ScalarOperandKey::new(count_start)
                 && self.has_exact_order_path_views(range_start, target_index, false)
-                && self.has_exact_order_path_views(
-                    target_index,
-                    MachineOperandView::Old(range_end),
-                    true,
-                )
+                && self.has_exact_order_path_views(target_index, range_end, true)
             {
                 return true;
             }
@@ -1471,7 +1511,7 @@ impl PureFactContext {
             index_comparison(
                 CompareRelation::LessEqual,
                 access_end.operand_view(),
-                MachineOperandView::Old(range_bytes),
+                range_bytes,
             )
             .producer_view(),
         ) == Some(true)
@@ -1505,11 +1545,11 @@ impl PureFactContext {
     /// another rather than between two term shapes.
     ///
     /// Soundness, in the arithmetic the terms are actually written in. An
-    /// span is a `OldMachineTerm`: `(b - a) * w` is modular, so reading the
+    /// span is a 32-bit machine word: `(b - a) * w` is modular, so reading the
     /// fact as "the elements `a..b`" is only legitimate while that product is
     /// the true count of bytes. The rule therefore requires the assumed fact's
     /// own byte-count guards —
-    /// [`crate::kernel::memory_range_byte_count_span`], the one definition
+    /// [`crate::kernel::memory_range_byte_count_span_views`], the one definition
     /// of "this element range is a valid 32-bit byte span": `a <= b` signed,
     /// and `(b - a) <= u32::MAX / w` unsigned. With those established,
     /// `0 <= b - a` and `(b - a) * w` does not wrap, so the fact's span is
@@ -1543,9 +1583,9 @@ impl PureFactContext {
     fn proves_loadable_subrange_by_element_endpoints(
         &self,
         range_base: &Address,
-        range_bytes: &OldMachineTerm,
+        range_bytes: MachineOperandView<'_>,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
     ) -> bool {
         if crate::kernel::assumptions::reasoning_interrupted() {
             return false;
@@ -1563,8 +1603,8 @@ impl PureFactContext {
             return false;
         }
         let (Some(goal_count), Some(range_count)) = (
-            element_count_from_bytes(bytes, element_width),
-            element_count_from_bytes(range_bytes, element_width),
+            element_count_from_byte_operand(bytes, element_width),
+            element_count_from_byte_operand(range_bytes, element_width),
         ) else {
             return false;
         };
@@ -1572,9 +1612,12 @@ impl PureFactContext {
         else {
             return false;
         };
-        let zero = OldMachineTerm::constant(0);
-        let (goal_start, goal_end) = element_count_endpoints(&goal_count, &zero);
-        let (range_start, range_end) = element_count_endpoints(&range_count, &zero);
+        let zero = int32_literal_root(0);
+        let zero = MachineOperandView::Shared(&zero);
+        let (goal_start, goal_end) =
+            element_count_endpoints(MachineOperandView::Shared(&goal_count), zero);
+        let (range_start, range_end) =
+            element_count_endpoints(MachineOperandView::Shared(&range_count), zero);
         crate::instrumentation::record_deterministic_work(1);
         // The goal's own byte count names its endpoints; the pointer offset
         // must agree that its start element is the fact's start advanced by
@@ -1583,26 +1626,18 @@ impl PureFactContext {
         // same folding constructor the endpoints are read back through, so
         // asking for the difference itself asks the one question in the one
         // spelling both sides already have.
-        let offset_agrees = index
-            == index_binary(
-                MachineBinaryOp::Subtract,
-                MachineOperandView::Old(goal_start),
-                MachineOperandView::Old(range_start),
-            );
+        let offset_agrees =
+            index == index_binary(MachineBinaryOp::Subtract, goal_start, range_start);
         offset_agrees
-            && self.proves_element_endpoint_order(range_start, goal_start)
-            && self.proves_element_endpoint_order(goal_start, goal_end)
-            && self.proves_element_endpoint_order(goal_end, range_end)
-            && self.assumed_range_is_a_valid_byte_span(
-                range_start.into(),
-                range_end.into(),
-                element_width,
-            )
+            && self.proves_element_endpoint_order_views(range_start, goal_start)
+            && self.proves_element_endpoint_order_views(goal_start, goal_end)
+            && self.proves_element_endpoint_order_views(goal_end, range_end)
+            && self.assumed_range_is_a_valid_byte_span(range_start, range_end, element_width)
     }
 
     /// Whether the assumed range is established here to be a valid 32-bit byte
     /// span — the side condition
-    /// [`crate::kernel::memory_range_byte_count_span`] states wherever a
+    /// [`crate::kernel::memory_range_byte_count_span_views`] states wherever a
     /// contract supplies a range.
     ///
     /// Constant endpoints are decided by that shared definition, so a constant
@@ -1615,7 +1650,7 @@ impl PureFactContext {
     /// an unsigned comparison, and Click's surface has no unsigned comparison
     /// to write it with; these two signed facts imply it and a proof can state
     /// both, which is the spelling
-    /// [`crate::kernel::memory_range_element_count_guards`] states them in.
+    /// [`crate::kernel::memory_range_element_count_guard_views`] states them in.
     /// `0 <= b - a` is the load-bearing one: without it `a = INT_MIN`,
     /// `b = INT_MAX` satisfies `a <= b` and `b - a <= limit` while `b - a` is
     /// really `-1` and the span has wrapped.
@@ -1696,7 +1731,7 @@ impl PureFactContext {
             return true;
         }
         self.assumed_range_is_a_valid_byte_span(
-            (&OldMachineTerm::constant(0)).into(),
+            MachineOperandView::Shared(&int32_literal_root(0)),
             element_count,
             element_width,
         )
@@ -1707,26 +1742,32 @@ impl PureFactContext {
     ///
     /// This is what an affine constant difference needs before it may be read
     /// as an order. [`crate::kernel::assumptions::affine_bitvector_difference_constant`]
-    /// works in `i64` while the endpoints are modular `OldMachineTerm`s, so
+    /// works in `i64` while the endpoints are modular 32-bit words, so
     /// its result is the true difference only modulo `2^32`; a residue is
     /// outside the range exactly when it is at least the range's element
     /// count, and that comparison needs the count bounded.
     ///
     /// The bound comes from the one shared definition of a valid 32-bit byte
-    /// span, [`crate::kernel::memory_range_element_count_guards`]. Its
+    /// span, [`crate::kernel::memory_range_element_count_guard_views`]. Its
     /// signed `0 <= count` half is the load-bearing one here: it pins the
     /// count below `2^31`, whatever the element width. The width's own
     /// element-count limit tightens it where that limit constrains an `int32`
     /// count at all — for four-byte elements to `1073741823`.
     pub(super) fn established_range_element_count_bound(
         &self,
-        start: &OldMachineTerm,
-        end: &OldMachineTerm,
+        start: RangeBound<'_>,
+        end: RangeBound<'_>,
         element_width: u32,
     ) -> Option<i64> {
         crate::instrumentation::record_deterministic_work(1);
-        let count = OldMachineTerm::subtract(end.clone(), start.clone());
-        let guards = crate::kernel::memory_range_element_count_guards(count, element_width);
+        let count = KernelTerm::machine_subtract_folded32(
+            MachineIntegerType::Int32,
+            [end.view(), start.view()],
+        );
+        let guards = crate::kernel::memory_range_element_count_guard_views(
+            MachineOperandView::Shared(&count),
+            element_width,
+        );
         guards
             .iter()
             .all(|guard| self.proves_element_count_guard(guard))
@@ -1741,9 +1782,9 @@ impl PureFactContext {
     fn proves_element_count_guard(&self, guard: &Proposition) -> bool {
         if let Proposition::ConditionIs(condition, true) = guard
             && let Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, upper])) =
-                condition.written_comparison_operands()
+                condition.producer_view().comparison()
         {
-            return self.proves_element_endpoint_order(lower, upper);
+            return self.proves_element_endpoint_order_views(lower, upper);
         }
         self.proves_exact(guard)
     }
@@ -1752,17 +1793,6 @@ impl PureFactContext {
     /// loadability rules already use: identical terms, two constants, an
     /// exact assumed comparison, or the bounded order-fact walk. A strict
     /// path also answers the non-strict question.
-    pub(super) fn proves_element_endpoint_order(
-        &self,
-        lower: &OldMachineTerm,
-        upper: &OldMachineTerm,
-    ) -> bool {
-        self.proves_element_endpoint_order_views(
-            MachineOperandView::Old(lower),
-            MachineOperandView::Old(upper),
-        )
-    }
-
     pub(in crate::kernel) fn proves_element_endpoint_order_views(
         &self,
         lower: MachineOperandView<'_>,
@@ -1814,7 +1844,7 @@ impl PureFactContext {
             return false;
         };
         self.proves_element_endpoint_order_views(
-            MachineOperandView::Old(&OldMachineTerm::constant(shifted as u32)),
+            MachineOperandView::Shared(&int32_literal_root(shifted as u32)),
             base,
         )
     }
@@ -1822,15 +1852,15 @@ impl PureFactContext {
     pub(in crate::kernel) fn proves_loadable_region_from_range(
         &self,
         range_base: &Address,
-        range_bytes: &OldMachineTerm,
+        range_bytes: MachineOperandView<'_>,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
     ) -> bool {
         if self.same_base_and_loadable_span_match(range_base, range_bytes, base, bytes) {
             return true;
         }
 
-        if let Some(byte_width) = bytes.as_const()
+        if let Some(byte_width) = bytes.word32_constant()
             && self.proves_loadable_cell_from_region(range_base, range_bytes, base, byte_width)
         {
             return true;
@@ -1846,7 +1876,7 @@ impl PureFactContext {
                 index_comparison(
                     CompareRelation::LessEqual,
                     access_end.operand_view(),
-                    MachineOperandView::Old(range_bytes),
+                    range_bytes,
                 )
                 .producer_view(),
             ) == Some(true);
@@ -1870,7 +1900,7 @@ impl PureFactContext {
             return false;
         };
         let base = pointer.with_offset(AddressOffset::constant(0));
-        self.proves_loadable_cell_from_region_views(&base, bytes, pointer, byte_width)
+        self.proves_loadable_cell_from_region(&base, bytes, pointer, byte_width)
     }
 
     /// Coverage through an element count whose byte span has its validity
@@ -1899,7 +1929,7 @@ impl PureFactContext {
         {
             let lower_condition = index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&int32_literal_root(0)),
                 index.operand_view(),
             );
             let upper_condition = index_comparison(
@@ -2010,7 +2040,7 @@ impl PureFactContext {
             return false;
         }
         if !holds(
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            MachineOperandView::Shared(&int32_literal_root(0)),
             index.operand_view(),
             false,
         ) || !holds(index.operand_view(), element_count.operand_view(), true)
@@ -2028,28 +2058,13 @@ impl PureFactContext {
         let within = base.with_offset(rest);
         self.proves_loadable_cell_from_region(
             &element,
-            &OldMachineTerm::constant(stride),
+            MachineOperandView::Shared(&int32_literal_root(stride)),
             &within,
             byte_width,
         )
     }
 
     pub(in crate::kernel) fn proves_loadable_cell_from_region(
-        &self,
-        base: &Address,
-        bytes: &OldMachineTerm,
-        pointer: &Address,
-        byte_width: u32,
-    ) -> bool {
-        self.proves_loadable_cell_from_region_views(
-            base,
-            MachineOperandView::Old(bytes),
-            pointer,
-            byte_width,
-        )
-    }
-
-    fn proves_loadable_cell_from_region_views(
         &self,
         base: &Address,
         bytes: MachineOperandView<'_>,
@@ -2071,10 +2086,11 @@ impl PureFactContext {
         }
 
         if let Some(byte_offset) = shared_pointer_byte_offset_from_base(pointer, base) {
-            let byte_width = OldMachineTerm::constant(byte_width);
-            let Some(access_end) =
-                self.nonwrapping_signed_byte_sum_end(byte_offset.operand_view(), &byte_width)
-            else {
+            let byte_width = int32_literal_root(byte_width);
+            let Some(access_end) = self.nonwrapping_signed_byte_sum_end(
+                byte_offset.operand_view(),
+                MachineOperandView::Shared(&byte_width),
+            ) else {
                 return false;
             };
             return self.decide_boolean_operand(
@@ -2275,16 +2291,9 @@ impl PureFactContext {
             })
     }
 
-    /// Whether ownership alone keeps an access of `bytes` at `pointer` off a
-    /// store's written bytes: some composition owns the write through one
-    /// member and every byte of this access through a different one.
-    ///
-    /// This is the partition law of a valid composition, the one
-    /// [`crate::kernel::memory_history::owned_composition_store_separated_evidence`]
-    /// and [`Self::composition_separated_members`] already apply; only the
-    /// route to the two members differs. Both memberships
-    /// are full, assumption-checked containments of the whole access, not
-    /// of its first element, and the same guards apply: the two addresses
+    /// A store writes through an owned member. A different member of the
+    /// same composition can protect the read through ownership or a checked
+    /// borrow. Both members must cover the complete accesses. The addresses
     /// must not be proven equal, and ranges whose distinct base spellings
     /// were later proven equal must not overlap. A written base nominates
     /// at most one member, using the access offset when several constant
@@ -2345,7 +2354,7 @@ impl PureFactContext {
             .find(|(resources, write_entry, write_range)| {
                 spellings.iter().any(|(base, access)| {
                     resources
-                        .store_member_at_base(base, access)
+                        .store_read_member_at_base(base, access)
                         .is_some_and(|(entry, range)| {
                             entry != *write_entry
                                 && self.access_held_by_range(access, bytes, range)
@@ -2570,8 +2579,8 @@ impl PureFactContext {
             self.pointer_in_range_with_width(
                 pointer,
                 range.base(),
-                range.start(),
-                range.end(),
+                RangeBound::start_of(range),
+                RangeBound::end_of(range),
                 width,
             )
         };
@@ -2579,7 +2588,11 @@ impl PureFactContext {
         if contains(pointer)
             && (elements == 1
                 || contains(
-                    &pointer.offset_by_elements(OldMachineTerm::constant(elements - 1), width),
+                    &pointer.offset_by_shared_elements(
+                        MachineOperandView::Shared(&int32_literal_root(elements - 1))
+                            .retain(MachineIntegerType::Int32),
+                        width,
+                    ),
                 ))
         {
             return true;
@@ -2590,8 +2603,13 @@ impl PureFactContext {
         range.constant_start() == Some(0)
             && self.proves_cell_within_strided_region(
                 range.base(),
-                (&OldMachineTerm::multiply(range.end().clone(), OldMachineTerm::constant(width)))
-                    .into(),
+                MachineOperandView::Shared(&KernelTerm::machine_multiply_folded32(
+                    MachineIntegerType::Int32,
+                    [
+                        range.end_operand(),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(width)),
+                    ],
+                )),
                 pointer,
                 bytes,
                 &|left, right, strict| {
@@ -2666,7 +2684,11 @@ impl PureFactContext {
         contains(pointer)
             && (elements == 1
                 || contains(
-                    &pointer.offset_by_elements(OldMachineTerm::constant(elements - 1), width),
+                    &pointer.offset_by_shared_elements(
+                        MachineOperandView::Shared(&int32_literal_root(elements - 1))
+                            .retain(MachineIntegerType::Int32),
+                        width,
+                    ),
                 ))
     }
 
@@ -2686,8 +2708,8 @@ impl PureFactContext {
             self.pointer_in_range_by_shallow_fact_graph_with_width(
                 pointer,
                 range.base(),
-                range.start(),
-                range.end(),
+                RangeBound::start_of(range),
+                RangeBound::end_of(range),
                 range.element_width(),
             )
         };
@@ -2733,8 +2755,8 @@ impl PureFactContext {
         &self,
         pointer: &Address,
         base: &Address,
-        start: &OldMachineTerm,
-        end: &OldMachineTerm,
+        start: RangeBound<'_>,
+        end: RangeBound<'_>,
         element_width: u32,
     ) -> bool {
         if pointer_in_range_shallow(pointer, base, start, end, element_width, Some(self)) {
@@ -2768,27 +2790,23 @@ impl PureFactContext {
         if let Some(index) = delta.as_index_term()
             && self.selected_stored_comparison_value(&index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(start),
+                start.view(),
                 index.operand_view(),
             )) == Some(true)
             && self.selected_stored_comparison_value(&index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
-                MachineOperandView::Old(end),
+                end.view(),
             )) == Some(true)
         {
             return true;
         }
-        let Some(count) = affine_range_element_count(start, end) else {
+        let Some(count) = affine_range_element_count_views(start.view(), end.view()) else {
             return false;
         };
-        exact_affine_index_difference_views(
-            delta.index.operand_view(),
-            MachineOperandView::Old(start),
-            Some(self),
-        )
-        .and_then(|difference| difference.checked_add(delta.constant))
-        .is_some_and(|offset| 0 <= offset && offset < count)
+        exact_affine_index_difference_views(delta.index.operand_view(), start.view(), Some(self))
+            .and_then(|difference| difference.checked_add(delta.constant))
+            .is_some_and(|offset| 0 <= offset && offset < count)
     }
 
     /// One indexed explicit-fact step beyond structural containment. This is
@@ -2821,7 +2839,7 @@ impl PureFactContext {
                     shared_element_index_from_offset(left, range.element_width())
                 }
                 _ if offset_matches(&pointer.offset, &range.base().offset) => Some(
-                    MachineOperandView::Old(&OldMachineTerm::constant(0))
+                    MachineOperandView::Shared(&int32_literal_root(0))
                         .retain(MachineIntegerType::Int32),
                 ),
                 _ => None,
@@ -2869,7 +2887,7 @@ impl PureFactContext {
                 left,
                 right,
                 |range| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     MEMORY_SEPARATION_CANDIDATE_CHECKS.with(|checks| checks.set(checks.get() + 1));
                     contains(left, range)
                 },
@@ -2894,7 +2912,7 @@ impl PureFactContext {
                 candidates
                     .clone()
                     .any(|(proposition, left_range, right_range)| {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         MEMORY_SEPARATION_CANDIDATE_CHECKS
                             .with(|checks| checks.set(checks.get() + 1));
                         let proved =
@@ -2934,7 +2952,7 @@ impl PureFactContext {
                 candidates
                     .clone()
                     .any(|(proposition, left_range, right_range)| {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         MEMORY_SEPARATION_CANDIDATE_CHECKS
                             .with(|checks| checks.set(checks.get() + 1));
                         let proved = self.pointer_in_range_by_exact_facts(left, left_range)
@@ -3004,8 +3022,8 @@ impl PureFactContext {
                                     self.pointer_in_range_by_shallow_fact_graph_with_width(
                                         pointer,
                                         range.base(),
-                                        range.start(),
-                                        range.end(),
+                                        RangeBound::start_of(range),
+                                        RangeBound::end_of(range),
                                         range.element_width(),
                                     )
                                 }
@@ -3031,7 +3049,7 @@ impl PureFactContext {
             "explicit range: recursive candidates",
             || {
                 candidates.any(|(proposition, left_range, right_range)| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         MEMORY_SEPARATION_CANDIDATE_CHECKS
                             .with(|checks| checks.set(checks.get() + 1));
@@ -3253,47 +3271,15 @@ impl PureFactContext {
                 StoredConditionTerm::address_offset_equal(left, right).producer_view(),
             ) == Some(true)
         };
-        if let OffsetView::Add(left, right) = pointer.offset.view() {
-            if offsets_equal(left, &base.offset) {
-                return shared_element_index_from_offset_with_facts(right, byte_width, self);
-            }
-            if offsets_equal(right, &base.offset) {
-                return shared_element_index_from_offset_with_facts(left, byte_width, self);
-            }
-        }
-
-        if let OffsetView::Add(left, right) = base.offset.view() {
-            if offsets_equal(&pointer.offset, left) {
-                return shared_element_index_from_offset_with_facts(right, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                            index.operand_view(),
-                        )
-                    },
+        self.additive_element_index(pointer, base, byte_width, offsets_equal, || {
+            if offsets_equal(&pointer.offset, &base.offset) {
+                return Some(
+                    MachineOperandView::Shared(&int32_literal_root(0))
+                        .retain(MachineIntegerType::Int32),
                 );
             }
-            if offsets_equal(&pointer.offset, right) {
-                return shared_element_index_from_offset_with_facts(left, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                            index.operand_view(),
-                        )
-                    },
-                );
-            }
-        }
-
-        if offsets_equal(&pointer.offset, &base.offset) {
-            return Some(
-                MachineOperandView::Old(&OldMachineTerm::constant(0))
-                    .retain(MachineIntegerType::Int32),
-            );
-        }
-        None
+            None
+        })
     }
 
     fn pointer_element_index_from_base_for_memory_resolution(
@@ -3302,14 +3288,14 @@ impl PureFactContext {
         base: &Address,
         byte_width: u32,
     ) -> Option<SharedMachineIntegerTerm> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         PROOF_AWARE_POINTER_INDEX_QUERIES.with(|queries| queries.set(queries.get() + 1));
         let pointer = &crate::kernel::reasoning::pointer_in_block_for_memory_resolution(
             pointer, &base.base, self,
         )?;
         if pointer.offset == base.offset {
             return Some(
-                MachineOperandView::Old(&OldMachineTerm::constant(0))
+                MachineOperandView::Shared(&int32_literal_root(0))
                     .retain(MachineIntegerType::Int32),
             );
         }
@@ -3325,39 +3311,49 @@ impl PureFactContext {
                     left, right, self,
                 )
         };
+        self.additive_element_index(
+            pointer,
+            base,
+            byte_width,
+            offsets_match_for_resolution,
+            || None,
+        )
+    }
+
+    /// A matched addend commits to its other operand, even if that operand
+    /// cannot be scaled. Only an unmatched pair can use the fallback.
+    fn additive_element_index(
+        &self,
+        pointer: &Address,
+        base: &Address,
+        byte_width: u32,
+        equal: impl Fn(&AddressOffset, &AddressOffset) -> bool,
+        unmatched: impl FnOnce() -> Option<SharedMachineIntegerTerm>,
+    ) -> Option<SharedMachineIntegerTerm> {
         if let OffsetView::Add(left, right) = pointer.offset.view() {
-            if offsets_match_for_resolution(left, &base.offset) {
+            if equal(left, &base.offset) {
                 return shared_element_index_from_offset_with_facts(right, byte_width, self);
             }
-            if offsets_match_for_resolution(right, &base.offset) {
+            if equal(right, &base.offset) {
                 return shared_element_index_from_offset_with_facts(left, byte_width, self);
             }
         }
         if let OffsetView::Add(left, right) = base.offset.view() {
-            if offsets_match_for_resolution(&pointer.offset, left) {
-                return shared_element_index_from_offset_with_facts(right, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                            index.operand_view(),
-                        )
-                    },
-                );
-            }
-            if offsets_match_for_resolution(&pointer.offset, right) {
-                return shared_element_index_from_offset_with_facts(left, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                            index.operand_view(),
-                        )
-                    },
-                );
-            }
+            let offset = if equal(&pointer.offset, left) {
+                right
+            } else if equal(&pointer.offset, right) {
+                left
+            } else {
+                return unmatched();
+            };
+            let index = shared_element_index_from_offset_with_facts(offset, byte_width, self)?;
+            return Some(index_binary(
+                MachineBinaryOp::Subtract,
+                MachineOperandView::Shared(&int32_literal_root(0)),
+                index.operand_view(),
+            ));
         }
-        None
+        unmatched()
     }
 
     /// One endpoint bound of a range-membership question, by the exact
@@ -3385,8 +3381,8 @@ impl PureFactContext {
         &self,
         pointer: &Address,
         base: &Address,
-        start: &OldMachineTerm,
-        end: &OldMachineTerm,
+        start: RangeBound<'_>,
+        end: RangeBound<'_>,
         element_width: u32,
     ) -> bool {
         // A loop invariant can establish that a havoced pointer local names
@@ -3408,19 +3404,23 @@ impl PureFactContext {
             return true;
         }
         let proves = |condition| self.proves_range_bound(condition);
-        let range_base = base.offset_by_elements(start.clone(), element_width);
+        let range_base =
+            range_element_address(base, start.view(), element_width, RangeIndexKind::Int32);
         if let Some(index) =
             self.pointer_element_index_from_base_with_width(pointer, &range_base, element_width)
         {
-            let range_length = OldMachineTerm::subtract(end.clone(), start.clone());
+            let range_length = KernelTerm::machine_subtract_folded32(
+                MachineIntegerType::Int32,
+                [end.view(), start.view()],
+            );
             if proves(index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&int32_literal_root(0)),
                 index.operand_view(),
             )) && proves(index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
-                MachineOperandView::Old(&range_length),
+                MachineOperandView::Shared(&range_length),
             )) {
                 return true;
             }
@@ -3433,12 +3433,12 @@ impl PureFactContext {
         };
         proves(index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(start),
+            start.view(),
             index.operand_view(),
         )) && proves(index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(end),
+            end.view(),
         ))
     }
 
@@ -3459,11 +3459,8 @@ impl PureFactContext {
         else {
             return false;
         };
-        let [Some(left), Some(right)] = operands.map(written_order_operand) else {
-            return false;
-        };
         let key =
-            super::word_comparison_match_key(MachineIntegerType::Int32, relation, &left, &right);
+            super::word_comparison_match_key_views(MachineIntegerType::Int32, relation, operands);
         // The index also files the mirrored order under this key. Only a
         // true written machine comparison in that bucket supplies evidence.
         self.condition_facts_by_sides
@@ -3497,36 +3494,38 @@ impl PureFactContext {
         if low.written_word32() != Some(0) || one.written_word32() != Some(1) {
             return false;
         }
-        // The canonical load index is keyed by the written word. Only the
-        // selected addend is needed from the outer comparison.
-        let Some(term) = written_order_operand(term) else {
-            return false;
-        };
-        let named = match term.as_ref() {
-            OldMachineTerm::MemoryLoad(memory, pointer, kind) => Some(
-                crate::kernel::canonical_form_of_load_at(memory, pointer.as_ref().clone(), *kind),
-            ),
-            _ => None,
-        };
-        let mut forms = std::iter::once(term.as_ref())
-            .chain(named.as_ref().filter(|word| *word != term.as_ref()));
-        forms.any(|form| {
-            let nonnegative =
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), form.clone());
+        // A raw read and its selected point can name the same lower bound.
+        // Probe only those two keys, even for a compound addend.
+        let format = MachineIntegerType::Int32;
+        let selected = term.read_point().map(|(point, pointer, kind)| {
+            KernelTerm::from_owned_machine_read(
+                format,
+                crate::kernel::eval::canonical_read_at(point, pointer, kind),
+            )
+        });
+        let named = selected
+            .as_ref()
+            .map(MachineOperandView::Shared)
+            .filter(|view| !term.same_predicate_operand(*view));
+        std::iter::once(term).chain(named).any(|form| {
+            let nonnegative = StoredConditionTerm::word32_compare_views(
+                format, CompareRelation::LessEqual,
+                [MachineOperandView::Shared(&KernelTerm::int32_literal(0)), form],
+            );
             (self.selected_stored_comparison_value(&nonnegative) == Some(true)
                 || self.exact_ordering_modulo_canonical_atoms(nonnegative.producer_view()))
                 // A true `left < _` fact is an order fact filed under the
                 // canonical form of `left` (`OrderFactsByLower`).
                 && self
                     .order_facts_by_lower
-                    .canonical_from(&crate::kernel::eval::canonical_term(form))
+                    .canonical_from(form)
                     .any(|fact| {
                         self.condition_facts.stored_value(fact) == Some(true)
                             && fact.producer_view().comparison().is_some_and(|comparison| {
                                 let (MachineIntegerType::Int32, CompareRelation::LessThan, [left, _]) = comparison else {
                                     return false;
                                 };
-                                written_order_operand(left).is_some_and(|left| crate::kernel::eval::terms_have_same_canonical_form(&left, form))
+                                crate::kernel::eval::same_canonical_int32(left, form)
                             })
                     })
         })
@@ -3662,13 +3661,18 @@ impl PureFactContext {
         }
         if left.element_width() == right.element_width()
             && (self.decide_boolean_operand(
-                StoredConditionTerm::signed_less_equal(left.end().clone(), right.start().clone())
-                    .producer_view(),
+                index_comparison(
+                    CompareRelation::LessEqual,
+                    left.end_operand(),
+                    right.start_operand(),
+                )
+                .producer_view(),
             ) == Some(true)
                 || self.decide_boolean_operand(
-                    StoredConditionTerm::signed_less_equal(
-                        right.end().clone(),
-                        left.start().clone(),
+                    index_comparison(
+                        CompareRelation::LessEqual,
+                        right.end_operand(),
+                        left.start_operand(),
                     )
                     .producer_view(),
                 ) == Some(true))
@@ -3922,8 +3926,8 @@ impl PureFactContext {
                 // coordinate, preserving exact allocation identities.
                 let storage = self.equality_graph.storage_address(range.base());
                 if storage != *range.base() {
-                    let (start, end) = range.bound_terms();
-                    return Some(range.with_bounds(storage, start.clone(), end.clone()));
+                    let [start, end] = range.stored_bounds();
+                    return Some(range.with_stored_bounds(storage, start.clone(), end.clone()));
                 }
                 let coordinate = self.equality_graph.canonical_pointer(range.base())?;
                 if coordinate.representative == range.base().base
@@ -3945,8 +3949,8 @@ impl PureFactContext {
                     coordinate.representative,
                     coordinate.offset.to_offset_term()?,
                 );
-                let (start, end) = range.bound_terms();
-                Some(range.with_bounds(base, start.clone(), end.clone()))
+                let [start, end] = range.stored_bounds();
+                Some(range.with_stored_bounds(base, start.clone(), end.clone()))
             };
             let (rebased_left, rebased_right) = (rebase(left_range), rebase(right_range));
             if (rebased_left.is_some() || rebased_right.is_some())
@@ -4367,10 +4371,10 @@ impl PureFactContext {
         if parent.base().base == child.base().base
             && let (Some(delta), Some(lo), Some(hi), Some(inner_lo), Some(inner_hi)) = (
                 constant_delta(&child.base().offset, &parent.base().offset),
-                parent.start().as_const(),
-                parent.end().as_const(),
-                child.start().as_const(),
-                child.end().as_const(),
+                parent.start_operand().word32_constant(),
+                parent.end_operand().word32_constant(),
+                child.start_operand().word32_constant(),
+                child.end_operand().word32_constant(),
             )
         {
             let lo = i128::from(lo as i32) * i128::from(parent.element_width());
@@ -4388,21 +4392,31 @@ impl PureFactContext {
         if parent.element_width() != child.element_width() {
             return false;
         }
-        if OldMachineTerm::subtract(child.end().clone(), child.start().clone()).as_const()
-            == Some(1)
-        {
-            let child_pointer = child
-                .base
-                .offset_by_elements(child.start().clone(), child.element_width());
+        let child_length = KernelTerm::machine_subtract_folded32(
+            MachineIntegerType::Int32,
+            [child.end_operand(), child.start_operand()],
+        );
+        if MachineOperandView::Shared(&child_length).word32_constant() == Some(1) {
+            let child_pointer = range_element_address(
+                &child.base,
+                child.start_operand(),
+                child.element_width(),
+                RangeIndexKind::Int32,
+            );
             return self.pointer_in_range_with_width(
                 &child_pointer,
                 parent.base(),
-                parent.start(),
-                parent.end(),
+                RangeBound::start_of(parent),
+                RangeBound::end_of(parent),
                 parent.element_width(),
             );
         }
-        self.range_covered_by_fact_range(child, parent.base(), parent.start(), parent.end())
+        self.range_covered_by_fact_range(
+            child,
+            parent.base(),
+            RangeBound::start_of(parent),
+            RangeBound::end_of(parent),
+        )
     }
 
     fn memory_ranges_proven_equal(&self, left: &MemoryRange, right: &MemoryRange) -> bool {
@@ -4410,12 +4424,23 @@ impl PureFactContext {
             return crate::kernel::primitives::wide_memory_range_covers(left, right, self)
                 && crate::kernel::primitives::wide_memory_range_covers(right, left, self);
         }
-        let left_length = memory_range_length_term(left);
-        let right_length = memory_range_length_term(right);
+        let length = |range: &MemoryRange| {
+            KernelTerm::machine_subtract_folded32(
+                MachineIntegerType::Int32,
+                [range.end_operand(), range.start_operand()],
+            )
+        };
+        let (left_length, right_length) = (length(left), length(right));
         left.element_width() == right.element_width()
             && self.pointers_proven_equal_for_fact_transport(left.base(), right.base())
-            && self.bitvector_terms_equal_for_fact_transport(left.start(), right.start())
-            && self.bitvector_terms_equal_for_fact_transport(&left_length, &right_length)
+            && self.bitvector_terms_equal_for_fact_transport_views(
+                left.start_operand(),
+                right.start_operand(),
+            )
+            && self.bitvector_terms_equal_for_fact_transport_views(
+                MachineOperandView::Shared(&left_length),
+                MachineOperandView::Shared(&right_length),
+            )
     }
 
     fn pointers_proven_equal_for_fact_transport(&self, left: &Address, right: &Address) -> bool {
@@ -4441,17 +4466,6 @@ impl PureFactContext {
         )
     }
 
-    fn bitvector_terms_equal_for_fact_transport(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.bitvector_terms_equal_for_fact_transport_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
     fn bitvector_terms_equal_for_fact_transport_views(
         &self,
         left: MachineOperandView<'_>,
@@ -4466,7 +4480,7 @@ impl PureFactContext {
         match (left.binary(), right.binary()) {
             (Some((lf, lo, [la, lb])), Some((rf, ro, [ra, rb])))
                 if lf == rf
-                    && lf.format().bits() == 32
+                    && lf.bits() == 32
                     && lo == ro
                     && matches!(
                         lo,
@@ -4606,11 +4620,8 @@ impl PureFactContext {
         element_width: u32,
     ) -> Option<SharedMachineIntegerTerm> {
         let literal = |value| {
-            let root = KernelTerm::retained_native_machine_operand(
-                MachineIntegerType::UInt64,
-                &OldMachineTerm::uint64_constant(value),
-            );
-            MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
+            MachineOperandView::Shared(&uint64_literal_root(value))
+                .retain(MachineIntegerType::UInt64)
         };
         let cast = |value: MachineOperandView<'_>, source, encoding| {
             let root = KernelTerm::machine_cast_shared(
@@ -4776,20 +4787,19 @@ impl PureFactContext {
                     wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
                 ) == Some(true)
         };
-        holds(
-            end,
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(limit)),
-        ) && holds(
-            index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(last_start)),
-        ) && (holds(end, index.operand_view()) || {
-            let access_end = wide_index_binary(
-                MachineBinaryOp::Add,
+        holds(end, MachineOperandView::Shared(&uint64_literal_root(limit)))
+            && holds(
                 index.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(span)),
-            );
-            holds(access_end.operand_view(), start)
-        })
+                MachineOperandView::Shared(&uint64_literal_root(last_start)),
+            )
+            && (holds(end, index.operand_view()) || {
+                let access_end = wide_index_binary(
+                    MachineBinaryOp::Add,
+                    index.operand_view(),
+                    MachineOperandView::Shared(&uint64_literal_root(span)),
+                );
+                holds(access_end.operand_view(), start)
+            })
     }
 
     /// [`Self::pointer_access_in_range`] or [`Self::pointer_access_in_wide_range`],
@@ -4801,15 +4811,15 @@ impl PureFactContext {
         byte_width: u32,
         range: &MemoryRange,
     ) -> bool {
-        if range.has_wide_bounds() {
+        let Some([start, end]) = range.int32_stored_bounds() else {
             return self.pointer_access_in_wide_range(pointer, byte_width, range);
-        }
+        };
         self.pointer_access_in_range(
             pointer,
             byte_width,
             range.base(),
-            range.start(),
-            range.end(),
+            RangeBound::Stored(start),
+            RangeBound::Stored(end),
             range.element_width(),
         )
     }
@@ -4879,9 +4889,7 @@ impl PureFactContext {
             holds(wide_index_comparison(
                 CompareRelation::LessEqual,
                 count,
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                    (i64::MAX / stride) as u64,
-                )),
+                MachineOperandView::Shared(&uint64_literal_root((i64::MAX / stride) as u64)),
             ))
         };
         let Some(offset) = pointer.offset_from_base(range.base()) else {
@@ -4896,11 +4904,11 @@ impl PureFactContext {
             else {
                 return false;
             };
-            let bound = OldMachineTerm::uint64_constant(last.div_ceil(stride as u64));
+            let bound = uint64_literal_root(last.div_ceil(stride as u64));
             return exact()
                 && holds(wide_index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(&bound),
+                    MachineOperandView::Shared(&bound),
                     count,
                 ));
         }
@@ -4982,8 +4990,7 @@ impl PureFactContext {
             return true;
         }
         if element_width == 1 && byte_width > 1 {
-            let bytes =
-                MemoryRange::new_with_element_width(resolved, 0u32.into(), byte_width.into(), 1);
+            let bytes = MemoryRange::object(resolved, crate::kernel::LayoutSize::Bytes(byte_width));
             return crate::kernel::primitives::wide_memory_range_covers(range, &bytes, self);
         }
         if byte_width != element_width {
@@ -5013,7 +5020,7 @@ impl PureFactContext {
                     end_view,
                 ) || (holds(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+                    MachineOperandView::Shared(&uint64_literal_root(1)),
                     taken,
                 ) && holds(CompareRelation::LessEqual, taken, end_view)))
         };
@@ -5030,7 +5037,7 @@ impl PureFactContext {
             holds(
                 CompareRelation::LessEqual,
                 whole,
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX - added)),
+                MachineOperandView::Shared(&uint64_literal_root(u64::MAX - added)),
             ) && (index
                 .operand_view()
                 .uint64_constant()
@@ -5046,7 +5053,7 @@ impl PureFactContext {
             && holds(
                 CompareRelation::LessEqual,
                 end_view,
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(limit)),
+                MachineOperandView::Shared(&uint64_literal_root(limit)),
             )
     }
 
@@ -5057,13 +5064,13 @@ impl PureFactContext {
         bytes: u32,
         range: &MemoryRange,
     ) -> bool {
-        match range.int32_bounds() {
-            Some((start, end)) => self.pointer_access_in_range(
+        match range.int32_stored_bounds() {
+            Some([start, end]) => self.pointer_access_in_range(
                 pointer,
                 bytes,
                 range.base(),
-                start,
-                end,
+                RangeBound::Stored(start),
+                RangeBound::Stored(end),
                 range.element_width(),
             ),
             None => self.pointer_access_in_wide_range(pointer, bytes, range),
@@ -5116,11 +5123,9 @@ impl PureFactContext {
                     // inside it, by the layout's rule.
                     if crate::kernel::primitives::symbolic_object_covers_field(
                         &range,
-                        &MemoryRange::new_with_element_width(
+                        &MemoryRange::object(
                             position.clone(),
-                            0u32.into(),
-                            bytes.into(),
-                            1,
+                            crate::kernel::LayoutSize::Bytes(bytes),
                         ),
                     ) {
                         return true;
@@ -5133,13 +5138,14 @@ impl PureFactContext {
                     contains(position) && (bytes == 0 || contains(&position.offset_by_bytes(bytes)))
                 } else {
                     SubobjectBounds::covered_range(fact).is_some_and(|(from, count, width)| {
+                        let zero = int32_literal_root(0);
                         let contains = |position: &Address, bytes| {
                             self.pointer_access_in_range(
                                 position,
                                 bytes,
                                 &from,
-                                &OldMachineTerm::constant(0),
-                                &count,
+                                RangeBound::View(MachineOperandView::Shared(&zero)),
+                                RangeBound::View(count.operand_view()),
                                 width,
                             )
                         };
@@ -5148,9 +5154,10 @@ impl PureFactContext {
                                 || contains(address, 0)
                                 || contains(position, 1)
                                 || self.decide_boolean_operand(
-                                    StoredConditionTerm::signed_less_than(
-                                        OldMachineTerm::constant(0),
-                                        count,
+                                    StoredConditionTerm::word32_compare_views(
+                                        MachineIntegerType::Int32,
+                                        CompareRelation::LessThan,
+                                        [MachineOperandView::Shared(&zero), count.operand_view()],
                                     )
                                     .producer_view(),
                                 ) == Some(true))
@@ -5168,8 +5175,8 @@ impl PureFactContext {
         pointer: &Address,
         byte_width: u32,
         base: &Address,
-        start: &OldMachineTerm,
-        end: &OldMachineTerm,
+        start: RangeBound<'_>,
+        end: RangeBound<'_>,
         element_width: u32,
     ) -> bool {
         // An owned range keeps its own base spelling. Once the trusted graph
@@ -5193,8 +5200,8 @@ impl PureFactContext {
             && let (Some(at), Some(origin), Some(start), Some(end)) = (
                 pointer.offset.as_const(),
                 base.offset.as_const(),
-                MachineOperandView::from(start).written_word32(),
-                MachineOperandView::from(end).written_word32(),
+                start.view().written_word32(),
+                end.view().written_word32(),
             )
         {
             let delta = i128::from(at) - i128::from(origin);
@@ -5202,17 +5209,16 @@ impl PureFactContext {
                 && delta + i128::from(byte_width) <= i128::from(end as i32);
         }
         if byte_width > 0 && byte_width < element_width {
-            let available = MemoryRange::new_with_element_width(
+            let available = MemoryRange::from_bound_operands(
                 base.clone(),
-                start.clone(),
-                end.clone(),
+                start.stored(),
+                end.stored(),
                 element_width,
+                RangeIndexKind::Int32,
             );
-            let required = MemoryRange::new_with_element_width(
+            let required = MemoryRange::object(
                 pointer.clone(),
-                0u32.into(),
-                byte_width.into(),
-                1,
+                crate::kernel::LayoutSize::Bytes(byte_width),
             );
             if crate::kernel::primitives::memory_range_covers_interior_element(
                 &available, &required, self,
@@ -5259,8 +5265,8 @@ impl PureFactContext {
             let logical_access_length = byte_width / element_width;
             let exact_within_range = match (
                 super::exact_signed_constant_view(index.operand_view(), self),
-                super::exact_signed_constant(start, self),
-                super::exact_signed_constant(end, self),
+                super::exact_signed_constant_view(start.view(), self),
+                super::exact_signed_constant_view(end.view(), self),
             ) {
                 (Some(index), Some(start), Some(end)) => {
                     let access_length = i64::from(logical_access_length);
@@ -5277,21 +5283,17 @@ impl PureFactContext {
                     // [index, index + 1), so its endpoint is expressed by the
                     // strict element-membership check below. Wider accesses
                     // need their successor endpoint to be at most `end`.
-                    proves_order(MachineOperandView::Old(start), index.operand_view(), false)
-                        && proves_order(index.operand_view(), MachineOperandView::Old(end), true)
+                    proves_order(start.view(), index.operand_view(), false)
+                        && proves_order(index.operand_view(), end.view(), true)
                 } else {
-                    proves_order(MachineOperandView::Old(start), index.operand_view(), false) && {
+                    proves_order(start.view(), index.operand_view(), false) && {
                         let length = KernelTerm::int32_literal(logical_access_length);
                         let end_index = index_binary(
                             MachineBinaryOp::Add,
                             index.operand_view(),
                             MachineOperandView::Shared(&length),
                         );
-                        proves_order(
-                            end_index.operand_view(),
-                            MachineOperandView::Old(end),
-                            false,
-                        )
+                        proves_order(end_index.operand_view(), end.view(), false)
                     }
                 };
             if within_range {
@@ -5299,28 +5301,38 @@ impl PureFactContext {
             }
         }
 
+        // TODO(M5): this footprint fallback, the strided one and the
+        // exact-length one below run only after the element-index check
+        // declines. Choose them by case.
         // A held range describes a physical byte footprint even when its
         // public bounds use another logical element width. This matters for
         // ABI structs: the allocation's complete int32-indexed access can
         // authorize a uint8 field or a pointer field at its byte offset.
         // Keep this fallback read-only; resource consumption still requires
         // matching logical range units so splitting ownership remains exact.
-        let range_base = base.offset_by_elements(start.clone(), element_width);
-        let range_bytes = OldMachineTerm::multiply(
-            OldMachineTerm::subtract(end.clone(), start.clone()),
-            OldMachineTerm::constant(element_width),
+        let range_base =
+            range_element_address(base, start.view(), element_width, RangeIndexKind::Int32);
+        let range_bytes = KernelTerm::machine_multiply_folded32(
+            MachineIntegerType::Int32,
+            [
+                MachineOperandView::Shared(&KernelTerm::machine_subtract_folded32(
+                    MachineIntegerType::Int32,
+                    [end.view(), start.view()],
+                )),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(element_width)),
+            ],
         );
         if let Some(byte_offset) = shared_pointer_byte_offset_from_base(pointer, &range_base) {
             let access_end = index_binary(
                 MachineBinaryOp::Add,
                 byte_offset.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::constant(byte_width)),
+                MachineOperandView::Shared(&int32_literal_root(byte_width)),
             );
             if self.decide_boolean_operand(
                 index_comparison(
                     CompareRelation::GreaterEqual,
                     byte_offset.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    MachineOperandView::Shared(&int32_literal_root(0)),
                 )
                 .producer_view(),
             ) == Some(true)
@@ -5328,7 +5340,7 @@ impl PureFactContext {
                     index_comparison(
                         CompareRelation::LessEqual,
                         access_end.operand_view(),
-                        MachineOperandView::Old(&range_bytes),
+                        MachineOperandView::Shared(&range_bytes),
                     )
                     .producer_view(),
                 ) == Some(true)
@@ -5338,9 +5350,10 @@ impl PureFactContext {
         }
         // The same footprint holding a struct-array element's field: the
         // element index and the field are bounded separately.
+        // TODO(M5): a retry after the element-index check; see above.
         if self.proves_cell_within_strided_region(
             &range_base,
-            (&range_bytes).into(),
+            MachineOperandView::Shared(&range_bytes),
             pointer,
             byte_width,
             &proves_order,
@@ -5348,27 +5361,34 @@ impl PureFactContext {
             return true;
         }
 
+        // TODO(M5): a retry after the element-index check; see above.
         if element_width > 0 && byte_width.is_multiple_of(element_width) {
-            let range_base = base.offset_by_elements(start.clone(), element_width);
-            let access_length = OldMachineTerm::constant(byte_width / element_width);
+            let range_base =
+                range_element_address(base, start.view(), element_width, RangeIndexKind::Int32);
+            let access_length = KernelTerm::int32_literal(byte_width / element_width);
             if pointer == &range_base
-                && end == &OldMachineTerm::add(start.clone(), access_length.clone())
+                && end
+                    .view()
+                    .is_int32_sum_of(start.view(), byte_width / element_width)
             {
                 return true;
             }
             if let Some(index) =
                 self.pointer_element_index_from_base_with_width(pointer, &range_base, element_width)
             {
-                let range_length = OldMachineTerm::subtract(end.clone(), start.clone());
+                let range_length = KernelTerm::machine_subtract_folded32(
+                    MachineIntegerType::Int32,
+                    [end.view(), start.view()],
+                );
                 let access_end = index_binary(
                     MachineBinaryOp::Add,
                     index.operand_view(),
-                    MachineOperandView::Old(&access_length),
+                    MachineOperandView::Shared(&access_length),
                 );
                 if self.decide_boolean_operand(
                     index_comparison(
                         CompareRelation::LessEqual,
-                        MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        MachineOperandView::Shared(&int32_literal_root(0)),
                         index.operand_view(),
                     )
                     .producer_view(),
@@ -5377,7 +5397,7 @@ impl PureFactContext {
                         index_comparison(
                             CompareRelation::LessEqual,
                             access_end.operand_view(),
-                            MachineOperandView::Old(&range_length),
+                            MachineOperandView::Shared(&range_length),
                         )
                         .producer_view(),
                     ) == Some(true)
@@ -5394,18 +5414,14 @@ impl PureFactContext {
             return self.decide_boolean_operand(
                 index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(start),
+                    start.view(),
                     index.operand_view(),
                 )
                 .producer_view(),
             ) == Some(true)
                 && self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessThan,
-                        index.operand_view(),
-                        MachineOperandView::Old(end),
-                    )
-                    .producer_view(),
+                    index_comparison(CompareRelation::LessThan, index.operand_view(), end.view())
+                        .producer_view(),
                 ) == Some(true);
         }
 
@@ -5486,8 +5502,8 @@ impl PureFactContext {
                                 && self.pointer_in_range_by_shallow_fact_graph_with_width(
                                     pointer,
                                     available.base(),
-                                    available.start(),
-                                    available.end(),
+                                    RangeBound::start_of(available),
+                                    RangeBound::end_of(available),
                                     available.element_width(),
                                 ))
                                 || self.pointer_directly_in_memory_range(pointer, available)
@@ -5505,8 +5521,8 @@ impl PureFactContext {
             if let Some(index) = direct_index.as_ref()
                 && let (Some(index), Some(start), Some(end)) = (
                     signed_index_constant(index.operand_view()),
-                    signed_bitvector_constant(range.start()),
-                    signed_bitvector_constant(range.end()),
+                    signed_index_constant(range.start_operand()),
+                    signed_index_constant(range.end_operand()),
                 )
                 && let Some(outside) = Self::constant_access_outside_range(
                     index,
@@ -5569,8 +5585,8 @@ impl PureFactContext {
             };
             bitvector_index_outside_range_shallow_view(
                 index.operand_view(),
-                range.start(),
-                range.end(),
+                RangeBound::start_of(range),
+                RangeBound::end_of(range),
                 range.element_width(),
                 self,
             )
@@ -5616,7 +5632,7 @@ impl PureFactContext {
         let pointer = &self.pointer_in_block(pointer, &base.base)?;
         if self.pointer_offsets_equal_from_facts(&pointer.offset, &base.offset) {
             return Some(
-                MachineOperandView::Old(&OldMachineTerm::constant(0))
+                MachineOperandView::Shared(&int32_literal_root(0))
                     .retain(MachineIntegerType::Int32),
             );
         }
@@ -5679,15 +5695,15 @@ impl PureFactContext {
         let Some(index) = delta.as_index_term() else {
             return element_delta_in_range_by_affine_arithmetic(
                 &delta,
-                range.start(),
-                range.end(),
+                RangeBound::start_of(range),
+                RangeBound::end_of(range),
                 self,
             );
         };
         if let (Some(index), Some(start), Some(end)) = (
             super::exact_signed_constant_view(index.operand_view(), self),
-            signed_bitvector_constant(range.start()),
-            signed_bitvector_constant(range.end()),
+            signed_index_constant(range.start_operand()),
+            signed_index_constant(range.end_operand()),
         ) {
             return start <= index && index < end;
         }
@@ -5744,8 +5760,8 @@ impl PureFactContext {
                         && self.pointer_in_range_by_shallow_fact_graph_with_width(
                             pointer,
                             available.base(),
-                            available.start(),
-                            available.end(),
+                            RangeBound::start_of(available),
+                            RangeBound::end_of(available),
                             available.element_width(),
                         ))
                         || self.pointer_directly_in_memory_range(pointer, available)
@@ -5851,10 +5867,12 @@ impl PureFactContext {
                 return true;
             }
         }
-        let pointer_range = MemoryRange::new(
+        let pointer_range = MemoryRange::from_bound_operands(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0u32.into(),
+            1u32.into(),
+            4,
+            RangeIndexKind::Int32,
         );
         if self.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
             range,
@@ -5888,7 +5906,7 @@ impl PureFactContext {
                 if self.decide_boolean_operand(
                     index_comparison(
                         CompareRelation::LessThan,
-                        MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        MachineOperandView::Shared(&int32_literal_root(0)),
                         range_start.operand_view(),
                     )
                     .producer_view(),
@@ -5905,15 +5923,16 @@ impl PureFactContext {
         &self,
         range: &MemoryRange,
         base: &Address,
-        start: &OldMachineTerm,
-        end: &OldMachineTerm,
+        start: RangeBound<'_>,
+        end: RangeBound<'_>,
     ) -> bool {
         if range.has_wide_bounds() {
-            let available = MemoryRange::new_with_element_width(
+            let available = MemoryRange::from_bound_operands(
                 base.clone(),
-                start.clone(),
-                end.clone(),
+                start.stored(),
+                end.stored(),
                 range.element_width(),
+                RangeIndexKind::Int32,
             );
             return crate::kernel::primitives::wide_memory_range_covers(&available, range, self);
         }
@@ -5923,38 +5942,46 @@ impl PureFactContext {
                 "fact range coverage",
                 "fact range coverage: exact base",
             );
-            let base_delta = MachineOperandView::Old(&relative_range_offset(range.start(), start))
-                .retain(MachineIntegerType::Int32);
-            let range_length = OldMachineTerm::subtract(range.end().clone(), range.start().clone());
-            let fact_length = OldMachineTerm::subtract(end.clone(), start.clone());
-            let end_is_covered = if range_length == OldMachineTerm::constant(1) {
-                self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessThan,
+            let base_delta = relative_range_offset_views(range.start_operand(), start.view());
+            let base_delta =
+                MachineOperandView::Shared(&base_delta).retain(MachineIntegerType::Int32);
+            let range_length = KernelTerm::machine_subtract_folded32(
+                MachineIntegerType::Int32,
+                [range.end_operand(), range.start_operand()],
+            );
+            let fact_length = KernelTerm::machine_subtract_folded32(
+                MachineIntegerType::Int32,
+                [end.view(), start.view()],
+            );
+            let end_is_covered =
+                if MachineOperandView::Shared(&range_length).word32_constant() == Some(1) {
+                    self.decide_boolean_operand(
+                        index_comparison(
+                            CompareRelation::LessThan,
+                            base_delta.operand_view(),
+                            MachineOperandView::Shared(&fact_length),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
+                } else {
+                    let range_end = index_binary(
+                        MachineBinaryOp::Add,
                         base_delta.operand_view(),
-                        MachineOperandView::Old(&fact_length),
-                    )
-                    .producer_view(),
-                ) == Some(true)
-            } else {
-                let range_end = index_binary(
-                    MachineBinaryOp::Add,
-                    base_delta.operand_view(),
-                    MachineOperandView::Old(&range_length),
-                );
-                self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessEqual,
-                        range_end.operand_view(),
-                        MachineOperandView::Old(&fact_length),
-                    )
-                    .producer_view(),
-                ) == Some(true)
-            };
+                        MachineOperandView::Shared(&range_length),
+                    );
+                    self.decide_boolean_operand(
+                        index_comparison(
+                            CompareRelation::LessEqual,
+                            range_end.operand_view(),
+                            MachineOperandView::Shared(&fact_length),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
+                };
             if self.decide_boolean_operand(
                 index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    MachineOperandView::Shared(&int32_literal_root(0)),
                     base_delta.operand_view(),
                 )
                 .producer_view(),
@@ -5966,10 +5993,18 @@ impl PureFactContext {
             drop(same_base_timing);
         }
 
-        let fact_base = base.offset_by_elements(start.clone(), range.element_width());
-        let range_base = range
-            .base
-            .offset_by_elements(range.start().clone(), range.element_width());
+        let fact_base = range_element_address(
+            base,
+            start.view(),
+            range.element_width(),
+            RangeIndexKind::Int32,
+        );
+        let range_base = range_element_address(
+            &range.base,
+            range.start_operand(),
+            range.element_width(),
+            RangeIndexKind::Int32,
+        );
         let shifted_base_delta = crate::instrumentation::measure_operation(
             "kernel",
             "fact range coverage",
@@ -5983,12 +6018,18 @@ impl PureFactContext {
             },
         );
         if let Some(base_delta) = shifted_base_delta {
-            let range_length = OldMachineTerm::subtract(range.end().clone(), range.start().clone());
-            let fact_length = OldMachineTerm::subtract(end.clone(), start.clone());
+            let range_length = KernelTerm::machine_subtract_folded32(
+                MachineIntegerType::Int32,
+                [range.end_operand(), range.start_operand()],
+            );
+            let fact_length = KernelTerm::machine_subtract_folded32(
+                MachineIntegerType::Int32,
+                [end.view(), start.view()],
+            );
             let range_end = index_binary(
                 MachineBinaryOp::Add,
                 base_delta.operand_view(),
-                MachineOperandView::Old(&range_length),
+                MachineOperandView::Shared(&range_length),
             );
             if crate::instrumentation::measure_operation(
                 "kernel",
@@ -5998,7 +6039,7 @@ impl PureFactContext {
                     self.decide_boolean_operand(
                         index_comparison(
                             CompareRelation::LessEqual,
-                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                            MachineOperandView::Shared(&int32_literal_root(0)),
                             base_delta.operand_view(),
                         )
                         .producer_view(),
@@ -6007,7 +6048,7 @@ impl PureFactContext {
                             index_comparison(
                                 CompareRelation::LessEqual,
                                 range_end.operand_view(),
-                                MachineOperandView::Old(&fact_length),
+                                MachineOperandView::Shared(&fact_length),
                             )
                             .producer_view(),
                         ) == Some(true)
@@ -6051,7 +6092,7 @@ impl PureFactContext {
                 self.decide_boolean_operand(
                     index_comparison(
                         CompareRelation::LessEqual,
-                        MachineOperandView::Old(start),
+                        start.view(),
                         range_start.operand_view(),
                     )
                     .producer_view(),
@@ -6060,7 +6101,7 @@ impl PureFactContext {
                         index_comparison(
                             CompareRelation::LessEqual,
                             range_end.operand_view(),
-                            MachineOperandView::Old(end),
+                            end.view(),
                         )
                         .producer_view(),
                     ) == Some(true)
@@ -6162,7 +6203,7 @@ fn structural_element_index(
     }
     if pointer.offset == base.offset {
         return Some(
-            MachineOperandView::Old(&OldMachineTerm::constant(0)).retain(MachineIntegerType::Int32),
+            MachineOperandView::Shared(&int32_literal_root(0)).retain(MachineIntegerType::Int32),
         );
     }
     // From a base at offset zero, such as a loaded pointer's own read or a
@@ -6258,7 +6299,7 @@ mod seeded_interval_adjacency_tests {
                     &memory,
                     &Default::default(),
                     &base,
-                    &OldMachineTerm::constant(0x8000_0001)
+                    &0x8000_0001u32.into()
                 )
                 .is_none()
         );
@@ -6269,7 +6310,7 @@ mod seeded_interval_adjacency_tests {
                     &memory,
                     &Default::default(),
                     &base,
-                    &OldMachineTerm::constant(0x8000_0001)
+                    &0x8000_0001u32.into()
                 )
                 .is_some()
         );
@@ -6295,26 +6336,24 @@ mod nonnegative_successor_tests {
     /// scanned every condition fact, so a miss grew with unrelated facts.
     #[test]
     fn successor_rule_ignores_unrelated_condition_facts() {
-        let term = OldMachineTerm::var(Variable(96_000));
-        let goal = StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(0),
-            OldMachineTerm::add(term.clone(), OldMachineTerm::constant(1)),
+        use crate::kernel::test_terms as t;
+        let term = t::int32_var(Variable(96_000));
+        let goal = t::root_condition::signed_less_equal(
+            t::int32_literal(0),
+            t::int32_add(term.clone(), t::int32_literal(1)),
         );
         let work = [16_u64, 64, 256]
             .into_iter()
             .map(|unrelated| {
                 let mut context = PureFactContext::new().assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::constant(0),
-                        term.clone(),
-                    ),
+                    t::root_condition::signed_less_equal(t::int32_literal(0), term.clone()),
                     true,
                 );
                 for index in 0..unrelated {
                     context = context.assume_condition_field(
-                        StoredConditionTerm::signed_less_than(
-                            OldMachineTerm::var(Variable(96_100 + index)),
-                            OldMachineTerm::var(Variable(96_600 + index)),
+                        crate::kernel::test_terms::root_condition::signed_less_than(
+                            crate::kernel::test_terms::int32_var(Variable(96_100 + index)),
+                            crate::kernel::test_terms::int32_var(Variable(96_600 + index)),
                         ),
                         true,
                     );
@@ -6340,11 +6379,10 @@ mod shallow_composition_separation_tests {
     fn owner_of(pointers: &[Address]) -> Proposition {
         Proposition::ResourceComposition(ResourceContext::new().unchecked_with_facts(
             pointers.iter().map(|pointer| {
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    0u32.into(),
-                    1u32.into(),
-                    4,
+                    0,
+                    1,
                 ))
             }),
         ))
@@ -6392,7 +6430,7 @@ mod shallow_composition_separation_tests {
     }
 
     fn cells(variable: u64) -> MemoryRange {
-        MemoryRange::new_with_element_width(symbolic(variable), 0u32.into(), 1u32.into(), 4)
+        crate::kernel::test_terms::int32_literal_range(symbolic(variable), 0, 1)
     }
 
     fn separate(left: u64, right: u64) -> Proposition {
@@ -6681,10 +6719,10 @@ mod wide_separation_index_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = |id: u64| Address::symbolic(Variable(9_993_000 + id));
         let wide = |base| {
-            MemoryRange::new_wide(
+            crate::kernel::test_terms::wide_range(
                 base,
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(8),
+                crate::kernel::test_terms::uint64_literal(0),
+                crate::kernel::test_terms::uint64_literal(8),
                 4,
             )
         };
@@ -6739,22 +6777,13 @@ impl PureFactContext {
 #[cfg(test)]
 mod shared_range_index_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, VerificationSession};
 
     fn retained_index() -> SharedMachineIntegerTerm {
-        let x = KernelTerm::variable(
-            KernelType::Program(MachineIntegerType::Int32.program_type()),
-            Variable(1018301),
-        );
-        let one =
-            MachineOperandView::Old(&OldMachineTerm::constant(1)).retain(MachineIntegerType::Int32);
-        MachineOperandView::Shared(&KernelTerm::machine_binary_shared(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            [
-                x,
-                KernelTerm::retained_machine_operand(MachineIntegerType::Int32, one.operand_view()),
-            ],
+        t::view(&t::int32_sum(
+            t::int32_variable(1018301),
+            t::int32_literal(1),
         ))
         .retain(MachineIntegerType::Int32)
     }
@@ -6762,25 +6791,26 @@ mod shared_range_index_tests {
     #[test]
     fn shared_wide_coordinates_require_full_width_bounds() {
         let _session = VerificationSession::enter();
-        let wide = OldMachineTerm::var(Variable(1018320));
-        let narrow = OldMachineTerm::add(
-            OldMachineTerm::uint32_from_64(wide.clone()),
-            OldMachineTerm::constant(1),
+        let wide = t::uint64_var(Variable(1018320));
+        let truncated_word = t::legacy_cast(
+            crate::kernel::MachineCastSpelling::UInt32From64,
+            wide.clone(),
         );
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &narrow);
+        let root = t::binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            truncated_word.clone(),
+            t::int32_literal(1),
+        );
         let empty = PureFactContext::new();
         let bounded = empty.clone().assume_condition_field(
-            StoredConditionTerm::uint64_less_equal(
-                wide.clone(),
-                OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
-            ),
+            t::conditions::uint64_less_equal(wide.clone(), t::uint64_literal(i32::MAX as u64 - 1)),
             true,
         );
         let truncated = empty.clone().assume_condition_field(
-            StoredConditionTerm::unsigned_less_equal(
-                OldMachineTerm::uint32_from_64(wide.clone()),
-                OldMachineTerm::constant(i32::MAX as u32 - 1),
+            t::conditions::unsigned_less_equal(
+                truncated_word,
+                t::uint32_literal(i32::MAX as u32 - 1),
             ),
             true,
         );
@@ -6804,11 +6834,9 @@ mod shared_range_index_tests {
             &bounded,
         )
         .unwrap();
+        let expected = t::uint64_binary(MachineBinaryOp::Add, wide, t::uint64_literal(1));
+        assert_eq!(result.shared_operand(), Some(&expected));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(
-            result.structural_value(),
-            &OldMachineTerm::uint64_add(wide, OldMachineTerm::uint64_constant(1))
-        );
     }
 
     #[test]
@@ -6874,12 +6902,12 @@ mod shared_range_index_tests {
         let at = state.program_point().for_exact_read();
         let count = KernelMemoryRead::at(at.clone(), &cell).scalar_operand(format, LoadKind::Int32);
         let base = Address::symbolic(Variable(1_031_845));
-        let zero = OldMachineTerm::constant(0);
-        let limit = OldMachineTerm::constant(crate::kernel::memory_range_element_count_limit(4));
+        let zero = t::int32_literal(0);
+        let limit = t::int32_literal(crate::kernel::memory_range_element_count_limit(4));
         let positive = PureFactContext::new().assume_condition_field(
             index_comparison(
                 CompareRelation::LessThan,
-                (&zero).into(),
+                t::view(&zero),
                 MachineOperandView::Shared(&count),
             ),
             true,
@@ -6888,7 +6916,7 @@ mod shared_range_index_tests {
             index_comparison(
                 CompareRelation::LessEqual,
                 MachineOperandView::Shared(&count),
-                (&limit).into(),
+                t::view(&limit),
             ),
             true,
         );
@@ -6923,13 +6951,13 @@ mod shared_range_index_tests {
             .offset_by_bytes(4);
         let low = index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            t::view(&t::int32_literal(0)),
             index.operand_view(),
         );
         let high = index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::constant(8)),
+            t::view(&t::int32_literal(8)),
         );
         let empty = PureFactContext::new();
         let lower = empty.clone().assume_condition_field(low, true);
@@ -6939,7 +6967,7 @@ mod shared_range_index_tests {
             assert_eq!(
                 facts.proves_cell_within_strided_region(
                     &base,
-                    (&OldMachineTerm::constant(128)).into(),
+                    t::view(&t::int32_literal(128)),
                     &pointer,
                     4,
                     &|a, b, strict| {
@@ -6966,18 +6994,18 @@ mod shared_range_index_tests {
         let index = retained_index();
         let base = Address::new("shared_range".into(), AddressOffset::constant(0));
         let pointer = base.offset_by_shared_elements(index.clone(), 4);
-        let zero = OldMachineTerm::constant(0);
-        let end = OldMachineTerm::constant(8);
-        let range = MemoryRange::new(base.clone(), zero.clone(), end.clone());
+        let zero = t::int32_literal(0);
+        let end = t::int32_literal(8);
+        let range = MemoryRange::new(base.clone(), &zero, &end);
         let lower = index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&zero),
+            t::view(&zero),
             index.operand_view(),
         );
         let upper = index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(&end),
+            t::view(&end),
         );
         let parent = PureFactContext::new();
         let lower_only = parent.clone().assume_condition_field(lower.clone(), true);
@@ -7001,19 +7029,19 @@ mod shared_range_index_tests {
     }
 
     #[test]
-    fn retained_range_query_accepts_original_native_symbolic_bounds() {
+    fn retained_range_query_accepts_symbolic_bounds_at_the_selected_address() {
         let _session = VerificationSession::enter();
-        let start = OldMachineTerm::var(Variable(1018320));
-        let end = OldMachineTerm::var(Variable(1018321));
-        let absolute = OldMachineTerm::add(start.clone(), OldMachineTerm::var(Variable(1018322)));
+        let start = t::int32_variable(1018320);
+        let end = t::int32_variable(1018321);
+        let absolute = t::int32_sum(start.clone(), t::int32_variable(1018322));
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(1018323)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(1018323), 4),
         );
-        let pointer = base.offset_by_int32_elements(absolute.clone());
-        let range = MemoryRange::new(base.clone(), start.clone(), end.clone());
-        let lower = StoredConditionTerm::signed_less_equal(start.clone(), absolute.clone());
-        let upper = StoredConditionTerm::signed_less_than(absolute, end.clone());
+        let pointer = base.offset_by_int32_elements(t::view(&absolute));
+        let range = MemoryRange::new(base.clone(), &start, &end);
+        let lower = t::root_condition::signed_less_equal(start.clone(), absolute.clone());
+        let upper = t::root_condition::signed_less_than(absolute, end.clone());
         let lower_only = PureFactContext::new().assume_condition_field(lower, true);
         let facts = lower_only.clone().assume_condition_field(upper, true);
         let delta = pointer
@@ -7023,8 +7051,8 @@ mod shared_range_index_tests {
         assert!(
             bitvector_index_in_range_shallow_views(
                 delta.index.operand_view(),
-                MachineOperandView::Old(&start),
-                MachineOperandView::Old(&end),
+                t::view(&start),
+                t::view(&end),
                 &facts
             ),
             "shallow bounds"
@@ -7057,18 +7085,18 @@ mod shared_range_index_tests {
         let exports = KernelTermExport::machine_export_count();
         assert!(delta.as_index_term().is_none());
         assert!(!delta.is_constant());
-        let zero = OldMachineTerm::constant(0);
-        let end = OldMachineTerm::constant(8);
+        let zero = t::int32_literal(0);
+        let end = t::int32_literal(8);
         assert!(!element_delta_in_range_by_affine_arithmetic(
             &delta,
-            &zero,
-            &end,
+            RangeBound::View(t::view(&zero)),
+            RangeBound::View(t::view(&end)),
             &PureFactContext::new()
         ));
         let shifted = index_binary(
             MachineBinaryOp::Add,
             index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            t::view(&t::int32_literal(1)),
         );
         assert_eq!(
             exact_affine_index_difference_views(shifted.operand_view(), index.operand_view(), None),
@@ -7077,7 +7105,7 @@ mod shared_range_index_tests {
         let facts = PureFactContext::new().assume_condition_field(
             index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(&zero),
+                t::view(&zero),
                 shifted.operand_view(),
             ),
             true,
@@ -7107,11 +7135,8 @@ mod separation_pointer_copy_tests {
     use super::*;
 
     fn bytes(pointer: Address, count: u32) -> Resource {
-        Resource::Memory(MemoryRange::new_with_element_width(
-            pointer,
-            0u32.into(),
-            count.into(),
-            1,
+        Resource::Memory(crate::kernel::test_terms::int32_width_range(
+            pointer, 0, count, 1,
         ))
     }
 
@@ -7170,8 +7195,8 @@ mod separation_pointer_copy_tests {
         let cell = |base, width| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 base,
-                0u32.into(),
-                1u32.into(),
+                &crate::kernel::test_terms::int32_literal(0u32),
+                &crate::kernel::test_terms::int32_literal(1u32),
                 width,
             ))
         };
@@ -7198,18 +7223,12 @@ mod separation_pointer_copy_tests {
         let copied = Address::symbolic(Variable(9_925_003));
         let context = PureFactContext::new()
             .assume_proposition(Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                    p.clone(),
-                    0u32.into(),
-                    1u32.into(),
-                    4,
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                    q.clone(),
-                    0u32.into(),
-                    1u32.into(),
-                    8,
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(p.clone(), 0, 1),
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_width_range(q.clone(), 0, 1, 8),
+                )),
             })
             .assume_condition_field(
                 StoredConditionTerm::address_equal(&copied.clone(), &p.clone()),

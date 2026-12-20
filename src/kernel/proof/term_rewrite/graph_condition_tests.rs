@@ -1,21 +1,18 @@
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::equality_graph::EqualityGraph;
+use crate::kernel::test_terms::*;
 
 fn offset(id: u64) -> AddressOffset {
-    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(id)), 4)
+    scaled_int32_node(int32_var(Variable(id)), 4)
 }
 
 fn guard() -> StoredConditionTerm {
     StoredConditionTerm::address_offset_equal(&offset(51), &offset(52))
 }
 
-fn choice() -> OldMachineTerm {
-    OldMachineTerm::If {
-        condition: guard(),
-        then_term: Box::new(OldMachineTerm::constant(7)),
-        else_term: Box::new(OldMachineTerm::constant(0)),
-    }
+fn choice() -> KernelTerm {
+    machine_if(&guard(), int32_literal(7), int32_literal(0))
 }
 
 fn graph() -> EqualityGraph {
@@ -30,8 +27,7 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
     let addresses = [99849, 99850].map(|v| Address::symbolic(Variable(v)));
     let offsets = [99851, 99852].map(offset);
     let pointers = addresses.each_ref().map(|a| {
-        Pointer::new(a.clone(), ProgramType::Int32.ptr())
-            .with_element_count(OldMachineTerm::uint64_constant(5))
+        Pointer::new(a.clone(), ProgramType::Int32.ptr()).with_element_count(uint64_literal(5))
     });
     for root in [
         KernelTerm::address_equal_raw(addresses.each_ref().map(|a| a.shared().clone())),
@@ -121,12 +117,12 @@ fn stored_offset_equality_keeps_written_sums_and_uses_graph_evidence() {
 fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     let _session = VerificationSession::enter();
     let pointer = Pointer::new(Address::symbolic(Variable(99834)), ProgramType::Int32.ptr());
-    let [a, b] = [99835, 99836].map(|id| OldMachineTerm::var(Variable(id)));
+    let [a, b] = [99835, 99836].map(|id| int32_var(Variable(id)));
     let source = KernelTerm::pointer_equal_raw([&a, &b].map(|word| {
         pointer
             .clone()
             .with_address(
-                Address::from_integer_address(word.clone())
+                Address::from_integer_address(view(word))
                     .expect("test value reconstructs a numeric address"),
             )
             .into_shared()
@@ -138,8 +134,8 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     assert_eq!(
         TermRewrite::conditional_guards(&goal),
         [
-            StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
-            StoredConditionTerm::uint64_less_than(a.clone(), b.clone()),
+            root_condition::uint64_less_equal(a.clone(), b.clone()),
+            root_condition::uint64_less_than(a.clone(), b.clone()),
         ]
         .map(StoredConditionTerm::from)
     );
@@ -176,19 +172,24 @@ fn graph_condition_reduction_keeps_unknown_equalities_and_branches_isolated() {
     let parent = EqualityGraph::default();
     let mut branch = parent.clone();
     branch.add_offset_equality(&offset(51).clone(), &offset(52).clone());
-    assert_eq!(
-        TermRewrite::for_conditions_with_graph(&empty, &branch).bits(&choice()),
-        OldMachineTerm::constant(7)
-    );
-    assert_eq!(
-        TermRewrite::for_conditions_with_graph(&empty, &parent).bits(&choice()),
-        choice()
-    );
-    // Other rewriting clients do not acquire ambient semantics.
-    assert_eq!(
-        TermRewrite::for_conditions(&empty).bits(&choice()),
-        choice()
-    );
+    let original = choice();
+    let exports = KernelTermExport::machine_export_count();
+    // Other clients and the parent do not acquire the branch's evidence.
+    for (mut rewrite, expected) in [
+        (
+            TermRewrite::for_conditions_with_graph(&empty, &branch),
+            int32_literal(7),
+        ),
+        (
+            TermRewrite::for_conditions_with_graph(&empty, &parent),
+            original.clone(),
+        ),
+        (TermRewrite::for_conditions(&empty), original.clone()),
+    ] {
+        assert_eq!(rewrite.shared_machine_operand(&original).unwrap(), expected);
+        assert_eq!(rewrite.refusal(), None);
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -200,40 +201,34 @@ fn graph_condition_reduction_preserves_all_binder_bodies() {
 fn check_binder_bodies(scalar: bool) {
     let guard = || {
         if scalar {
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(51)),
-                OldMachineTerm::var(Variable(52)),
-            )
+            root_condition::int32_equal(int32_var(Variable(51)), int32_var(Variable(52)))
         } else {
             guard()
         }
     };
-    let choice = || OldMachineTerm::If {
-        condition: guard(),
-        then_term: Box::new(OldMachineTerm::constant(7)),
-        else_term: Box::new(OldMachineTerm::constant(0)),
-    };
+    let choice = || machine_if(&guard(), int32_literal(7), int32_literal(0));
     let mut graph = graph();
-    graph.add_int32_equality(
-        &OldMachineTerm::var(Variable(51)),
-        &OldMachineTerm::var(Variable(52)),
-    );
+    graph.add_int32_equality(&int32_var(Variable(51)), &int32_var(Variable(52)));
     let cited = HashMap::from([(guard(), true)]);
     let native = HashMap::new();
     let empty = HashMap::new();
-    let machine_fold = OldMachineTerm::RangeFold {
-        start: Box::new(OldMachineTerm::constant(0)),
-        end: Box::new(OldMachineTerm::constant(2)),
-        initial: Box::new(OldMachineTerm::constant(0)),
-        accumulator: Variable(60),
-        item: Variable(51),
-        body: Box::new(choice()),
-    };
-    let integer_body = IntegerTerm::from_machine(MachineIntegerType::Int32, choice()).unwrap();
+    let machine_fold = int32_fold_node(
+        int32_literal(0),
+        int32_literal(2),
+        int32_literal(0),
+        Variable(60),
+        Variable(51),
+        choice(),
+    );
+    let integer_body = IntegerTerm::from_machine(
+        MachineIntegerType::Int32,
+        MachineOperandView::Shared(&choice()),
+    )
+    .unwrap();
     let integer_fold = IntegerTerm::RangeFold {
         index: IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
+            start: SharedIntegerRangeEndpoint::from_shared(int32_literal(0)).unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(int32_literal(2)).unwrap(),
         },
         initial: IntegerTerm::constant_i64(0).into(),
         accumulator: Variable(60),
@@ -245,33 +240,27 @@ fn check_binder_bodies(scalar: bool) {
         fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
     }]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "GraphScope".into(),
-        arguments: vec![],
-    };
-    let algebraic_type = AlgebraicType {
-        rigid: false,
-        name: "GraphScope".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    };
+    let value_type = AlgebraicValueType::application("GraphScope".into(), vec![]);
+    let algebraic_type = AlgebraicType::test_definition(value_type, variants);
     let scrutinee = AlgebraicTerm {
         algebraic_type,
         node: AlgebraicTermNode::Variable(Variable(70)),
     };
     let binding = AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(51));
-    let machine_match = OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(scrutinee.clone()),
-        arms: vec![AlgebraicBitvectorMatchArm {
-            binding_names: Default::default(),
-            variant: "Case".into(),
-            bindings: vec![binding.clone()],
-            body: choice(),
-        }],
-    };
+    let machine_match = KernelMatch::fixture(
+        KernelType::Program(ProgramType::Int32),
+        KernelTermImport::default().algebraic(&scrutinee),
+        vec![(
+            KernelMatchArm {
+                binding_names: Default::default(),
+                variant: "Case".into(),
+                bindings: vec![int32_variable(51)],
+            },
+            choice(),
+        )],
+    )
+    .unwrap()
+    .into_term();
     let integer_match = IntegerTerm::AlgebraicMatch {
         scrutinee: Box::new(scrutinee),
         arms: vec![AlgebraicIntegerMatchArm {
@@ -284,7 +273,7 @@ fn check_binder_bodies(scalar: bool) {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         Variable(51),
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(guard(), true),
     );
     // Both cited facts and graph facts are from the enclosing scope.
@@ -292,47 +281,51 @@ fn check_binder_bodies(scalar: bool) {
         for graph in [None, Some(&graph)] {
             let mut rewrite = TermRewrite::for_decided_guards(&native, conditions);
             rewrite.equality_graph = graph;
-            assert_eq!(rewrite.bits(&machine_fold), machine_fold);
+            assert_eq!(
+                rewrite.shared_machine_operand(&machine_fold).unwrap(),
+                machine_fold
+            );
             assert_eq!(rewrite.integer(&integer_fold), integer_fold);
-            assert_eq!(rewrite.bits(&machine_match), machine_match);
+            assert_eq!(
+                rewrite.shared_machine_operand(&machine_match).unwrap(),
+                machine_match
+            );
             assert_eq!(rewrite.integer(&integer_match), integer_match);
             assert_eq!(rewrite.proposition(&quantified), quantified);
+            assert_eq!(rewrite.refusal(), None);
         }
     }
 }
 
 #[test]
 fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
-    let a = OldMachineTerm::var(Variable(81));
-    let b = OldMachineTerm::var(Variable(82));
-    let c = OldMachineTerm::var(Variable(83));
+    let a = int32_var(Variable(81));
+    let b = int32_var(Variable(82));
+    let c = int32_var(Variable(83));
     let context = PureFactContext::new()
-        .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true)
-        .assume_condition_field(
-            StoredConditionTerm::int32_equal(b.clone(), c.clone()),
-            false,
-        );
+        .assume_condition_field(root_condition::int32_equal(a.clone(), b.clone()), true)
+        .assume_condition_field(root_condition::int32_equal(b.clone(), c.clone()), false);
     let empty = HashMap::new();
     let mut rewrite = TermRewrite::for_conditions_with_graph(&empty, &context.equality_graph);
     assert_eq!(
         rewrite
-            .rewrite_written_field(&StoredConditionTerm::int32_equal(a.clone(), b.clone()))
+            .rewrite_written_field(&root_condition::int32_equal(a.clone(), b.clone()))
             .operand_view()
             .constant(),
         Some(true)
     );
     for condition in [
-        StoredConditionTerm::int32_equal(b.clone(), c),
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::int32_equal(b.clone(), c),
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&a, &b],
+            [view(&a), view(&b)],
         ),
         crate::kernel::IntegerComparisonOperator::Equal.written(
-            IntegerTerm::from_machine(MachineIntegerType::Int32, a)
+            IntegerTerm::from_machine(MachineIntegerType::Int32, MachineOperandView::Shared(&a))
                 .unwrap()
                 .into(),
-            IntegerTerm::from_machine(MachineIntegerType::Int32, b)
+            IntegerTerm::from_machine(MachineIntegerType::Int32, MachineOperandView::Shared(&b))
                 .unwrap()
                 .into(),
         ),
@@ -354,9 +347,9 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
     let offsets = [99855, 99856].map(offset);
     let pointers = [3, 4].map(|count| {
         Pointer::new(addresses[0].clone(), ProgramType::Int32.ptr())
-            .with_element_count(OldMachineTerm::uint64_constant(count))
+            .with_element_count(uint64_literal(count))
     });
-    let after = KernelTerm::checked_call(KernelType::Bool, "after_pointer_equation".into(), vec![]);
+    let after = KernelTerm::fixture_call(KernelType::Bool, "after_pointer_equation".into(), vec![]);
     for root in [
         KernelTerm::address_equal_raw(addresses.each_ref().map(|a| a.shared().clone())),
         KernelTerm::address_offset_equal_raw(offsets.each_ref().map(|a| a.shared().clone())),
@@ -412,8 +405,8 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
 
 #[test]
 fn rewriting_a_bool_claim_keeps_the_lowerings_truth_polarity() {
-    let from = KernelTerm::checked_call(KernelType::Bool, "before".into(), vec![]);
-    let after = KernelTerm::checked_call(KernelType::Bool, "after".into(), vec![]);
+    let from = KernelTerm::fixture_call(KernelType::Bool, "before".into(), vec![]);
+    let after = KernelTerm::fixture_call(KernelType::Bool, "after".into(), vec![]);
     let replacement = KernelTerm::boolean_if_raw([
         after.clone(),
         KernelTerm::boolean_literal(false),
@@ -440,7 +433,7 @@ fn rewriting_a_bool_claim_keeps_the_lowerings_truth_polarity() {
 #[test]
 fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
     let _session = VerificationSession::enter();
-    let call = |name: &str| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]);
+    let call = |name: &str| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]);
     let before = call("before_stored");
     let after = call("after_stored");
     let other = call("other_stored");
@@ -524,7 +517,7 @@ fn algebraic_substitution_reaches_call_arguments_inside_boolean_equations() {
 #[test]
 fn collected_call_guard_uses_its_decided_value_for_either_polarity() {
     let _session = VerificationSession::enter();
-    let call = KernelTerm::checked_call(KernelType::Bool, "selected_guard".into(), vec![]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "selected_guard".into(), vec![]);
     let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
     let proposition = Proposition::condition_is(guard.clone(), true);
     assert_eq!(
@@ -552,13 +545,13 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
         let mut constructor = scrutinee.clone();
         constructor.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(crate::kernel::int32(field))],
+            fields: vec![AlgebraicValue::Program(int32_value(field))],
         };
         StoredConditionTerm::algebraic_equal(&scrutinee, &constructor)
     };
-    let word = OldMachineTerm::var(Variable(93060));
-    let other = OldMachineTerm::var(Variable(93061));
-    let value = OldMachineTerm::constant(7);
+    let word = int32_var(Variable(93060));
+    let other = int32_var(Variable(93061));
+    let value = int32_literal(7);
     let subject = equation(word.clone());
     let expected = equation(value.clone());
     let uncited = equation(other.clone());

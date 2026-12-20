@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
 use crate::kernel::{
     AggregateField, AggregateLayout, program_function, program_function_entry_state,
     program_parameter_with_aggregate_layout, program_return, program_void_value,
@@ -155,7 +156,7 @@ fn returned_proof_uses_argument_image_even_with_retained_private_storage() {
     let _session = crate::kernel::VerificationSession::enter();
     let (entry, values) = aggregate_entry(1);
     let arrays = ClickArrayRefs::new();
-    for result in [ProgramValue::Void, crate::kernel::int32(0)] {
+    for result in [ProgramValue::Void, int32_literal_value(0)] {
         let selected = FixedStateLowering::for_names(
             values.keys().cloned().map(Into::into).collect(),
             ContractEnvironment::new(&values, &arrays),

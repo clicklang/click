@@ -30,27 +30,27 @@ fn take_context_block_probes() -> usize {
     CONTEXT_BLOCK_PROBES.with(|probes| probes.replace(0))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static INDEXED_FACTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static MERGED_INDEX_FACTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many indexed facts appends have merged into a built index on this
 /// thread: the smaller side of each merge.
-#[cfg(test)]
-pub(crate) fn merged_index_facts() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn merged_index_facts() -> usize {
     MERGED_INDEX_FACTS.with(std::cell::Cell::get)
 }
 
 /// How many facts streams have indexed from scratch on this thread, when a
 /// lookup first asked for their membership.
-#[cfg(test)]
-pub(crate) fn indexed_execution_facts() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn indexed_execution_facts() -> usize {
     INDEXED_FACTS.with(std::cell::Cell::get)
 }
 
@@ -98,6 +98,15 @@ impl FactBlock {
     }
 }
 
+impl<'a> IntoIterator for &'a FactBlock {
+    type Item = &'a ExecutionPureFact;
+    type IntoIter = BorrowedFacts<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 /// An ordered fact stream whose forks share unchanged chunks and fact objects.
 /// Checked context publications retain their persistent ordered map as a block;
 /// they do not copy one array of all context facts into every returned path.
@@ -117,6 +126,56 @@ struct ExecutionFactsData {
     // Every fact of this projection is present in the stream. Append-only
     // publications extend this checkpoint by persistent-map differences.
     covered_context: Option<ContextFacts>,
+    // Only the two open trace streams maintain these projections. Their
+    // children are ordinary streams sharing the original fact objects.
+    publication: Option<Box<Publication>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Publication {
+    public: ExecutionFacts,
+    effects: ExecutionFacts,
+    has_private: bool,
+    has_public: bool,
+    interleaved: bool,
+}
+
+impl Publication {
+    fn observe_effect(&mut self, fact: &ExecutionPureFact) {
+        self.interleaved |= self.has_private && fact.is_public();
+        self.has_private |= !fact.is_public();
+        self.has_public |= fact.is_public();
+    }
+
+    fn push(&mut self, fact: &Arc<ExecutionPureFact>) {
+        if fact.is_public() {
+            self.public.push_shared(fact.clone());
+        }
+        if fact.is_memory_effect() {
+            self.observe_effect(fact);
+            self.effects.push_shared(fact.clone());
+        }
+    }
+
+    fn extend(&mut self, suffix: &ExecutionFacts) {
+        if let Some(other) = &suffix.data.publication {
+            self.interleaved |= other.interleaved || (self.has_private && other.has_public);
+            self.has_private |= other.has_private;
+            self.has_public |= other.has_public;
+            self.public.extend_shared(&other.public);
+            self.effects.extend_shared(&other.effects);
+        } else {
+            // A statement-local delta can also arrive as a plain stream.
+            // Classify only that delta, preserving its occurrence order.
+            self.public
+                .extend_shared(&suffix.filtered(ExecutionPureFact::is_public));
+            let effects = suffix.filtered(ExecutionPureFact::is_memory_effect);
+            for fact in &effects {
+                self.observe_effect(fact);
+            }
+            self.effects.extend_shared(&effects);
+        }
+    }
 }
 /// Membership indexes, each counting the occurrences of its key, so a
 /// filtered stream can drop exactly its removed occurrences: a fact or
@@ -186,7 +245,7 @@ impl FactIndexes {
         } else {
             (other, self)
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         MERGED_INDEX_FACTS.with(|merged| merged.set(merged.get() + smaller.exact.len()));
         for (fact, count) in smaller.exact {
             count_up!(larger.exact, fact, count);
@@ -307,7 +366,7 @@ fn guard_upper_bound(proposition: &Proposition) -> Option<(MachineIntegerType, M
         return None;
     };
     let view = comparison_field_view(condition.producer_view(), *truth)?;
-    if !matches!(view.format.format().bits(), 32 | 64) {
+    if !matches!(view.format.bits(), 32 | 64) {
         return None;
     }
     let strict = match view.relation {
@@ -316,9 +375,10 @@ fn guard_upper_bound(proposition: &Proposition) -> Option<(MachineIntegerType, M
         _ => return None,
     };
     let [value, endpoint] = &view.operands;
-    let endpoint = view
-        .format
-        .constant_from_term(&endpoint.operand_view().literal()?)?;
+    let endpoint = endpoint
+        .operand_view()
+        .direct_literal()?
+        .constant_at(view.format)?;
     let upper = u64::try_from(endpoint.to_i128()?)
         .ok()?
         .checked_sub(strict)?;
@@ -330,6 +390,28 @@ fn guard_upper_bound(proposition: &Proposition) -> Option<(MachineIntegerType, M
 }
 
 impl ExecutionFacts {
+    pub(in crate::kernel) fn for_open_trace() -> Self {
+        let mut facts = Self::new();
+        let views = Publication::default();
+        // A fork can query either projection immediately. Build the empty
+        // indexes here so every later occurrence is indexed only once.
+        views.public.ensure_indexed();
+        views.effects.ensure_indexed();
+        Arc::make_mut(&mut facts.data).publication = Some(Box::new(views));
+        facts
+    }
+
+    /// Public premises and memory evidence can overlap. Preserve the
+    /// original order within each stream, including repeated occurrences.
+    pub(in crate::kernel) fn publication_parts(&self) -> Option<(Self, Self, bool)> {
+        let views = self.data.publication.as_ref()?;
+        Some((
+            views.public.clone(),
+            views.effects.clone(),
+            !views.interleaved,
+        ))
+    }
+
     fn indexes(&self) -> &MembershipIndexes {
         self.data
             .indexes
@@ -342,7 +424,7 @@ impl ExecutionFacts {
     /// (a path's case facts) keeps them current through each push and every
     /// fork shares them, rather than each fork indexing its whole history
     /// when first asked.
-    pub(crate) fn ensure_indexed(&self) {
+    pub fn ensure_indexed(&self) {
         self.indexes();
     }
     /// Drops the membership indexes, for a stream about to be extended by
@@ -364,9 +446,7 @@ impl ExecutionFacts {
     }
     pub fn iter(&self) -> ExecutionFactsIter<'_> {
         ExecutionFactsIter {
-            blocks: self.data.blocks.iter(),
-            front: None,
-            back: None,
+            facts: self.data.blocks.iter().flatten(),
             remaining: self.data.len,
         }
     }
@@ -414,7 +494,7 @@ impl ExecutionFacts {
     pub fn to_vec(&self) -> Vec<ExecutionPureFact> {
         self.iter().cloned().collect()
     }
-    pub(crate) fn contains_proposition(&self, proposition: &Proposition) -> bool {
+    pub fn contains_proposition(&self, proposition: &Proposition) -> bool {
         self.indexes().contains_proposition(proposition)
     }
     /// An expression consumer can use a guard indexed by its producer, without
@@ -456,6 +536,9 @@ impl ExecutionFacts {
     }
     fn push_shared(&mut self, fact: Arc<ExecutionPureFact>) {
         let data = Arc::make_mut(&mut self.data);
+        if let Some(views) = &mut data.publication {
+            views.push(&fact);
+        }
         if let Some(indexes) = data.indexes.get_mut() {
             indexes.insert(&fact);
         }
@@ -467,7 +550,7 @@ impl ExecutionFacts {
         }
         data.len += 1;
     }
-    pub(crate) fn push(&mut self, fact: ExecutionPureFact) {
+    pub fn push(&mut self, fact: ExecutionPureFact) {
         self.push_shared(Arc::new(fact));
     }
     /// Interface joins keep the first occurrence, including its producer metadata.
@@ -488,7 +571,11 @@ impl ExecutionFacts {
             .is_some()
             .then(|| other.indexes().clone());
         let data = Arc::make_mut(&mut self.data);
+        if let Some(views) = &mut data.publication {
+            views.extend(other);
+        }
         let other = Arc::make_mut(&mut other.data);
+        other.publication = None;
         data.len += other.len;
         if other.covered_context.is_some() {
             data.covered_context = other.covered_context.take();
@@ -500,15 +587,11 @@ impl ExecutionFacts {
         data.blocks.append(std::mem::take(&mut other.blocks));
         other.len = 0;
     }
-    pub(crate) fn extend_shared(&mut self, other: &Self) {
+    pub fn extend_shared(&mut self, other: &Self) {
         self.append(&mut other.clone());
     }
-    /// Publishes the facts of `facts` this stream does not yet hold as one
-    /// context block, and files them in the membership indexes. A lookup then
-    /// reads the indexes alone instead of probing every earlier context block,
-    /// which a step-by-step proof appends one of per statement.
-    pub(super) fn append_context(&mut self, facts: &ContextFacts) {
-        let fresh: Vec<Arc<ExecutionPureFact>> = match &self.data.covered_context {
+    fn fresh_context_facts(&self, facts: &ContextFacts) -> Vec<Arc<ExecutionPureFact>> {
+        match &self.data.covered_context {
             Some(previous) => previous
                 .diff(facts)
                 .inspect(|_| crate::instrumentation::record_deterministic_work(1))
@@ -526,11 +609,22 @@ impl ExecutionFacts {
                 .filter(|(_, fact)| !self.contains_proposition(fact.proposition()))
                 .map(|(_, fact)| fact.clone())
                 .collect(),
-        };
+        }
+    }
+
+    /// Publishes the facts of `facts` this stream does not yet hold as one
+    /// context block, and files them in the membership indexes. A lookup then
+    /// reads the indexes alone instead of probing every earlier context block,
+    /// which a step-by-step proof appends one of per statement.
+    pub(super) fn append_context(&mut self, facts: &ContextFacts) {
+        let fresh = self.fresh_context_facts(facts);
         let excluded = (!fresh.is_empty()).then(|| Arc::new(self.clone()));
         let data = Arc::make_mut(&mut self.data);
         data.covered_context = Some(facts.clone());
         if let Some(excluded) = excluded {
+            // Context blocks carry exclusion and coverage metadata. Keep
+            // the ordinary block filter for streams with such blocks.
+            data.publication = None;
             data.len += fresh.len();
             if let Some(indexes) = data.indexes.get_mut() {
                 for fact in &fresh {
@@ -552,29 +646,20 @@ impl ExecutionFacts {
     /// A later [`Self::append_context`] then reads only what its context
     /// added since this one.
     pub(in crate::kernel) fn cover_context(&mut self, facts: &ContextFacts) {
-        let fresh: Vec<Arc<ExecutionPureFact>> = match &self.data.covered_context {
-            Some(previous) => previous
-                .diff(facts)
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .filter_map(|change| match change {
-                    imbl::ordmap::DiffItem::Add(_, fact)
-                    | imbl::ordmap::DiffItem::Update { new: (_, fact), .. } => Some(fact),
-                    imbl::ordmap::DiffItem::Remove(..) => None,
-                })
-                .filter(|fact| !self.contains_proposition(fact.proposition()))
-                .cloned()
-                .collect(),
-            None => facts
-                .iter()
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .filter(|(_, fact)| !self.contains_proposition(fact.proposition()))
-                .map(|(_, fact)| fact.clone())
-                .collect(),
-        };
+        let fresh = self.fresh_context_facts(facts);
         for fact in fresh {
             self.push_shared(fact);
         }
-        Arc::make_mut(&mut self.data).covered_context = Some(facts.clone());
+        let data = Arc::make_mut(&mut self.data);
+        data.covered_context = Some(facts.clone());
+        // A public case prefix covers exactly the same context after
+        // projection. Keep that checkpoint through later private appends
+        // so theorem completion compares only the returning path's delta.
+        if let Some(views) = &mut data.publication
+            && views.public.len() == data.len
+        {
+            Arc::make_mut(&mut views.public.data).covered_context = Some(facts.clone());
+        }
     }
 
     /// Facts missing from an exact checked context. Context publications
@@ -694,7 +779,7 @@ impl ExecutionFacts {
     }
     /// Retain selected occurrences, not selected object addresses: the same
     /// shared fact can occur more than once in a producer stream.
-    pub(crate) fn selected(&self, indices: &[usize]) -> Self {
+    pub fn selected(&self, indices: &[usize]) -> Self {
         debug_assert!(indices.windows(2).all(|pair| pair[0] < pair[1]));
         debug_assert!(indices.last().is_none_or(|index| *index < self.len()));
         if indices.len() == self.len() {
@@ -765,8 +850,8 @@ impl ExecutionFacts {
         data.blocks = imbl::vector![FactBlock::Facts(Arc::new(facts))];
         data.indexes = std::sync::OnceLock::new();
     }
-    #[cfg(test)]
-    pub(crate) fn pop(&mut self) -> Option<ExecutionPureFact> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pop(&mut self) -> Option<ExecutionPureFact> {
         if self.is_empty() {
             return None;
         }
@@ -775,6 +860,7 @@ impl ExecutionFacts {
         data.len -= 1;
         data.indexes = std::sync::OnceLock::new();
         data.covered_context = None;
+        data.publication = None;
         let FactBlock::Facts(facts) = &mut data.blocks[0] else {
             unreachable!()
         };
@@ -787,20 +873,21 @@ impl ExecutionFacts {
         let data = Arc::make_mut(&mut self.data);
         data.indexes = std::sync::OnceLock::new();
         data.covered_context = None;
+        data.publication = None;
         let FactBlock::Facts(facts) = &mut data.blocks[0] else {
             unreachable!()
         };
         // Copy only the selected object, including its producer metadata.
         Arc::make_mut(&mut Arc::make_mut(facts)[index])
     }
-    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+    pub fn shares_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
     /// The facts after `ancestor`'s length, for a stream built by cloning
     /// `ancestor` and appending to it: whole plain blocks of the shared prefix
     /// are passed over by their length and the prefix is not compared, so
     /// the work is the suffix's. `None` when the stream is shorter.
-    pub(crate) fn appended_since(&self, ancestor: &Self) -> Option<Self> {
+    pub fn appended_since(&self, ancestor: &Self) -> Option<Self> {
         if self.shares_storage_with(ancestor) {
             return Some(Self::new());
         }
@@ -869,7 +956,7 @@ impl ExecutionFacts {
 fn block_fact_indexes(blocks: &imbl::Vector<FactBlock>) -> MembershipIndexes {
     let mut indexes = FactIndexes::default();
     let mut index = |fact: &Arc<ExecutionPureFact>| {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         INDEXED_FACTS.with(|count| count.set(count.get() + 1));
         indexes.insert(fact)
     };
@@ -943,34 +1030,23 @@ impl PartialEq<Vec<ExecutionPureFact>> for ExecutionFacts {
 
 /// Borrowed insertion-order traversal without a flat fact array.
 pub struct ExecutionFactsIter<'a> {
-    blocks: BlockIter<'a>,
-    front: Option<BorrowedFacts<'a>>,
-    back: Option<BorrowedFacts<'a>>,
+    facts: std::iter::Flatten<BlockIter<'a>>,
     remaining: usize,
 }
+
+impl<'a> ExecutionFactsIter<'a> {
+    fn yielded(&mut self, fact: &'a ExecutionPureFact) -> &'a ExecutionPureFact {
+        self.remaining -= 1;
+        #[cfg(test)]
+        FACT_READS.with(|reads| reads.set(reads.get() + 1));
+        fact
+    }
+}
+
 impl<'a> Iterator for ExecutionFactsIter<'a> {
     type Item = &'a ExecutionPureFact;
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(fact) = self.front.as_mut().and_then(|iter| iter.next()) {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-                return Some(fact);
-            }
-            self.front = None;
-            if let Some(block) = self.blocks.next() {
-                self.front = Some(block.iter());
-                continue;
-            }
-            let fact = self.back.as_mut().and_then(|iter| iter.next());
-            if fact.is_some() {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-            }
-            return fact;
-        }
+        self.facts.next().map(|fact| self.yielded(fact))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.remaining, Some(self.remaining))
@@ -978,26 +1054,7 @@ impl<'a> Iterator for ExecutionFactsIter<'a> {
 }
 impl DoubleEndedIterator for ExecutionFactsIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(fact) = self.back.as_mut().and_then(|iter| iter.next_back()) {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-                return Some(fact);
-            }
-            self.back = None;
-            if let Some(block) = self.blocks.next_back() {
-                self.back = Some(block.iter());
-                continue;
-            }
-            let fact = self.front.as_mut().and_then(|iter| iter.next_back());
-            if fact.is_some() {
-                self.remaining -= 1;
-                #[cfg(test)]
-                FACT_READS.with(|reads| reads.set(reads.get() + 1));
-            }
-            return fact;
-        }
+        self.facts.next_back().map(|fact| self.yielded(fact))
     }
 }
 impl ExactSizeIterator for ExecutionFactsIter<'_> {}
@@ -1092,21 +1149,21 @@ impl PartialEq<[ExecutionPureFact]> for ExecutionFacts {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StorageSample {
-    pub(crate) paths: usize,
-    pub(crate) logical_facts: usize,
-    pub(crate) fact_values: usize,
-    pub(crate) vector_chunks: usize,
+pub struct StorageSample {
+    pub paths: usize,
+    pub logical_facts: usize,
+    pub fact_values: usize,
+    pub vector_chunks: usize,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static STORAGE_SAMPLES: std::cell::RefCell<Option<[StorageSample; 2]>> = const { std::cell::RefCell::new(None) };
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ExecutionFacts {
-    pub(crate) fn measure_published_storage<T>(run: impl FnOnce() -> T) -> (T, [StorageSample; 2]) {
+    pub fn measure_published_storage<T>(run: impl FnOnce() -> T) -> (T, [StorageSample; 2]) {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
@@ -1203,16 +1260,40 @@ impl<const N: usize> From<[ExecutionPureFact; N]> for ExecutionFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldMachineTerm, PureFactContext, Variable};
+    use crate::kernel::{PureFactContext, Variable};
 
     fn guard(index: u32, value: bool) -> Proposition {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(index as u64)),
-                OldMachineTerm::constant(0),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(index as u64)),
+                crate::kernel::test_terms::int32_literal(0),
             ),
             value,
         )
+    }
+
+    #[test]
+    fn alternating_ends_counts_only_yielded_facts_across_blocks() {
+        let mut facts: ExecutionFacts = [ExecutionPureFact::new(guard(0, true))].into();
+        let context = (0..4).fold(PureFactContext::new(), |context, index| {
+            context.assume_proposition(guard(index, true))
+        });
+        facts.append_context(&context.execution_fact_projection);
+        facts.push(ExecutionPureFact::new(guard(4, true)));
+        let mut iter = facts.iter();
+        take_fact_reads();
+        for (step, index) in [0, 4, 1, 3, 2].into_iter().enumerate() {
+            assert_eq!(iter.len(), 5 - step);
+            let fact = if step % 2 == 0 {
+                iter.next()
+            } else {
+                iter.next_back()
+            };
+            assert_eq!(fact.unwrap().proposition(), &guard(index, true));
+        }
+        assert_eq!(iter.len(), 0);
+        assert!(iter.next_back().is_none() && iter.next().is_none());
+        assert_eq!(take_fact_reads(), 5);
     }
 
     // Indexed lookups must avoid fact-list walks without conflating producer metadata or occurrences.

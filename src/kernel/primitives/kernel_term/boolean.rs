@@ -13,7 +13,7 @@ mod pointer_comparison;
 
 /// Borrow a Boolean root. Its typed readers keep the producer's operand order.
 #[derive(Clone, Copy)]
-pub(crate) enum BooleanOperandView<'a> {
+pub enum BooleanOperandView<'a> {
     Shared(&'a KernelTerm),
 }
 
@@ -54,24 +54,22 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field("operands", &operands)
                 .finish();
         }
-        if let Some((format, relation, operands)) = self.comparison() {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        if let Some((format, relation, [left, right])) = self.comparison() {
             return f
                 .debug_struct("Compare")
                 .field("format", &format)
                 .field("relation", &relation)
-                .field("left", left.as_ref())
-                .field("right", right.as_ref())
+                .field("left", &left)
+                .field("right", &right)
                 .finish();
         }
-        if let Some((format, op, operands)) = self.overflow() {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        if let Some((format, op, [left, right])) = self.overflow() {
             return f
                 .debug_struct("Overflows")
                 .field("format", &format)
                 .field("op", &op)
-                .field("left", left.as_ref())
-                .field("right", right.as_ref())
+                .field("left", &left)
+                .field("right", &right)
                 .finish();
         }
         if let Some(predicate) = self.float_predicate() {
@@ -79,13 +77,24 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 KernelFloatType::Float32 => "Float32",
                 KernelFloatType::Float64 => "Float64",
             };
-            let written =
-                predicate.map_operands(|operand| operand.written_operand().expect("float operand"));
-            return f.debug_tuple(name).field(&written).finish();
+            let operands = predicate.map_operands(|operand| match operand.producer() {
+                FloatOperandView::Shared(root) => MachineOperandView::Shared(root),
+            });
+            return f.debug_tuple(name).field(&operands).finish();
         }
         if let Some([left, right]) = self.written_algebraic_equality() {
             return f
                 .debug_tuple("AlgebraicEqual")
+                .field(left)
+                .field(right)
+                .finish();
+        }
+        if let KernelTermNode::PointerTermEqual {
+            arguments: [left, right],
+        } = self.root().node()
+        {
+            return f
+                .debug_tuple("PointerTermEqual")
                 .field(left)
                 .field(right)
                 .finish();
@@ -119,12 +128,12 @@ impl<'a> BooleanOperandView<'a> {
         mut equal: impl FnMut([T; 2]) -> T,
     ) -> T {
         let Self::Shared(root) = self;
-        if root.boolean_connective_children().is_none() {
+        if !root.is_boolean_connective() {
             return leaf(self);
         }
-        root.map_children_cached(
+        root.fold_selected(
             |_| None,
-            KernelTerm::boolean_connective_children,
+            KernelTerm::is_boolean_connective,
             |child| Ok::<_, std::convert::Infallible>(leaf(BooleanOperandView::Shared(child))),
             |_, children| {
                 Ok(match children.len() {
@@ -201,7 +210,7 @@ impl<'a> BooleanOperandView<'a> {
 
     /// Exact native Boolean identity, without exporting connective trees or
     /// primitive comparison operands. Load authority is never consulted here.
-    pub(crate) fn syntax_equal(self, other: Self) -> bool {
+    pub fn syntax_equal(self, other: Self) -> bool {
         self.syntax_equal_by(other, |a, b| {
             crate::kernel::machine_operand_syntax_cmp(a, b).is_eq()
         })
@@ -387,7 +396,7 @@ impl<'a> BooleanOperandView<'a> {
         true
     }
 
-    pub(crate) fn stored_field(self) -> StoredConditionTerm {
+    pub fn stored_field(self) -> StoredConditionTerm {
         match self {
             Self::Shared(root) => {
                 StoredConditionTerm::from_root(root.clone()).expect("Boolean field")
@@ -395,7 +404,7 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn truth_claim(mut self, mut value: bool) -> Proposition {
+    pub fn truth_claim(mut self, mut value: bool) -> Proposition {
         while let Some([guard, yes, no]) = self.conditional() {
             if yes.constant() != Some(false) || no.constant() != Some(true) {
                 break;
@@ -406,7 +415,7 @@ impl<'a> BooleanOperandView<'a> {
         Proposition::condition_is(self.stored_field(), value)
     }
 
-    pub(crate) fn call_name(self) -> Option<&'a str> {
+    pub fn call_name(self) -> Option<&'a str> {
         match self {
             Self::Shared(root) if root.ty() == &KernelType::Bool => match root.node() {
                 KernelTermNode::Call { name, .. } => Some(name),
@@ -417,7 +426,7 @@ impl<'a> BooleanOperandView<'a> {
     }
 
     /// Exact argument descriptors of this call as it occurs in its enclosing field.
-    pub(crate) fn written_call(self) -> Option<SharedPureApplication> {
+    pub fn written_call(self) -> Option<SharedPureApplication> {
         match self {
             Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
         }
@@ -440,7 +449,7 @@ impl<'a> BooleanOperandView<'a> {
             KernelTermNode::FloatIdentity { .. } | KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } | KernelTermNode::AlgebraicEqual { .. }))
     }
 
-    pub(crate) fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {
+    pub fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {
         if let Self::Shared(root) = self
             && let KernelTermNode::AlgebraicEqual { arguments } = root.node()
         {
@@ -450,7 +459,8 @@ impl<'a> BooleanOperandView<'a> {
     }
 
     /// Borrow the written operands for keys that compare algebraic term syntax.
-    pub(crate) fn written_algebraic_equality(self) -> Option<[&'a AlgebraicTerm; 2]> {
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    pub fn written_algebraic_equality(self) -> Option<[&'a AlgebraicTerm; 2]> {
         let Self::Shared(root) = self;
         let KernelTermNode::AlgebraicEqual {
             arguments: [left, right],
@@ -464,12 +474,28 @@ impl<'a> BooleanOperandView<'a> {
         ])
     }
 
-    pub(crate) fn root(self) -> &'a KernelTerm {
+    /// The two algebraic operand roots of an algebraic equality.
+    pub(crate) fn algebraic_equality_operands(self) -> Option<[&'a KernelTerm; 2]> {
+        let Self::Shared(root) = self;
+        let KernelTermNode::AlgebraicEqual { arguments } = root.node() else {
+            return None;
+        };
+        Some([&arguments[0], &arguments[1]])
+    }
+
+    pub fn root(self) -> &'a KernelTerm {
         let Self::Shared(root) = self;
         root
     }
 
-    pub(crate) fn pointer_equality(self) -> Option<PointerEquality<'a>> {
+    pub fn pointer_term_operands(self) -> Option<&'a [KernelTerm; 2]> {
+        match self.root().node() {
+            KernelTermNode::PointerTermEqual { arguments } => Some(arguments),
+            _ => None,
+        }
+    }
+
+    pub fn pointer_equality(self) -> Option<PointerEquality<'a>> {
         match self.root().node() {
             KernelTermNode::AddressEqual { arguments, .. } => {
                 Some(PointerEquality::Address(arguments))
@@ -482,33 +508,33 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn pointer_values(self) -> Option<[SharedPointer; 2]> {
+    pub fn pointer_values(self) -> Option<[SharedPointer; 2]> {
         let PointerEquality::Pointer(pair) = self.pointer_equality()? else {
             return None;
         };
         Some(pair.clone())
     }
 
-    pub(crate) fn written_pointer_values(self) -> Option<[Pointer; 2]> {
+    pub fn written_pointer_values(self) -> Option<[Pointer; 2]> {
         let [left, right] = self.pointer_values()?;
         Some([left.export().ok()?, right.export().ok()?])
     }
 
-    pub(crate) fn pointer_addresses(self) -> Option<[SharedAddress; 2]> {
+    pub fn pointer_addresses(self) -> Option<[SharedAddress; 2]> {
         let PointerEquality::Address(pair) = self.pointer_equality()? else {
             return None;
         };
         Some(pair.clone())
     }
 
-    pub(crate) fn written_address_operands(self) -> Option<[&'a Address; 2]> {
+    pub fn written_address_operands(self) -> Option<[&'a Address; 2]> {
         let PointerEquality::Address([a, b]) = self.pointer_equality()? else {
             return None;
         };
         Some([a.written().ok()?, b.written().ok()?])
     }
 
-    pub(crate) fn written_offset_operands(self) -> Option<[&'a AddressOffset; 2]> {
+    pub fn written_offset_operands(self) -> Option<[&'a AddressOffset; 2]> {
         let PointerEquality::Offset([a, b]) = self.pointer_equality()? else {
             return None;
         };
@@ -518,14 +544,14 @@ impl<'a> BooleanOperandView<'a> {
         ])
     }
 
-    pub(crate) fn pointer_offsets(self) -> Option<[SharedAddressOffset; 2]> {
+    pub fn pointer_offsets(self) -> Option<[SharedAddressOffset; 2]> {
         let PointerEquality::Offset(pair) = self.pointer_equality()? else {
             return None;
         };
         Some(pair.clone())
     }
 
-    pub(crate) fn constant(self) -> Option<bool> {
+    pub fn constant(self) -> Option<bool> {
         let Self::Shared(root) = self;
         match root.node() {
             KernelTermNode::BoolLiteral(value) => Some(*value),
@@ -533,7 +559,7 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn variable(self) -> Option<&'a Variable> {
+    pub fn variable(self) -> Option<&'a Variable> {
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Variable(variable) => Some(variable),
@@ -542,18 +568,38 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn conditional(self) -> Option<[Self; 3]> {
+    /// The operand of C's conversion to bool, written as the negation
+    /// of a comparison to zero. Match declarations and constructor fields
+    /// must recognize the same widths and the same comparison spelling.
+    pub(in crate::kernel) fn converted_integer(
+        self,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'a>)> {
+        let [guard, yes, no] = self.conditional()?;
+        if yes.constant() != Some(false) || no.constant() != Some(true) {
+            return None;
+        }
+        let (
+            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            CompareRelation::Equal,
+            [operand, zero],
+        ) = guard.comparison()?
+        else {
+            return None;
+        };
+        (zero.written_literal_bits() == Some((MachineIntegerType::Int32, 0)))
+            .then_some((format, operand))
+    }
+
+    pub fn conditional(self) -> Option<[Self; 3]> {
         match self {
             Self::Shared(root) => match root.node() {
-                KernelTermNode::BoolIf { arguments } => {
-                    Some(arguments.each_ref().map(Self::Shared))
-                }
+                KernelTermNode::If { arguments } => Some(arguments.each_ref().map(Self::Shared)),
                 _ => None,
             },
         }
     }
 
-    pub(crate) fn equality(self) -> Option<[Self; 2]> {
+    pub fn equality(self) -> Option<[Self; 2]> {
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::BoolEqual { arguments } => {
@@ -573,25 +619,23 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn is_integer_comparison(self) -> bool {
+    pub fn is_integer_comparison(self) -> bool {
         self.integer_comparison_operator().is_some()
     }
 
-    pub(crate) fn is_bool_value_form(self) -> bool {
+    pub fn is_bool_value_form(self) -> bool {
         matches!(self, Self::Shared(root) if root.ty() == &KernelType::Bool && matches!(
             root.node(), KernelTermNode::Variable(_) | KernelTermNode::Call { .. }
-            | KernelTermNode::BoolEqual { .. } | KernelTermNode::BoolIf { .. }
+            | KernelTermNode::BoolEqual { .. } | KernelTermNode::If { .. }
         ))
     }
 
-    pub(crate) fn machine_arguments(
-        self,
-    ) -> Option<(MachineIntegerType, [MachineOperandView<'a>; 2])> {
+    pub fn machine_arguments(self) -> Option<(MachineIntegerType, [MachineOperandView<'a>; 2])> {
         self.machine_predicate()
             .map(|(operator, operands)| (operator.format(), operands))
     }
 
-    pub(crate) fn machine_predicate(
+    pub fn machine_predicate(
         self,
     ) -> Option<(
         crate::kernel::BitvectorComparisonOp,
@@ -609,7 +653,7 @@ impl<'a> BooleanOperandView<'a> {
             })
     }
 
-    pub(crate) fn overflow(
+    pub fn overflow(
         self,
     ) -> Option<(
         MachineIntegerType,
@@ -628,19 +672,13 @@ impl<'a> BooleanOperandView<'a> {
         Some((
             *format,
             *operation,
-            arguments.each_ref().map(|root| {
-                root.predicate_operand_view(crate::kernel::BitvectorComparisonOp::Overflows(
-                    *format, *operation,
-                ))
-            }),
+            arguments.each_ref().map(MachineOperandView::Shared),
         ))
     }
 
     /// Inspect just the left operand. A consumer selecting this field need not
     /// open the right operand's written expression.
-    pub(crate) fn written_comparison_left(
-        self,
-    ) -> Option<(CompareRelation, MachineOperandView<'a>)> {
+    pub fn written_comparison_left(self) -> Option<(CompareRelation, MachineOperandView<'a>)> {
         let Self::Shared(root) = self;
         let KernelTermNode::BoolCompare {
             relation,
@@ -653,82 +691,32 @@ impl<'a> BooleanOperandView<'a> {
         Some((*relation, MachineOperandView::Shared(left)))
     }
 
-    pub(crate) fn comparison(
+    /// Borrow the producer children for traversal. A graph lookup can
+    /// separately select its numeric reading of each operand.
+    pub(in crate::kernel) fn comparison_roots(
+        self,
+    ) -> Option<(MachineIntegerType, CompareRelation, [&'a KernelTerm; 2])> {
+        let Self::Shared(root) = self;
+        let KernelTermNode::BoolCompare {
+            format,
+            relation,
+            arguments,
+        } = root.node()
+        else {
+            return None;
+        };
+        Some((*format, *relation, arguments.each_ref()))
+    }
+
+    pub fn comparison(
         self,
     ) -> Option<(
         MachineIntegerType,
         CompareRelation,
         [MachineOperandView<'a>; 2],
     )> {
-        match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::BoolCompare {
-                    format,
-                    relation,
-                    arguments,
-                } => Some((
-                    *format,
-                    *relation,
-                    arguments.each_ref().map(|root| {
-                        root.predicate_operand_view(crate::kernel::BitvectorComparisonOp::Compare(
-                            *format, *relation,
-                        ))
-                    }),
-                )),
-                _ => None,
-            },
-        }
-    }
-}
-
-fn graph_predicate_operand(
-    root: &KernelTerm,
-    supports_nested_call: bool,
-) -> MachineOperandView<'_> {
-    if supports_nested_call
-        && root.ty() == &KernelType::Program(ProgramType::Int32)
-        && root.node().nested_int32_word_call_key().is_some()
-    {
-        return MachineOperandView::Shared(root);
-    }
-    written_predicate_operand(root)
-}
-
-fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
-    if root.ty() == &KernelType::Program(ProgramType::UInt64)
-        && matches!(
-            root.integer_read_form(),
-            Some(crate::kernel::IntegerReadForm::Slot(..))
-        )
-    {
-        return MachineOperandView::Shared(root);
-    }
-    match root.node() {
-        KernelTermNode::WrittenMachine(input) => MachineOperandView::Old(input.value()),
-        _ => MachineOperandView::Shared(root),
-    }
-}
-
-impl KernelTerm {
-    pub(in crate::kernel) fn predicate_operand_view(
-        &self,
-        operator: crate::kernel::BitvectorComparisonOp,
-    ) -> MachineOperandView<'_> {
-        use crate::kernel::BitvectorComparisonOp;
-        let supports_nested_call = matches!(
-            operator,
-            BitvectorComparisonOp::Overflows(
-                MachineIntegerType::Int32,
-                crate::kernel::OverflowOperation::Add,
-            ) | BitvectorComparisonOp::Compare(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan
-                    | CompareRelation::LessEqual
-                    | CompareRelation::GreaterThan
-                    | CompareRelation::GreaterEqual,
-            )
-        );
-        graph_predicate_operand(self, supports_nested_call)
+        let (format, relation, roots) = self.comparison_roots()?;
+        Some((format, relation, roots.map(MachineOperandView::Shared)))
     }
 }
 
@@ -760,7 +748,7 @@ impl KernelTerm {
 }
 
 impl KernelTerm {
-    pub(crate) fn integer_comparison(
+    pub fn integer_comparison(
         operator: IntegerComparisonOperator,
         arguments: [Self; 2],
     ) -> Result<Self, &'static str> {
@@ -779,12 +767,9 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn boolean_if_raw(arguments: [Self; 3]) -> Self {
-        Self::intern(KernelType::Bool, KernelTermNode::BoolIf { arguments })
-    }
-
-    pub(crate) fn boolean_equal_raw(arguments: [Self; 2]) -> Self {
-        Self::intern(KernelType::Bool, KernelTermNode::BoolEqual { arguments })
+    pub fn boolean_if_raw(arguments: [Self; 3]) -> Self {
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::written_conditional(arguments).expect("Boolean conditional operands")
     }
 
     /// Substitute through Boolean calls and connectives with one memo for all
@@ -795,36 +780,26 @@ impl KernelTerm {
         leaf: impl FnMut(&Self) -> Result<Self, E>,
     ) -> Result<Self, E> {
         self.map_boolean_call_tree(leaf, |original, children| {
-            Ok(match original.node() {
-                KernelTermNode::Call { name, .. } => {
-                    Self::checked_call(KernelType::Bool, name.clone(), children)
-                }
-                KernelTermNode::BoolIf { .. } => Self::boolean_if_raw([
-                    children[0].clone(),
-                    children[1].clone(),
-                    children[2].clone(),
-                ]),
-                KernelTermNode::BoolEqual { .. } => {
-                    Self::boolean_equal_raw([children[0].clone(), children[1].clone()])
-                }
-                _ => unreachable!(),
-            })
+            Ok(original
+                .rebuild(children)
+                .expect("type-preserving Boolean substitution"))
         })
     }
 
-    pub(crate) fn boolean_children_and_call_arguments(&self) -> Option<&[Self]> {
-        match (self.ty(), self.node()) {
-            (KernelType::Bool, KernelTermNode::Call { arguments, .. }) => Some(arguments),
-            _ => self.boolean_connective_children(),
-        }
+    pub(crate) fn is_boolean_connective_or_call(&self) -> bool {
+        self.ty() == &KernelType::Bool
+            && matches!(
+                self.node().layer().head,
+                structure::Head::Call(_) | structure::Head::If | structure::Head::BoolEqual
+            )
     }
 
-    fn boolean_connective_children(&self) -> Option<&[Self]> {
-        match self.node() {
-            KernelTermNode::BoolIf { arguments } => Some(arguments),
-            KernelTermNode::BoolEqual { arguments } => Some(arguments),
-            _ => None,
-        }
+    fn is_boolean_connective(&self) -> bool {
+        self.ty() == &KernelType::Bool
+            && matches!(
+                self.node().layer().head,
+                structure::Head::If | structure::Head::BoolEqual
+            )
     }
 
     pub(crate) fn map_boolean_call_tree<E>(
@@ -832,12 +807,7 @@ impl KernelTerm {
         leaf: impl FnMut(&Self) -> Result<Self, E>,
         rebuild: impl FnMut(&Self, Vec<Self>) -> Result<Self, E>,
     ) -> Result<Self, E> {
-        self.map_children_cached(
-            |_| None,
-            Self::boolean_children_and_call_arguments,
-            leaf,
-            rebuild,
-        )
+        self.fold_selected(|_| None, Self::is_boolean_connective_or_call, leaf, rebuild)
     }
 
     /// The caller's active-scope memo can stop at an already rewritten common
@@ -848,49 +818,12 @@ impl KernelTerm {
         leaf: impl FnMut(&Self) -> Result<T, E>,
         mut connective: impl FnMut(&Self, &[T]) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.map_children_cached(
+        self.fold_selected(
             cached,
-            Self::boolean_connective_children,
+            Self::is_boolean_connective,
             leaf,
             |root, children| connective(root, &children),
         )
-    }
-
-    pub(in crate::kernel) fn map_children_cached<T: Clone, E>(
-        &self,
-        mut cached: impl FnMut(&Self) -> Option<T>,
-        children_of: impl Fn(&Self) -> Option<&[Self]>,
-        mut leaf: impl FnMut(&Self) -> Result<T, E>,
-        mut connective: impl FnMut(&Self, Vec<T>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let mut rewritten = HashMap::<u64, T>::new();
-        let mut pending = vec![(self, false)];
-        while let Some((term, finish)) = pending.pop() {
-            if rewritten.contains_key(&term.id()) {
-                continue;
-            }
-            if let Some(result) = cached(term) {
-                rewritten.insert(term.id(), result);
-                continue;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            let Some(children) = children_of(term) else {
-                rewritten.insert(term.id(), leaf(term)?);
-                continue;
-            };
-            if !finish {
-                pending.push((term, true));
-                pending.extend(children.iter().rev().map(|child| (child, false)));
-                continue;
-            }
-            let children: Vec<_> = children
-                .iter()
-                .map(|child| rewritten[&child.id()].clone())
-                .collect();
-            let result = connective(term, children)?;
-            rewritten.insert(term.id(), result);
-        }
-        Ok(rewritten.remove(&self.id()).expect("rewritten root"))
     }
 }
 
@@ -898,56 +831,6 @@ impl KernelTermExport {
     #[cfg(test)]
     pub(crate) fn stored_condition(term: &KernelTerm) -> Result<StoredConditionTerm, &'static str> {
         StoredConditionTerm::from_root(term.clone()).ok_or("Boolean term")
-    }
-
-    #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(in crate::kernel) fn condition_machine_operand(
-        mut term: &KernelTerm,
-    ) -> Result<OldMachineTerm, &'static str> {
-        let _conversion = crate::omt_census::enter("condition_machine_operand");
-        while let Some(argument) = term.captured_machine_argument() {
-            let Some(producer) = argument.written_root() else {
-                return argument
-                    .retained_written_operand()
-                    .cloned()
-                    .ok_or("captured machine argument");
-            };
-            term = producer;
-        }
-        // Fixed-size atoms have their exact written form already. Only a
-        // compound guard operand needs the remaining Boolean export boundary.
-        if let Some(written) = term.retained_machine_input() {
-            return Ok(written.clone());
-        }
-        if let Some(atom) = term.written_machine_atom() {
-            return Ok(atom);
-        }
-        match term.node() {
-            KernelTermNode::BoolCast { .. } => {
-                term.written_bool_cast().ok_or("Boolean cast operand")
-            }
-            KernelTermNode::MemoryLoad { .. } => {
-                Ok(term.machine_read_leaf().expect("read descriptor").clone())
-            }
-            KernelTermNode::MachineCast {
-                encoding: crate::kernel::MachineCastSpelling::Generic,
-                source,
-                destination,
-                operand,
-            } if crate::kernel::is_narrow_widening32(*source, *destination)
-                && let Some(read @ OldMachineTerm::MemoryLoad(_, _, kind)) =
-                    operand.machine_read_leaf()
-                && LoadKind::of_type(source.program_type()) == Some(*kind) =>
-            {
-                Ok(OldMachineTerm::cast_node(
-                    crate::kernel::MachineCastSpelling::Generic,
-                    *source,
-                    *destination,
-                    read.clone(),
-                ))
-            }
-            _ => Self::machine(term),
-        }
     }
 }
 
@@ -959,52 +842,6 @@ impl KernelTerm {
     ) -> Option<Self> {
         (self.plain_word_depth().is_some() && self.has_known_machine_output())
             .then(|| self.with_machine_observation_type(format))
-    }
-
-    /// Reconstruct at most one arithmetic node from its written leaves for
-    /// identity checks on comparisons that have no cached condition output.
-    pub(crate) fn written_shallow_machine_arithmetic(&self) -> Option<OldMachineTerm> {
-        let atom = |root: &KernelTerm| match root.node() {
-            KernelTermNode::IntegerAddress { .. } => root.machine_conversion_leaf().cloned(),
-            _ => root.written_machine_atom(),
-        };
-        match self.node() {
-            KernelTermNode::MachineUnary { operand, .. }
-                if self.0.key.0.known_machine_output || atom(operand).is_some() =>
-            {
-                Some(OldMachineTerm::RetainedUnary(
-                    StoredMachineUnary::from_root(self),
-                ))
-            }
-            KernelTermNode::MachineBinary {
-                format,
-                operator,
-                arguments: [left, right],
-            } if self.0.key.0.known_machine_output
-                || (atom(left).is_some() && atom(right).is_some()) =>
-            {
-                Some(OldMachineTerm::RetainedBinary {
-                    format: *format,
-                    op: *operator,
-                    left: StoredBinaryOperand::new(left.clone()),
-                    right: StoredBinaryOperand::new(right.clone()),
-                })
-            }
-            _ => atom(self),
-        }
-    }
-
-    pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {
-        match self.node() {
-            KernelTermNode::Variable(_) if self.is_machine_variable() => {
-                self.retained_machine_leaf()
-            }
-            KernelTermNode::Variable(variable) => Some(OldMachineTerm::var(*variable)),
-            KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
-                self.retained_machine_leaf()
-            }
-            _ => None,
-        }
     }
 }
 
@@ -1019,7 +856,7 @@ pub(super) fn written_substitution_result(root: &KernelTerm) -> String {
             written_substitution_result(&arguments[0]),
             written_substitution_result(&arguments[1])
         ),
-        KernelTermNode::BoolIf { arguments } => format!(
+        KernelTermNode::If { arguments } => format!(
             "BoolIf({}, {}, {})",
             written_substitution_result(&arguments[0]),
             written_substitution_result(&arguments[1]),
@@ -1034,6 +871,7 @@ pub(super) fn written_substitution_result(root: &KernelTerm) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn boolean_identity_and_fact_order_preserve_written_machine_formats() {
@@ -1055,18 +893,13 @@ mod tests {
                 CompareRelation::GreaterEqual,
             ] {
                 keys.push(Some(identity(format, relation)));
-                cases.push(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        format,
-                        relation,
-                        [
-                            &OldMachineTerm::var(Variable(964_096)),
-                            &OldMachineTerm::machine_constant(
-                                MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
-                            ),
-                        ],
-                    ),
-                );
+                let left = roots::machine_variable(format, Variable(964_096));
+                let right = roots::machine_literal(format, 1);
+                cases.push(StoredConditionTerm::written_machine_comparison(
+                    format,
+                    relation,
+                    [&left, &right].map(MachineOperandView::Shared),
+                ));
             }
         }
         let common: Vec<_> = cases
@@ -1139,46 +972,46 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let free = Variable(971_001);
         let accumulator = Variable(971_002);
-        let fold = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(free)),
-            initial: Box::new(OldMachineTerm::var(accumulator)),
-            accumulator,
-            item: Variable(971_003),
-            body: Box::new(OldMachineTerm::add(
-                OldMachineTerm::var(free),
-                OldMachineTerm::var(accumulator),
-            )),
+        use crate::kernel::test_terms::{int32_literal, int32_range_fold, int32_sum, int32_var};
+        let item = Variable(971_003);
+        let fold = |binder, outer| {
+            int32_range_fold(
+                binder,
+                item,
+                [
+                    int32_literal(0),
+                    int32_var(outer),
+                    int32_var(accumulator),
+                    int32_sum(int32_var(outer), int32_var(binder)),
+                ],
+            )
         };
+        let root = fold(accumulator, free);
+        let expected = fold(Variable(971_005), accumulator);
         let source = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(free),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&fold, &OldMachineTerm::var(Variable(971_004))],
+                [
+                    crate::kernel::MachineOperandView::Shared(&root),
+                    crate::kernel::MachineOperandView::Shared(&int32_var(Variable(971_004))),
+                ],
             ),
             crate::kernel::StoredConditionTerm::constant(false),
         );
         let root = source.kernel_operand();
-        let replacement = OldMachineTerm::var(accumulator);
-        let expected =
-            crate::kernel::reasoning::substitute_bitvector_variable(&fold, free, &replacement);
+        let replacement = crate::kernel::proof::term_rewrite::machine_variable_root(accumulator);
         let actual =
             substitute_bitvector_variable_in_common_condition(&root, free, &replacement).unwrap();
         let [_, then_branch, _] = BooleanOperandView::Shared(&actual).conditional().unwrap();
         let (_, _, operands) = then_branch.comparison().unwrap();
-        let MachineOperandView::Shared(left) = operands[0] else {
-            panic!("common comparison child")
-        };
-        let actual_fold = KernelTermExport::machine(left).unwrap();
+        let MachineOperandView::Shared(left) = operands[0];
         assert_eq!(
-            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
-                &actual_fold,
-                &expected
-            ),
+            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(left, &expected),
             Some(true)
         );
-        assert!(matches!(actual.node(), KernelTermNode::BoolIf { .. }));
+        assert!(matches!(actual.node(), KernelTermNode::If { .. }));
     }
 
     #[test]
@@ -1186,16 +1019,17 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let from = Variable(971_020);
         let pointer = Address::null();
-        let atom = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int64,
+        let format = MachineIntegerType::Int64;
+        let address = KernelTerm::numeric_address_term(
+            format,
+            &Address::symbolic(from),
+            crate::kernel::AddressObjectClass::NONE,
+        );
+        let zero = roots::uint64_literal(0).with_machine_observation_type(format);
+        let atom = StoredConditionTerm::written_machine_comparison(
+            format,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(from)),
-                    crate::kernel::AddressObjectClass::NONE,
-                ),
-                &OldMachineTerm::uint64_constant(0),
-            ],
+            [&address, &zero].map(MachineOperandView::Shared),
         );
         let equality = StoredConditionTerm::boolean_equal_raw(atom.clone(), atom.clone());
         let rewritten = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
@@ -1266,13 +1100,13 @@ mod tests {
 
     #[test]
     fn boolean_views_keep_written_comparison_and_shared_children() {
-        let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::UInt32,
+        let format = MachineIntegerType::UInt32;
+        let variable = roots::machine_variable(format, Variable(964_090));
+        let one = roots::int32_literal(1).with_machine_observation_type(format);
+        let source = StoredConditionTerm::written_machine_comparison(
+            format,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::var(Variable(964_090)),
-                &OldMachineTerm::constant(1),
-            ],
+            [&variable, &one].map(MachineOperandView::Shared),
         );
         let common = KernelTerm::boolean_if_raw([
             KernelTermImport::for_exact_field_inputs().stored_condition(&source),
@@ -1285,6 +1119,10 @@ mod tests {
             assert_eq!(format, MachineIntegerType::UInt32);
             assert_eq!(relation, CompareRelation::Equal);
             assert_eq!(operands[0].variable(), Some(&Variable(964_090)));
+            assert_eq!(
+                operands[1].written_literal_bits(),
+                Some((MachineIntegerType::Int32, 1))
+            );
             assert!(view.syntax_equal(source.producer_view()));
         }
         assert_eq!(yes.constant(), Some(true));
@@ -1397,14 +1235,13 @@ mod tests {
 
     #[test]
     fn boolean_bridge_preserves_structure_and_comparison_format() {
+        let x = crate::kernel::test_terms::int32_variable(961_001);
+        let zero = crate::kernel::test_terms::int32_literal(0);
         let comparison = |format| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [
-                    &OldMachineTerm::var(Variable(961_001)),
-                    &OldMachineTerm::constant(0),
-                ],
+                [&x, &zero].map(crate::kernel::MachineOperandView::Shared),
             )
         };
         let signed = comparison(MachineIntegerType::Int32);
@@ -1437,8 +1274,11 @@ mod tests {
             .chain([StoredConditionTerm::from_written_call(
                 &SharedPureApplication::intern(
                     "predicate".into(),
-                    vec![PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(961_003)),
+                    vec![PureFunctionArgument::from(crate::kernel::int32(
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(961_003),
+                        ),
                     ))],
                 ),
             )])
@@ -1449,20 +1289,22 @@ mod tests {
                 MachineIntegerType::UInt64,
                 MachineIntegerType::UInt128,
             ] {
-                let source = PureFunctionArgument::Value(
-                    super::super::machine::wrap_exact(
-                        destination,
-                        OldMachineTerm::BoolCast {
-                            to: destination,
-                            value: condition.clone(),
-                        },
-                    )
-                    .expect("written test value"),
-                );
-                let term = KernelTermImport::default().argument(&source);
+                let root = KernelTerm::bool_cast(destination, condition.kernel_operand()).unwrap();
+                let source = super::super::machine::wrap_root(destination, &root)
+                    .expect("Boolean conversion");
+                let term = KernelTermImport::default().program_value(&source);
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));
                 assert_eq!(term.children()[0].ty(), &KernelType::Bool);
-                let restored = KernelTermExport::default().argument(&term).unwrap();
+                let argument = KernelTermExport::default().argument(&term).unwrap();
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                    &argument
+                else {
+                    panic!("expected a shared Boolean conversion")
+                };
+                assert_eq!(word.ty(), destination);
+                assert_eq!(word.producer(), &term);
+                let restored = KernelTermExport::machine_program_value(destination, &term).unwrap();
+                assert_eq!(restored, source);
                 // Debug retains the comparison format that equality omits.
                 assert_eq!(format!("{restored:?}"), format!("{source:?}"));
             }

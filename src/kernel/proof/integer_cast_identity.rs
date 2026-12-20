@@ -5,9 +5,8 @@
 //! source bounds.
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use super::integer_product_bounds::order;
-#[cfg(test)]
-use crate::kernel::binary_node;
+use super::integer_interval_bounds::order;
+
 use crate::kernel::machine_integer::conversion::{cast, integer_conversion};
 use crate::kernel::{IntegerComparisonOperator, Proposition, SharedIntegerTerm};
 
@@ -66,21 +65,21 @@ fn check_as_written(
                         *destination,
                     )
                 })
-                .map(|(_, _, destination, _)| destination.format()),
+                .map(|(_, _, destination, _)| destination),
             _ => None,
         };
         let destination = extension(a)
             .or_else(|| extension(b))
-            .unwrap_or(machine.ty().format());
+            .unwrap_or(machine.ty());
         (a, destination)
     } else if let Some(destination) = cast(a, b) {
         (b, destination)
     } else if let Some(destination) = cast(b, a) {
         (a, destination)
     } else if let Some((_, destination)) = integer_conversion(a).filter(|(z, _)| z == b) {
-        (b, destination.format())
+        (b, destination)
     } else if let Some((_, destination)) = integer_conversion(b).filter(|(z, _)| z == a) {
-        (a, destination.format())
+        (a, destination)
     } else {
         return Err(invalid());
     };
@@ -132,9 +131,20 @@ mod tests {
     use super::*;
 
     use crate::kernel::{
-        IntegerTerm, MachineIntegerConstant, MachineIntegerType as Ty, OldMachineTerm, Variable,
+        IntegerTerm, KernelTerm, MachineCastSpelling, MachineIntegerConstant,
+        MachineIntegerType as Ty, Variable,
+        test_terms::{machine_cast, machine_literal, machine_variable},
     };
     use num_bigint::BigInt;
+
+    fn fold_cast(source: Ty, destination: Ty, value: KernelTerm) -> KernelTerm {
+        KernelTerm::machine_cast_folded(
+            MachineCastSpelling::Generic,
+            source,
+            destination,
+            (&value).into(),
+        )
+    }
 
     fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
         Proposition::condition_is(
@@ -143,11 +153,17 @@ mod tests {
         )
     }
     fn inputs(source: Ty, destination: Ty) -> (Vec<Proposition>, Proposition) {
-        let value = OldMachineTerm::var(Variable(168_001));
-        let original = IntegerTerm::from_machine(source, value.clone()).unwrap();
-        let cast = OldMachineTerm::machine_integer_cast(source, destination, value);
-        let observed = IntegerTerm::from_machine(destination, cast).unwrap();
-        let (lo, hi) = destination.format().bounds();
+        let value = machine_variable(source, Variable(168_001));
+        let original =
+            IntegerTerm::from_machine(source, crate::kernel::MachineOperandView::Shared(&value))
+                .unwrap();
+        let cast = fold_cast(source, destination, value);
+        let observed = IntegerTerm::from_machine(
+            destination,
+            crate::kernel::MachineOperandView::Shared(&cast),
+        )
+        .unwrap();
+        let (lo, hi) = destination.bounds();
         (
             vec![
                 le(IntegerTerm::constant(lo), original.clone()),
@@ -175,7 +191,7 @@ mod tests {
             ] {
                 let (premises, goal) = inputs(source, destination);
                 assert!(check_rule(vec![0, 1], &goal, &premises).is_ok());
-                let (min, max) = destination.format().bounds();
+                let (min, max) = destination.bounds();
                 for number in [
                     min.clone() - 1,
                     min.clone(),
@@ -183,20 +199,15 @@ mod tests {
                     max.clone(),
                     max.clone() + 1,
                 ] {
-                    let Some(value) =
-                        MachineIntegerConstant::from_integer(source.format(), &number)
-                    else {
+                    let Some(value) = MachineIntegerConstant::from_integer(source, &number) else {
                         continue;
                     };
-                    let bits = BigInt::from(1u8) << destination.format().bits();
+                    let bits = BigInt::from(1u8) << destination.bits();
                     let mut expected = ((&number % &bits) + &bits) % &bits;
-                    if destination.format().is_signed() && expected > max {
+                    if destination.is_signed() && expected > max {
                         expected -= bits;
                     }
-                    assert_eq!(
-                        value.convert_modulo(destination.format()).to_integer(),
-                        expected
-                    );
+                    assert_eq!(value.convert_modulo(destination).to_integer(), expected);
                     assert_eq!(expected == number, min <= number && number <= max);
                 }
                 let Some((IntegerComparisonOperator::Equal, [a, b], true)) =
@@ -216,19 +227,25 @@ mod tests {
 
     #[test]
     fn integer_cast_identity_checks_normalized_nested_conversions() {
-        let variable = OldMachineTerm::var(Variable(168_001));
         for (source, intermediate, destination) in [
             (Ty::Int32, Ty::UInt32, Ty::UInt16),
             (Ty::UInt32, Ty::Int32, Ty::UInt16),
             (Ty::UInt8, Ty::UInt32, Ty::UInt16),
             (Ty::Int128, Ty::UInt64, Ty::Int32),
         ] {
-            let widened =
-                OldMachineTerm::machine_integer_cast(source, intermediate, variable.clone());
-            let narrowed =
-                OldMachineTerm::machine_integer_cast(intermediate, destination, widened.clone());
-            let original = IntegerTerm::from_machine(intermediate, widened).unwrap();
-            let observed = IntegerTerm::from_machine(destination, narrowed).unwrap();
+            let variable = machine_variable(source, Variable(168_001));
+            let widened = fold_cast(source, intermediate, variable.clone());
+            let narrowed = fold_cast(intermediate, destination, widened.clone());
+            let original = IntegerTerm::from_machine(
+                intermediate,
+                crate::kernel::MachineOperandView::Shared(&widened),
+            )
+            .unwrap();
+            let observed = IntegerTerm::from_machine(
+                destination,
+                crate::kernel::MachineOperandView::Shared(&narrowed),
+            )
+            .unwrap();
             let goal = Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal
                     .condition(observed.clone(), original.clone()),
@@ -250,7 +267,11 @@ mod tests {
             // The bounds must describe the source observation in the equality.
             // A widened intermediate has its operand's value (rule W), so
             // bounds on it describe the operand too.
-            let underlying = IntegerTerm::from_machine(source, variable.clone()).unwrap();
+            let underlying = IntegerTerm::from_machine(
+                source,
+                crate::kernel::MachineOperandView::Shared(&variable),
+            )
+            .unwrap();
             if underlying.value_read() == original.value_read() {
                 continue;
             }
@@ -263,11 +284,19 @@ mod tests {
 
         // Widening after a truncation cannot be treated as a direct cast of the
         // pre-truncation value, even if that value fits the final destination.
-        let truncated =
-            OldMachineTerm::machine_integer_cast(Ty::UInt32, Ty::UInt8, variable.clone());
-        let widened = OldMachineTerm::machine_integer_cast(Ty::UInt8, Ty::UInt16, truncated);
-        let original = IntegerTerm::from_machine(Ty::UInt32, variable).unwrap();
-        let observed = IntegerTerm::from_machine(Ty::UInt16, widened).unwrap();
+        let variable = machine_variable(Ty::UInt32, Variable(168_001));
+        let truncated = fold_cast(Ty::UInt32, Ty::UInt8, variable.clone());
+        let widened = fold_cast(Ty::UInt8, Ty::UInt16, truncated);
+        let original = IntegerTerm::from_machine(
+            Ty::UInt32,
+            crate::kernel::MachineOperandView::Shared(&variable),
+        )
+        .unwrap();
+        let observed = IntegerTerm::from_machine(
+            Ty::UInt16,
+            crate::kernel::MachineOperandView::Shared(&widened),
+        )
+        .unwrap();
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original.clone()),
             true,
@@ -281,18 +310,28 @@ mod tests {
 
     #[test]
     fn integer_cast_identity_checks_unsigned_byte_readback_masks() {
-        let value = OldMachineTerm::var(Variable(168_001));
-        let original = IntegerTerm::from_machine(Ty::UInt32, value.clone()).unwrap();
+        let value = machine_variable(Ty::UInt32, Variable(168_001));
+        let original = IntegerTerm::from_machine(
+            Ty::UInt32,
+            crate::kernel::MachineOperandView::Shared(&value),
+        )
+        .unwrap();
         for destination in [Ty::UInt8, Ty::UInt16] {
-            let mask = (1u32 << destination.format().bits()) - 1;
-            let goal_with_mask = |mask| {
-                let narrowed = binary_node!(
-                    Int32,
-                    BitwiseAnd,
+            let mask = (1u32 << destination.bits()) - 1;
+            let goal_with_mask = |mask: u32| {
+                let narrowed = crate::kernel::test_terms::machine_binary(
+                    Ty::Int32,
+                    crate::kernel::MachineBinaryOp::BitwiseAnd,
                     value.clone(),
-                    OldMachineTerm::constant(mask),
+                    machine_literal(Ty::Int32, mask.into()),
                 );
-                let observed = IntegerTerm::from_machine(destination, narrowed).unwrap();
+                let observed = IntegerTerm::from_machine(
+                    destination,
+                    crate::kernel::MachineOperandView::Shared(
+                        &narrowed.with_machine_observation_type(destination),
+                    ),
+                )
+                .unwrap();
                 Proposition::condition_is(
                     crate::kernel::IntegerComparisonOperator::Equal
                         .condition(observed, original.clone()),
@@ -351,9 +390,15 @@ mod tests {
         ] {
             assert!(check_rule(bounds, &goal, &premises).is_err());
         }
-        let original =
-            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001))).unwrap();
-        let (lo, hi) = Ty::Int64.format().bounds();
+        let original = IntegerTerm::from_machine(
+            Ty::Int128,
+            crate::kernel::MachineOperandView::Shared(&machine_variable(
+                Ty::Int128,
+                Variable(168_001),
+            )),
+        )
+        .unwrap();
+        let (lo, hi) = Ty::Int64.bounds();
         for altered in [
             vec![
                 le(IntegerTerm::constant(lo.clone() - 1), original.clone()),
@@ -398,42 +443,38 @@ mod tests {
     fn integer_cast_identity_rejects_forged_format_payload_and_goal_polarity() {
         use crate::kernel::SharedMachineIntegerTerm;
         let (premises, _) = inputs(Ty::Int128, Ty::Int64);
-        let original =
-            IntegerTerm::from_machine(Ty::Int128, OldMachineTerm::var(Variable(168_001))).unwrap();
+        let original = IntegerTerm::from_machine(
+            Ty::Int128,
+            crate::kernel::MachineOperandView::Shared(&machine_variable(
+                Ty::Int128,
+                Variable(168_001),
+            )),
+        )
+        .unwrap();
         for (ty, source, destination, value) in [
             (
                 Ty::Int32,
                 Ty::Int128,
                 Ty::Int64,
-                OldMachineTerm::var(Variable(168_001)),
+                machine_variable(Ty::Int128, Variable(168_001)),
             ),
             (
                 Ty::Int64,
                 Ty::Int128,
                 Ty::Int64,
-                OldMachineTerm::constant(1),
+                machine_literal(Ty::Int32, 1),
             ),
             (
                 Ty::Int64,
                 Ty::UInt128,
                 Ty::Int64,
-                Ty::Int128
-                    .constant_term(
-                        MachineIntegerConstant::from_integer(Ty::Int128.format(), &1.into())
-                            .unwrap(),
-                    )
-                    .unwrap(),
+                machine_literal(Ty::Int128, 1),
             ),
         ] {
-            let cast = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                ty,
-                OldMachineTerm::Cast {
-                    spelling: crate::kernel::MachineCastSpelling::Generic,
-                    from: source,
-                    to: destination,
-                    value: Box::new(value),
-                },
-            ));
+            // Forge the observation separately from the written cast's destination.
+            let root = machine_cast(source, destination, value).with_machine_observation_type(ty);
+            let cast =
+                IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap());
             let goal = Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal.condition(cast, original.clone()),
                 true,

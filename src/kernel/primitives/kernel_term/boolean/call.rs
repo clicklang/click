@@ -5,8 +5,8 @@ use super::*;
 impl KernelTermImport {
     pub(crate) fn boolean_call_operand(&mut self, argument: PureFunctionArgument) -> KernelTerm {
         let root = self.argument(&argument);
-        // An opaque shared word and a boxed word can hold the same bits.
-        // Keep the supplied carrier when the scalar root alone loses it.
+        // Keep the supplied carrier when the scalar root alone loses the
+        // identity of an opaque input or its selected call slots.
         if matches!(argument, PureFunctionArgument::SharedMachine(_))
             && (root.requires_native_argument_input()
                 || root.written_argument().is_some()
@@ -17,11 +17,11 @@ impl KernelTermImport {
         root
     }
 
-    pub(crate) fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
+    pub fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
         let arguments = (0..application.arity())
             .map(|index| {
-                // A stored field preserves the producer's exact descriptor,
-                // including the distinction between boxed and shared words.
+                // A stored field preserves the exact descriptor of the selected
+                // producer, including its call slots.
                 if !self.exact_field_inputs
                     && let Some(root) = application.common_argument(index)
                 {
@@ -30,7 +30,7 @@ impl KernelTermImport {
                 KernelTerm::written_call_argument(application, index)
             })
             .collect();
-        KernelTerm::checked_call(KernelType::Bool, application.name().into(), arguments)
+        KernelTerm::logical_call(KernelType::Bool, application.name().into(), arguments)
     }
 }
 impl KernelTermExport {
@@ -70,11 +70,9 @@ impl KernelTerm {
         Some(MachineOperandView::Shared(self).retain(format))
     }
 
-    pub(crate) fn boolean_call_argument_descriptor(
-        &self,
-    ) -> Result<PureFunctionArgument, &'static str> {
+    pub fn boolean_call_argument_descriptor(&self) -> Result<PureFunctionArgument, &'static str> {
         if let Some(machine) = self.boolean_call_machine_argument() {
-            Ok(PureFunctionArgument::SharedMachine(machine))
+            Ok(PureFunctionArgument::from(machine))
         } else {
             KernelTermExport::default().argument(self)
         }
@@ -88,11 +86,7 @@ impl KernelTerm {
             return None;
         };
         let mut slots = arguments.iter().map(|root| match root.node() {
-            KernelTermNode::CallArgument(slot)
-            | KernelTermNode::ImportedScalar(KernelImportedScalar {
-                source: ImportedScalarSource::Call { argument: slot, .. },
-                ..
-            }) => Some(slot),
+            KernelTermNode::CallArgument(slot) => Some(slot),
             _ => None,
         });
         let first = slots.next()??;
@@ -109,28 +103,7 @@ impl KernelTerm {
         .then_some(application)
     }
 
-    pub(crate) fn cached_boolean_call_identity(&self) -> Option<Arc<PureApplicationIdentity>> {
-        match self.0.machine_leaf.0.get()? {
-            MachineLeaf::BooleanApplication(identity) => Some(identity.clone()),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn retain_boolean_call_identity(
-        &self,
-        identity: Arc<PureApplicationIdentity>,
-    ) -> Arc<PureApplicationIdentity> {
-        let leaf = self
-            .0
-            .machine_leaf
-            .0
-            .get_or_init(|| MachineLeaf::BooleanApplication(identity));
-        let MachineLeaf::BooleanApplication(identity) = leaf else {
-            unreachable!("logical Boolean call");
-        };
-        identity.clone()
-    }
-
+    #[cfg(test)]
     pub(crate) fn boolean_call_application(&self) -> Option<SharedPureApplication> {
         let KernelTermNode::Call { name, arguments } = self.node() else {
             return None;
@@ -143,12 +116,9 @@ impl KernelTerm {
         }
         let descriptors = arguments
             .iter()
-            .map(|operand| {
-                operand
-                    .boolean_call_argument_descriptor()
-                    .expect("Boolean call argument")
-            })
-            .collect();
+            .map(Self::boolean_call_argument_descriptor)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         Some(SharedPureApplication::intern(name.clone(), descriptors))
     }
 }
@@ -156,23 +126,24 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as terms;
+
     #[test]
     fn nested_boolean_call_keys_match_native_order_and_preserve_word_width() {
         let _session = crate::kernel::VerificationSession::enter();
-        let inner = KernelTerm::checked_call(KernelType::Bool, "key_inner".into(), vec![]);
-        let outer = KernelTerm::checked_call(
+        let inner = KernelTerm::fixture_call(KernelType::Bool, "key_inner".into(), vec![]);
+        let outer = KernelTerm::fixture_call(
             KernelType::Bool,
             "key_outer".into(),
             vec![inner.clone(), inner.clone()],
         );
         let application = SharedPureApplication::intern("key_inner".into(), vec![]);
         let described = |width| {
-            let word = PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::bool_cast_stored(
+            let word =
+                PureFunctionArgument::from(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
                     width,
-                    StoredConditionTerm::from_written_call(&application),
-                ),
-            ));
+                    &StoredConditionTerm::from_written_call(&application),
+                )));
             SharedPureApplication::intern("key_outer".into(), vec![word.clone(), word])
         };
         let written = described(MachineIntegerType::UInt8);
@@ -193,10 +164,8 @@ mod tests {
                 .syntax_equal(StoredConditionTerm::from_written_call(&written).producer_view())
         );
         for root in [&inner, &outer] {
-            assert!(matches!(
-                root.0.machine_leaf.0.get(),
-                Some(MachineLeaf::BooleanApplication(_))
-            ));
+            assert!(root.cached_call_identity().is_some());
+            assert!(root.0.machine_leaf.0.get().is_none());
         }
         assert_eq!(outer.boolean_call_application().unwrap(), written);
     }
@@ -204,18 +173,19 @@ mod tests {
     #[test]
     fn exporting_a_call_argument_retains_its_boolean_connective() {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "nested_guard".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "nested_guard".into(), vec![]);
         let variable = KernelTerm::variable(KernelType::Bool, Variable(994021));
         let equal = KernelTerm::boolean_equal_raw([call.clone(), variable.clone()]);
         let conditional = KernelTerm::boolean_if_raw([call, equal.clone(), variable]);
         for guard in [equal, conditional] {
-            let outer = KernelTerm::checked_call(
+            let outer = KernelTerm::fixture_call(
                 KernelType::Bool,
                 "outer_guard".into(),
                 vec![guard.clone()],
             );
             let application = outer.boolean_call_application().unwrap();
-            let [PureFunctionArgument::Value(ProgramValue::Bool(word))] = application.arguments()
+            let [crate::kernel::program_argument!(ProgramValue::Bool(word))] =
+                application.arguments()
             else {
                 panic!("expected a Boolean word argument");
             };
@@ -264,10 +234,10 @@ mod tests {
             variable,
             read,
             sum,
-            KernelTerm::checked_call(KernelType::Bool, "nested_key".into(), vec![]),
+            KernelTerm::fixture_call(KernelType::Bool, "nested_key".into(), vec![]),
         ];
         let roots = arguments.map(|argument| {
-            KernelTerm::checked_call(KernelType::Bool, "written_key".into(), vec![argument])
+            KernelTerm::fixture_call(KernelType::Bool, "written_key".into(), vec![argument])
         });
         let written = roots
             .each_ref()
@@ -288,14 +258,13 @@ mod tests {
     #[test]
     fn pointer_substitution_folds_comparisons_used_as_boolean_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
-        let one = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
+        let one = terms::int32_literal(1);
         let comparison = KernelTerm::boolean_comparison_raw(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [one.clone(), one],
         );
-        let call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![comparison]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "guard".into(), vec![comparison]);
         let result = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
             &call,
             Variable(999972),
@@ -311,21 +280,20 @@ mod tests {
     #[test]
     fn substituting_an_opaque_shared_word_keeps_its_argument_carrier() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms::{uint32_var, word_call};
         let variable = Variable(999970);
-        let opaque = |word| OldMachineTerm::PureFunctionApplication {
-            name: "opaque_word".into(),
-            arguments: vec![word],
-        };
-        let shared = SharedMachineIntegerTerm::index(
+        let opaque = |word| word_call(MachineIntegerType::UInt32, "opaque_word", vec![word]);
+        let shared = SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::UInt32,
-            opaque(OldMachineTerm::var(variable)),
-        );
+            opaque(uint32_var(variable)),
+        )
+        .expect("typed word call");
         let application = SharedPureApplication::intern(
             "opaque_guard".into(),
-            vec![PureFunctionArgument::SharedMachine(shared)],
+            vec![PureFunctionArgument::from(shared)],
         );
         let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
-        let seven = OldMachineTerm::uint32_constant(7);
+        let seven = terms::uint32_literal(7);
         let mapped = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
             &root, variable, &seven,
         )
@@ -333,13 +301,13 @@ mod tests {
         let KernelTermNode::Call { arguments, .. } = mapped.node() else {
             panic!("expected Boolean call");
         };
-        let PureFunctionArgument::SharedMachine(mapped) =
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(mapped)) =
             KernelTermExport::default().argument(&arguments[0]).unwrap()
         else {
             panic!("expected an opaque shared word");
         };
         assert_eq!(mapped.ty(), MachineIntegerType::UInt32);
-        assert_eq!(mapped.value(), &opaque(seven));
+        assert_eq!(mapped.producer(), &opaque(seven));
     }
 
     #[test]
@@ -352,7 +320,7 @@ mod tests {
             );
             let application = SharedPureApplication::intern(
                 "repeated_boolean_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             );
             let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
             StoredConditionTerm::from_root(root).unwrap()
@@ -398,20 +366,27 @@ mod tests {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(999_408));
-        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
+        let read = terms::machine_read(
+            MachineIntegerType::UInt16,
+            point.clone(),
+            cell.clone(),
+            LoadKind::UInt16,
+        );
         let work = [2, 256].map(|arity| {
-            let sibling = OldMachineTerm::PureFunctionApplication {
-                name: "large_word".into(),
-                arguments: vec![OldMachineTerm::var(Variable(999_409)); arity],
-            };
-            let application = SharedPureApplication::intern(
+            let sibling = terms::word_call(
+                MachineIntegerType::Int32,
+                "large_word",
+                vec![terms::int32_variable(999_409); arity],
+            );
+            let application = SharedPureApplication::retained_slot_fixture(
                 "read_guard".into(),
-                vec![
-                    PureFunctionArgument::Value(ProgramValue::UInt16(
-                        crate::kernel::RetainedUInt16::from_written_word(read.clone()),
+                &[
+                    crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt16(
+                        crate::kernel::RetainedUInt16::from_exact_root(&read).unwrap(),
                     )),
-                    PureFunctionArgument::Value(crate::kernel::int32(sibling)),
+                    crate::kernel::ApplicationSlot::scalar_fixture(terms::int32_value(sibling)),
                 ],
+                crate::kernel::DeclaredResultType::none(),
             );
             let exports = KernelTermExport::machine_export_count();
             let (argument, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -456,7 +431,7 @@ mod tests {
         let applications = [pointer(), pointer()].map(|pointer| {
             SharedPureApplication::intern(
                 "boolean_exact_arguments".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             )
         });
         assert_eq!(applications[0], applications[1]);
@@ -481,10 +456,7 @@ mod tests {
             let exported = KernelTermExport::written_boolean_call(root).unwrap();
             let reimported = KernelTermImport::for_exact_field_inputs().boolean_call(&exported);
             assert_eq!(&reimported, root);
-            let arms = [1, 0].map(|value| {
-                KernelTermImport::default()
-                    .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(value))
-            });
+            let arms = [1, 0].map(terms::int32_literal);
             let [yes, no] = arms;
             let guarded =
                 KernelTerm::machine_if_shared(MachineIntegerType::Int32, [root.clone(), yes, no]);
@@ -521,7 +493,7 @@ mod tests {
             BooleanOperandView::Shared(&roots[0])
                 .syntax_equal(BooleanOperandView::Shared(&roots[1]))
         );
-        let renamed = KernelTerm::checked_call(
+        let renamed = KernelTerm::fixture_call(
             KernelType::Bool,
             "other_boolean_call".into(),
             exact_roots[0].children().to_vec(),
@@ -530,10 +502,8 @@ mod tests {
         assert!(renamed.written_boolean_application().is_none());
         assert_eq!(facts.stored_value(&query), None);
 
-        assert!(matches!(
-            renamed.0.machine_leaf.0.get(),
-            Some(MachineLeaf::BooleanApplication(_))
-        ));
+        assert!(renamed.cached_call_identity().is_some());
+        assert!(renamed.0.machine_leaf.0.get().is_none());
 
         // Fresh producers keep this check independent of the explicit reads above.
         let applications = applications.map(|application| {
@@ -586,13 +556,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 KernelTerm::machine_if_shared(
                     MachineIntegerType::Int32,
-                    [
-                        guard,
-                        KernelTermImport::default()
-                            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1)),
-                        KernelTermImport::default()
-                            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(0)),
-                    ],
+                    [guard, terms::int32_literal(1), terms::int32_literal(0)],
                 ),
             )
             .unwrap()

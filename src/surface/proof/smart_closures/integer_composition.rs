@@ -147,22 +147,6 @@ fn compare(a: SyntaxTerm, equal: bool, b: SyntaxTerm) -> SyntaxProposition {
         right: b,
     }
 }
-fn application(
-    name: &str,
-    arguments: Vec<SyntaxTerm>,
-    premises: Vec<SyntaxProposition>,
-) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
-    }
-}
-fn have(claim: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
-    super::super::wide_arithmetic::have(claim, steps)
-}
 fn computational_fact(claim: SyntaxProposition) -> ProofStep {
     // An empty generated body asks run_scope to build a goal-local proof.
     have(claim, Vec::new())
@@ -426,6 +410,27 @@ fn reading_matching(proposition: &Proposition, claim: &IntegerAffineClaim) -> Op
     })
 }
 
+/// The operands `(a, b)` of an Integer order goal read as `a <= b`: a
+/// written `<=` or `>=`, or a negated strict order, through any number of
+/// negations. Decided from the kernel goal alone.
+pub(super) fn integer_less_equal_parts(
+    goal: &Proposition,
+) -> Option<(SharedIntegerTerm, SharedIntegerTerm)> {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let mut goal = goal;
+    let mut negated = false;
+    while let Proposition::Not(inner) = goal {
+        negated = !negated;
+        goal = inner;
+    }
+    let (operator, [left, right], truth) = goal.written_integer_comparison()?;
+    match (operator, truth != negated) {
+        (Op::LessEqual, true) | (Op::GreaterThan, false) => Some((left, right)),
+        (Op::GreaterEqual, true) | (Op::LessThan, false) => Some((right, left)),
+        _ => None,
+    }
+}
+
 pub(super) fn canonical_surface(surface: &SyntaxProposition) -> Option<SyntaxProposition> {
     let anchored = surface_comparison_with_anchored_operands(surface);
     let mut surface = &anchored;
@@ -443,15 +448,7 @@ pub(super) fn canonical_surface(surface: &SyntaxProposition) -> Option<SyntaxPro
         return None;
     };
     let operator = if negative {
-        match operator {
-            ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-            ComparisonOperator::NotEqual => ComparisonOperator::Equal,
-            ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-            ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-            ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-            ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-            _ => return None,
-        }
+        operator.complement()?
     } else {
         *operator
     };
@@ -503,7 +500,7 @@ fn prepare_relation(
         );
         body.push(have(
             shifted.clone(),
-            vec![application(
+            vec![integer_application(
                 "add_one_le_of_lt",
                 vec![left.clone(), right.clone()],
                 vec![ordered],
@@ -521,7 +518,7 @@ fn prepare_relation(
             SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
         );
         body.push(computational_fact(identity.clone()));
-        body.push(application(
+        body.push(integer_application(
             "le_difference",
             vec![left, right, value],
             vec![ordered, identity],
@@ -536,7 +533,7 @@ fn prepare_relation(
     );
     body.push(have(
         shifted.clone(),
-        vec![application(
+        vec![integer_application(
             "equal_difference",
             vec![left, right],
             vec![ordered],
@@ -577,7 +574,7 @@ fn prepare_native_relation(
             body.push(have(ordered.clone(), vec![ProofStep::CloseByFact]));
         }
         form.constant += 1;
-        body.push(application(
+        body.push(integer_application(
             "add_one_le_of_lt",
             vec![left.clone(), right.clone()],
             vec![ordered],
@@ -700,14 +697,18 @@ fn native_node(
             } else {
                 vec![sides.0.clone(), sides.1.clone()]
             };
-            let body = vec![application(law, arguments, vec![source.claim.clone()])];
+            let body = vec![integer_application(
+                law,
+                arguments,
+                vec![source.claim.clone()],
+            )];
             (form, false, sides, body)
         }
         IntegerArithmeticNode::Add { left, right, .. } => {
             let (left, right) = (&nodes[left], &nodes[right]);
             let ((a, b), (c, d)) = (sides(left), sides(right));
             let form = left.form.add(&right.form);
-            let sum = application(
+            let sum = integer_application(
                 "add_le",
                 vec![a.clone(), b.clone(), c.clone(), d.clone()],
                 vec![left.claim.clone(), right.claim.clone()],
@@ -746,7 +747,7 @@ fn native_node(
             let body = vec![
                 have(summed.clone(), vec![sum]),
                 computational_fact(identity.clone()),
-                application(
+                integer_application(
                     "le_rearrange",
                     vec![
                         sum_left,
@@ -770,7 +771,7 @@ fn native_node(
             let positive = compare(zero(), false, factor.clone());
             let body = vec![
                 computational_fact(positive.clone()),
-                application(
+                integer_application(
                     "multiply_order_nonnegative",
                     vec![left.clone(), right.clone(), factor.clone()],
                     vec![source.claim.clone(), positive],
@@ -809,7 +810,7 @@ fn restore(target: &SyntaxProposition, node: &Node, atoms: &Atoms) -> Vec<ProofS
         );
         return vec![
             computational_fact(identity.clone()),
-            application(
+            integer_application(
                 "difference_le",
                 vec![left, right, value],
                 vec![node.claim.clone(), identity],
@@ -825,7 +826,7 @@ fn restore(target: &SyntaxProposition, node: &Node, atoms: &Atoms) -> Vec<ProofS
     );
     let mut body = vec![have(
         fact.clone(),
-        vec![application(
+        vec![integer_application(
             if equal { "equal_add" } else { "add_le" },
             vec![value, zero(), right.clone(), right],
             vec![node.claim.clone(), reflexive],
@@ -917,7 +918,7 @@ fn strict_node(
         have(neq.clone(), vec![ProofStep::CloseByFact]),
         have(
             strict.clone(),
-            vec![application(
+            vec![integer_application(
                 "lt_of_le_of_ne",
                 vec![left, right],
                 vec![ordered, neq],
@@ -1130,7 +1131,7 @@ fn transfer(target: &SyntaxProposition, fact: &SyntaxProposition) -> Vec<ProofSt
     if b != d {
         body.push(computational_fact(right.clone()));
     }
-    body.push(application(
+    body.push(integer_application(
         if operator == ComparisonOperator::Equal {
             "equal_substitute"
         } else {
@@ -1144,7 +1145,9 @@ fn transfer(target: &SyntaxProposition, fact: &SyntaxProposition) -> Vec<ProofSt
 
 fn with_argument_domains(step: ProofStep, domains: &[SyntaxProposition]) -> ProofStep {
     match step {
-        ProofStep::Have { proposition, proof } => have(
+        ProofStep::Have {
+            proposition, proof, ..
+        } => have(
             proposition,
             proof
                 .steps()
@@ -1224,7 +1227,9 @@ fn run_scope<'a>(
             break;
         }
         match step {
-            ProofStep::Have { proposition, proof } => {
+            ProofStep::Have {
+                proposition, proof, ..
+            } => {
                 let nested = scope.driver().open_have(proposition.clone())?;
                 let closed = run_scope(nested, proof.steps())?;
                 scope = scope.join_nested(closed)?;
@@ -1271,7 +1276,7 @@ pub(super) fn note_refusal(message: impl Into<String>) {
     LAST_FAILURE.with(|failure| *failure.borrow_mut() = Some(message));
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Close an impossible branch by establishing the selected fact's
     /// opposite. Only the written comparison enters the algebra planner.
     pub(in crate::surface::proof) fn close_refuted_fact(
@@ -1307,11 +1312,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_interval_exclusion_using");
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::NotEqual,
             right,
-        }) = input.surface_goal().and_then(canonical_surface)
+        }) = goal_spelling.as_ref().and_then(canonical_surface)
         else {
             return Ok(None);
         };
@@ -1373,7 +1379,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 (term, endpoint.clone(), excluded, endpoint)
             };
             let impossible = compare(c.clone(), false, d.clone());
-            let substitution = application(
+            let substitution = integer_application(
                 "le_substitute",
                 vec![a.clone(), b.clone(), c.clone(), d.clone()],
                 vec![surface.clone(), compare(c, true, a), compare(d, true, b)],
@@ -1694,7 +1700,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let fact = compare(raw, true, multiply(zero(), factor.clone()));
                         body.push(have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "equal_multiply",
                                 vec![expression(&source.form, &atoms), zero(), factor.clone()],
                                 vec![source.claim.clone()],
@@ -1707,7 +1713,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let fact = compare(raw, false, multiply(zero(), factor.clone()));
                         body.push(have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "multiply_order_nonnegative",
                                 vec![expression(&source.form, &atoms), zero(), factor],
                                 vec![source.claim.clone(), positive],
@@ -1728,7 +1734,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let target = compare(expression(&form, &atoms), left.equal, zero());
                     let fact = compare(raw, left.equal, add(zero(), zero()));
                     let body = if left.equal {
-                        vec![application(
+                        vec![integer_application(
                             "equal_add",
                             vec![
                                 expression(&left.form, &atoms),
@@ -1739,7 +1745,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             vec![left.claim.clone(), right.claim.clone()],
                         )]
                     } else {
-                        vec![application(
+                        vec![integer_application(
                             "add_le",
                             vec![
                                 expression(&left.form, &atoms),
@@ -1778,7 +1784,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         );
                         body.push(have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "equal_negate",
                                 vec![source_value, zero()],
                                 vec![source.claim.clone()],
@@ -1786,7 +1792,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ));
                         body.push(have(equal.clone(), transfer(&equal, &fact)));
                     }
-                    body.push(application("le_of_eq", vec![value, zero()], vec![equal]));
+                    body.push(integer_application(
+                        "le_of_eq",
+                        vec![value, zero()],
+                        vec![equal],
+                    ));
                     (form, false, body)
                 }
                 IntegerArithmeticNode::EqualityFromBounds { lower, upper, .. } => {
@@ -1804,7 +1814,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         computational_fact(reflexive.clone()),
                         have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "add_le",
                                 vec![
                                     expression(&upper.form, &atoms),
@@ -1817,7 +1827,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ),
                     ];
                     body.push(have(opposite.clone(), transfer(&opposite, &fact)));
-                    body.push(application(
+                    body.push(integer_application(
                         "le_antisymmetric",
                         vec![value, zero()],
                         vec![lower.claim.clone(), opposite],
@@ -1875,7 +1885,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if (&native_left, &native_right) == (&left, &right) {
                     // A strict goal cites the non-strict claim, so keeps it.
                     if !relation.strict
-                        && let Some(ProofStep::Have { proposition, proof }) = steps.last()
+                        && let Some(ProofStep::Have {
+                            proposition, proof, ..
+                        }) = steps.last()
                         && *proposition == non_strict
                     {
                         let body = proof.steps().to_vec();
@@ -1926,7 +1938,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ]
                     };
                     steps.push(have(identity.clone(), body));
-                    steps.push(application(
+                    steps.push(integer_application(
                         "le_rearrange",
                         vec![native_left, native_right, left, right],
                         vec![conclusion.claim.clone(), identity],
@@ -1938,7 +1950,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if relation.strict {
                 let (left, _, right) =
                     integer_surface_ordered_parts(&canonical).expect("strict goal");
-                steps.push(application(
+                steps.push(integer_application(
                     "lt_of_add_one_le",
                     vec![left, right],
                     vec![non_strict],
@@ -2137,7 +2149,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         break;
                     }
                     let next = match step {
-                        ProofStep::Have { proposition, proof } => {
+                        ProofStep::Have {
+                            proposition, proof, ..
+                        } => {
                             let scope = result.driver().open_have(proposition)?;
                             run_scope(scope, proof.steps()).and_then(|scope| scope.join())
                         }
@@ -2302,7 +2316,7 @@ mod tests {
             conclusion: depth,
         };
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::apply_integer_composition(
+            crate::surface::proof::ProofSearch::apply_integer_composition(
                 &root,
                 &plan,
                 &[(premise, surface)],
@@ -2423,7 +2437,7 @@ mod tests {
             nodes,
         };
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::apply_integer_composition(
+            crate::surface::proof::ProofSearch::apply_integer_composition(
                 &root,
                 &plan,
                 &pairs,
@@ -2650,12 +2664,7 @@ mod tests {
     #[ignore = "nightly: wide default expansion and replay"]
     fn integer_composition_wide_constant_keeps_integer_context_after_expansion() {
         let source = "theorem composition(z: Integer) { requires 0 <= z; requires z <= 4000; ensures z <= 18446744073709551615 by { close(); } }";
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -2664,12 +2673,7 @@ mod tests {
     #[ignore = "nightly: two composed branches and replay"]
     fn integer_composition_closes_its_focused_conjunction_branch() {
         let source = "theorem composition(x: Integer) { requires x <= 3; ensures 2 * x <= 6 and 3 * x <= 9 by { all { 2 * x <= 6 => { deduce(x <= 3); } 3 * x <= 9 => { deduce(x <= 3); } } } }";
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -2678,12 +2682,7 @@ mod tests {
     #[ignore = "nightly: ordinary expansion and replay take 0.6–0.8s in parallel"]
     fn integer_composition_unrestricted_solve_uses_the_same_ordinary_emitter() {
         let source = "theorem composition(x: Integer, y: Integer) { requires x <= 3; requires y <= 4; ensures 2 * x + 3 * y <= 18 by { close(); } }";
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
@@ -2697,12 +2696,7 @@ mod tests {
             "theorem composition(x: Integer, y: Integer) { let z: Integer = x + y; requires z <= 3; ensures 2 * z <= 6 by { deduce(z <= 3); } }",
             "theorem composition(x: Integer, y: Integer) { requires x * y <= 3; ensures 2 * (x * y) <= 6 by { deduce(x * y <= 3); } }",
         ] {
-            let expanded = expand_c_claim_source_by_label(
-                source,
-                &[],
-                &crate::surface::claim_labels::claim(source, &[], "ensures"),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
             assert!(!expanded.contains("normalize("), "{expanded}");
             without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
         }

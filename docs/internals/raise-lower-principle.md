@@ -284,14 +284,17 @@ Review frontend and lowering changes against these checks.
   Surface form and its Surface form, in the same change.
 - **A Surface form lowers back to its fact.** The Surface form of a fact, lowered in
   the same context, is that fact.
-- **A refined goal keeps a Surface form.** A step that refines a goal carries the
-  goal's written Surface form forward where it can, as `rewrite` rewrites it, and
-  otherwise raises the new kernel goal (`Proof::raised_goal`). Smart search
-  also retains the refined goal's Surface form: it reconstructs from source names,
-  the current and entry states, and indexed recorded points, then checks the
-  exact structural lowering. It does not run premise-raising search or scan
-  alternative local aliases for this presentation. A named goal remains an
-  outstanding obligation; producing its Surface form grants no proof authority.
+- **A goal is its kernel term.** A step that refines a goal changes only the
+  kernel goal. The goal's Surface form, for expansion and diagnostics, is that
+  kernel goal raised, never a second copy that steps maintain beside it. The
+  author's spelling survives because raising reads what was retained when each
+  value was introduced (its written name, an `old(..)` or `at(..)`
+  observation, the written comparison constructor), not because each step
+  re-spells a written goal. Search chooses steps from kernel terms only. A
+  Surface form grants no proof authority and is never an input to choosing a
+  step. A named goal remains an outstanding obligation. The code does not
+  follow this rule yet: see
+  [Retiring carried goal forms](#retiring-carried-goal-forms).
 
 A fact that exists only inside one kernel step, and never becomes a proof
 state's fact or goal, needs no Surface form.
@@ -314,11 +317,12 @@ pure-call raising consume the shared tree through `raise_kernel_term`. The exist
 checker still receives `IntegerTerm` through a lossless, memoized export;
 other producers enter through the memoized import. Neither bridge reads facts
 or simplifies terms. These are migration boundaries, not a second semantics.
-Machine-integer arguments now import into typed shared literal, variable,
-binary, complement and explicit-cast nodes. The result type and operator
-format are distinct: a `uint32` result may contain a sign-free `int32` word
-operation. Literal payload tags survive exactly. Export builds the explicit
-boxed checker output once, without cloning every intermediate subtree.
+
+Machine-integer arguments carry a typed producer. The operator and result can
+have different formats. For example, a `uint32` result may contain a sign-free
+`int32` word operation. Literal payload tags survive exactly. A consumer that
+needs the original input borrows the selected producer. Converting a result
+to a program value retains the root.
 Ordinary specification evaluation constructs shared nodes directly for
 same-format 32/64-bit signed and unsigned addition, subtraction, multiplication,
 division, remainder and shifts over already available values. Children stay
@@ -331,12 +335,10 @@ itself does not fold. A mixed-format or deferred operand retains the legacy
 evaluator, and one rejected preparation disables further attempts inside that
 selected tree.
 
-Integer conditionals now retain their condition and branches as common children.
-Raising visits common machine arithmetic, casts, observations, Boolean
-comparisons/conditionals and Integer conditionals directly. Unmigrated payloads
-still cross explicit legacy boundaries; native result carriers, folds, full
-pointer/algebraic payloads and consolidation of general lowering remain open.
-See the live inventories in `roadmap/kernel-term-split.md`.
+Integer conditionals retain their condition and branches as common children.
+Raising visits machine arithmetic, casts, observations, Boolean comparisons
+and conditionals, and Integer conditionals directly. A pointer integer
+retains its pointer evidence and numeric projection together.
 One same-format `int32`/`int64` addition, subtraction or multiplication over
 two available values also constructs a shared node, accompanied by the existing
 ordinary-proposition range obligation. Literal evaluation and held-resource
@@ -347,33 +349,25 @@ type. This root-type rule never walks the operand or folds the machine value.
 Conjoining domain conditions then drops literal truths only; symbolic conditions go to ordinary obligation discharge,
 without invoking the proof checker while building the domain. Nested signed expressions
 retain the legacy evaluator while obligation producers and checker views migrate.
-`IntegerTerm::Machine` now stores an arithmetic operand as a `KernelTerm`
-handle when its leaves are literals or variables and its nodes are machine
-unary/binary operations. Observation interning keys this fragment by format and
-child identity. The old boxed entry point imports the same identities and
-retains its supplied boxed input. Imports are reused within one verification;
-session-scoped bookkeeping prevents earlier warm caches from changing later
-verification work. Its arithmetic importer stops at conversion/opaque leaves
-without traversing them. Neither Integer bridging nor root value-reading
-materializes operands created directly from shared nodes. The old
-`value()` boundary materializes one boxed tree lazily. Conversions and opaque
-payloads retain exact legacy storage until their checker views migrate; cached
-eligibility depends only on immediate children, never facts. This storage step
-does not yet permit nested signed production: consumers that request every
-prefix through `value()` would still expand those prefixes repeatedly. Other partial operators also remain on
-legacy producers with separate obligations. C execution has not migrated. Shifts use the
-same shared binary nodes: lowering has already converted a count to the
-left operand's carrier width, and the bridge preserves that explicit conversion
-without reinterpreting it from the result's signedness. Widening Surface forms explicitly retain the source `int32`/`uint32`
+
+`IntegerTerm::Machine` retains a `SharedMachineIntegerTerm`. Its arithmetic
+identity records the interpretation format. The selected input supplies the
+spelling needed for a round trip. For example, two observations can denote
+the same address while the original producers record different object classes.
+Arithmetic import stops at opaque leaves. It never needs to expand them to
+recover the producer. Reusing an observation across sessions must preserve
+the work charged to each verification.
+
+A shift retains the explicit conversion of its count to the left operand's
+carrier width. The result's signedness does not change that conversion.
+Widening Surface forms explicitly retain the source `int32`/`uint32`
 interpretation: zero-extending signed `x` prints as `(x as uint32) as uint64`,
 so lowering cannot replace zero extension with sign extension. Pointer-carrying
 integers retain their complete metadata, even though their C type is numeric.
 The six specialized 32/64-bit extensions and low-word conversions also use
-shared cast nodes. A transitional encoding tag distinguishes their exact
-legacy constructors from a generic cast with the same formats; import/export
-never silently normalizes one into another. Low-word extraction interprets
-its operand as unsigned bits, independent of the source C signedness.
-Machine raising currently uses one exact export to the existing raiser.
+shared cast nodes. An encoding tag distinguishes their syntax from a generic
+cast with the same formats. Low-word extraction interprets its operand as
+unsigned bits independent of the source C signedness.
 Integer bridge shortcuts are memoized per verification session (and reset when
 restoring a reusable session), while the shared term identities remain stable.
 Retaining a converted term across runs must not change a later run's deterministic
@@ -648,8 +642,8 @@ Lowering never folds a comparison of two literals.
   `AddressEqual` node rather than folding to `true` (`false`), and
   `address(p) == address(p)` retains its `int64` address-word comparison.
   Lowering and the producers whose results must match a lowered goal
-  (`preserve`) build the pointer equality with
-  `OldConditionTerm::logical_pointer_equal`. A pointer equality raises as
+  (`close()`) build the pointer equality with
+  `StoredConditionTerm::logical_pointer_equal`. A pointer equality raises as
   contract `p == q`, which lowers back to it; the weaker
   `address(p) == address(q)` is the address-word equality a C comparison
   states (`design/pointer-subobject-bounds.md`, Phase B). A `AddressEqual`
@@ -683,8 +677,7 @@ Checking decides a closed condition from its literal roots with
 `machine_integer::comparison::closed_condition_value`, including when exact
 rewriting removed the last variable before the comparison was printed. It
 does so in exact matching through the comparison form, including closed
-comparisons nested under connectives and binders, in requirement matching,
-`normalize`, and
+comparisons nested under connectives and binders, in requirement matching, and
 assumption-free normalization. The fact store records a closed comparison
 that holds without indexing it. A closed goal is false or true whatever the
 facts, so `close()` treats a false one like the goal `false` and refutes the
@@ -802,6 +795,14 @@ term that another context's lowering of the same text does not reach: `a ==
 c` then no longer gives `f(a) == f(c)` by rewriting, and the fact holding
 it has no Surface form. Equalities belong to the equality graph, which every
 check consults; they are not folded into terms.
+
+Nor does lowering reuse a recorded lowering of the same text because that
+lowering's term is an available fact. After `len -= 16`, a written
+`len <= 22208` means the current `len`, even though an entry fact recorded
+under the same text is still held
+(`completed_goal_retention_validates_current_source_after_stale_recording`).
+A historical fact is named by anchoring it, `at(point, len <= 22208)`, which
+lowers at that point.
 
 The rule is about facts, not state. A term may depend on the program point,
 the memory, and the resources held there; two contexts holding the same
@@ -1047,6 +1048,85 @@ from the proof's own annotation, so a read on either side keeps its own name
 and the footprint relates them. The nightly audit lists the mdtests where the
 load equality crosses such a footprint, and fails when one stops reporting. Two writes of one stored value
 are two versions, related by the read-over-write authority.
+
+## Retiring carried goal forms
+
+Today a proposition goal carries a Surface copy beside its kernel term
+(`PropositionPresentation::surface` in `src/surface/proof/proof_object.rs`).
+Messages read it only as text, through `Proof::written_goal`, whose
+`WrittenGoal` wrapper (`proof_object/written_goal.rs`) yields printed
+spellings and no syntax. Steps that refine a goal edit that copy
+by Surface substitution (witnesses and instantiation in
+`proof_object/fixed_state_steps.rs`, `rewrite`). Smart search no longer reads the
+copy: it decides from the kernel goal and spells what it emits from the goal
+it raises on demand (`Proof::goal_spelling`) or from one raised operand
+(`Proof::machine_operand_spelling`). The driver matches a goal to a written
+proof arm or loop-invariant member by lowering the written form and comparing
+kernel goals, and recognizes a search target as the goal by its raised
+spelling. A range quantifier, `(lo..hi).all(|k| ...)`, lowers to the same
+kernel universal and membership guard as a written `forall ... implies`; its
+lowering records that it was written as a range
+(`LoweringIntroduction::WrittenUniversal { range: true, .. }`), and both
+`intro`'s scope and the goal's raised spelling read that record.
+`close()`'s frame rule takes its code regions from the kernel goal's
+reads and memory states (the recorded point that names each read, and the
+region that wrote the memory it reads) and selects a resource field by
+lowering the goal's raised spelling. `intro` takes the binder name, range
+bounds and C typing from the raised goal: a binder whose written name the
+body could capture raises as a generated binder that records the written
+name (`written_name`), so `intro()` still introduces that name and the
+shadowed value stays reachable as `outer.<name>`. The copy's remaining
+structural readers are the goal-refining steps themselves, which keep it
+current for messages: `intro` peels the written connective, and `all`
+hands each conjunct its written half. The antecedent a written
+implication introduces is spelled into the local spelling index
+(`ProofLocals::surface_facts`) by raising the kernel fact, and a citation of
+it is matched by its kernel term. Where lowering recorded no head chain,
+`intro` binds the introduced name from the raised goal's binder and the
+kernel binder's sort. No proof decision reads the copy. The expanded `both` step labels each arm with its
+conjunct raised from the kernel goal. A diagnostic names a goal as its
+author wrote it when there is written text, and by its raised form
+otherwise. The copy is why expansion can print a
+goal the way the author wrote it while raising is incomplete. It also has
+these problems:
+
+- The kernel goal and its copy are two sources of truth that can drift, so
+  expansion can write a goal other than the one that was proved.
+- Every goal transformation is written twice, once per form.
+- Search code reads the copy to decide what to try, which is Surface input to
+  proof decisions.
+- Raising gaps stay hidden behind the copy instead of being fixed.
+
+The migration removes the copy one producer at a time:
+
+1. Add no new code that edits or reads a carried goal form.
+2. For a step that edits the copy: if the census
+   ([Measuring the gap](#measuring-the-gap)) shows the goal the step leaves
+   raises to a checked Surface form, delete the step's Surface edit and use
+   the raised goal. If it does not raise, fix raising at the value's
+   introduction ([When a fact has no Surface form](#when-a-fact-has-no-surface-form)),
+   then delete the edit. Do not keep the copy as a fallback.
+3. For search that reads the copy to choose a step, decide from the kernel
+   goal instead. Search may still produce Surface text for the steps it
+   expands to.
+4. When no producer writes the copy and no reader reads it, delete
+   `PropositionPresentation::surface`, keep only the author's text for
+   `WrittenGoal`, and delete this section.
+
+A user-written claim is spelled by its author, not raised, and its written
+form stays with the claim. What is retired is the copy that steps carry
+forward as they refine a goal.
+
+The spelling-invariance test (`src/surface/tests/spelling_invariance_tests.rs`)
+writes one proof twice, changing only what the kernel does not see:
+names, binders, parentheses, a type ascription, or whether a fact is cited
+by its name, by its text, or at `function.entry`. Both versions must have
+the same outcome, and a second table requires each version's claim to
+expand to a proof that verifies. Arithmetic routes read a premise's
+comparison from its spelling, so `apply_cited_arithmetic` first spells each
+premise cited by name from its kernel term (`Proof::spelled_citations`):
+`deduce(h)` and `deduce(x + 1 <= 10)` take the same route. Add a case
+whenever a decision is found to depend on how a kernel term was written.
 
 ## When a fact has no Surface form
 

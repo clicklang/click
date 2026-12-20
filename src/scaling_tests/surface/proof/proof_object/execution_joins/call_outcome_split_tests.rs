@@ -1,10 +1,11 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{
     FunctionContractClaim, ProgramStatement, Proposition, bool_value, program_call,
     program_function, program_if, program_parameter, program_return, program_seq, program_skip,
     program_try_catch_int32,
 };
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 /// A caught-throw call splits into its returned and threw arms the way a C
 /// `if` splits: the call runs in the proof's context, and each arm is the
@@ -75,15 +76,21 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
             ),
         ],
     )
-    .with_prelowered_kernel_function(function.clone());
+    .with_test_body(function.clone());
     let click_file = crate::surface::parse(
         "int32 caller(bool construct, bool should_throw) { ensures result == result; }",
     )
     .unwrap();
     let function_block = &click_file.function_blocks()[0];
     let arguments = vec![
-        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_112)))),
-        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_113)))),
+        ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            Variable(80_112),
+        ))),
+        ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            Variable(80_113),
+        ))),
     ];
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -98,11 +105,11 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
         let facts = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    raw_machine_comparison(
+                    raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
-                        &OldMachineTerm::var(Variable(81_000 + index)),
-                        &OldMachineTerm::constant(index as u32),
+                        &t::int32_var(Variable(81_000 + index)),
+                        &t::int32_literal(index as u32),
                     ),
                     true,
                 )

@@ -108,49 +108,17 @@ impl AlgebraicFieldResult {
             AlgebraicResult::Shared(root) => Self::Shared(root),
         }
     }
-    pub(super) fn has_type(&self, expected: &AlgebraicValueType) -> bool {
-        match self.root().ty() {
-            KernelType::Algebraic(ty) => ty.value_type() == *expected,
-            KernelType::Integer => *expected == AlgebraicValueType::Integer,
-            KernelType::Bool => *expected == AlgebraicValueType::Program(ProgramType::Bool),
-            KernelType::Program(ty) => match expected {
-                AlgebraicValueType::Program(expected) => ty == expected,
-                AlgebraicValueType::ObjectPointer(pointer_type, class) => {
-                    self.root().pointer_payload().is_some_and(|pointer| {
-                        pointer.node().program_type == *pointer_type
-                            && pointer.supports_object_class(class)
-                    })
-                }
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-    pub(super) fn program_compat(&self) -> Option<ProgramValue> {
-        matches!(self.root().ty(), KernelType::Program(ty) if ty.is_thin_pointer())
-            .then(|| SpecValue::Shared(self.root().clone()).into_native())
-    }
-    pub(super) fn with_checked_program(self, value: ProgramValue) -> Self {
-        let value = SpecValue::Shared(self.into_kernel()).retain_checked_pointer(value);
-        Self::Imported(value.common_operand())
-    }
     pub(super) fn into_kernel(self) -> KernelTerm {
         match self {
             Self::Imported(root) | Self::Shared(root) => root,
         }
     }
     pub(super) fn into_native(self) -> AlgebraicValue {
-        match KernelTermExport::default()
+        let field = KernelTermExport::default()
             .argument(&self.into_kernel())
-            .expect("selected field output")
-        {
-            PureFunctionArgument::Value(value) => AlgebraicValue::Program(value),
-            PureFunctionArgument::Integer(value) => AlgebraicValue::Integer(value.as_ref().clone()),
-            PureFunctionArgument::Algebraic(value) => {
-                AlgebraicValue::Algebraic(value.into_old_form())
-            }
-            _ => unreachable!("constructor field"),
-        }
+            .expect("selected field output");
+        KernelTermExport::algebraic_field(field, "array reference in a constructor field")
+            .expect("selected constructor field")
     }
     pub(super) fn integer(&self) -> Option<IntegerResult> {
         (self.root().ty() == &KernelType::Integer)
@@ -175,27 +143,28 @@ mod storage_tests {
     use super::*;
     use crate::kernel::VerificationSession;
 
-    /// Program fields holding calls over the two forms of one word argument
-    /// are one field, and each keeps its exact payload on the way back out.
+    /// Program fields agree whether the caller supplied a value or its word
+    /// observation. Each field keeps its exact payload on the way back out.
     #[test]
     fn imported_program_fields_over_the_two_word_argument_forms_are_one_field() {
         let _session = VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(1012150));
+        use crate::kernel::test_terms as roots;
+        let word = roots::uint32_var(Variable(1012150));
         let call = |argument| {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "imported_field_identity".into(),
-                    arguments: vec![argument],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+            roots::uint32_value(roots::written_mixed_call(
+                MachineIntegerType::UInt32,
+                "imported_field_identity",
+                vec![argument],
+                crate::kernel::DeclaredResultType::int32(),
             ))
         };
-        let a = AlgebraicValue::Program(call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+        let a = AlgebraicValue::Program(call(PureFunctionArgument::from(roots::uint32_value(
+            word.clone(),
         ))));
-        let b = AlgebraicValue::Program(call(PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
-        )));
+        let b = AlgebraicValue::Program(call(PureFunctionArgument::from(roots::shared_machine(
+            MachineIntegerType::UInt32,
+            word,
+        ))));
         assert_eq!(a, b);
         let stored_a = AlgebraicFieldResult::from_native(a.clone());
         let stored_b = AlgebraicFieldResult::from_native(b.clone());
@@ -207,40 +176,36 @@ mod storage_tests {
     #[test]
     fn imported_fields_keep_nested_program_call_carriers() {
         let _session = VerificationSession::enter();
-        let call = OldMachineTerm::ClickFunctionApplication {
-            name: "nested_field_input".into(),
-            arguments: vec![PureFunctionArgument::SharedMachine(
-                SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::UInt32,
-                    OldMachineTerm::var(Variable(1012151)),
-                ),
-            )],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
+        use crate::kernel::test_terms as roots;
+        let ty = MachineIntegerType::UInt32;
+        let call = roots::written_mixed_call(
+            ty,
+            "nested_field_input",
+            vec![PureFunctionArgument::from(roots::shared_machine(
+                ty,
+                roots::uint32_var(Variable(1012151)),
+            ))],
+            crate::kernel::DeclaredResultType::int32(),
+        );
         let values = [
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt32,
-                    MachineBinaryOp::Add,
-                    call.clone(),
-                    OldMachineTerm::uint32_constant(1),
-                ),
+            roots::uint32_value(roots::binary(
+                ty,
+                MachineBinaryOp::Add,
+                call.clone(),
+                roots::uint32_literal(1),
             )),
-            crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
-                name: "outer_float_field".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(call.clone()),
-                ))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            }),
-            ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::float64(crate::kernel::KernelTerm::float_call(
+                crate::kernel::KernelFloatType::Float64,
+                "outer_float_field".into(),
+                vec![(call.clone(), None)],
+            )),
+            ProgramValue::of_stored_bool(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::UInt32,
                     CompareRelation::Equal,
-                    [&call, &OldMachineTerm::uint32_constant(7)],
+                    [roots::view(&call), roots::view(&roots::uint32_literal(7))],
                 ),
-            )),
+            ),
         ];
         for value in values {
             let field = AlgebraicValue::Program(value);
@@ -362,8 +327,10 @@ mod storage_tests {
     #[test]
     fn imported_fields_preserve_raw_boolean_words_and_program_parameter_envelopes() {
         let _session = VerificationSession::enter();
-        let raw_bool =
-            AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::constant(2)));
+        let raw_bool = AlgebraicValue::Program(crate::kernel::test_terms::bool_literal_value(
+            crate::kernel::MachineIntegerType::Int32,
+            2,
+        ));
         assert_eq!(
             AlgebraicFieldResult::from_native(raw_bool.clone()).into_native(),
             raw_bool

@@ -114,11 +114,7 @@ fn declaration_key(path: &str, id: &DeclarationId) -> String {
 
 /// The checked declaration at a written lambda expression. The regular
 /// C++ codec keeps the complete proof spelling in one path component.
-pub(crate) fn lambda_name(
-    owner: &str,
-    statements: &[usize],
-    argument: Option<(usize, usize)>,
-) -> String {
+pub fn lambda_name(owner: &str, statements: &[usize], argument: Option<(usize, usize)>) -> String {
     let mut path = owner.to_owned();
     for statement in statements {
         write!(path, ".statement({statement})").expect("writing to String");
@@ -182,7 +178,7 @@ fn decode(text: &str) -> Option<(String, &str, bool)> {
 
 /// Whether a verifier key selects a declaration more precisely than its
 /// displayed path. A bare path must not select this key in CLI claim lookup.
-pub(crate) fn is_declaration_key(name: &str) -> bool {
+pub fn is_declaration_key(name: &str) -> bool {
     name.contains("_D")
         && decode(name).is_some_and(|(_, rest, declaration)| declaration && rest.is_empty())
 }
@@ -234,39 +230,20 @@ fn display_record_names(text: &str) -> std::borrow::Cow<'_, str> {
     if table.is_empty() {
         return std::borrow::Cow::Borrowed(text);
     }
-    let mut output = String::with_capacity(text.len());
-    let mut changed = false;
-    let mut rest = text;
-    while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
-        crate::instrumentation::record_deterministic_work(1);
-        let preceded_by_identifier = rest[..start]
-            .bytes()
-            .last()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-        output.push_str(&rest[..start]);
-        let candidate = &rest[start..];
-        let end = candidate
-            .bytes()
-            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-            .unwrap_or(candidate.len());
-        let identifier = &candidate[..end];
-        match (!preceded_by_identifier)
-            .then(|| table.get(identifier))
-            .flatten()
-        {
-            Some(path) => {
-                // C++ writes the record by its path alone.
-                if output.ends_with("struct ") {
-                    output.truncate(output.len() - "struct ".len());
-                }
-                output.push_str(path);
-                changed = true;
+    let (output, changed) = crate::languages::render_identifiers(
+        text,
+        |rest| rest.find(|c: char| c.is_ascii_alphabetic() || c == '_'),
+        || crate::instrumentation::record_deterministic_work(1),
+        |output, id| {
+            let path = table.get(id)?;
+            // C++ writes the record by its path alone.
+            if output.ends_with("struct ") {
+                output.truncate(output.len() - "struct ".len());
             }
-            None => output.push_str(identifier),
-        }
-        rest = &candidate[end..];
-    }
-    output.push_str(rest);
+            output.push_str(path);
+            Some(())
+        },
+    );
     if changed {
         std::borrow::Cow::Owned(output)
     } else {
@@ -279,32 +256,12 @@ fn display_function_names(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(PATH_PREFIX) {
         return std::borrow::Cow::Borrowed(text);
     }
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(PATH_PREFIX) {
-        crate::instrumentation::record_deterministic_work(1);
-        let preceded_by_identifier = rest[..start]
-            .bytes()
-            .last()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-        output.push_str(&rest[..start]);
-        let candidate = &rest[start..];
-        let end = candidate
-            .bytes()
-            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-            .unwrap_or(candidate.len());
-        let identifier = &candidate[..end];
-        match (!preceded_by_identifier)
-            .then(|| cpp_display_name(identifier))
-            .flatten()
-        {
-            Some(path) => output.push_str(&path),
-            None => output.push_str(identifier),
-        }
-        rest = &candidate[end..];
-    }
-    output.push_str(rest);
-    std::borrow::Cow::Owned(output)
+    std::borrow::Cow::Owned(crate::languages::render_importer_names(
+        text,
+        PATH_PREFIX,
+        cpp_display_name,
+        || crate::instrumentation::record_deterministic_work(1),
+    ))
 }
 
 #[cfg(test)]
@@ -382,6 +339,6 @@ mod tests {
 
 /// Nominal exception sorts are distinct from generic type parameters with the
 /// same identifier. Their name is an existing, parseable elaborated type.
-pub(crate) fn opaque_exception_type(record: &str) -> crate::kernel::TypeParameterName {
+pub fn opaque_exception_type(record: &str) -> crate::kernel::TypeParameterName {
     crate::kernel::TypeParameterName::intern(&format!("struct {record}"))
 }

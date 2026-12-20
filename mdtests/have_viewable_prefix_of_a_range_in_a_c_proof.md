@@ -24,7 +24,7 @@ int32 probe(int32 a[], int32 n, int32 k) {
     apply(click::integer::int32_le_trans(0, k, n));
     have separate(statement(0).footprint, memory(a[0..n])) by { close(); }
     have viewable(a[0..n]) by {
-        preserve(memory(a[0..n]), statement(0));
+        close();
     }
     apply(click::separation::contains_subrange(a, 0, n, 0, k));
     have viewable(a[0..k]) by {

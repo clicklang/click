@@ -7,8 +7,8 @@ fn pointer(id: u64) -> Pointer {
 fn view(value: &Pointer, start: u32, end: u32) -> ResourceFact {
     ResourceFact::view_memory(MemoryRange::from_pointer_value(
         value,
-        start.into(),
-        end.into(),
+        &int32_literal(start),
+        &int32_literal(end),
         4,
     ))
 }
@@ -79,8 +79,8 @@ fn formation_requires_the_original_domain_and_includes_one_past() {
     let empty_coverage = p
         .opaque_coverage_fact(&MemoryRange::from_pointer_value(
             &p,
-            1u32.into(),
-            1u32.into(),
+            &int32_literal(1u32),
+            &int32_literal(1u32),
             4,
         ))
         .unwrap();
@@ -100,8 +100,8 @@ fn member_coverage_does_not_follow_numeric_aliases() {
     let coverage = q
         .opaque_coverage_fact(&MemoryRange::from_pointer_value(
             &q,
-            0u32.into(),
-            3u32.into(),
+            &int32_literal(0u32),
+            &int32_literal(3u32),
             4,
         ))
         .unwrap();
@@ -145,7 +145,7 @@ fn allocation_bounds_require_positive_ownership_and_grant_no_read_permission() {
     assert!(!permits(&p, 16, &context, &ResourceContext::new()));
     let resources = ResourceContext::new().unchecked_with_fact(allocation.clone());
     assert!(!resources.permits_memory_read(p.address(), 4, &context));
-    let empty = ResourceFact::own_quantity(allocation.resource().clone(), 0u32.into());
+    let empty = ResourceFact::own_quantity(allocation.resource().clone(), 0u32);
     assert!(empty.allocation_bounds_fact(&root).is_none());
 }
 
@@ -157,8 +157,8 @@ fn slice_entry_span_keeps_the_selected_count_producer() {
         "contract_slice_count".into(),
         vec![],
     );
-    let data = pointer(930_451).with_element_count(OldMachineTerm::uint64_constant(0));
-    let slice = data.with_replaced_typed_count(count.clone());
+    let data = pointer(930_451).with_element_count(crate::kernel::test_terms::uint64_literal(0));
+    let slice = data.with_replaced_element_count(count.clone());
     let exports = KernelTermExport::machine_export_count();
     let (span, coverage) =
         crate::kernel::api::contract_certification::slice_parameter_entry_facts(slice.shared())
@@ -196,7 +196,7 @@ fn slice_entry_bounds_allow_formation_without_read_authority() {
     // A slice parameter is one wide pointer whose count is 2.
     let slice = p
         .clone()
-        .with_element_count(OldMachineTerm::uint64_constant(2));
+        .with_element_count(crate::kernel::test_terms::uint64_literal(2));
     let state = ExecutionState::new().with_local("data", ProgramValue::Pointer(slice.clone()));
     let function = program_function(
         ProgramType::Void,
@@ -259,7 +259,7 @@ fn fixed_array_reference_bounds_allow_formation_without_read_authority() {
 fn well_formed_range_terms_do_not_establish_an_opaque_domain() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = pointer(930_500);
-    let range = MemoryRange::from_pointer_value(&p, 0u32.into(), 3u32.into(), 4);
+    let range = MemoryRange::from_pointer_value(&p, &int32_literal(0u32), &int32_literal(3u32), 4);
     let state = |facts: Vec<Proposition>| {
         facts
             .into_iter()
@@ -281,15 +281,19 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     let start = 1u64 << 32;
     let range = MemoryRange::from_pointer_value_wide(
         &p,
-        OldMachineTerm::uint64_constant(start),
-        OldMachineTerm::uint64_constant(start + 2),
+        &uint64_literal(start),
+        &uint64_literal(start + 2),
         4,
     );
     let coverage = p.opaque_coverage_fact(&range).unwrap();
     let context = PureFactContext::new().assume_proposition(coverage.clone());
     let position = |index| {
-        p.address()
-            .offset_by_typed_elements(OldMachineTerm::uint64_constant(index), 4, true, true)
+        p.address().offset_by_typed_elements(
+            MachineOperandView::Shared(&uint64_literal(index)),
+            4,
+            true,
+            true,
+        )
     };
     assert!(context.opaque_pointer_covers(&p, &position(start + 1), 4));
     assert!(context.opaque_pointer_covers(&p, &position(start + 2), 0));
@@ -300,16 +304,50 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     });
     assert!(allowed && used.contains(&coverage));
     assert!(!PureFactContext::new().opaque_pointer_covers(&p, &position(start + 1), 0));
-    let record = MemoryRange::from_pointer_value_wide(
-        &p,
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(2),
-        16,
-    );
+    let record =
+        MemoryRange::from_pointer_value_wide(&p, &uint64_literal(0), &uint64_literal(2), 16);
     let context =
         PureFactContext::new().assume_proposition(p.opaque_coverage_fact(&record).unwrap());
     assert!(context.opaque_pointer_covers(&p, &p.address().offset_by_bytes(4), 4));
     assert!(!context.opaque_pointer_covers(&p, &p.address().offset_by_bytes(31), 4));
+}
+
+#[test]
+fn implicit_indexed_stores_require_zero_based_signed_bounds() {
+    use super::super::expression::{IndexedAccess, indexed_access_bounds};
+    use crate::kernel::test_terms as t;
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::new(
+        AddressBase::ExternalArgument,
+        t::int32_var_offset(Variable(933_104), 4),
+    );
+    let base = Pointer::new(address.clone(), ProgramType::Int32.ptr());
+    let target = ProgramExpression::Load(Box::new(ProgramExpression::Add(
+        Box::new(ProgramExpression::Variable("data".into())),
+        Box::new(ProgramExpression::Variable("index".into())),
+    )));
+    let state = ExecutionState::new()
+        .with_local("data", ProgramValue::Pointer(base))
+        .with_local("index", t::int32_variable_value(933_105));
+    let bounds = |range| {
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
+        indexed_access_bounds(
+            &state.clone().with_resource_context(resources),
+            &target,
+            IndexedAccess::ImplicitStore,
+        )
+    };
+    assert!(bounds(t::int32_literal_range(address.clone(), 0, 4)).is_some());
+    assert!(bounds(t::int32_literal_range(address.clone(), 1, 4)).is_none());
+    assert!(
+        bounds(t::uint64_range(
+            address,
+            t::uint64_literal(0),
+            t::uint64_literal(1 << 33),
+            4
+        ))
+        .is_none()
+    );
 }
 
 fn split_formation_fixture() -> (
@@ -322,49 +360,35 @@ fn split_formation_fixture() -> (
     let p = Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(930_999)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(930_999), 4),
         ),
         ProgramType::Int32.ptr(),
     );
-    let from = OldMachineTerm::var(Variable(930_601));
-    let to = OldMachineTerm::var(Variable(930_602));
-    let i = OldMachineTerm::var(Variable(930_603));
+    use crate::kernel::test_terms::{int32_variable, root_condition as c};
+    let from = int32_variable(930_601);
+    let to = int32_variable(930_602);
+    let i = int32_variable(930_603);
     let facts = PureFactContext::new()
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(0u32.into(), from.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(from.clone(), i.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(i.clone(), to.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
-            true,
-        );
-    let position = p.address().offset_by_elements(i, 4);
-    let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(
-        &p,
-        from.clone(),
-        to.clone(),
-        4,
-    ));
+        .assume_condition_field(c::signed_less_than(int32_literal(0), from.clone()), true)
+        .assume_condition_field(c::signed_less_equal(from.clone(), i.clone()), true)
+        .assume_condition_field(c::signed_less_than(i.clone(), to.clone()), true)
+        .assume_condition_field(c::signed_less_equal(to.clone(), int32_literal(8)), true);
+    let position = p
+        .address()
+        .offset_by_elements(MachineOperandView::Shared(&i), 4);
+    let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(&p, &from, &to, 4));
     let resources = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
             &p,
-            0u32.into(),
-            from.clone(),
+            &int32_literal(0u32),
+            &from,
             4,
         )))
         .unchecked_with_fact(owner.clone())
         .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
             &p,
-            to,
-            8u32.into(),
+            &to,
+            &int32_literal(8u32),
             4,
         )));
     resources.synchronize_memory_equalities(&facts);
@@ -383,10 +407,7 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
         .clone()
         .without_exact_representation(&owner)
         .unwrap()
-        .unchecked_with_fact(ResourceFact::own_quantity(
-            owner.resource().clone(),
-            0u32.into(),
-        ));
+        .unchecked_with_fact(ResourceFact::own_quantity(owner.resource().clone(), 0u32));
     zero.synchronize_memory_equalities(&facts);
     assert!(!permits_at(&p, &position, &facts, &zero));
     assert!(permits_at(&p, &position, &facts, &resources));
@@ -396,19 +417,20 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
 fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
     for (wide, unsigned) in [(false, false), (true, false), (true, true)] {
         let _session = crate::kernel::VerificationSession::enter();
-        let offset = OldMachineTerm::var(Variable(933_000));
-        let alias = OldMachineTerm::var(Variable(933_001));
-        let constant = |n| match (wide, unsigned) {
-            (true, true) => OldMachineTerm::uint64_constant(n),
-            (true, false) => OldMachineTerm::int64_constant(n as i64),
-            (false, _) => OldMachineTerm::constant(n as u32),
+        let format = match (wide, unsigned) {
+            (true, true) => MachineIntegerType::UInt64,
+            (true, false) => MachineIntegerType::Int64,
+            (false, _) => MachineIntegerType::Int32,
         };
+        let offset = crate::kernel::test_terms::machine_variable(format, Variable(933_000));
+        let alias = crate::kernel::test_terms::machine_variable(format, Variable(933_001));
+        let constant = |bits| crate::kernel::test_terms::machine_literal(format, bits);
         let equal = |a, b| {
             Proposition::condition_is(
                 if wide {
-                    StoredConditionTerm::int64_equal(a, b)
+                    crate::kernel::test_terms::root_condition::int64_equal(a, b)
                 } else {
-                    StoredConditionTerm::int32_equal(a, b)
+                    crate::kernel::test_terms::root_condition::int32_equal(a, b)
                 },
                 true,
             )
@@ -434,7 +456,7 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
             let result = pointer_offset_by_elements_paths(
                 &ExecutionState::new(),
                 Pointer::new(Address::null(), ProgramType::Int32.ptr()),
-                (&offset).into(),
+                &offset,
                 4,
                 unsigned,
                 wide,
@@ -472,18 +494,16 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
         4,
     );
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(OldMachineTerm::var(load), 0u32.into()),
+        crate::kernel::test_terms::root_condition::int32_equal(
+            crate::kernel::test_terms::int32_var(load),
+            crate::kernel::test_terms::int32_literal(0),
+        ),
         true,
     );
     let result = pointer_offset_by_elements_paths(
         &ExecutionState::new(),
         Pointer::new(Address::null(), ProgramType::Int32.ptr()),
-        (&OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(address),
-            LoadKind::Int32,
-        ))
-            .into(),
+        &crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address),
         4,
         false,
         false,

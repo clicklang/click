@@ -49,7 +49,7 @@ impl TermRewrite<'_> {
                     self.shared_machine_operand(&arguments[0])?,
                     self.shared_machine_operand(&arguments[1])?,
                 ];
-                // rebuild_machine_comparison reads UInt32 literal operands as
+                // Comparisons read UInt32 literal operands as
                 // words; it does not normalize a nested arithmetic prefix.
                 if matches!(
                     format,
@@ -182,13 +182,9 @@ mod tests {
     fn scalar_machine_predicates_preserve_native_raw_formats_scopes_and_warm_queries() {
         let _session = VerificationSession::enter();
         let from = Variable(998100);
-        let source = OldMachineTerm::var(from);
         for format in crate::kernel::machine_integer::FORMATS {
-            let literal = |n| {
-                OldMachineTerm::machine_constant(
-                    MachineIntegerConstant::from_signed(format.format(), n).unwrap(),
-                )
-            };
+            let source = crate::kernel::test_terms::machine_variable(format, from);
+            let literal = |bits| crate::kernel::test_terms::machine_literal(format, bits);
             let mut inputs = Vec::new();
             for relation in [
                 CompareRelation::Equal,
@@ -198,10 +194,13 @@ mod tests {
                 CompareRelation::GreaterEqual,
             ] {
                 inputs.push(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
                         format,
                         relation,
-                        [&source, &literal(1)],
+                        [
+                            crate::kernel::MachineOperandView::Shared(&source),
+                            crate::kernel::MachineOperandView::Shared(&literal(1)),
+                        ],
                     ),
                 );
             }
@@ -213,7 +212,7 @@ mod tests {
                 inputs.push(StoredConditionTerm::written_overflow(
                     format,
                     op,
-                    [&source, &literal(0)].map(MachineOperandView::Old),
+                    [&source, &literal(0)].map(MachineOperandView::Shared),
                 ));
             }
             for input in inputs {
@@ -221,7 +220,7 @@ mod tests {
                 for replacement in [
                     literal(0),
                     literal(1),
-                    OldMachineTerm::var(Variable(998101)),
+                    crate::kernel::test_terms::machine_variable(format, Variable(998101)),
                 ] {
                     let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
                     let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
@@ -314,13 +313,15 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Variable(998140);
         for format in crate::kernel::machine_integer::FORMATS {
-            let zero = OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
-            );
-            let predicate = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let zero = crate::kernel::test_terms::machine_literal(format, 0);
+            let source = crate::kernel::test_terms::machine_variable(format, from);
+            let predicate = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(from), &zero],
+                [
+                    crate::kernel::MachineOperandView::Shared(&source),
+                    crate::kernel::MachineOperandView::Shared(&zero),
+                ],
             );
             let conditional = IntegerTerm::If {
                 condition: predicate.clone(),
@@ -331,7 +332,6 @@ mod tests {
                 KernelTermImport::for_exact_field_inputs().stored_condition(&predicate);
             let conditional_root =
                 KernelTermImport::for_exact_field_inputs().integer(&conditional.clone().into());
-            let source = OldMachineTerm::var(from);
             for raw_first in [false, true] {
                 let mut baseline = TermRewrite::for_bits_checked(&source, &zero);
                 let mut rewrite = TermRewrite::for_bits_checked(&source, &zero);
@@ -369,23 +369,35 @@ mod tests {
     fn scalar_guard_selection_preserves_native_literal_work_and_nonfolding() {
         let _session = VerificationSession::enter();
         let from = Variable(998160);
-        let word = OldMachineTerm::var(from);
+        let word = crate::kernel::test_terms::int32_var(from);
+        let wide_word =
+            crate::kernel::test_terms::machine_variable(MachineIntegerType::Int64, from);
         let integer_from = Variable(998161);
         let large = IntegerTerm::Constant(num_bigint::BigInt::from(1) << 1024usize);
         let predicates = [
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&word, &OldMachineTerm::constant(0)],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&word),
+                        crate::kernel::MachineOperandView::Shared(
+                            &crate::kernel::test_terms::int32_literal(0),
+                        ),
+                    ],
                 ),
                 true,
             ),
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    [&word, &OldMachineTerm::int64_constant(0)],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&wide_word),
+                        crate::kernel::MachineOperandView::Shared(
+                            &crate::kernel::test_terms::int64_literal(0),
+                        ),
+                    ],
                 ),
                 false,
             ),
@@ -393,7 +405,8 @@ mod tests {
                 StoredConditionTerm::written_overflow(
                     MachineIntegerType::Int32,
                     OverflowOperation::Add,
-                    [&word, &OldMachineTerm::constant(0)].map(MachineOperandView::Old),
+                    [&word, &crate::kernel::test_terms::int32_literal(0)]
+                        .map(MachineOperandView::Shared),
                 ),
                 false,
             ),
@@ -416,12 +429,17 @@ mod tests {
                 predicate.producer_view().comparison(),
                 Some((MachineIntegerType::Int64, _, _))
             ) {
-                OldMachineTerm::int64_constant(0)
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int64,
+                    0,
+                )
             } else {
-                OldMachineTerm::constant(0)
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    0,
+                )
             };
-            let program =
-                BTreeMap::from([(from, TypedProgramValueReplacement::Bitvector(replacement))]);
+            let program = BTreeMap::from([(from, TypedProgramValueReplacement::Root(replacement))]);
             let integers = BTreeMap::from([(integer_from, IntegerTerm::constant_i64(0))]);
             let algebraic = BTreeMap::new();
             let (expected, native_refusal) =
@@ -458,18 +476,22 @@ mod tests {
     #[test]
     fn scalar_predicates_keep_contextual_lookup_and_other_leaf_boundaries_explicit() {
         let _session = VerificationSession::enter();
-        let input = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let input = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(998180)),
-                &OldMachineTerm::constant(0),
+                crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::int32_var(
+                    Variable(998180),
+                )),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::int32_literal(0),
+                ),
             ],
         );
         let root = KernelTermImport::for_exact_field_inputs().stored_condition(&input);
-        let (format, relation, [left, right]) = input.written_comparison_operands().unwrap();
+        let (format, relation, [left, right]) = input.producer_view().comparison().unwrap();
         let reversed =
-            StoredConditionTerm::from_written_machine_comparison(format, relation, [right, left]);
+            StoredConditionTerm::written_machine_comparison(format, relation, [right, left]);
         let facts = ConditionFacts::default()
             .with_inserted(input.clone(), true)
             .with_inserted(reversed, false);
@@ -499,7 +521,7 @@ mod tests {
         );
 
         for root in [
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Bool,
                 "unsupported_scalar_application".into(),
                 Vec::new(),
@@ -518,10 +540,11 @@ mod tests {
             let atom = KernelTerm::variable(KernelType::Bool, Variable(998183));
             let program = BTreeMap::from([(
                 Variable(998183),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::from_root(root.clone()).unwrap(),
-                )),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::bool_cast_root(
+                        &StoredConditionTerm::from_root(root.clone()).unwrap(),
+                    ),
+                ),
             )]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();

@@ -186,7 +186,7 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type names mapped to Click's C types |
 | `<limits.h>` | all | `CHAR_BIT` and the integer limit macros for LP64; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
 | `<stddef.h>` | user space | `NULL` |
-| `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strlen`, and `NULL` |
+| `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
 | `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
 | `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
@@ -240,6 +240,14 @@ their `void *` parameters without source-level byte casts. Lowering supplies
 the byte view their contracts use, retaining pointer provenance, subobject
 bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
 a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
+
+Taking `&p` for a pointer parameter `p` selects its local pointer slot.
+`memcpy(&copy, &p, sizeof(copy))` preserves the pointer's declared target,
+bounds and allocation identity. The caller still needs permission to read
+the target. Overwriting `p` through `&p` changes the parameter inside the
+function. Copying only part of the pointer into an unwritten slot leaves
+no usable pointer there. See `mdtests/memcpy_record_pointer_parameter.md`
+and `mdtests/memcpy_partial_record_pointer_parameter.md`.
 The ordinary ownership, initialized-source, separation and destination-write
 requirements still apply.
 
@@ -1273,7 +1281,7 @@ Supported C surface includes:
   the header
 - for the user-space target, the declaration-only `#include <string.h>` and
   `#include <stdlib.h>`. Each declares exactly the functions Click specifies,
-  `memcpy`, `memcmp`, `memset`, and `strlen`, and `malloc`, `calloc`,
+  `memcpy`, `memcmp`, `memset`, `strcmp`, and `strlen`, and `malloc`, `calloc`,
   `realloc`, and `free`, and defines `NULL`; calls are checked against the
   standard-library contracts and the allocation model
   (`mdtests/c_builtin_string_and_stdlib_headers.md`,
@@ -2015,6 +2023,10 @@ pointer, the literal may also initialize, be assigned to, or be returned as a
 (`mdtests/a_string_literal_returned_as_a_uint8_pointer_reads_its_bytes.md`,
 `mdtests/a_string_literal_initializing_a_uint8_pointer_reads_its_bytes.md`,
 `mdtests/a_string_literal_assigned_to_a_uint8_pointer_reads_its_bytes.md`).
+Separate occurrences can share storage, including a common suffix.
+For example, `"hello" + 1` and `"ello"` may compare equal or unequal
+(`mdtests/overlapping_string_literals_undecided.md`). Each literal retains
+its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
 through that pointer is undefined behavior. A literal is an object of its own,
@@ -2401,8 +2413,13 @@ owned footprint. When several resource interfaces apply, write
 the current frontier. The contract must be known for that pointer or a checked equal pointer, with
 the same call signature, and its requirements must hold; an invalid choice never falls back
 to another contract. The choice applies to this step only and is retained in
-the checked proof and its expansion. It cannot select a contract for a plain
-direct function call, or advance a non-call statement.
+the checked proof and its expansion. For a direct call, establish the named
+contract for the called function's address. A [source alias](../../concepts/sidecars.md)
+can select the definition in both `executes first::helper()` and
+`ReturnsOne(&first::helper)`. After `apply(first_returns_one())`,
+`step(ReturnsOne)` selects that contract for a call to the same definition.
+See `mdtests/qualified_inline_function_executes.md`. A non-call statement
+cannot use this form of `step`.
 
 The selected contract supplies the single resource transition and owned
 footprint. Other applicable interfaces retain their resource-independent scalar
@@ -2715,7 +2732,8 @@ proved (`mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md`).
 `allocates` for a pointer it may return twice is a false contract, as a
 false `ensures` is.
 
-An external allocator can put `allocates(result, size)` and a matching
+An external allocator or a named allocator callback can put
+`allocates(result, size)` and a matching
 `produces uninitialized(...)` for the entire positive-size block under
 `if result != 0`. This form takes pure requirements and gives those two
 guarded resource clauses as its outputs. A call gives one nullable pointer.

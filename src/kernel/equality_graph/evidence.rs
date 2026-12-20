@@ -1,6 +1,5 @@
 //! Exact source evidence owned by the service, distinct from closure queries.
 use super::*;
-use crate::kernel::assumptions::equality_graph_term_key;
 use crate::kernel::{BitvectorEqualityDerivationStep, Proposition};
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
@@ -17,14 +16,10 @@ pub(in crate::kernel) fn offset_evidence_pair(
 }
 
 fn evidence_key(operand: MachineOperandView<'_>) -> SharedMachineIntegerTerm {
-    match operand {
-        MachineOperandView::Old(term) => SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            equality_graph_term_key(term),
-        ),
-        MachineOperandView::Shared(root) if let Some(key) = root.plain_word32_evidence() => key,
-        MachineOperandView::Shared(_) => operand.retain(MachineIntegerType::Int32),
-    }
+    operand
+        .root()
+        .plain_word32_evidence()
+        .unwrap_or_else(|| operand.retain(MachineIntegerType::Int32))
 }
 
 impl EqualityGraph {
@@ -139,17 +134,6 @@ impl EqualityGraph {
             })
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn scalar_evidence_class(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Vec<OldMachineTerm> {
-        self.scalar_evidence_class_view(MachineOperandView::Old(term))
-            .into_iter()
-            .map(|term| term.value().clone())
-            .collect()
-    }
-
     pub(in crate::kernel) fn scalar_evidence_class_view(
         &self,
         term: MachineOperandView<'_>,
@@ -176,13 +160,8 @@ impl EqualityGraph {
         }
         seen.remove(&start);
         seen.remove(&term.retain(MachineIntegerType::Int32));
-        // This legacy search API orders candidates by native syntax, not by
-        // the allocation order of retained handles.
-        fn written(term: &SharedMachineIntegerTerm) -> MachineOperandView<'_> {
-            term.retained_written_operand()
-                .map(MachineOperandView::Old)
-                .unwrap_or_else(|| term.operand_view())
-        }
+        // Order the candidates by syntax, independently of allocation order.
+        let written = SharedMachineIntegerTerm::evidence_operand;
         let mut members: Vec<_> = seen.into_iter().collect();
         members.sort_by(|a, b| crate::kernel::machine_operand_syntax_cmp(written(a), written(b)));
         members.dedup_by(|a, b| {
@@ -277,13 +256,7 @@ impl EqualityGraph {
                     {
                         return None;
                     }
-                    view.operands
-                        .iter()
-                        .all(|operand| match operand.operand_view() {
-                            MachineOperandView::Old(term) => equality_graph_term_key(term) == *term,
-                            MachineOperandView::Shared(_) => true,
-                        })
-                        .then_some(premise)
+                    Some(premise)
                 }) else {
                     continue;
                 };
@@ -311,29 +284,11 @@ impl EqualityGraph {
         let (_, R::Known(value)) = self.scalar_normalization_class_view(term)? else {
             return None;
         };
-        let MachineOperandView::Old(term) = term else {
-            crate::instrumentation::record_deterministic_work(1);
-            return self
-                .admitted
-                .scalar_literal_inputs
-                .contains(&(term.retain(MachineIntegerType::Int32), value as u32))
-                .then_some(value as u32);
-        };
-        let literal = OldMachineTerm::constant(value as u32);
-        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-            for (left, right) in [(term, &literal), (&literal, term)] {
-                crate::instrumentation::record_deterministic_work(1);
-                let query = StoredConditionTerm::machine_comparison_lookup(
-                    format,
-                    CompareRelation::Equal,
-                    [left, right],
-                );
-                if self.admitted.scalar_evidence_keys.get_by(query).is_some() {
-                    return Some(value as u32);
-                }
-            }
-        }
-        None
+        crate::instrumentation::record_deterministic_work(1);
+        self.admitted
+            .scalar_literal_inputs
+            .contains(&(term.retain(MachineIntegerType::Int32), value as u32))
+            .then_some(value as u32)
     }
 }
 

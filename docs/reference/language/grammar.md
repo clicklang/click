@@ -168,13 +168,12 @@ documentation inventory keep the following accepted words synchronized.
 | `apply`, `have`, `if`, `cases`, `all`, `branch`, `finish`, `outcomes`, `loop` | Theorem application and structural proof tactics. |
 | `both` | Retired conjunction tactic. Use `all { P => { ... } Q => { ... } }`. |
 | `witness`, `obtain` | Existential introduction and elimination. `let` binds what an operation produces. |
-| `close`, `normalize`, `intro`, `enumerate` | Explicit proposition tactics. |
+| `close`, `intro`, `enumerate` | Explicit proposition tactics. |
 | `sorry` | Dev-only proof hole `sorry()`. It parses only under `click verify --allow-sorry`; see [Dev-only proof hole](../cli/verify.md#dev-only-proof-hole). A user-defined tactic may not take the name. |
-| `known`, `solve`, `assumption` | Retired tactic names. Write `close()` or `deduce(...)` with selected premises. |
+| `known`, `solve`, `assumption`, `normalize` | Retired tactic names. Write `close()` or `deduce(...)` with selected premises. |
 | `auto`, `arithmetic`, `execute`, `execute_until` | Removed tactic names. The parser refuses each with a diagnostic that names its replacement: the omitted proof for `by auto();` and `close();` for a written `auto();`; `deduce(...)` for `arithmetic() using { ... }` and `deduce()` for bare `arithmetic()`; the implicit tail, or `step_until(function.exit)` to work at function exit, for `execute()`; and `step_until` for `execute_until`. |
 | `close_invariants` | Retired loop tactic, still reserved. The parser rejects it with `` `close_invariants` is retired ``; a loop's back edge now closes each bundle member with `close()`, helped by `have` facts proved before it. |
 | `split`, `left`, `right` | Retired tactic names. Unless a user-defined tactic has the name, the parser rejects each with a diagnostic that names `close()`. |
-| `preserve` | Preserve a selected read or its definedness across an explicitly separated region footprint. |
 | `rewrite`, `instantiate`, `induct` | Equality, quantifier, and induction tactics. |
 | `as`, `else`, `ensuring`, `then` | Names and branches inside structural proof forms. `as` also writes numeric and pointer casts (including `as float` and `as double`) and introduces the target contract's proof instances on an `executes` conclusion. |
 | `function`, `loop`, `region`, `statement`, `call`, `test`, `assignment`, `read`, `read_event`, `back_edge`, `entry`, `exit` | Program-region selectors and explicit point suffixes. Append `.entry` or `.exit` to name a region boundary. `loop(i).head` names the head of an arbitrary pass of a loop proved by its rule. `region(N)` is the `N`th atomic region, one `step()` crosses; `statement(i)` is a statement as written, and a chain continues it with `.statement(j)` and ends it with `.region(j)`, `.call(f, j)`, `.test()`, `.assignment(x, j)` or `.read(j)`. Unchained `assignment(local, N).entry` and `read(N).entry`, and `loop.back_edge` or `loop(i).back_edge`, are execution targets only. The suffix `.read_event(i).result` selects a completed volatile observation within an atomic region; it is not a point or execution target. |
@@ -744,9 +743,9 @@ loaded before construction can be captured separately. Capturing a pointer
 grants no memory permission: proving `defined(read(i))` still requires a
 view covering the selected cell.
 
-Specification functions accept function parameters as described below.
-Function-valued declaration results, function equality, function-valued theorem
-parameters, and algebraic lambda parameters/results are not supported yet.
+Specification functions and pure theorems accept function parameters as described below.
+Function-valued declaration results, function equality,
+and algebraic lambda parameters/results are not supported yet.
 A lambda may also return `Prop`, as described below. `.fold`, `.all`,
 and `.any` accept lambda values.
 
@@ -820,10 +819,39 @@ function every(predicate: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop {
 A `Prop` function parses its body as a proposition and elaborates its calls
 directly to that proposition. Ordinary `intro` and `witness` rules therefore
 apply to its returned quantifier. Scalar and `Integer` helpers retain the
-usual `reveal(f(args))` syntax. Arbitrary-function theorem parameters,
-function-valued results, function equality, and recursive callback-taking
-functions remain unsupported. A named specification function is not implicitly
-a callback value; wrap its call in a typed lambda.
+usual `reveal(f(args))` syntax. Function-valued results, function equality,
+and recursive callback-taking functions remain unsupported. To pass a named
+specification function as a callback, wrap its call in a typed lambda.
+
+### Function parameters in pure theorems
+
+A pure theorem can take the same fixed-signature callbacks. Click checks
+the proof once, treating each callback as an arbitrary function of its
+arguments. Even two parameters with identical signatures may give different
+answers. A proof can use a callback's stated properties through `requires`.
+
+<!-- verified-example: mdtests/theorem_function_parameters.md -->
+```click
+theorem fold_empty(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+Supply a typed lambda to `apply`, for example
+`apply(fold_empty(n, n, 0, |a: Integer, i: int32| -> Integer { a + offset }));`.
+The lambda captures the caller's `offset`. Click checks the instantiated
+clauses at the application point under the usual rules for arithmetic and
+memory reads. A proof may also forward a callback to another theorem.
+
+An abstract callback describes a value. Its signature says nothing about
+the operation producing that value, so Click rejects `defined(f(x))` for
+an abstract callback `f`. For example, a caller could supply a lambda that
+reads a cell, and a theorem about arbitrary functions cannot establish
+that the cell is readable. An `executes` theorem cannot declare a
+specification callback.
 
 ## Ranges and binders
 

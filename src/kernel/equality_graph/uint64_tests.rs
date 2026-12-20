@@ -1,32 +1,29 @@
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::{
+    binary_root, int32_literal, int32_var, integer_address, integer_to_machine, machine_variable,
+    numeric_address, read_root, root_condition, shared_machine, uint64_literal, uint64_value,
+    uint64_var, word_call,
+};
 
-fn word(memory: &SharedMemory, pointer: &Address, bytes: u32) -> OldMachineTerm {
-    OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
+fn word(memory: &SharedMemory, pointer: &Address, bytes: u32) -> KernelTerm {
+    uint64_var(crate::kernel::eval::load_variable_for_exact_cell(
         &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         pointer,
         LoadKind::Bits64,
         bytes,
     ))
 }
-fn packed(value: &OldMachineTerm, parent: &Address) -> OldMachineTerm {
-    OldMachineTerm::written_binary(
-        MachineIntegerType::UInt64,
-        MachineBinaryOp::Add,
-        OldMachineTerm::IntegerAddress(
-            Box::new(parent.clone()),
-            crate::kernel::AddressObjectClass::NONE,
-        ),
-        OldMachineTerm::written_binary(
-            MachineIntegerType::UInt64,
-            MachineBinaryOp::BitwiseAnd,
-            value.clone(),
-            OldMachineTerm::uint64_constant(1),
-        ),
+fn packed(value: &KernelTerm, parent: &Address) -> KernelTerm {
+    binary_root!(
+        UInt64,
+        Add,
+        numeric_address(parent, crate::kernel::AddressObjectClass::NONE),
+        binary_root!(UInt64, BitwiseAnd, value.clone(), uint64_literal(1)),
     )
 }
-fn fact(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(StoredConditionTerm::uint64_equal(a, b), true)
+fn fact(a: KernelTerm, b: KernelTerm) -> Proposition {
+    Proposition::condition_is(root_condition::uint64_equal(a, b), true)
 }
 fn alias(a: &Address, b: &Address) -> Proposition {
     Proposition::condition_is(
@@ -35,20 +32,21 @@ fn alias(a: &Address, b: &Address) -> Proposition {
     )
 }
 
-fn raw_address(pointer: &Address) -> OldMachineTerm {
+fn raw_address(pointer: &Address) -> KernelTerm {
     // Deliberately bypass the surface constructor's address cancellation.
-    OldMachineTerm::IntegerAddress(Box::new(pointer.clone()), AddressObjectClass::NONE)
+    numeric_address(pointer, AddressObjectClass::NONE)
 }
 
 #[test]
 fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() {
     let _session = VerificationSession::enter();
-    let bits = OldMachineTerm::var(Variable(960_001));
+    let bits = uint64_var(Variable(960_001));
     let pointer = Address::symbolic(Variable(960_002));
-    let decoded = Address::from_integer_address(bits.clone()).expect("numeric test address");
+    let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&bits))
+        .expect("numeric test address");
     let equation = fact(bits.clone(), raw_address(&pointer));
     let goal = Proposition::condition_is(
-        StoredConditionTerm::uint64_equal(raw_address(&decoded), raw_address(&pointer)),
+        root_condition::uint64_equal(raw_address(&decoded), raw_address(&pointer)),
         true,
     );
     let base = PureFactContext::new();
@@ -94,10 +92,12 @@ fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() 
 #[test]
 fn equal_integer_address_words_do_not_merge_pointer_names_or_domains() {
     let _session = VerificationSession::enter();
-    let a = OldMachineTerm::var(Variable(960_005));
-    let b = OldMachineTerm::var(Variable(960_006));
-    let p = Address::from_integer_address(a.clone()).expect("numeric test address");
-    let q = Address::from_integer_address(b.clone()).expect("numeric test address");
+    let a = uint64_var(Variable(960_005));
+    let b = uint64_var(Variable(960_006));
+    let p = Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&a))
+        .expect("numeric test address");
+    let q = Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&b))
+        .expect("numeric test address");
     let mut context = PureFactContext::new();
     assert!(
         !context
@@ -125,8 +125,8 @@ fn wide_equality_inputs_reconstruct_in_derived_graphs() {
     let _session = VerificationSession::enter();
     let p = Address::symbolic(Variable(930_001));
     let q = Address::symbolic(Variable(930_002));
-    let a = OldMachineTerm::var(Variable(930_003));
-    let b = OldMachineTerm::var(Variable(930_004));
+    let a = uint64_var(Variable(930_003));
+    let b = uint64_var(Variable(930_004));
     let mut graph = EqualityGraph::default();
     let mut derived = graph.input_root();
     graph.add_uint64_equality(&a, &packed(&b, &p));
@@ -155,7 +155,7 @@ fn a_wide_read_requires_an_explicit_store_equation_even_through_aliases() {
     );
     let alias_of = Address::symbolic(Variable(960_101));
     let read = word(&after, &alias_of, 8);
-    let five = OldMachineTerm::uint64_constant(5);
+    let five = uint64_literal(5);
     let base = PureFactContext::new();
     assert!(!base.equality_graph.are_uint64_equal(&read, &five));
     let aliased = base
@@ -185,24 +185,22 @@ fn a_wide_read_requires_an_explicit_store_equation_even_through_aliases() {
 
 #[test]
 fn raw_wide_read_requires_its_explicit_store_equation() {
-    use crate::kernel::{KernelTermImport, MachineOperandView as V};
+    use crate::kernel::MachineOperandView as V;
     let _session = VerificationSession::enter();
     let pointer = Address::new("wide".into(), AddressOffset::constant(0));
-    let value = OldMachineTerm::uint64_constant(0xfedc_ba98_7654_3210);
-    let stored = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value.clone()));
+    let value = uint64_literal(0xfedc_ba98_7654_3210);
+    let stored = uint64_value(value.clone());
     let after = intern_memory(
         SymbolicMemory::new()
             .with_block("wide", 8)
             .store(pointer.clone(), stored.clone()),
     );
-    let read = OldMachineTerm::read_named(
+    let shared = read_root(
+        MachineIntegerType::UInt64,
         ProgramPoint::at(&after),
         Box::new(pointer.clone()),
         LoadKind::Bits64,
     );
-    let shared = KernelTermImport::default()
-        .machine_arithmetic(MachineIntegerType::UInt64, &read)
-        .unwrap();
     let empty = PureFactContext::new();
     assert_eq!(
         empty
@@ -211,14 +209,14 @@ fn raw_wide_read_requires_its_explicit_store_equation() {
         None
     );
     assert!(
-        !empty.equality_graph.are_uint64_equal(&read, &value),
+        !empty.equality_graph.are_uint64_equal(&shared, &value),
         "raw reads must not recover cached values"
     );
     let equation =
         crate::kernel::memory_history::store_value_equation(after.memory(), &pointer, &stored)
             .unwrap();
     let established = empty.clone().assume_proposition(equation);
-    assert!(established.equality_graph.are_uint64_equal(&read, &value));
+    assert!(established.equality_graph.are_uint64_equal(&shared, &value));
     assert_eq!(
         established
             .equality_graph
@@ -231,29 +229,31 @@ fn raw_wide_read_requires_its_explicit_store_equation() {
             .uint64_constant_view(V::Shared(&shared)),
         None
     );
-    assert_eq!(shared.machine_read_leaf(), Some(&read));
+    let (point, address, kind) = shared
+        .borrowed_read_descriptor()
+        .expect("a read descriptor");
+    assert_eq!(
+        (point.clone(), address.clone(), kind),
+        (ProgramPoint::at(&after), pointer, LoadKind::Bits64)
+    );
 }
 
 #[test]
 fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+    use crate::kernel::{KernelTermExport, MachineOperandView as V};
     let _session = VerificationSession::enter();
-    let ty = MachineIntegerType::UInt64;
-    let a = OldMachineTerm::var(Variable(984001));
-    let b = OldMachineTerm::var(Variable(984002));
-    let source = OldMachineTerm::var(Variable(984003));
-    let query = OldMachineTerm::uint64_add(a, b);
-    let root = KernelTermImport::default()
-        .machine_arithmetic(ty, &query)
-        .unwrap();
+    let a = uint64_var(Variable(984001));
+    let b = uint64_var(Variable(984002));
+    let source = uint64_var(Variable(984003));
+    let root = binary_root!(UInt64, Add, a, b);
     let graph = EqualityGraph::default();
     let exports = KernelTermExport::machine_export_count();
     graph.record_wide_equation_endpoint(V::Shared(&root));
-    let recorded = graph.wide_equation_endpoints_equal_to(V::Old(&query));
+    let recorded = graph.wide_equation_endpoints_equal_to(V::Shared(&root));
     assert_eq!(recorded.len(), 1);
     assert!(matches!(recorded[0].operand_view(), V::Shared(stored) if stored == &root));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    let address = OldMachineTerm::integer_address(Address::symbolic(Variable(984004)));
+    let address = integer_address(&Address::symbolic(Variable(984004)));
     let parent = PureFactContext::new().assume_proposition(fact(source.clone(), address));
     let exports = KernelTermExport::machine_export_count();
     assert!(
@@ -262,7 +262,7 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
             .wide_equation_endpoints_equal_to(V::Shared(&root))
             .is_empty()
     );
-    let edge = fact(source.clone(), query.clone());
+    let edge = fact(source.clone(), root.clone());
     let child = parent.clone().assume_proposition(edge.clone());
     assert!(
         child
@@ -282,14 +282,10 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
     let shared = child
         .equality_graph
         .wide_equation_endpoints_equal_to(V::Shared(&root));
-    let native = child
-        .equality_graph
-        .wide_equation_endpoints_equal_to(V::Old(&query));
-    assert_eq!(shared, native);
     assert!(
         shared
             .iter()
-            .any(|member| member.operand_view().variable() == V::Old(&source).variable())
+            .any(|member| member.operand_view().variable() == V::Shared(&source).variable())
     );
     assert!(
         parent
@@ -302,38 +298,24 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
 
 #[test]
 fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
-    use crate::kernel::{
-        CompareRelation, IntegerTerm, MachineIntegerType, SharedMachineIntegerTerm,
-    };
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    use crate::kernel::{CompareRelation, IntegerTerm};
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
-        let leaf = OldMachineTerm::PureFunctionApplication {
-            name: "opaque_round_trip_probe".into(),
-            arguments: vec![OldMachineTerm::var(Variable(989801))],
-        };
-        let observed = SharedMachineIntegerTerm::intern(format, leaf.clone());
-        let round_trip = OldMachineTerm::IntegerToMachine {
-            value: IntegerTerm::Machine(observed).into(),
-            destination: format,
-        };
-        let parent = |left: OldMachineTerm| {
-            OldMachineTerm::written_binary(
-                format,
-                crate::kernel::MachineBinaryOp::Add,
-                left,
-                OldMachineTerm::var(Variable(989802)),
-            )
-        };
+        let leaf = word_call(
+            format,
+            "opaque_round_trip_probe",
+            vec![int32_var(Variable(989801))],
+        );
+        let observed = shared_machine(format, leaf.clone());
+        let round_trip = integer_to_machine(format, IntegerTerm::Machine(observed));
+        let parent = |left: KernelTerm| binary_root!(@ format, Add, left, machine_variable(format, Variable(989802)));
         let goal = crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            parent(round_trip),
-            parent(leaf),
+            [
+                crate::kernel::MachineOperandView::Shared(&parent(round_trip)),
+                crate::kernel::MachineOperandView::Shared(&parent(leaf)),
+            ],
         );
         assert_eq!(
             crate::kernel::PureFactContext::new().decide_boolean_operand(goal.producer_view()),
@@ -345,28 +327,32 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
 
 #[test]
 fn machine_observation_round_trip_keeps_equality_scope_and_format() {
-    use crate::kernel::{CompareRelation, IntegerTerm, SharedMachineIntegerTerm};
+    use crate::kernel::{CompareRelation, IntegerTerm};
     let _session = VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
-        let x = OldMachineTerm::var(Variable(989811));
-        let y = OldMachineTerm::var(Variable(989812));
-        let converted = OldMachineTerm::IntegerToMachine {
-            destination: format,
-            value: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, x.clone())).into(),
-        };
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
+        let x = machine_variable(format, Variable(989811));
+        let y = machine_variable(format, Variable(989812));
+        let converted = integer_to_machine(
+            format,
+            IntegerTerm::Machine(shared_machine(format, x.clone())),
+        );
         let goal = StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            converted,
-            y.clone(),
+            [
+                crate::kernel::MachineOperandView::Shared(&converted),
+                crate::kernel::MachineOperandView::Shared(&y),
+            ],
         );
         let edge = Proposition::condition_is(
-            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, x, y),
+            StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                [
+                    crate::kernel::MachineOperandView::Shared(&x),
+                    crate::kernel::MachineOperandView::Shared(&y),
+                ],
+            ),
             true,
         );
         let parent = PureFactContext::new();
@@ -381,32 +367,19 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
     // Integer-to-machine conversion is range-checked, not a wrapping cast.
     // Equal widths alone cannot justify converting a negative signed value
     // into its unsigned bit pattern.
-    let signed = SharedMachineIntegerTerm::intern(
-        MachineIntegerType::Int32,
-        OldMachineTerm::constant(u32::MAX),
-    );
-    let changed_sign = OldMachineTerm::IntegerToMachine {
-        destination: MachineIntegerType::UInt32,
-        value: IntegerTerm::Machine(signed).into(),
-    };
+    let signed = shared_machine(MachineIntegerType::Int32, int32_literal(u32::MAX));
+    let changed_sign = integer_to_machine(MachineIntegerType::UInt32, IntegerTerm::Machine(signed));
     assert_ne!(
         PureFactContext::new().decide_boolean_operand(
-            StoredConditionTerm::int32_equal(changed_sign, OldMachineTerm::constant(u32::MAX))
-                .producer_view()
+            root_condition::int32_equal(changed_sign, int32_literal(u32::MAX)).producer_view()
         ),
         Some(true)
     );
-    let wide = SharedMachineIntegerTerm::intern(
-        MachineIntegerType::UInt64,
-        OldMachineTerm::uint64_constant(1u64 << 32),
-    );
-    let narrowed = OldMachineTerm::IntegerToMachine {
-        destination: MachineIntegerType::UInt32,
-        value: IntegerTerm::Machine(wide).into(),
-    };
+    let wide = shared_machine(MachineIntegerType::UInt64, uint64_literal(1u64 << 32));
+    let narrowed = integer_to_machine(MachineIntegerType::UInt32, IntegerTerm::Machine(wide));
     assert_ne!(
         PureFactContext::new().decide_boolean_operand(
-            StoredConditionTerm::int32_equal(narrowed, OldMachineTerm::constant(0)).producer_view()
+            root_condition::int32_equal(narrowed, int32_literal(0)).producer_view()
         ),
         Some(true)
     );
@@ -414,29 +387,14 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
 
 #[test]
 fn machine_observation_round_trip_covers_each_declared_integer_format() {
-    use crate::kernel::{IntegerTerm, SharedMachineIntegerTerm};
-    for format in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-        MachineIntegerType::Int128,
-        MachineIntegerType::UInt128,
-    ] {
+    use crate::kernel::IntegerTerm;
+    for format in crate::kernel::machine_integer::FORMATS {
         let _session = VerificationSession::enter();
-        let source =
-            SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(Variable(989841)));
+        let source = shared_machine(format, int32_var(Variable(989841)));
         let original = IntegerTerm::Machine(source);
-        let converted = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let converted = IntegerTerm::Machine(shared_machine(
             format,
-            OldMachineTerm::IntegerToMachine {
-                destination: format,
-                value: original.clone().into(),
-            },
+            integer_to_machine(format, original.clone()),
         ));
         assert!(
             EqualityGraph::default().are_integer_equal(&converted, &original),
@@ -452,28 +410,29 @@ fn machine_fold_endpoint_congruence_retains_shared_operands() {
     };
     for unsigned in [false, true] {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(989921));
-        let y = OldMachineTerm::var(Variable(989922));
         let format = if unsigned {
             MachineIntegerType::UInt64
         } else {
             MachineIntegerType::Int32
         };
-        let fold = |value: OldMachineTerm| {
-            let native = OldMachineTerm::written_binary(
+        let x = machine_variable(format, Variable(989921));
+        let y = machine_variable(format, Variable(989922));
+        let fold = |value: KernelTerm| {
+            // The written operator at `format`, read as an `int32` endpoint
+            // (the root `machine_arithmetic(Int32, ..)` imported it to).
+            let one = if unsigned {
+                uint64_literal(1)
+            } else {
+                int32_literal(1)
+            };
+            let root = KernelTerm::machine_binary_shared_as(
+                MachineIntegerType::Int32,
                 format,
                 MachineBinaryOp::Add,
-                value,
-                if unsigned {
-                    OldMachineTerm::uint64_constant(1)
-                } else {
-                    OldMachineTerm::constant(1)
-                },
+                [value, one],
             );
-            let root = crate::kernel::KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, &native)
-                .unwrap();
-            let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0))
+            let endpoint = SharedIntegerRangeEndpoint::from_shared(int32_literal(0))
+                .unwrap()
                 .with_shared_operand(root)
                 .unwrap();
             assert!(!endpoint.machine_operand().has_boxed_operand());

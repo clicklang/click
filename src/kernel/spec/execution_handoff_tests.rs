@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
     evaluate_resource_child_argument_paths(
@@ -15,20 +16,13 @@ fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
 fn sum(format: MachineIntegerType) -> SpecExpression {
     SpecExpression::Add(
         Box::new(SpecExpression::value(
-            format
-                .value_from_term(OldMachineTerm::var(Variable(998252)))
-                .expect("written test value"),
+            format.symbolic_value(Variable(998252)),
         )),
         Box::new(SpecExpression::value(
-            format
-                .value_from_term(match format {
-                    MachineIntegerType::Int32 => OldMachineTerm::constant(1),
-                    MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(1),
-                    MachineIntegerType::Int64 => OldMachineTerm::int64_constant(1),
-                    MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(1),
-                    _ => unreachable!(),
-                })
-                .expect("written test value"),
+            crate::kernel::execution_value::ExecutionValue::Shared(
+                crate::kernel::test_terms::machine_literal(format, 1),
+            )
+            .into_native(),
         )),
     )
 }
@@ -36,12 +30,7 @@ fn sum(format: MachineIntegerType) -> SpecExpression {
 #[test]
 fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let expression = sum(format);
         let mut budget = ExecutionBudget::new();
         let expected = evaluate_spec_expression_paths_with_bindings_in(
@@ -70,7 +59,7 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
             assert_eq!(actual.outcome, ExpressionOutcome::Value(expected.value));
             assert_eq!(actual.facts, expected.facts);
             assert_eq!(actual.obligations, expected.obligations);
-            if format.format().is_signed() {
+            if format.is_signed() {
                 assert!(!actual.obligations.is_empty());
             }
         }
@@ -82,9 +71,9 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
 fn program_expression_handoff_preserves_values_and_errors() {
     let _session = crate::kernel::VerificationSession::enter();
     for expression in [
-        ProgramExpression::value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(7)),
-        )),
+        ProgramExpression::value(
+            ProgramValue::from_word32_root(&crate::kernel::test_terms::uint32_literal(7)).unwrap(),
+        ),
         ProgramExpression::Variable("missing".into()),
         ProgramExpression::Divide(
             Box::new(ProgramExpression::value(
@@ -126,18 +115,7 @@ mod scaling_tests {
 #[test]
 fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
-    for destination in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-        MachineIntegerType::Int128,
-        MachineIntegerType::UInt128,
-    ] {
+    for destination in crate::kernel::machine_integer::FORMATS {
         let expression = SpecExpression::IntegerToMachine {
             value: Box::new(SpecIntegerExpression::Term(
                 IntegerTerm::Variable(Variable(999996)).into(),
@@ -229,22 +207,13 @@ fn bool_to_machine_evaluation_reuses_the_stored_guard_in_both_modes() {
 #[test]
 fn specification_machine_expression_handoff_keeps_the_execution_root() {
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let source = ProgramExpression::Add(
             Box::new(ProgramExpression::value(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999997)))
-                    .expect("written test value"),
+                format.symbolic_value(Variable(999997)),
             )),
             Box::new(ProgramExpression::value(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999998)))
-                    .expect("written test value"),
+                format.symbolic_value(Variable(999998)),
             )),
         );
         let state = ExecutionState::new();
@@ -299,57 +268,59 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
 #[test]
 fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
     let _session = crate::kernel::VerificationSession::enter();
-    let condition = crate::kernel::StoredConditionTerm::variable(Variable(999991));
+    use crate::kernel::{KernelTerm, RetainedBool, StoredConditionTerm};
+    // A written word other than a cast is retained as its root seen at
+    // `uint8`; a cast keeps its own destination.
+    let byte = |root: &KernelTerm| {
+        RetainedBool::from_test_root(KernelTerm::written_machine_operand_view(
+            MachineIntegerType::UInt8,
+            crate::kernel::MachineOperandView::Shared(root),
+        ))
+    };
+    let literal = |format, bits| byte(&roots::machine_literal(format, bits));
+    let cast = |format, condition: StoredConditionTerm| {
+        RetainedBool::from_test_root(
+            KernelTerm::bool_cast(format, condition.kernel_operand()).expect("Boolean cast"),
+        )
+    };
+    let condition = StoredConditionTerm::variable(Variable(999991));
     let cases = [
+        (literal(MachineIntegerType::UInt8, 0), true),
+        (literal(MachineIntegerType::UInt8, 1), true),
+        (cast(MachineIntegerType::UInt8, condition), true),
+        (literal(MachineIntegerType::UInt8, 2), false),
+        (literal(MachineIntegerType::UInt32, 1), false),
         (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0),
-            true,
-        ),
-        (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
-            true,
-        ),
-        (
-            OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
-            true,
-        ),
-        (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+            byte(&roots::machine_variable(
+                MachineIntegerType::UInt8,
+                Variable(999992),
+            )),
             false,
         ),
         (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt32, 1),
-            false,
-        ),
-        (OldMachineTerm::var(Variable(999992)), false),
-        (
-            OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: crate::kernel::StoredConditionTerm::constant(true),
-            },
+            cast(
+                MachineIntegerType::UInt8,
+                StoredConditionTerm::constant(true),
+            ),
             false,
         ),
         (
-            OldMachineTerm::bool_cast_stored(
+            cast(
                 MachineIntegerType::UInt32,
-                crate::kernel::StoredConditionTerm::variable(Variable(999993)),
+                StoredConditionTerm::variable(Variable(999993)),
             ),
             false,
         ),
     ];
-    for (word, logical) in cases {
+    for (bits, logical) in cases {
         // The C evaluator rejects malformed Bool values before this handoff.
         // Specification payloads must still preserve those exact carriers.
-        let valid_c_value = word.bool_constant_value().is_some()
-            || matches!(
-                &word,
-                OldMachineTerm::RetainedVariable(_)
-                    | OldMachineTerm::BoolCast {
-                        to: MachineIntegerType::UInt8,
-                        ..
-                    }
-            );
-        let value = ProgramValue::from_written_bool(word);
+        let valid_c_value = bits.bool_constant_value().is_some()
+            || bits.written_variable().is_some()
+            || bits
+                .cast_operand()
+                .is_some_and(|(format, _)| format == MachineIntegerType::UInt8);
+        let value = ProgramValue::Bool(bits);
         let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
             expressions.push(SpecExpression::ProgramExpression(ProgramExpression::value(
@@ -377,7 +348,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
             assert_eq!(retained.value.shared().is_some(), logical, "{value:?}");
             if logical {
                 let expected = KernelTermImport::default()
-                    .argument(&PureFunctionArgument::Value(value.clone()));
+                    .argument(&PureFunctionArgument::from(value.clone()));
                 assert_eq!(retained.value.shared(), Some(&expected));
             }
             assert!(native.value.shared().is_none());
@@ -404,8 +375,11 @@ fn algebraic_lowering_retains_program_envelopes_and_handoff_roots() {
         let expected = AlgebraicValue::Program(ProgramValue::Parameter(Box::new(native.clone())));
         let exports = KernelTermExport::algebraic_export_count();
         let field = AlgebraicFieldResult::from_program(SpecValue::Shared(root.clone()));
-        assert!(field.has_type(&AlgebraicValueType::Program(program_type)));
-        assert!(!field.has_type(&native.algebraic_type.value_type()));
+        assert_eq!(field.root().ty(), &KernelType::Program(program_type));
+        assert_ne!(
+            field.root().ty(),
+            &KernelType::Algebraic(native.algebraic_type.clone())
+        );
         let envelope = field.clone().into_kernel();
         assert!(
             matches!(envelope.node(), KernelTermNode::ProgramParameter { operand } if operand == &root)
@@ -550,7 +524,7 @@ fn pointer_lowering_keeps_producers_and_complete_metadata() {
         .with_bounds_owner(Some(Address::symbolic(Variable(999983))))
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(999984)),
-            OldMachineTerm::var(Variable(999985)),
+            &crate::kernel::test_terms::int32_var(Variable(999985)),
         )))
         .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(class, 3, 999986, false)));
     let payload = source.shared().clone();
@@ -672,10 +646,7 @@ fn explicit_pointer_cast_lowering_keeps_native_bounds_rules() {
         (ProgramType::Int8.ptr(), ProgramType::UInt8.ptr(), true),
     ] {
         let pointer = Pointer::new(Address::symbolic(Variable(999940)), source).with_bounds(Some(
-            SubobjectBounds::new(
-                Address::symbolic(Variable(999940)),
-                OldMachineTerm::constant(4),
-            ),
+            SubobjectBounds::constant(Address::symbolic(Variable(999940)), 4),
         ));
         let expression = SpecExpression::Cast(
             Box::new(SpecExpression::value(ProgramValue::Pointer(pointer))),
@@ -754,28 +725,22 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
             ],
         ),
     ] {
-        let literal = |bits| match format {
-            KernelFloatType::Float32 => OldMachineTerm::constant(bits as u32),
-            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(bits),
-        };
+        let literal = |bits| format.literal_from_bits(bits);
         let mut values = literals.into_iter().map(literal).collect::<Vec<_>>();
-        values.push(OldMachineTerm::var(Variable(999970)));
-        values.push(format.written_negate(&literal(0)));
-        values.push(match format {
-            KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
-                FloatBinaryOperator::Add,
-                [&literal(0x3f80_0000), &literal(0x3f80_0000)],
-            ),
-            KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
-                FloatBinaryOperator::Add,
-                [
-                    &literal(0x3ff0_0000_0000_0000),
-                    &literal(0x3ff0_0000_0000_0000),
-                ],
-            ),
+        values.push(KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(999970),
+        ));
+        values.push(KernelTerm::float_negate(format, literal(0)).unwrap());
+        let one = literal(match format {
+            KernelFloatType::Float32 => 0x3f80_0000,
+            KernelFloatType::Float64 => 0x3ff0_0000_0000_0000,
         });
+        values.push(
+            KernelTerm::float_binary(format, FloatBinaryOperator::Add, [one.clone(), one]).unwrap(),
+        );
         for value in values {
-            let operand = SpecExpression::value(format.value(value));
+            let operand = SpecExpression::value(format.retain(value));
             let source = evaluate(&operand, false);
             let expression = SpecExpression::Cast(Box::new(operand), target);
             let exports = KernelTermExport::float_export_count();
@@ -792,12 +757,7 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
             assert_eq!(actual.value.into_native(), old.value.into_native());
         }
     }
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for target in [ProgramType::Float32, ProgramType::Float64] {
             let operand = sum(format);
             let source = evaluate(&operand, false);
@@ -821,39 +781,6 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
 
 #[test]
 fn mixed_call_assembly_preserves_typed_roots_without_exports() {
-    // Oracle-only normalization of the pre-existing numeric argument carrier
-    // difference. Production call assembly keeps its shared numeric handles.
-    fn native_call_value(value: SpecValue) -> ProgramValue {
-        let value = value.into_native();
-        let Some(format) = MachineIntegerType::from_program_type(value.program_type()) else {
-            return value;
-        };
-        let Some(OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        }) = program_value_bitvector_term(&value)
-        else {
-            return value;
-        };
-        let arguments = arguments
-            .into_iter()
-            .map(|argument| match argument {
-                PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
-                    value
-                        .ty()
-                        .value_from_term(value.value().clone())
-                        .expect("test value admits its written operand"),
-                ),
-                argument => argument,
-            })
-            .collect();
-        format
-            .value_from_term(OldMachineTerm::ClickFunctionApplication {
-                name,
-                arguments,
-                declared: crate::kernel::DeclaredResultType::int32(),
-            })
-            .expect("test value admits its written operand")
-    }
     let _session = crate::kernel::VerificationSession::enter();
     let algebraic_type = AlgebraicType::parameter("T".into());
     let algebraic = AlgebraicTerm {
@@ -867,13 +794,20 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
         SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
-            crate::kernel::KernelFloatType::Float32.written_binary(
+            crate::kernel::KernelTerm::float_binary(
+                crate::kernel::KernelFloatType::Float32,
                 FloatBinaryOperator::Add,
                 [
-                    &OldMachineTerm::var(Variable(999962)),
-                    &OldMachineTerm::constant(0x3f80_0000),
+                    crate::kernel::KernelTerm::variable(
+                        crate::kernel::KernelType::Program(
+                            crate::kernel::KernelFloatType::Float32.program_type(),
+                        ),
+                        Variable(999962),
+                    ),
+                    crate::kernel::KernelFloatType::Float32.literal_from_bits(0x3f80_0000),
                 ],
-            ),
+            )
+            .unwrap(),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Parameter(Box::new(
             algebraic,
@@ -885,9 +819,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(
             IntegerTerm::Variable(Variable(999964)).into(),
         )),
-        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::from_written_bool(
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
-        ))),
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::bool_constant(true))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Pointer(
             pointer.clone(),
         ))),
@@ -900,9 +832,12 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     ];
     for result_type in [ProgramType::Bool, ProgramType::Int32, ProgramType::UInt64] {
         let expression = SpecExpression::PureFunctionApplication {
-            name: "mixed_roots".into(),
-            arguments: arguments.clone(),
-            result_type,
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "mixed_roots".into(),
+                crate::kernel::KernelType::Program(result_type),
+                arguments.clone(),
+                ProgramType::UInt32,
+            ),
             pointer_result: None,
             result_object_class: None,
         };
@@ -924,15 +859,20 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             .pop()
             .unwrap()
         };
+        let words = KernelTermExport::machine_export_count();
         let floats = KernelTermExport::float_export_count();
         let algebraics = KernelTermExport::algebraic_export_count();
         let actual = evaluate(false);
+        assert_eq!(KernelTermExport::machine_export_count(), words);
         assert_eq!(KernelTermExport::float_export_count(), floats);
         assert_eq!(KernelTermExport::algebraic_export_count(), algebraics);
-        let KernelTermNode::Call { arguments, .. } = actual.value.shared().unwrap().node() else {
+        let call = actual.value.shared().expect("retained mixed call");
+        let KernelTermNode::Call { name, arguments } = call.node() else {
             panic!("common call")
         };
+        assert_eq!(name, "mixed_roots");
         assert_eq!(arguments.len(), 9);
+        assert_eq!(arguments[0].ty(), &KernelType::Program(ProgramType::UInt32));
         assert!(matches!(
             arguments[8].written_argument(),
             Some(PureFunctionArgument::ArrayRef {
@@ -973,27 +913,30 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         }
         assert_eq!(actual.facts, old.facts);
         assert_eq!(actual.obligations, old.obligations);
-        assert_eq!(
-            native_call_value(actual.value),
-            native_call_value(old.value)
-        );
+        let native = actual.value.clone().into_native();
+        if let Some(format) = MachineIntegerType::from_program_type(result_type) {
+            assert_eq!(native.written_integer_root(), Some((format, call)));
+        }
+        assert_eq!(native, old.value.into_native());
     }
     for value in [
         ProgramValue::Void,
         ProgramValue::Pointer(pointer),
-        ProgramValue::from_written_bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+        ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(
+            roots::machine_literal(MachineIntegerType::UInt8, 2),
+        )),
     ] {
-        let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
+        let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::from(
             value.clone(),
         ))];
         let operands = SpecCallArgument::call_operands(arguments.clone());
         assert_eq!(
             KernelTermExport::default().argument(&operands[0]).unwrap(),
-            PureFunctionArgument::Value(value.clone())
+            PureFunctionArgument::from(value.clone())
         );
         assert_eq!(
             call_arguments(arguments),
-            vec![PureFunctionArgument::Value(value)]
+            vec![PureFunctionArgument::from(value)]
         );
     }
 }
@@ -1022,9 +965,12 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new().begin_function_entry_memory();
     let call = |name: &str, arguments| SpecExpression::PureFunctionApplication {
-        name: name.into(),
-        arguments,
-        result_type: ProgramType::Bool,
+        call: crate::kernel::SpecPureCall::fixture_with_local(
+            name.into(),
+            crate::kernel::KernelType::Program(ProgramType::Bool),
+            arguments,
+            ProgramType::UInt32,
+        ),
         pointer_result: None,
         result_object_class: None,
     };
@@ -1035,7 +981,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         ))],
     );
     let variable = Variable(999968);
-    let pointer = crate::kernel::int32(OldMachineTerm::var(variable));
+    let pointer = ProgramValue::Int32(crate::kernel::RetainedInt32::variable(variable));
     let outer = |pointer: ProgramValue| {
         call(
             "outer_array_guard",
@@ -1091,7 +1037,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     let rewritten = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
         &outer_root,
         variable,
-        &OldMachineTerm::constant(7),
+        &crate::kernel::test_terms::int32_literal(7),
     )
     .unwrap();
     check(&rewritten, int32(7));
@@ -1129,32 +1075,27 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
 #[test]
 fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = OldMachineTerm::var(Variable(992185));
-    let uint8 = |bits| {
-        OldMachineTerm::machine_constant(crate::kernel::MachineIntegerConstant::from_term_bits(
-            MachineIntegerType::UInt8.format(),
-            bits,
-        ))
-    };
+    let variable = |format| roots::machine_variable(format, Variable(992185));
+    let uint8 = |bits| roots::machine_literal(MachineIntegerType::UInt8, bits);
     for (format, left, right, logical, checked) in [
         (
             MachineIntegerType::Int32,
-            OldMachineTerm::constant(1),
-            OldMachineTerm::constant(2),
+            roots::machine_literal(MachineIntegerType::Int32, 1),
+            roots::machine_literal(MachineIntegerType::Int32, 2),
             (true, true),
             (false, true),
         ),
         (
             MachineIntegerType::Int64,
-            OldMachineTerm::int64_constant(1),
-            OldMachineTerm::uint64_constant(2),
+            roots::machine_literal(MachineIntegerType::Int64, 1),
+            roots::machine_literal(MachineIntegerType::UInt64, 2),
             (true, false),
             (true, false),
         ),
         (
             MachineIntegerType::UInt32,
-            variable.clone(),
-            variable.clone(),
+            variable(MachineIntegerType::UInt32),
+            variable(MachineIntegerType::UInt32),
             (true, false),
             (true, false),
         ),
@@ -1162,8 +1103,8 @@ fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
         // lowering, decides them. Other narrow guards are not retained.
         (
             MachineIntegerType::Int16,
-            variable.clone(),
-            variable.clone(),
+            variable(MachineIntegerType::Int16),
+            variable(MachineIntegerType::Int16),
             (false, false),
             (false, false),
         ),
@@ -1176,16 +1117,16 @@ fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
         ),
         (
             MachineIntegerType::UInt8,
-            variable,
+            variable(MachineIntegerType::UInt8),
             uint8(0),
             (false, false),
             (false, false),
         ),
     ] {
-        let guard = StoredConditionTerm::from_written_machine_comparison(
+        let guard = StoredConditionTerm::written_machine_comparison(
             format,
             crate::kernel::CompareRelation::Equal,
-            [&left, &right],
+            [&left, &right].map(crate::kernel::MachineOperandView::Shared),
         );
         assert_eq!(spec_if_comparison_retention(&guard, false), logical);
         assert_eq!(spec_if_comparison_retention(&guard, true), checked);

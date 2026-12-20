@@ -4,6 +4,10 @@
 use super::*;
 use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::proof::{CheckedProofCasePartition, OutcomeEvidenceFork, OutcomeForkArm};
+use crate::surface::proof::driver::branching::{
+    ArmResult, PartitionStep, ReturnGoals, SequenceStack, interpret_arms,
+    interpret_partition_sequence,
+};
 use crate::surface::proof::smart_closures::SelectedTheoremPremises;
 
 const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
@@ -22,132 +26,66 @@ impl OutcomeEvidence {
         lexical_values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     ) -> OutcomeBindings<'a> {
         let arm = scope.and_then(|scope| self.match_arms.get(&scope));
+        let bound = self
+            .branch_decisions
+            .partition_binding
+            .as_ref()
+            .filter(|binding| binding.scope == scope)
+            .map(|binding| binding.checked.state.locals());
         OutcomeBindings {
-            values: lexical_values.or_else(|| arm.map(|arm| &arm.values)),
-            integers: arm.map(|arm| &arm.integers),
+            values: lexical_values
+                .or_else(|| bound.map(|l| &l.values))
+                .or_else(|| arm.map(|arm| &arm.values)),
+            integers: bound
+                .map(|l| &l.integer_values)
+                .or_else(|| arm.map(|arm| &arm.integers)),
         }
     }
 }
 
-// Nodes select their lexical match by source occurrence. Shared continuation
-// nodes keep their enclosing scope, so arm bindings cannot escape the arm.
+type OutcomeCursor<'a> = SequenceStack<'a, DeferredPostExecutionTactic, Option<usize>, ()>;
+
+fn outcome_cursor(
+    steps: &[DeferredPostExecutionTactic],
+    scope: Option<usize>,
+) -> OutcomeCursor<'_> {
+    let mut cursor = SequenceStack::new(std::iter::empty(), None, |_| false, None);
+    cursor.enter(steps, scope, Some(()), None);
+    cursor
+}
 
 struct OutcomeCase<'a> {
+    goals: ReturnGoals,
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
+    bound_guard: bool,
     fingerprint: u64,
     condition: &'a SyntaxProposition,
     /// `condition` is a `cases` disjunction whose two sides the arms take,
     /// rather than an `if` condition and its negation.
     disjunction: bool,
     execution_route: Option<usize>,
-    arms: [Option<usize>; 2],
+    arms: [&'a [DeferredPostExecutionTactic]; 2],
 }
 
-/// A constructor `match` in the decision graph: each live constructor case
+/// A constructor `match` at a returned outcome: each live constructor case
 /// takes the arm written for it.
 struct OutcomeMatch<'a> {
+    goals: ReturnGoals,
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
     source: &'a ProofMatch,
-    arms: Vec<Option<usize>>,
+    arms: &'a [DeferredArm],
 }
 
-enum OutcomeNode<'a> {
-    Have {
-        scope: Option<usize>,
-        occurrence: usize,
-        source: &'a DeferredPostExecutionTactic,
-        next: Option<usize>,
-    },
-    Case(OutcomeCase<'a>),
-    Match(OutcomeMatch<'a>),
-}
-
-fn outcome_case_region<'a>(
-    tactics: &'a [DeferredPostExecutionTactic],
-    next: Option<usize>,
-    nodes: &mut Vec<OutcomeNode<'a>>,
-) -> Option<usize> {
-    outcome_case_region_in_scope(tactics, next, nodes, None)
-}
-
-fn outcome_case_region_in_scope<'a>(
-    tactics: &'a [DeferredPostExecutionTactic],
-    mut next: Option<usize>,
-    nodes: &mut Vec<OutcomeNode<'a>>,
-    scope: Option<usize>,
-) -> Option<usize> {
-    if tactics
-        .iter()
-        .any(|entry| matches!(entry.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
-    {
-        // A finishing arm keeps its private operations and leaves the
-        // enclosing continuation out of its outcome partition.
-        next = None;
-    }
-    for tactic in tactics.iter().rev() {
-        if tactic.reads_deferred_binding {
-            continue;
-        }
-        match &tactic.tactic {
-            PostExecutionTactic::If {
-                condition,
-                disjunction,
-                execution_route,
-                then_tactics,
-                else_tactics,
-                ..
-            } => {
-                let arms = [
-                    outcome_case_region_in_scope(then_tactics, next, nodes, scope),
-                    outcome_case_region_in_scope(else_tactics, next, nodes, scope),
-                ];
-                nodes.push(OutcomeNode::Case(OutcomeCase {
-                    scope,
-                    lexical_bindings: tactic.lexical_bindings.as_ref(),
-                    occurrence: tactic.source_index,
-                    fingerprint: ExecutionBranchDecisions::key(condition),
-                    condition,
-                    disjunction: *disjunction,
-                    execution_route: *execution_route,
-                    arms,
-                }));
-                next = Some(nodes.len() - 1);
-            }
-            PostExecutionTactic::Match { source, arms, .. } => {
-                let arms = arms
-                    .iter()
-                    .map(|arm| {
-                        outcome_case_region_in_scope(arm, next, nodes, Some(tactic.source_index))
-                    })
-                    .collect();
-                nodes.push(OutcomeNode::Match(OutcomeMatch {
-                    scope,
-                    lexical_bindings: tactic.lexical_bindings.as_ref(),
-                    occurrence: tactic.source_index,
-                    source,
-                    arms,
-                }));
-                next = Some(nodes.len() - 1);
-            }
-            PostExecutionTactic::Have(_) | PostExecutionTactic::ReturnJoin { .. }
-                if next.is_some() =>
-            {
-                nodes.push(OutcomeNode::Have {
-                    scope,
-                    occurrence: tactic.source_index,
-                    source: tactic,
-                    next,
-                });
-                next = Some(nodes.len() - 1);
-            }
-            _ => {}
-        }
-    }
-    next
+struct OutcomeLeaf {
+    evidence: OutcomeEvidence,
+    facts: Vec<Proposition>,
+    authority: PureFactStore,
+    query: PureFactStore,
+    visit: OutcomeVisit,
 }
 
 /// Where one path's constructor cases for a deferred `match` come from:
@@ -162,79 +100,172 @@ type OutcomeMatchPartition<'f> = dyn Fn(
     ) -> Result<super::match_cases::OutcomeMatchCases, ClickError>
     + 'f;
 
-/// Partitions one path at a deferred `match`: the path's scrutinee value
-/// splits into the live constructor cases, and each case continues in the
-/// arm written for it, with that arm and its bindings recorded on the path.
-#[allow(clippy::too_many_arguments)]
-fn partition_outcome_match(
-    nodes: &[OutcomeNode<'_>],
-    node: &OutcomeMatch<'_>,
-    authority: &PureFactStore,
-    query: &PureFactStore,
-    facts: &mut Vec<Proposition>,
-    outcome_evidence: OutcomeEvidence,
-    lower: &impl Fn(
+#[derive(Clone, Copy, PartialEq)]
+enum OutcomeVisit {
+    JoinRoot,
+    Continuing,
+    Interface(usize),
+    Departed,
+}
+
+struct OutcomePartitioner<'a> {
+    /// Capture the root only when reached through a linear prefix.
+    join_root: Option<usize>,
+    joining: bool,
+    base: usize,
+    leaves: Vec<OutcomeLeaf>,
+    // An interface may collect several inner completions. Release them
+    // together at its own boundary, without rescanning descendant leaves.
+    pending_interfaces: std::collections::BTreeSet<usize>,
+    coverage: crate::surface::proof::claim_proofs::ReturnCoverage,
+    prepare: &'a dyn Fn(
+        &DeferredPostExecutionTactic,
+        &[Proposition],
+        &OutcomeEvidence,
+        OutcomeBindings<'_>,
+        Option<&PreparedReturnStep>,
+    ) -> Result<PreparedReturnStep, ClickError>,
+    lower: &'a dyn Fn(
         &SyntaxProposition,
         &[Proposition],
         OutcomeBindings<'_>,
     ) -> Result<Proposition, ClickError>,
-    match_cases: &OutcomeMatchPartition<'_>,
-    prove: &impl Fn(
+    match_cases: &'a OutcomeMatchPartition<'a>,
+    prove: &'a dyn Fn(
         &SyntaxProposition,
         Option<&DeferredPostExecutionTactic>,
         &PureFactStore,
         &OutcomeEvidence,
         OutcomeBindings<'_>,
-    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
-) -> Result<OutcomeEvidenceFork, ClickError> {
-    let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-    let cases = match_cases(node.source, query, authority, bindings)?;
-    let mut arms = Vec::new();
-    for case in cases.partition.live_cases() {
-        let selection = cases.arm(case)?;
-        let written = selection.written;
-        let arm_facts = cases
-            .partition
-            .facts_for_case(case)
-            .ok_or_else(|| ClickError::new("a `match` constructor case has no facts"))?;
-        let added = cases
-            .partition
-            .case_fact(case)
-            .into_iter()
-            .chain(cases.partition.additions_for_case(case))
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut child = outcome_evidence.clone();
-        child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
-        let arm_query = added.iter().fold(query.clone(), |query, fact| {
-            query.with_kernel_checked_fact(fact.clone())
-        });
-        let old_len = facts.len();
-        facts.extend(added);
-        let then = partition_outcome_cases(
-            nodes,
-            node.arms[written],
-            &arm_facts,
-            &arm_query,
-            facts,
-            child,
-            lower,
-            match_cases,
-            prove,
-            emit,
-        );
-        facts.truncate(old_len);
-        arms.push(OutcomeForkArm {
-            case,
-            facts: arm_facts,
-            then: then?,
-        });
+    ) -> Result<
+        (Proposition, ProofCertificate, Option<PreparedReturnHave>),
+        ClickError,
+    >,
+    emit: &'a mut dyn FnMut(&[Proposition], OutcomeEvidence, OutcomeVisit),
+}
+
+impl OutcomePartitioner<'_> {
+    /// Retain private traces in kernel order. A single survivor can pass
+    /// on its assumptions. With multiple survivors the ordered checker
+    /// publishes common facts, so partitioning resumes at the parent.
+    fn rejoin_for_continuation(
+        &mut self,
+        site: usize,
+        start: usize,
+        parent: &OutcomeEvidence,
+        fork: OutcomeEvidenceFork,
+    ) -> Result<(Option<OutcomeLeaf>, OutcomeEvidenceFork), ClickError> {
+        let mut leaves = self.leaves.split_off(start);
+        if leaves.len() == 1 {
+            return Ok((leaves.pop(), fork));
+        }
+        let mut routes = Vec::with_capacity(leaves.len());
+        let mut continuing = Vec::new();
+        let mut survivor = None;
+        for (index, leaf) in leaves.into_iter().enumerate() {
+            let continues = match leaf.visit {
+                OutcomeVisit::Interface(owner) => !self.pending_interfaces.contains(&owner),
+                OutcomeVisit::Continuing => true,
+                OutcomeVisit::Departed => false,
+                OutcomeVisit::JoinRoot => unreachable!("the root is emitted separately"),
+            };
+            let edges = leaf
+                .evidence
+                .branch_decisions
+                .return_sites
+                .suffix_since(&parent.branch_decisions.return_sites)
+                .ok_or_else(|| ClickError::new("return split lost its parent route"))?;
+            routes.push((leaf.visit != OutcomeVisit::Departed, edges));
+            if continues {
+                continuing.push(index);
+                survivor = Some(leaf);
+            } else {
+                self.leaves.push(leaf);
+            }
+        }
+        if continuing.len() != 1 {
+            survivor = None;
+        } else if let Some(leaf) = &mut survivor {
+            leaf.evidence.branch_decisions.return_sites =
+                parent.branch_decisions.return_sites.clone();
+        }
+        self.coverage.nested.insert(site, routes);
+        Ok((
+            survivor,
+            OutcomeEvidenceFork::Rejoin {
+                fork: Box::new(fork),
+                continuing,
+            },
+        ))
     }
-    Ok(OutcomeEvidenceFork::Split {
-        partition: cases.partition,
-        arms,
-    })
+}
+
+/// Partitions one path at a deferred `match`: the path's scrutinee value
+/// splits into the live constructor cases, and each case continues in the
+/// arm written for it, with that arm and its bindings recorded on the path.
+fn partition_outcome_match(
+    partitioner: &mut OutcomePartitioner<'_>,
+    node: &OutcomeMatch<'_>,
+    authority: &PureFactStore,
+    query: &PureFactStore,
+    facts: &mut Vec<Proposition>,
+    outcome_evidence: OutcomeEvidence,
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
+    let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
+    let cases = (partitioner.match_cases)(node.source, query, authority, bindings)?;
+    let checked = interpret_arms(
+        cases.partition.live_cases(),
+        |case| {
+            let selection = cases.arm(case)?;
+            let written = selection.written;
+            let arm_facts = cases
+                .partition
+                .facts_for_case(case)
+                .ok_or_else(|| ClickError::new("a `match` constructor case has no facts"))?;
+            let added = cases
+                .partition
+                .case_fact(case)
+                .into_iter()
+                .chain(cases.partition.additions_for_case(case))
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut child = outcome_evidence.clone();
+            child
+                .branch_decisions
+                .return_sites
+                .push(ReturnEdge::Arm(node.occurrence, written));
+            child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
+            let arm_query = added.iter().fold(query.clone(), |query, fact| {
+                query.with_kernel_checked_fact(fact.clone())
+            });
+            let old_len = facts.len();
+            facts.extend(added);
+            let then = partition_outcome_block(
+                partitioner,
+                outcome_cursor(&node.arms[written], Some(node.occurrence)),
+                node.goals,
+                &arm_facts,
+                &arm_query,
+                facts,
+                child,
+            );
+            facts.truncate(old_len);
+            Ok(then?.map(|then| OutcomeForkArm {
+                case,
+                facts: arm_facts,
+                then,
+            }))
+        },
+        |(), ()| Ok(()),
+    )?;
+    let checked = if checked.evidence.len() < node.arms.len() {
+        checked.excluding_sibling()
+    } else {
+        checked
+    };
+    let partition = cases.partition.clone();
+    partitioner.coverage.matches.insert(node.occurrence, cases);
+    Ok(checked.map(|arms| OutcomeEvidenceFork::Split { partition, arms }))
 }
 
 /// The case one arm of a post-execution split stands for, as it records it
@@ -248,7 +279,7 @@ struct OutcomeArmCase<'a> {
 
 #[allow(clippy::too_many_arguments)]
 fn descend_outcome_case(
-    nodes: &[OutcomeNode<'_>],
+    partitioner: &mut OutcomePartitioner<'_>,
     node: &OutcomeCase<'_>,
     arm_case: OutcomeArmCase<'_>,
     take_then: bool,
@@ -257,28 +288,25 @@ fn descend_outcome_case(
     facts: &mut Vec<Proposition>,
     outcome_evidence: OutcomeEvidence,
     fact: Option<Proposition>,
-    lower: &impl Fn(
-        &SyntaxProposition,
-        &[Proposition],
-        OutcomeBindings<'_>,
-    ) -> Result<Proposition, ClickError>,
-    match_cases: &OutcomeMatchPartition<'_>,
-    prove: &impl Fn(
-        &SyntaxProposition,
-        Option<&DeferredPostExecutionTactic>,
-        &PureFactStore,
-        &OutcomeEvidence,
-        OutcomeBindings<'_>,
-    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
-) -> Result<OutcomeEvidenceFork, ClickError> {
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     let mut child = outcome_evidence;
-    child.branch_decisions.push(ExecutionBranchDecision {
-        disjunction_arm: None,
-        fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
-        condition: arm_case.surface.clone(),
-        value: arm_case.value,
-    });
+    child
+        .branch_decisions
+        .return_sites
+        .push(ReturnEdge::Arm(node.occurrence, usize::from(!take_then)));
+    if node.bound_guard {
+        child
+            .branch_decisions
+            .bound_guards
+            .insert(node.occurrence, take_then);
+    } else {
+        child.branch_decisions.push(ExecutionBranchDecision {
+            disjunction_arm: None,
+            fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
+            condition: arm_case.surface.clone(),
+            value: arm_case.value,
+        });
+    }
     child
         .surface_propositions
         .record_lowering(arm_case.surface, arm_case.lowered)?;
@@ -286,115 +314,401 @@ fn descend_outcome_case(
     if let Some(fact) = fact {
         facts.push(fact);
     }
-    let result = partition_outcome_cases(
-        nodes,
-        node.arms[usize::from(!take_then)],
+    let result = partition_outcome_block(
+        partitioner,
+        outcome_cursor(node.arms[usize::from(!take_then)], node.scope),
+        node.goals,
         authority,
         query,
         facts,
         child,
-        lower,
-        match_cases,
-        prove,
-        emit,
     );
     facts.truncate(old_len);
     result
 }
 
-#[allow(clippy::too_many_arguments)]
 fn partition_outcome_cases(
-    nodes: &[OutcomeNode<'_>],
-    next: Option<usize>,
+    partitioner: &mut OutcomePartitioner<'_>,
+    cursor: OutcomeCursor<'_>,
     authority: &PureFactStore,
     query: &PureFactStore,
     facts: &mut Vec<Proposition>,
-    outcome_evidence: OutcomeEvidence,
-    lower: &impl Fn(
-        &SyntaxProposition,
-        &[Proposition],
-        OutcomeBindings<'_>,
-    ) -> Result<Proposition, ClickError>,
-    match_cases: &OutcomeMatchPartition<'_>,
-    prove: &impl Fn(
-        &SyntaxProposition,
-        Option<&DeferredPostExecutionTactic>,
-        &PureFactStore,
-        &OutcomeEvidence,
-        OutcomeBindings<'_>,
-    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
-    emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
-) -> Result<OutcomeEvidenceFork, ClickError> {
-    // Flat source haves are a sequence, not nested proof branches. Consume
-    // them iteratively so a long explicit certificate does not grow the stack.
-    // The enclosing arm owns the facts buffer's push/pop boundary.
-    let mut next = next;
-    let mut outcome_evidence = outcome_evidence;
-    let mut authority = authority.clone();
-    let mut query = query.clone();
-    let index = loop {
+    evidence: OutcomeEvidence,
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
+    let fork = partition_outcome_block(
+        partitioner,
+        cursor,
+        ReturnGoals::default(),
+        authority,
+        query,
+        facts,
+        evidence,
+    )?;
+    debug_assert!(partitioner.pending_interfaces.is_empty());
+    for mut leaf in partitioner.leaves.drain(..) {
+        leaf.evidence.branch_decisions.partition_binding = None;
+        facts.truncate(partitioner.base);
+        facts.extend(leaf.facts);
+        (partitioner.emit)(facts, leaf.evidence, leaf.visit);
+    }
+    facts.truncate(partitioner.base);
+    Ok(fork)
+}
+
+struct OutcomeBlock<'a, 'p> {
+    destination: Option<usize>,
+    goals: ReturnGoals,
+    partitioner: &'a mut OutcomePartitioner<'p>,
+    facts: &'a mut Vec<Proposition>,
+    authority: PureFactStore,
+    query: PureFactStore,
+    evidence: OutcomeEvidence,
+    sequence: Vec<OutcomeEvidenceFork>,
+}
+
+struct OutcomeSplit {
+    site: usize,
+    start: usize,
+    fork: OutcomeEvidenceFork,
+}
+
+impl OutcomeBlock<'_, '_> {
+    fn classify(
+        &mut self,
+        step: &DeferredPostExecutionTactic,
+        scope: &Option<usize>,
+        has_prefix: bool,
+    ) -> Result<PartitionStep, ClickError> {
         check_verification_deadline()?;
-        let Some(index) = next else {
-            emit(facts, outcome_evidence);
-            return Ok(OutcomeEvidenceFork::Keep);
-        };
-        let OutcomeNode::Have {
-            scope,
-            occurrence,
-            source,
-            next: continuation,
-        } = &nodes[index]
-        else {
-            break index;
-        };
-        next = *continuation;
-        if outcome_evidence.checked_haves.get(occurrence).is_some() {
-            continue;
-        }
-        let (have, _) = source
-            .tactic
-            .have()
-            .expect("a have node retains its source have");
-        let bindings = outcome_evidence.bindings_at(*scope, source.lexical_bindings.as_ref());
-        let (kernel, checked, common) = prove(
-            &have.proposition,
-            Some(source),
-            &query,
-            &outcome_evidence,
-            bindings,
+        let partitioner = &self.partitioner;
+        Ok(match &step.tactic {
+            PostExecutionTactic::Leaf(ProofTactic::Finish) => {
+                self.destination = self.goals.finish_to_interface();
+                self.partitioner.coverage.finishes_interface |= self.destination.is_some();
+                PartitionStep::Finish
+            }
+            PostExecutionTactic::Leaf(tactic)
+                if deferred_value_binders(tactic).next().is_some() =>
+            {
+                PartitionStep::Bind
+            }
+            PostExecutionTactic::Open { body: Some(_), .. }
+            | PostExecutionTactic::CloseOpen {
+                restoration: None, ..
+            } => PartitionStep::Bind,
+            // Keep resource exchanges in order when a later operation
+            // needs the current resource context to lower a split.
+            PostExecutionTactic::Leaf(
+                ProofTactic::UnfoldResource(_)
+                | ProofTactic::FoldResource(_)
+                | ProofTactic::CreateResource(_)
+                | ProofTactic::DestroyResource(_)
+                | ProofTactic::ReleaseView(_)
+                | ProofTactic::UserTactic(_)
+                | ProofTactic::Iterated(_),
+            )
+            | PostExecutionTactic::ResourceStepProved(_)
+            | PostExecutionTactic::Have(_) => PartitionStep::Defer,
+            PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. } => {
+                // While routing a shared block, leave written haves to the
+                // ordered checker. They may use facts exported by an earlier
+                // join that are not available in this partition context.
+                // Only a disjunction missing its coverage needs the prefix.
+                let needs_prefix = if !partitioner.joining
+                    || (step.reads_deferred_binding
+                        && matches!(
+                            step.tactic,
+                            PostExecutionTactic::If {
+                                disjunction: true,
+                                ..
+                            }
+                        )) {
+                    true
+                } else if has_prefix
+                    && let PostExecutionTactic::If {
+                        disjunction: true,
+                        condition,
+                        ..
+                    } = &step.tactic
+                {
+                    let bindings = self
+                        .evidence
+                        .bindings_at(*scope, step.lexical_bindings.as_ref());
+                    let goal = (partitioner.lower)(condition, self.facts, bindings)?;
+                    !self.authority.contains_top_level(&goal)
+                } else {
+                    false
+                };
+                PartitionStep::Fork { needs_prefix }
+            }
+            _ => PartitionStep::Skip,
+        })
+    }
+
+    fn join(&mut self, split: OutcomeSplit) -> Result<(), ClickError> {
+        let (survivor, fork) = self.partitioner.rejoin_for_continuation(
+            split.site,
+            split.start,
+            &self.evidence,
+            split.fork,
         )?;
-        outcome_evidence
-            .surface_propositions
-            .record_lowering(&have.proposition, &kernel)?;
-        outcome_evidence.checked_haves = outcome_evidence
-            .checked_haves
-            .with_inserted(*occurrence, Arc::new(checked));
-        for fact in std::iter::once(kernel).chain(common) {
-            facts.push(fact.clone());
-            authority = authority.with_kernel_checked_fact(fact.clone());
-            query = query.with_kernel_checked_fact(fact);
+        if let Some(leaf) = survivor {
+            self.authority = leaf.authority;
+            self.query = leaf.query;
+            let enclosing = self.evidence.branch_decisions.partition_binding.take();
+            self.evidence = leaf.evidence;
+            self.evidence.branch_decisions.partition_binding = enclosing;
+            self.facts.truncate(self.partitioner.base);
+            self.facts.extend(leaf.facts);
         }
-    };
-    let authority = &authority;
-    let query = &query;
-    let node = match &nodes[index] {
-        OutcomeNode::Have { .. } => unreachable!("the linear prefix was consumed"),
-        OutcomeNode::Case(node) => node,
-        OutcomeNode::Match(node) => {
-            return partition_outcome_match(
-                nodes,
-                node,
+        if matches!(fork, OutcomeEvidenceFork::Rejoin { .. }) {
+            self.evidence
+                .branch_decisions
+                .return_sites
+                .push(ReturnEdge::Join(split.site));
+        }
+        if !matches!(fork, OutcomeEvidenceFork::Keep) {
+            self.sequence.push(fork);
+        }
+        Ok(())
+    }
+
+    fn prove_prefix<'s>(
+        &mut self,
+        prefix: impl Iterator<Item = (Option<usize>, &'s DeferredPostExecutionTactic)>,
+    ) -> Result<(), ClickError> {
+        let Self {
+            partitioner,
+            facts,
+            authority,
+            query,
+            evidence,
+            ..
+        } = self;
+        for (scope, source) in prefix {
+            let occurrence = source.source_index;
+            if !matches!(source.tactic, PostExecutionTactic::Have(_)) {
+                let bindings = evidence.bindings_at(scope, source.lexical_bindings.as_ref());
+                let closing = matches!(source.tactic, PostExecutionTactic::CloseOpen { .. });
+                let opening = partitioner.coverage.steps.get(&occurrence).map(Arc::as_ref);
+                let checked = Arc::new((partitioner.prepare)(
+                    source, facts, evidence, bindings, opening,
+                )?);
+                for fact in &checked.delta {
+                    facts.push(fact.clone());
+                    *authority = authority.with_kernel_checked_fact(fact.clone());
+                    *query = query.with_kernel_checked_fact(fact.clone());
+                }
+                evidence.branch_decisions.partition_binding = Some(PartitionBinding {
+                    scope,
+                    next_fact: facts.len(),
+                    checked: checked.clone(),
+                });
+                let steps = if closing {
+                    &mut partitioner.coverage.restorations
+                } else {
+                    &mut partitioner.coverage.steps
+                };
+                steps.insert(occurrence, checked);
+                continue;
+            }
+            if evidence.checked_haves.contains_key(&occurrence) {
+                continue;
+            }
+            let have = source.tactic.have().expect("deferred fact");
+            let bindings = evidence.bindings_at(scope, source.lexical_bindings.as_ref());
+            let (kernel, checked, prepared) =
+                (partitioner.prove)(&have.proposition, Some(source), query, evidence, bindings)?;
+            evidence
+                .surface_propositions
+                .record_lowering(&have.proposition, &kernel)?;
+            evidence.checked_haves.insert(occurrence, Arc::new(checked));
+            if let Some(prepared) = prepared {
+                partitioner.coverage.haves.insert(occurrence, prepared);
+            }
+            let fact = kernel;
+            facts.push(fact.clone());
+            *authority = authority.with_kernel_checked_fact(fact.clone());
+            *query = query.with_kernel_checked_fact(fact);
+        }
+        Ok(())
+    }
+
+    fn fork<'s>(
+        &mut self,
+        step: &'s DeferredPostExecutionTactic,
+        scope: Option<usize>,
+        prefix: impl Iterator<Item = (Option<usize>, &'s DeferredPostExecutionTactic)>,
+    ) -> Result<ArmResult<(), OutcomeSplit>, ClickError> {
+        self.prove_prefix(prefix)?;
+        let goals = self.goals.enter(step);
+        let Self {
+            partitioner,
+            facts,
+            authority,
+            query,
+            evidence,
+            ..
+        } = self;
+        let occurrence = step.source_index;
+        let root = partitioner.join_root == Some(occurrence);
+        if root {
+            partitioner.join_root = None;
+            partitioner.joining = true;
+            (partitioner.emit)(facts, evidence.clone(), OutcomeVisit::JoinRoot);
+        }
+        let start = partitioner.leaves.len();
+        let lexical_bindings = step.lexical_bindings.as_ref();
+        let checked = match &step.tactic {
+            PostExecutionTactic::If {
+                condition,
+                disjunction,
+                execution_route,
+                then_tactics,
+                else_tactics,
+                ..
+            } => partition_outcome_if(
+                partitioner,
+                &OutcomeCase {
+                    goals,
+                    scope,
+                    lexical_bindings,
+                    occurrence,
+                    bound_guard: step.reads_deferred_binding,
+                    fingerprint: ExecutionBranchDecisions::key(condition),
+                    condition,
+                    disjunction: *disjunction,
+                    execution_route: *execution_route,
+                    arms: [then_tactics, else_tactics],
+                },
                 authority,
                 query,
                 facts,
-                outcome_evidence,
-                lower,
-                match_cases,
-                prove,
-                emit,
-            );
-        }
+                evidence.clone(),
+            )?,
+            PostExecutionTactic::Match { source, arms, .. } => partition_outcome_match(
+                partitioner,
+                &OutcomeMatch {
+                    goals,
+                    scope,
+                    lexical_bindings,
+                    occurrence,
+                    source,
+                    arms,
+                },
+                authority,
+                query,
+                facts,
+                evidence.clone(),
+            )?,
+            _ => unreachable!(),
+        };
+        Ok(checked.map(|fork| OutcomeSplit {
+            site: occurrence,
+            start,
+            fork,
+        }))
+    }
+}
+
+fn partition_outcome_block(
+    partitioner: &mut OutcomePartitioner<'_>,
+    cursor: OutcomeCursor<'_>,
+    goals: ReturnGoals,
+    authority: &PureFactStore,
+    query: &PureFactStore,
+    facts: &mut Vec<Proposition>,
+    evidence: OutcomeEvidence,
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
+    let mut block = OutcomeBlock {
+        destination: None,
+        goals,
+        partitioner,
+        facts,
+        authority: authority.clone(),
+        query: query.clone(),
+        evidence,
+        sequence: Vec::new(),
     };
+    let checked = interpret_partition_sequence(
+        cursor,
+        &mut block,
+        DeferredPostExecutionTactic::scope_body,
+        OutcomeBlock::classify,
+        OutcomeBlock::join,
+        |block, step, scope, prefix| block.fork(step, scope, prefix),
+    )?;
+    let mut result = complete_partition(block, checked);
+    if let Some(owner) = goals.current
+        && partitioner.pending_interfaces.remove(&owner)
+    {
+        result.continuation = Some(());
+    }
+    Ok(result)
+}
+
+// Build the leaf and its retained stores after descent. The temporary
+// copies used to publish a leaf must not occupy every recursive frame.
+fn complete_partition(
+    block: OutcomeBlock<'_, '_>,
+    checked: ArmResult<(), Option<OutcomeSplit>>,
+) -> ArmResult<(), OutcomeEvidenceFork> {
+    let OutcomeBlock {
+        partitioner,
+        facts,
+        authority,
+        query,
+        evidence,
+        mut sequence,
+        destination,
+        ..
+    } = block;
+    let checked = if checked.evidence.is_none() && query.holds_false() {
+        ArmResult::continuing((), None).refute()
+    } else {
+        checked
+    };
+    let terminal = checked.continuation.is_none();
+    let completed = checked.departures.finished.then_some(destination).flatten();
+    let mut result = checked.map(|split| {
+        if let Some(split) = split {
+            // The children classified their own leaves, including any
+            // exits that bypass this split for an enclosing interface.
+            return split.fork;
+        }
+        partitioner.leaves.push(OutcomeLeaf {
+            evidence,
+            facts: facts[partitioner.base..].to_vec(),
+            authority,
+            query,
+            visit: if terminal {
+                if let Some(owner) = completed {
+                    partitioner.pending_interfaces.insert(owner);
+                    OutcomeVisit::Interface(owner)
+                } else {
+                    OutcomeVisit::Departed
+                }
+            } else {
+                OutcomeVisit::Continuing
+            },
+        });
+        OutcomeEvidenceFork::Keep
+    });
+    if !sequence.is_empty() {
+        sequence.push(result.evidence);
+        result.evidence = OutcomeEvidenceFork::Sequence(sequence);
+    }
+    result
+}
+
+fn partition_outcome_if(
+    partitioner: &mut OutcomePartitioner<'_>,
+    node: &OutcomeCase<'_>,
+    authority: &PureFactStore,
+    query: &PureFactStore,
+    facts: &mut Vec<Proposition>,
+    mut outcome_evidence: OutcomeEvidence,
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     // Retained C and proof case decisions already choose this source arm.
     // Consult them at every nested node, not only at the root: re-lowering
     // a short-circuit condition can otherwise lose its checked truth value
@@ -416,6 +730,11 @@ fn partition_outcome_cases(
                 .branch_decisions
                 .value_for_route(position)?,
         ),
+        (None, _) if node.bound_guard => outcome_evidence
+            .branch_decisions
+            .bound_guards
+            .get(&node.occurrence)
+            .copied(),
         (None, None) => outcome_evidence
             .branch_decisions
             .value_for_key(node.condition, node.fingerprint)?,
@@ -436,21 +755,27 @@ fn partition_outcome_cases(
         }
     };
     if let Some(value) = recorded {
-        return partition_outcome_cases(
-            nodes,
-            node.arms[usize::from(!value)],
+        outcome_evidence
+            .branch_decisions
+            .return_sites
+            .push(ReturnEdge::Arm(node.occurrence, usize::from(!value)));
+        let checked = partition_outcome_block(
+            partitioner,
+            outcome_cursor(node.arms[usize::from(!value)], node.scope),
+            node.goals,
             authority,
             query,
             facts,
             outcome_evidence,
-            lower,
-            match_cases,
-            prove,
-            emit,
-        );
+        )?;
+        return Ok(if node.execution_route.is_none() {
+            checked.excluding_sibling()
+        } else {
+            checked
+        });
     }
     let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-    let lowered = lower(node.condition, facts, bindings)?;
+    let lowered = (partitioner.lower)(node.condition, facts, bindings)?;
     // The two cases: an `if` condition and its negation, or the two sides
     // of the `cases` disjunction as it lowered.
     let negated_surface;
@@ -491,9 +816,7 @@ fn partition_outcome_cases(
             value: true,
         },
     };
-    let decided = |fact: &Proposition| {
-        crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(query.assumptions(), fact)
-    };
+    let mut decided = crate::kernel::proof::fact_reasoning::branch_fact_lookup(query.assumptions());
     // A case the path's facts already decide selects its arm. For `cases`
     // that is a disjunct the facts establish.
     let known = if decided(&cases[0]) {
@@ -506,7 +829,7 @@ fn partition_outcome_cases(
     if let Some(take_then) = known {
         let index = usize::from(!take_then);
         return descend_outcome_case(
-            nodes,
+            partitioner,
             node,
             arm_case(index),
             take_then,
@@ -515,88 +838,131 @@ fn partition_outcome_cases(
             facts,
             outcome_evidence,
             None,
-            lower,
-            match_cases,
-            prove,
-            emit,
-        );
+        )
+        .map(ArmResult::excluding_sibling);
     }
+    let coverage = prepare_outcome_coverage(
+        partitioner,
+        node,
+        authority,
+        query,
+        facts,
+        &mut outcome_evidence,
+        &cases,
+    )?;
+    let query = coverage.proved_query.as_ref().unwrap_or(query);
+    // A path can carry additional query facts unavailable to the kernel
+    // partition. Preserve them when the two roots differ.
+    let shared = coverage.partition.is_rooted_at(query);
+    let checked = interpret_arms(
+        [0, 1],
+        |index| {
+            let fact = cases[index].clone();
+            let extended;
+            let arm_query = if shared {
+                &coverage.arm_facts[index]
+            } else {
+                extended = query.with_kernel_checked_fact(fact.clone());
+                &extended
+            };
+            descend_outcome_case(
+                partitioner,
+                node,
+                arm_case(index),
+                index == 0,
+                &coverage.arm_facts[index],
+                arm_query,
+                facts,
+                outcome_evidence.clone(),
+                Some(fact),
+            )
+        },
+        |(), ()| Ok(()),
+    )?;
+    Ok(checked.map(move |arms| {
+        OutcomeEvidenceFork::binary(
+            coverage.partition,
+            coverage.arm_facts,
+            arms.try_into()
+                .unwrap_or_else(|_| unreachable!("binary split")),
+        )
+    }))
+}
+
+struct BinaryCoverage {
+    partition: Arc<CheckedProofCasePartition>,
+    arm_facts: [PureFactStore; 2],
+    proved_query: Option<PureFactStore>,
+}
+
+// Keep the two authoritative stores and temporary coverage proof out of
+// the recursive arm walk. Recorded and decided arms need neither.
+fn prepare_outcome_coverage(
+    partitioner: &mut OutcomePartitioner<'_>,
+    node: &OutcomeCase<'_>,
+    authority: &PureFactStore,
+    query: &PureFactStore,
+    facts: &mut Vec<Proposition>,
+    outcome_evidence: &mut OutcomeEvidence,
+    cases: &[Proposition; 2],
+) -> Result<Box<BinaryCoverage>, ClickError> {
     // Prove exhaustiveness before introducing either arm's assumption.
     // The driver retains the ordinary nested proof for source expansion.
     let existing_partition =
         CheckedProofCasePartition::check(authority, cases[0].clone(), cases[1].clone());
-    let mut outcome_evidence = outcome_evidence;
     let proved_authority;
-    let proved_query;
-    let (authority, query) = if node.disjunction && existing_partition.is_none() {
+    let mut proved_query = None;
+    let authority = if node.disjunction && existing_partition.is_none() {
         let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-        let (kernel, have, _) = prove(node.condition, None, query, &outcome_evidence, bindings)?;
+        let (kernel, have, _) =
+            (partitioner.prove)(node.condition, None, query, outcome_evidence, bindings)?;
         outcome_evidence
             .surface_propositions
             .record_lowering(node.condition, &kernel)?;
+        let receipt = Arc::new((kernel.clone(), have));
         outcome_evidence.case_obligations = outcome_evidence
             .case_obligations
-            .with_inserted(node.occurrence, Arc::new(have));
+            .with_inserted(node.occurrence, receipt.clone());
+        partitioner
+            .coverage
+            .disjunctions
+            .insert(node.occurrence, receipt);
         facts.push(kernel.clone());
         proved_authority = authority.with_kernel_checked_fact(kernel.clone());
-        proved_query = query.with_kernel_checked_fact(kernel);
-        (&proved_authority, &proved_query)
+        proved_query = Some(query.with_kernel_checked_fact(kernel));
+        &proved_authority
     } else {
-        (authority, query)
+        authority
     };
     let [positive, negative] = cases.clone();
-    let partition = existing_partition.or_else(|| {
-        CheckedProofCasePartition::check(authority, positive.clone(), negative.clone())
-    })
+    let partition = existing_partition
+        .or_else(|| CheckedProofCasePartition::check(authority, positive, negative))
         .ok_or_else(|| {
-            ClickError::new(match &arm_surfaces {
-                None => "post-execution case split did not produce complementary case facts"
-                    .to_string(),
-                Some(_) => format!(
+            if node.disjunction {
+                ClickError::new(format!(
                     "`cases` after execution requires its exact disjunction as an available fact on each outcome path: `{}`",
                     crate::surface::diagnostics::describe_click_proposition(node.condition)
-                ),
-            })
+                ))
+            } else {
+                ClickError::new("post-execution case split did not produce complementary case facts")
+            }
         })?;
-    let arm_facts = [
-        authority.with_kernel_checked_fact(positive.clone()),
-        authority.with_kernel_checked_fact(negative.clone()),
-    ];
-    let then_arm = descend_outcome_case(
-        nodes,
-        node,
-        arm_case(0),
-        true,
-        &arm_facts[0],
-        &query.with_kernel_checked_fact(positive.clone()),
-        facts,
-        outcome_evidence.clone(),
-        Some(positive),
-        lower,
-        match_cases,
-        prove,
-        emit,
-    )?;
-    let else_arm = descend_outcome_case(
-        nodes,
-        node,
-        arm_case(1),
-        false,
-        &arm_facts[1],
-        &query.with_kernel_checked_fact(negative.clone()),
-        facts,
-        outcome_evidence,
-        Some(negative),
-        lower,
-        match_cases,
-        prove,
-        emit,
-    )?;
-    Ok(OutcomeEvidenceFork::binary(
+    let arm_facts = [0, 1].map(|index| {
+        partition
+            .facts_for_case(index)
+            .expect("checked binary partition")
+    });
+    if partitioner.joining {
+        partitioner
+            .coverage
+            .partitions
+            .insert(node.occurrence, Arc::clone(&partition));
+    }
+    Ok(Box::new(BinaryCoverage {
         partition,
         arm_facts,
-        [then_arm, else_arm],
-    ))
+        proved_query,
+    }))
 }
 
 /// An instantiated application whose arguments and conclusions are retained.
@@ -993,192 +1359,17 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(super) fn apply_fixed_state_choose(
-        &self,
-        choice: &ProofChoice,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        if let ProofContext::Pure(context) = self.context.as_ref() {
-            let index = match &choice.source {
-                ProofFactSource::Requirement(index) => *index,
-            };
-            if matches!(
-                context.theorem_context.requires.get(index),
-                Some(Proposition::Exists {
-                    sort: Sort::Algebraic(_),
-                    ..
-                })
-            ) {
-                return self.apply_pure_algebraic_choose(choice);
-            }
-            return self.apply_pure_integer_choose(choice);
-        }
-        let frontier = matches!(self.focused_obligation(), Some(Obligation::Frontier(_)));
-        let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
-            // A choice on a judgment stated at a function outcome selects
-            // its requirement source through the outcome view.
-            ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
-                .outcome_fixed_state_view()
-                .expect("a focused outcome judgment resolves its fixed-state view"),
-            ProofContext::Execution(_) if frontier => self
-                .execution_frontier_fixed_state_view()
-                .expect("a focused execution frontier resolves its fixed-state view"),
-            ProofContext::Execution(_) => self
-                .execution_proposition_fixed_state_view()
-                .ok_or_else(|| {
-                    self.step_error("`choose` requires a fixed-state proposition proof")
-                })?,
-            _ => return Err(self.step_error("`choose` requires a fixed-state proposition proof")),
-        };
-        if !frontier {
-            self.proposition_goal("`choose` requires a proposition goal")?;
-        }
-        if choice.name == "result"
-            || view.fixed_state.state.locals().contains_name(&choice.name)
-            || self.state().locals().values.contains_key(&choice.name)
-        {
-            return Err(self.step_error(format!("`{}` is already in scope", choice.name)));
-        }
-
-        let source_ordinal = match &choice.source {
-            ProofFactSource::Requirement(index) => {
-                if *index >= view.original_requirements.len() {
-                    return Err(self.step_error(format!(
-                        "requirement {index} is out of range; function has {} requirement(s)",
-                        view.original_requirements.len()
-                    )));
-                }
-                *index
-            }
-        };
-        // A caller source always names the immutable entry vector from which
-        // its principal fact index was minted, including at function exit.
-        let source_facts = match self.context.as_ref() {
-            ProofContext::Execution(context) => {
-                FixedStateFacts::List(&context.constants.execution_start_facts)
-            }
-            _ => view.requirement_facts,
-        };
-        let source_selection = match self.context.as_ref() {
-            ProofContext::Execution(context) => {
-                let owner = context
-                    .constants
-                    .caller_source_owner
-                    .as_ref()
-                    .ok_or_else(|| {
-                        self.step_error("`choose` source has no ordinary caller identity")
-                    })?;
-                let source_id = RequirementSourceId {
-                    owner: owner.clone(),
-                    outer_ordinal: source_ordinal,
-                };
-                let selection = context
-                    .constants
-                    .caller_requirement_index
-                    .lookup_source_requirement(&source_id)
-                    .ok_or_else(|| {
-                        self.step_error(format!(
-                            "requirement {source_ordinal} has no unique principal entry fact"
-                        ))
-                    })?;
-                if selection.source_id != source_id
-                    || selection.principal_fact_index >= source_facts.len()
-                    || source_facts.get(selection.principal_fact_index)
-                        != Some(&selection.principal_fact)
-                {
-                    return Err(self.step_error(format!(
-                        "requirement {source_ordinal} does not match its retained entry fact"
-                    )));
-                }
-                let Some(entry_state) = context.constants.function_entry_state.as_ref() else {
-                    return Err(self.step_error("`choose` source has no function-entry state"));
-                };
-                if selection.entry_memory_state
-                    != crate::kernel::MemoryStateIdentity::of(entry_state.memory())
-                {
-                    return Err(self.step_error(format!(
-                        "requirement {source_ordinal} does not match the function-entry state"
-                    )));
-                }
-                Some(selection)
-            }
-            // Standalone fixed-state proofs have no ordinary caller owner.
-            // Their existing direct requirement vector remains authoritative;
-            // they cannot create a retained execution projection.
-            _ => None,
-        };
-        let source_fact_index = source_selection
-            .as_ref()
-            .map_or(source_ordinal, |selection| selection.principal_fact_index);
-        let source = source_facts
-            .get(source_fact_index)
-            .cloned()
-            .ok_or_else(|| {
-                self.step_error(format!("requirement {source_ordinal} was not available"))
-            })?;
-
-        let Proposition::Exists {
-            var, sort, body, ..
-        } = source
-        else {
-            return Err(self.step_error("`choose` source is not an existential proposition"));
-        };
-        let chosen_variable = self
-            .state
-            .fresh_existential_witness(&body, Variable(self.state().locals().next_choice_variable))
-            .map_err(|_| self.step_error("`choose` could not allocate a fresh witness"))?;
-        let chosen = match sort {
-            sort if sort.machine_integer_type().is_some() => sort
-                .machine_integer_type()
-                .unwrap()
-                .symbolic_value(chosen_variable),
-            sort if sort.pointer_type().is_some() => sort
-                .symbolic_pointer_value(chosen_variable)
-                .expect("pointer choice sort"),
-            _ => return Err(self.step_error("unsupported existential choice sort")),
-        };
-        let chosen_fact = match &chosen {
-            crate::kernel::integer_c_value!(_) => {
-                let (_, word) = chosen
-                    .written_integer_operand()
-                    .expect("integer choice sort");
-                let witness = match word {
-                    crate::kernel::MachineOperandView::Old(word) => word.clone().into(),
-                    crate::kernel::MachineOperandView::Shared(root) => {
-                        crate::kernel::StoredMachineTerm::from_root(root.clone())
-                            .expect("machine integer witness")
-                    }
-                };
-                substitute_int32_variable_in_proposition(&body, *var, witness)
-            }
-            ProgramValue::Pointer(pointer) => {
-                crate::kernel::substitute_pointer_value_in_proposition(&body, *var, pointer)
-                    .map_err(|error| self.step_error(&error))?
-            }
-            _ => unreachable!("unsupported choice sort above"),
-        };
-        let mut locals = self.state().locals().clone();
-        locals.set_values(locals.values.with_inserted(
-            choice.name.clone(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(chosen.clone())),
-        ));
-        locals.next_choice_variable = chosen_variable.0.saturating_add(1);
-        let added_facts = if self.facts().contains_top_level(&chosen_fact) {
-            Vec::new()
-        } else {
-            vec![chosen_fact.clone()]
-        };
-        let facts = self
-            .facts()
-            .with_kernel_checked_fact(chosen_fact.clone())
-            .with_reserved_variables([chosen_variable]);
-        Ok(self.checked_fact_transition(locals, facts, false, added_facts, vec![chosen_fact]))
-    }
-
     pub(super) fn apply_let_satisfy(
         &self,
         binding: &ProofLetSatisfy,
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        self.attach_opening(binding, &self.prepare_opening(binding)?)
+    }
+
+    pub(super) fn prepare_opening(
+        &self,
+        binding: &ProofLetSatisfy,
+    ) -> Result<PreparedOpening, ClickError> {
         if binding.bindings.is_empty() {
             return Err(self.step_error("`obtain (...)` needs at least one binding"));
         }
@@ -1216,9 +1407,9 @@ impl<'a> Proof<'a> {
             }
         }
         let source = self.lower_surface_proposition(&binding.proposition, "let-satisfy source")?;
-        let opened = self
+        let (opened, opening) = self
             .state
-            .check_exists_bindings(
+            .open_exists_bindings(
                 &source,
                 binding.bindings.len(),
                 Variable(self.state().locals().next_choice_variable),
@@ -1237,12 +1428,23 @@ impl<'a> Proof<'a> {
                 }
                 _ => self.step_error("could not open the stated existential"),
             })?;
+        Ok(PreparedOpening { opened, opening })
+    }
+
+    pub(super) fn attach_opening(
+        &self,
+        binding: &ProofLetSatisfy,
+        prepared: &PreparedOpening,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let PreparedOpening { opened, opening } = prepared;
         let mut locals = self.state().locals().clone();
         let mut facts = self.facts().clone();
         let mut added = Vec::new();
         let mut checked = Vec::new();
         let first_opened = opened.first().cloned();
-        for ((name, _), (fact, variable, sort)) in binding.bindings.iter().zip(opened) {
+        for ((name, _), (fact, variable, sort)) in
+            binding.bindings.iter().zip(opened.iter().cloned())
+        {
             match sort {
                 Sort::Integer => {
                     locals.set_integer_values(locals.integer_values.with_inserted(
@@ -1302,10 +1504,12 @@ impl<'a> Proof<'a> {
         }
         // The opened body is spelled as written, under the names just bound,
         // for premise lookups; see `ProofLocals::surface_facts`.
-        let mut written_body = Some(&binding.proposition);
+        let mut written_body = Some(self.fact_spelling(&binding.proposition));
         let mut substitutions = BTreeMap::new();
-        let mut range_body = None;
-        for (output, click_type) in &binding.bindings {
+        for (index, ((output, click_type), fact)) in
+            binding.bindings.iter().zip(&checked).enumerate()
+        {
+            let mut range_body = None;
             written_body = match written_body {
                 Some(SyntaxProposition::Exists { name, body, .. }) => {
                     if name.written() == Some(output) {
@@ -1342,14 +1546,17 @@ impl<'a> Proof<'a> {
                         output.clone().into(),
                     ));
                     substitutions.insert(item.clone(), value.clone());
-                    let body = substitute_click_proposition(body, &substitutions).map_err(error)?;
-                    range_body = Some(range_witness_body(start, end, value, body));
-                    None
+                    let instance =
+                        substitute_click_proposition(body, &substitutions).map_err(error)?;
+                    range_body = Some(range_witness_body(start, end, value, instance));
+                    Some(body.as_ref())
                 }
                 _ => None,
             };
-        }
-        if let Some(body) = checked.last() {
+            // Preserve each range's bounds as well as the innermost body.
+            if range_body.is_none() && index + 1 < checked.len() {
+                continue;
+            }
             let renamed;
             let spelling = if let Some(spelling) = &range_body {
                 Some(spelling)
@@ -1362,20 +1569,24 @@ impl<'a> Proof<'a> {
             };
             if let Some(spelling) = spelling {
                 let mut spelled = locals.surface_facts.clone();
-                if spelled.record_lowering(spelling, body).is_ok() {
+                if spelled.record_lowering(spelling, fact).is_ok() {
                     locals.surface_facts = spelled;
                 }
             }
         }
         let mut transition = self.checked_fact_transition(locals, facts, false, added, checked);
+        if let Some(Obligation::FunctionOutcome(outcome)) = self.focused_obligation()
+            && let Some(branch) = transition.branch.as_mut()
+            && let Some(execution) = branch.state.execution.as_mut()
+        {
+            Arc::make_mut(execution)
+                .core
+                .record_return_opening(outcome.path_index, opening.clone());
+        }
         // Every machine-integer witness projects as `int32` does: a C string's
         // `size_t` length is chosen the same way as an `int32` index.
         if let Some((chosen_body, variable, sort)) = first_opened
-            && (sort.machine_integer_type().is_some()
-                || matches!(
-                    sort,
-                    Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _)
-                ))
+            && (sort.machine_integer_type().is_some() || matches!(sort, Sort::Pointer(_)))
             && let Some(projection) =
                 self.build_existential_projection(binding, &chosen_body, variable, &sort)?
             && let Some(branch) = transition.branch.as_mut()
@@ -1399,7 +1610,7 @@ impl<'a> Proof<'a> {
             region: CodeRegionRef::Function,
             kind: ProgramPointKind::Entry,
         });
-        if !matches!(&binding.proposition, SyntaxProposition::At { selector, .. } if *selector == entry_selector)
+        if !matches!(self.fact_spelling(&binding.proposition), SyntaxProposition::At { selector, .. } if *selector == entry_selector)
         {
             return Ok(None);
         }
@@ -1501,162 +1712,6 @@ impl<'a> Proof<'a> {
         }))
     }
 
-    fn apply_pure_integer_choose(
-        &self,
-        choice: &ProofChoice,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let ProofContext::Pure(context) = self.context.as_ref() else {
-            unreachable!()
-        };
-        if context
-            .theorem_context
-            .integer_values
-            .get(&choice.name)
-            .is_some()
-            || context.theorem_context.values.contains_key(&choice.name)
-            || self
-                .state()
-                .locals()
-                .integer_values
-                .get(&choice.name)
-                .is_some()
-            || self.state().locals().values.get(&choice.name).is_some()
-        {
-            return Err(self.step_error(format!("`{}` is already in scope", choice.name)));
-        }
-        let index = match &choice.source {
-            ProofFactSource::Requirement(index) => *index,
-        };
-        let source = context
-            .theorem_context
-            .requires
-            .get(index)
-            .cloned()
-            .ok_or_else(|| self.step_error(format!("requirement {index} is out of range")))?;
-        let (fact, chosen_variable) =
-            self.state
-                .check_integer_exists_choice(
-                    &source,
-                    Variable(self.state().locals().next_choice_variable),
-                )
-                .map_err(|error| match error {
-                    PropositionCloseError::IntegerChoiceSourceUnavailable => self
-                        .step_error("Integer choose source is not an exact available requirement"),
-                    PropositionCloseError::IntegerChoiceWrongSort => self.step_error(
-                        "pure `choose` currently requires an Integer existential requirement",
-                    ),
-                    PropositionCloseError::IntegerChoiceFresheningExhausted => {
-                        self.step_error("pure `choose` could not allocate a fresh Integer witness")
-                    }
-                    _ => self.step_error("could not apply Integer choice"),
-                })?;
-        let chosen = crate::kernel::IntegerTerm::var(chosen_variable);
-        let mut locals = self.state().locals().clone();
-        locals.set_integer_values(locals.integer_values.with_inserted(
-            choice.name.clone(),
-            crate::kernel::SpecIntegerExpression::Term(chosen.into()),
-        ));
-        locals.next_choice_variable = chosen_variable.0.saturating_add(1);
-        let added = (!self.facts().contains_top_level(&fact))
-            .then(|| fact.clone())
-            .into_iter()
-            .collect();
-        let facts = self
-            .facts()
-            .with_kernel_checked_fact(fact.clone())
-            .with_reserved_variables([chosen_variable]);
-        Ok(self.checked_fact_transition(locals, facts, false, added, vec![fact]))
-    }
-
-    fn apply_pure_algebraic_choose(
-        &self,
-        choice: &ProofChoice,
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let ProofContext::Pure(context) = self.context.as_ref() else {
-            unreachable!()
-        };
-        if context.theorem_context.values.contains_key(&choice.name)
-            || context
-                .theorem_context
-                .integer_values
-                .get(&choice.name)
-                .is_some()
-            || self.state().locals().values.get(&choice.name).is_some()
-            || self
-                .state()
-                .locals()
-                .integer_values
-                .get(&choice.name)
-                .is_some()
-            || self
-                .state()
-                .locals()
-                .algebraic_values
-                .get(&choice.name)
-                .is_some()
-        {
-            return Err(self.step_error(format!("`{}` is already in scope", choice.name)));
-        }
-        let index = match &choice.source {
-            ProofFactSource::Requirement(index) => *index,
-        };
-        let source = context
-            .theorem_context
-            .requires
-            .get(index)
-            .cloned()
-            .ok_or_else(|| self.step_error(format!("requirement {index} is out of range")))?;
-        if !self.facts().contains_top_level(&source) {
-            return Err(
-                self.step_error("algebraic choose source is not an exact available requirement")
-            );
-        }
-        let Proposition::Exists {
-            var,
-            sort: Sort::Algebraic(algebraic_type),
-            body,
-            ..
-        } = source
-        else {
-            return Err(self.step_error(
-                "pure algebraic `choose` requires an algebraic existential requirement",
-            ));
-        };
-        let chosen_variable = self
-            .state
-            .fresh_existential_witness(&body, Variable(self.state().locals().next_choice_variable))
-            .map_err(|_| self.step_error("`choose` could not allocate a fresh witness"))?;
-        let chosen = crate::kernel::AlgebraicTerm {
-            algebraic_type: algebraic_type.clone(),
-            node: crate::kernel::AlgebraicTermNode::Variable(chosen_variable),
-        };
-        let fact = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-            &body, *var, &chosen,
-        );
-        let mut locals = self.state().locals().clone();
-        locals.set_values(locals.values.with_inserted(
-            choice.name.clone(),
-            SyntaxTerm::Binding(choice.name.clone()),
-        ));
-        locals.set_algebraic_values(locals.algebraic_values.with_inserted(
-            choice.name.clone(),
-            crate::kernel::SpecAlgebraicExpression {
-                algebraic_type,
-                node: crate::kernel::SpecAlgebraicExpressionNode::Variable(chosen_variable),
-            },
-        ));
-        locals.next_choice_variable = chosen_variable.0.saturating_add(1);
-        let added = (!self.facts().contains_top_level(&fact))
-            .then(|| fact.clone())
-            .into_iter()
-            .collect();
-        let facts = self
-            .facts()
-            .with_kernel_checked_fact(fact.clone())
-            .with_reserved_variables([chosen_variable]);
-        Ok(self.checked_fact_transition(locals, facts, false, added, vec![fact]))
-    }
-
     pub(super) fn apply_fixed_state_witness(
         &self,
         witness: &ProofWitness,
@@ -1673,12 +1728,7 @@ impl<'a> Proof<'a> {
                     ..
                 } => self.apply_pure_algebraic_witness(witness),
                 Proposition::Exists {
-                    sort:
-                        Sort::ProgramInt32
-                        | Sort::ProgramInt64
-                        | Sort::ProgramInteger(_)
-                        | Sort::ProgramPointer(_)
-                        | Sort::ProgramObjectPointer(_, _),
+                    sort: Sort::ProgramInteger(_) | Sort::Pointer(_),
                     ..
                 } => self.apply_pure_machine_witness(witness),
                 Proposition::Exists {
@@ -1726,23 +1776,10 @@ impl<'a> Proof<'a> {
                 crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
                     body, **var, &value,
                 );
-            let surface_goal = match self.surface_goal() {
-                Some(SyntaxProposition::Exists { name, body, .. }) => {
-                    let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                    Some(
-                        substitute_click_proposition(body, &substitutions).map_err(|message| {
-                            self.step_error(format!(
-                                "could not instantiate algebraic witness goal: {message}"
-                            ))
-                        })?,
-                    )
-                }
-                _ => None,
-            };
             let context = self.refined_branch_state(self.facts().clone());
             return Ok(CheckedFocusedTransition::replacing(
                 self.state().locals().clone(),
-                Some(self.refined_proposition(context, proposition, surface_goal, true)),
+                Some(self.refined_proposition(context, proposition, true)),
                 Vec::new(),
                 Vec::new(),
             ));
@@ -1769,61 +1806,67 @@ impl<'a> Proof<'a> {
             view.spec_definitions,
             view.fixed_state.recorded_states,
         )?;
-        let goal = apply_witness_tactic(value, goal, view.claim_label, 0, view.tactic_index)?;
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            Some(SyntaxProposition::RangeAny {
-                start,
-                end,
-                item,
-                body,
-                ..
-            }) => {
-                let substitutions = BTreeMap::from([(item.clone(), witness.value().clone())]);
-                let start =
-                    substitute_contract_expression(start, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range start: {message}"
-                        ))
-                    })?;
-                let end =
-                    substitute_contract_expression(end, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range end: {message}"
-                        ))
-                    })?;
-                let value = substitute_contract_expression(witness.value(), &substitutions)
-                    .map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range witness: {message}"
-                        ))
-                    })?;
-                let body =
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Surface range witness goal: {message}"
-                        ))
-                    })?;
-                Some(range_witness_body(start, end, value, body))
-            }
-            _ => None,
-        };
+        let bounded = super::bounded_existential(&goal);
+        let goal =
+            apply_witness_tactic(value, goal, bounded, view.claim_label, 0, view.tactic_index)?;
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(context, goal, surface_goal, true)),
+            Some(self.refined_proposition(context, goal, true)),
             Vec::new(),
             Vec::new(),
         ))
+    }
+
+    fn evaluate_theorem_program_value<'n>(
+        &self,
+        context: &PureProofContext<'_>,
+        expression: &SyntaxTerm,
+        names: impl Iterator<Item = &'n String> + Clone,
+    ) -> Result<crate::kernel::ExecutionValue, String> {
+        let values = names
+            .clone()
+            .filter_map(|name| {
+                context
+                    .theorem_context
+                    .values
+                    .get_retained(name)
+                    .map(|value| (name.clone(), value.clone()))
+            })
+            .collect();
+        let arrays = names
+            .clone()
+            .filter_map(|name| {
+                context
+                    .theorem_context
+                    .array_refs
+                    .get(name)
+                    .map(|value| (name.clone(), value.clone()))
+            })
+            .collect();
+        let algebraic_values = names
+            .filter_map(|name| {
+                self.known_algebraic_value(name)
+                    .cloned()
+                    .or_else(|| {
+                        self.structural_induction_setup()?
+                            .algebraic_values
+                            .get(name)
+                            .cloned()
+                    })
+                    .map(|value| (name.clone(), value))
+            })
+            .collect();
+        let state = ExecutionState::at_point(&context.theorem_context.point);
+        evaluate_fixed_state_program_value(
+            expression,
+            self.facts().assumptions(),
+            ContractEnvironment::new(&values, &arrays),
+            algebraic_values,
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            context.spec_definitions,
+            &BTreeSet::new(),
+        )
     }
 
     fn apply_pure_machine_witness(
@@ -1868,11 +1911,9 @@ impl<'a> Proof<'a> {
                     sort.machine_integer_type().unwrap().program_type()
                 }
                 Proposition::Exists {
-                    sort:
-                        Sort::ProgramPointer(interface_type)
-                        | Sort::ProgramObjectPointer(interface_type, _),
+                    sort: Sort::Pointer(domain),
                     ..
-                } => *interface_type,
+                } => domain.program_type(),
                 _ => unreachable!("pure machine witness dispatch requires a C binder"),
             };
             return Err(self.step_error(format!(
@@ -1888,78 +1929,25 @@ impl<'a> Proof<'a> {
         // and lexical bindings, then use the same typed instantiation as a
         // fixed-state witness. No assumption or proof of the body is added.
         let names = contract_expression_referenced_names(checked_witness.value());
-        let values = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .values
-                    .get_retained(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
-        let arrays = names
-            .iter()
-            .filter_map(|name| {
-                context
-                    .theorem_context
-                    .array_refs
-                    .get(name)
-                    .map(|value| (name.clone(), value.clone()))
-            })
-            .collect();
-        let algebraic_values = names
-            .iter()
-            .filter_map(|name| {
-                self.known_algebraic_value(name)
-                    .cloned()
-                    .or_else(|| {
-                        self.structural_induction_setup()?
-                            .algebraic_values
-                            .get(name)
-                            .cloned()
-                    })
-                    .map(|value| (name.clone(), value))
-            })
-            .collect();
-        let state = ExecutionState::at_point(&context.theorem_context.point);
-        let value = evaluate_fixed_state_program_value(
-            checked_witness.value(),
-            self.facts().assumptions(),
-            ContractEnvironment::new(&values, &arrays),
-            algebraic_values,
-            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-            context.spec_definitions,
-            &BTreeSet::new(),
-        )
-        .map_err(|message| {
-            self.step_error(format!("could not evaluate witness value: {message}"))
-        })?;
+        let value = self
+            .evaluate_theorem_program_value(context, checked_witness.value(), names.iter())
+            .map_err(|message| {
+                self.step_error(format!("could not evaluate witness value: {message}"))
+            })?;
+        let bounded = super::bounded_existential(&goal);
         let proposition = apply_witness_tactic(
             value,
             goal,
+            bounded,
             self.claim_label().printed(),
             0,
             self.certificate().steps().len(),
         )
         .map_err(|error| self.attach_step_diagnostic(error))?;
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate machine witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            _ => None,
-        };
         let branch = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(branch, proposition, surface_goal, true)),
+            Some(self.refined_proposition(branch, proposition, true)),
             Vec::new(),
             Vec::new(),
         ))
@@ -1982,28 +1970,14 @@ impl<'a> Proof<'a> {
             return Err(self.step_error("`witness` requires an Integer existential proposition"));
         };
         let value = self.capture_pure_integer_witness(witness.value())?;
-        let proposition =
-            crate::kernel::substitute_integer_variable_in_pure_proposition(&body, *var, &value)
-                .map_err(|error| {
-                    self.step_error(format!("could not apply Integer witness: {error}"))
-                })?;
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Integer witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            _ => None,
-        };
+        let proposition = crate::kernel::substitute_shared_integer_variable_in_pure_proposition(
+            &body, *var, &value,
+        )
+        .map_err(|error| self.step_error(format!("could not apply Integer witness: {error}")))?;
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(context, proposition, surface_goal, true)),
+            Some(self.refined_proposition(context, proposition, true)),
             Vec::new(),
             Vec::new(),
         ))
@@ -2034,23 +2008,10 @@ impl<'a> Proof<'a> {
         let proposition = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
             &body, *var, &value,
         );
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate algebraic witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            _ => None,
-        };
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(context, proposition, surface_goal, true)),
+            Some(self.refined_proposition(context, proposition, true)),
             Vec::new(),
             Vec::new(),
         ))
@@ -2157,7 +2118,7 @@ impl<'a> Proof<'a> {
     fn capture_pure_integer_witness(
         &self,
         expression: &SyntaxTerm,
-    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
+    ) -> Result<crate::kernel::SharedIntegerTerm, ClickError> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             unreachable!()
         };
@@ -2179,8 +2140,7 @@ impl<'a> Proof<'a> {
         if let Ok(crate::kernel::SpecIntegerExpression::Term(value)) =
             crate::surface::lowering::lower_contract_integer_to_spec(&promoted, &integers)
         {
-            // The witness substitution still takes a native Integer.
-            return Ok(value.as_ref().clone());
+            return Ok(crate::kernel::SharedIntegerTerm::clone(&value));
         }
         let values: ProgramValueBindings = names
             .iter()
@@ -2273,7 +2233,7 @@ impl<'a> Proof<'a> {
             return Ok(InstanceArgument::Machine(value));
         }
         match binder {
-            Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => value
+            Sort::Pointer(_) => value
                 .pointer()
                 .cloned()
                 .map(InstanceArgument::Pointer)
@@ -2318,50 +2278,7 @@ impl<'a> Proof<'a> {
                     names.push(name);
                 }
             }
-            let values = names
-                .iter()
-                .filter_map(|name| {
-                    context
-                        .theorem_context
-                        .values
-                        .get_retained(name)
-                        .map(|value| (name.clone(), value.clone()))
-                })
-                .collect();
-            let arrays = names
-                .iter()
-                .filter_map(|name| {
-                    context
-                        .theorem_context
-                        .array_refs
-                        .get(name)
-                        .map(|value| (name.clone(), value.clone()))
-                })
-                .collect();
-            let algebraic_values = names
-                .iter()
-                .filter_map(|name| {
-                    self.known_algebraic_value(name)
-                        .cloned()
-                        .or_else(|| {
-                            self.structural_induction_setup()?
-                                .algebraic_values
-                                .get(name)
-                                .cloned()
-                        })
-                        .map(|value| (name.clone(), value))
-                })
-                .collect();
-            let state = ExecutionState::at_point(&context.theorem_context.point);
-            evaluate_fixed_state_program_value(
-                &argument,
-                self.facts().assumptions(),
-                ContractEnvironment::new(&values, &arrays),
-                algebraic_values,
-                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-                context.spec_definitions,
-                &BTreeSet::new(),
-            )
+            self.evaluate_theorem_program_value(context, &argument, names.iter())
         } else {
             let view = self.instantiate_operation_view()?;
             let parameter_values = parameter_values(view.parameter_binding)
@@ -2426,7 +2343,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn capture_instantiate_integer_argument(
         &self,
         argument: &SyntaxTerm,
-    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
+    ) -> Result<crate::kernel::SharedIntegerTerm, ClickError> {
         if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
             return self.capture_pure_integer_witness(argument);
         }
@@ -2467,8 +2384,13 @@ impl<'a> Proof<'a> {
         let surface = self.substitute_fixed_state_locals_in_proposition(source)?;
         let quantified =
             self.lower_cited_surface_proposition(&surface, "`instantiate` quantified fact")?;
-        let (mut state, mut residual, mut written) =
-            self.instantiate_one(source, quantified, Some(&surface), first)?;
+        let (mut state, mut residual, mut written) = self.instantiate_one(
+            source,
+            quantified,
+            Some(self.fact_spelling(&surface)),
+            first,
+            0,
+        )?;
         if remaining.is_empty() {
             return Ok(state);
         }
@@ -2476,8 +2398,18 @@ impl<'a> Proof<'a> {
         // Each intermediate instance is available to check the next value.
         // Keep the fact deltas from every supplied argument.
         let mut added = state.state().added_facts().to_vec();
+        let mut binder = self.fact_spelling(&surface);
+        let mut guard_count = 0;
         for (index, argument) in remaining.iter().enumerate() {
-            if !matches!(residual, Proposition::ForAll { .. }) {
+            binder = match binder {
+                SyntaxProposition::RangeAll { body, .. } => {
+                    guard_count += 1;
+                    body
+                }
+                SyntaxProposition::ForAll { body, .. } => body,
+                _ => binder,
+            };
+            if !matches!(residual, Proposition::ForAll { .. }) && guard_count == 0 {
                 return Err(self.step_error(format!(
                     "`instantiate` argument {} has no remaining universal binder",
                     index + 2,
@@ -2485,7 +2417,7 @@ impl<'a> Proof<'a> {
             }
             let proof = self.with_kernel_state(state);
             (state, residual, written) =
-                proof.instantiate_one(source, residual, written.as_ref(), argument)?;
+                proof.instantiate_one(source, residual, written.as_ref(), argument, guard_count)?;
             added.extend_from_slice(state.state().added_facts());
         }
         Ok(state.with_fact_deltas(added.clone(), added))
@@ -2497,8 +2429,16 @@ impl<'a> Proof<'a> {
         quantified: Proposition,
         surface: Option<&SyntaxProposition>,
         argument: &SyntaxTerm,
+        guard_count: usize,
     ) -> Result<(KernelProofHandle, Proposition, Option<SyntaxProposition>), ClickError> {
-        let Proposition::ForAll { sort, .. } = &quantified else {
+        let mut universal = &quantified;
+        for _ in 0..guard_count {
+            let Proposition::Implies(_, body) = universal else {
+                return Err(self.step_error("`instantiate` requires a guarded universal"));
+            };
+            universal = body;
+        }
+        let Proposition::ForAll { sort, .. } = universal else {
             return Err(self.step_error("`instantiate` requires a universally quantified fact"));
         };
         let source_instance = match surface {
@@ -2528,27 +2468,27 @@ impl<'a> Proof<'a> {
             InstanceArgument::Integer(_) | InstanceArgument::Algebraic(_) => None,
         };
 
-        let (checked, conclusion) =
-            self.state
-                .apply_instantiate(quantified, argument)
-                .map_err(|error| match error {
-                    PropositionCloseError::NotProposition => {
-                        self.step_error("`instantiate` requires an open proof branch")
-                    }
-                    PropositionCloseError::InstantiateQuantifiedUnavailable => {
-                        self.step_error(format!(
-                            "`instantiate` quantified fact is not exactly available: {}",
-                            describe_click_proposition(source)
-                        ))
-                    }
-                    PropositionCloseError::InstantiateInvalid(message) => self.step_error(format!(
-                        "`instantiate` failed: {}",
-                        format_forall_instantiation_error(message, &|missing| {
-                            self.render_diagnostic_proposition(missing)
-                        })
-                    )),
-                    _ => unreachable!("kernel returned an unrelated instantiate error"),
-                })?;
+        let (checked, conclusion) = self
+            .state
+            .apply_instantiate(quantified, argument, guard_count)
+            .map_err(|error| match error {
+                PropositionCloseError::NotProposition => {
+                    self.step_error("`instantiate` requires an open proof branch")
+                }
+                PropositionCloseError::InstantiateQuantifiedUnavailable => {
+                    self.step_error(format!(
+                        "`instantiate` quantified fact is not exactly available: {}",
+                        describe_click_proposition(source)
+                    ))
+                }
+                PropositionCloseError::InstantiateInvalid(message) => self.step_error(format!(
+                    "`instantiate` failed: {}",
+                    format_forall_instantiation_error(message, &|missing| {
+                        self.render_diagnostic_proposition(missing)
+                    })
+                )),
+                _ => unreachable!("kernel returned an unrelated instantiate error"),
+            })?;
         let keeps_spelling = matches!(self.context.as_ref(), ProofContext::FixedState(_))
             || self.focused_outcome_data().is_some();
         let written = match (surface, surface_argument) {
@@ -2845,6 +2785,9 @@ impl<'a> Proof<'a> {
             Vec<ProgramExpression>,
         ),
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        if self.named_fact(surface_equality).is_some() {
+            return Err(self.step_error("a rewrite requires explicit equality operands"));
+        }
         // Name both sides: a rewrite that finds nothing to replace is
         // almost always an equality whose left side lowered to a different
         // term than the goal's (a load of another width, a value where the
@@ -2925,7 +2868,7 @@ impl<'a> Proof<'a> {
             |rewritten: &mut crate::kernel::proof::equality_rewrite::CheckedEqualityRewrite,
              candidate: SyntaxProposition| {
                 let lowered = self
-                    .lower_surface_proposition_direct(&candidate, "rewritten Surface goal")
+                    .lower_surface_proposition(&candidate, "rewritten Surface goal")
                     .ok()?;
                 let accepted = if induction {
                     rewritten.try_present_induction_case_as(&lowered)
@@ -2934,31 +2877,19 @@ impl<'a> Proof<'a> {
                 };
                 accepted.then_some(candidate)
             };
-        let surface_goal = self
-            .surface_goal()
-            .and_then(|surface_goal| {
-                rewrite_click_proposition_by_surface_equality(surface_goal, surface_equality)
-                    .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
-                    .or_else(|| {
-                        crate::surface::lowering::rewrite_surface_equality_preserving_states(
-                            surface_goal,
-                            surface_equality,
-                        )
-                        .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
-                    })
-            })
-            .or_else(|| {
-                // An explicit fact can already name the precise observation.
-                // Select one source by the whole result, without enumerating
-                // equivalent facts or trying alternate read identities.
-                let goal = rewritten.proposition();
-                let candidate = self
-                    .local_surface_facts()
-                    .recorded_surface(goal)
-                    .or_else(|| self.context_surface_propositions()?.recorded_surface(goal))?
-                    .clone();
-                checked_candidate(&mut rewritten, candidate)
-            })
+        // The rewritten goal is spelled from its kernel form; the carried
+        // Surface goal is not edited (`docs/internals/raise-lower-principle.md`).
+        // An explicit fact can already name the precise observation. Select
+        // one source by the whole result, without enumerating equivalent
+        // facts or trying alternate read identities; else raise the goal.
+        let goal = rewritten.proposition();
+        let recorded = self
+            .local_surface_facts()
+            .recorded_surface(goal)
+            .or_else(|| self.context_surface_propositions()?.recorded_surface(goal))
+            .cloned();
+        let surface_goal = recorded
+            .and_then(|candidate| checked_candidate(&mut rewritten, candidate))
             .or_else(|| {
                 let candidate = self.structural_proposition_candidate(rewritten.proposition())?;
                 checked_candidate(&mut rewritten, candidate)
@@ -3045,8 +2976,6 @@ impl<'a> Proof<'a> {
             surface_propositions: &execution.presentation.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
-            original_requirements: context.function_block.requires(),
-            requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),
         })
     }
 
@@ -3062,10 +2991,7 @@ impl<'a> Proof<'a> {
         self.execution_fixed_state_view()
     }
 
-    /// Fixed-state data for a top-level `choose` on the execution frontier.
-    /// Unlike a nested proposition proof, this operation refines the entry
-    /// facts and proof-local bindings without needing a proposition goal of
-    /// its own.
+    /// Fixed-state data for tactics on the execution frontier without a proposition goal.
     pub(in crate::surface::proof) fn execution_frontier_fixed_state_view(
         &self,
     ) -> Option<FixedStateOperationView<'_>> {
@@ -3100,6 +3026,53 @@ impl<'a> Proof<'a> {
             })
     }
 
+    pub(in crate::surface::proof) fn checked_return_open(
+        &self,
+        site: usize,
+    ) -> Option<ReturnScopeEvidence> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .opened_scopes
+            .get(&site)
+            .cloned()
+    }
+
+    pub(in crate::surface::proof) fn return_continuation_resolved(&self, site: usize) -> bool {
+        self.focused_outcome_data()
+            .is_some_and(|data| data.branch_decisions.resolved.contains(&site))
+    }
+
+    pub(in crate::surface::proof) fn checked_return_join(
+        &self,
+        site: usize,
+    ) -> Option<Arc<CheckedReturnJoin>> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .checked_joins
+            .get(&site)
+            .cloned()
+    }
+
+    pub(in crate::surface::proof) fn has_checked_sequence_step(&self, site: usize) -> bool {
+        self.focused_outcome_data()
+            .is_some_and(|data| data.branch_decisions.sequence_steps.contains_key(&site))
+    }
+
+    pub(in crate::surface::proof) fn checked_sequence_step(
+        &self,
+        site: usize,
+    ) -> Option<(Self, ProofCertificate)> {
+        let checked = self
+            .focused_outcome_data()?
+            .branch_decisions
+            .sequence_steps
+            .get(&site)?;
+        Some((
+            self.with_kernel_state(self.state.with_locals((*checked.locals).clone())),
+            checked.certificate.clone(),
+        ))
+    }
+
     /// The arm the `match` deferred at `occurrence` took on the focused
     /// outcome path, and that arm's field bindings.
     pub(in crate::surface::proof) fn checked_outcome_match_arm(
@@ -3117,6 +3090,14 @@ impl<'a> Proof<'a> {
     /// choose which source arm to visit, but it cannot manufacture a fact or
     /// successor: both alternatives are lowered and the kernel assumptions
     /// must establish exactly one of them on this `Proof` path.
+    pub(in crate::surface::proof) fn checked_bound_guard(&self, occurrence: usize) -> Option<bool> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .bound_guards
+            .get(&occurrence)
+            .copied()
+    }
+
     pub(in crate::surface::proof) fn checked_outcome_if_value(
         &self,
         condition: &SyntaxProposition,
@@ -3165,16 +3146,10 @@ impl<'a> Proof<'a> {
         let negative =
             self.lower_surface_proposition(&negative_surface, "post-execution `if` negation")?;
         let assumptions = self.facts().assumptions();
-        let positive_holds = self.facts().contains(&positive)
-            || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
-                assumptions,
-                &positive,
-            );
+        let mut decided = crate::kernel::proof::fact_reasoning::branch_fact_lookup(assumptions);
+        let positive_holds = self.facts().contains(&positive) || decided(&positive);
         let negative_holds = self.facts().contains(&negative)
-            || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
-                assumptions,
-                &negative,
-            )
+            || decided(&negative)
             || fact_conflicts_with_assumptions(&positive, assumptions);
         match (positive_holds, negative_holds) {
             (true, false) => Ok(true),
@@ -3242,66 +3217,6 @@ impl<'a> Proof<'a> {
         )))
     }
 
-    pub(in crate::surface::proof) fn post_execution_if_is_path_decided(
-        &self,
-        condition: &SyntaxProposition,
-        disjunction: bool,
-    ) -> Result<bool, ClickError> {
-        self.require_execution_frontier("post-execution `if`")?;
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("post-execution `if` lost its execution frontier"))?;
-        if !execution.core.frontier.is_at_function_exit() {
-            return Err(self.step_error("post-execution `if` requires function exit"));
-        }
-        let checked =
-            execution.core.frontier.execution().ok_or_else(|| {
-                self.step_error("post-execution `if` has no checked execution paths")
-            })?;
-        let sides = if disjunction {
-            Some(
-                crate::surface::split_case_disjunction(condition).ok_or_else(|| {
-                    self.step_error("a post-execution `cases` split is not on a disjunction")
-                })?,
-            )
-        } else {
-            None
-        };
-        for path_index in 0..checked.paths().len() {
-            check_verification_deadline()?;
-            let outcome_evidence = execution.evidence_for_outcome(path_index);
-            // A `cases` arm records that its own disjunct holds.
-            if let Some((left, right)) = &sides {
-                let holds = |surface: &SyntaxProposition| {
-                    outcome_evidence
-                        .branch_decisions
-                        .value_for_key(surface, ExecutionBranchDecisions::key(surface))
-                        .map(|value| value == Some(true))
-                };
-                if !holds(left)? && !holds(right)? {
-                    return Ok(false);
-                }
-                continue;
-            }
-            let mut recorded = None;
-            for decision in outcome_evidence.branch_decisions.iter() {
-                if &decision.condition != condition {
-                    continue;
-                }
-                if recorded.is_some_and(|value| value != decision.value) {
-                    return Err(self.step_error(
-                        "checked execution path records both sides of the post-execution `if` condition",
-                    ));
-                }
-                recorded = Some(decision.value);
-            }
-            if recorded.is_none() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
     /// Resolves the view with the caller's effect-availability context: the
     /// transport checker consumes the path's own execution facts, while the
     /// theorem checker consumes the frontier-wide effect set.
@@ -3336,8 +3251,6 @@ impl<'a> Proof<'a> {
             surface_propositions: &data.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
-            original_requirements: context.function_block.requires(),
-            requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),
         })
     }
 
@@ -3362,9 +3275,11 @@ impl<'a> Proof<'a> {
     /// construction. Search-stage failures are retained by the solve driver;
     /// absence of a certificate is not evidence of a missing span premise.
     pub(in crate::surface::proof) fn unproved_loadable_range_goal_reason(&self) -> Option<String> {
-        let goal = self.surface_goal()?;
-        loadable_surface_range_endpoints(goal)?;
-        let target = describe_click_proposition(goal);
+        let written = self.written_goal()?;
+        if !written.names_loadable_range() {
+            return None;
+        }
+        let target = written.diagnostic_text();
         let accepted = match self.goal()? {
             Proposition::MemoryLoadable {
                 memory,
@@ -3373,12 +3288,10 @@ impl<'a> Proof<'a> {
                 bytes,
                 wide: true,
                 ..
-            } => self.facts().assumptions().proves_native_memory_loadable(
-                memory,
-                point,
-                base,
-                bytes.old_form(),
-            ),
+            } => self
+                .facts()
+                .assumptions()
+                .proves_native_memory_loadable(memory, point, base, bytes),
             _ => {
                 return Some(format!(
                     "no checked source proof was constructed for `{target}`"
@@ -3494,6 +3407,36 @@ mod outcome_case_tests {
         assert_eq!(decisions.value(&selected).unwrap(), Some(true));
     }
 
+    fn nested_splits(
+        conditions: &[SyntaxProposition],
+        positive: bool,
+    ) -> Vec<DeferredPostExecutionTactic> {
+        let mut steps = Vec::new();
+        for (index, condition) in conditions.iter().enumerate().rev() {
+            let (tail, empty) = (Arc::new(steps), Arc::new(Vec::new()));
+            let (then_tactics, else_tactics) = if positive {
+                (tail, empty)
+            } else {
+                (empty, tail)
+            };
+            steps = vec![DeferredPostExecutionTactic {
+                lexical_bindings: None,
+                reads_deferred_binding: false,
+                tactic_index: index,
+                source_index: index,
+                tactic: PostExecutionTactic::If {
+                    condition: condition.clone(),
+                    disjunction: false,
+                    execution_route: None,
+                    ensuring: None,
+                    then_tactics,
+                    else_tactics,
+                },
+            }];
+        }
+        steps
+    }
+
     #[test]
     fn nested_case_partition_work_visits_only_reached_nodes() {
         for size in [4, 8, 16, 32] {
@@ -3503,40 +3446,42 @@ mod outcome_case_tests {
                     arguments: Vec::new(),
                 })
                 .collect::<Vec<_>>();
-            let nodes = conditions
-                .iter()
-                .enumerate()
-                .map(|(index, condition)| {
-                    OutcomeNode::Case(OutcomeCase {
-                        scope: None,
-                        lexical_bindings: None,
-                        occurrence: index,
-                        fingerprint: ExecutionBranchDecisions::key(condition),
-                        condition,
-                        disjunction: false,
-                        execution_route: None,
-                        arms: [
-                            if index + 1 < size {
-                                Some(index + 1)
-                            } else {
-                                None
-                            },
-                            None,
-                        ],
-                    })
-                })
-                .collect::<Vec<_>>();
+            let steps = nested_splits(&conditions, true);
             let visits = std::cell::Cell::new(0);
             let mut leaves = 0;
             let mut facts = Vec::new();
             let root = PureFactStore::default();
             partition_outcome_cases(
-                &nodes,
-                Some(0),
+                &mut OutcomePartitioner {
+                    join_root: None,
+                    joining: false,
+                    base: 0,
+                    leaves: vec![],
+                    pending_interfaces: Default::default(),
+                    coverage: Default::default(),
+                    prepare: &|_, _, _, _, _| unreachable!(),
+                    lower: &|condition, _, _| {
+                        visits.set(visits.get() + 1);
+                        let SyntaxProposition::PredicateCall { name, .. } = condition else {
+                            unreachable!()
+                        };
+                        Ok(Proposition::Predicate {
+                            name: name.clone(),
+                            arguments: Vec::new(),
+                        })
+                    },
+                    match_cases: &|_, _, _, _| unreachable!("the block has no match"),
+                    prove: &|_, _, _, _, _| {
+                        unreachable!("the block has no proposition obligations")
+                    },
+                    emit: &mut |_, _, _| leaves += 1,
+                },
+                outcome_cursor(&steps, None),
                 &root,
                 &root,
                 &mut facts,
                 OutcomeEvidence {
+                    departure_tactics: None,
                     terminal_statement_case: None,
                     checked_leaf_facts: None,
                     loop_return: None,
@@ -3549,19 +3494,6 @@ mod outcome_case_tests {
                     recorded_states: RecordedStates::default(),
                     generated_load_bindings: PersistentMap::default(),
                 },
-                &|condition, _, _| {
-                    visits.set(visits.get() + 1);
-                    let SyntaxProposition::PredicateCall { name, .. } = condition else {
-                        unreachable!()
-                    };
-                    Ok(Proposition::Predicate {
-                        name: name.clone(),
-                        arguments: Vec::new(),
-                    })
-                },
-                &|_, _, _, _| unreachable!("the graph has no match"),
-                &|_, _, _, _, _| unreachable!("the graph has no proposition obligations"),
-                &mut |_, _| leaves += 1,
             )
             .unwrap();
             assert_eq!(visits.get(), size, "case-lowering work at size {size}");
@@ -3583,16 +3515,5 @@ mod outcome_case_tests {
 }
 
 /// The written endpoints of a `loadable(base[start..end])` surface segment.
-fn loadable_surface_range_endpoints(
-    proposition: &SyntaxProposition,
-) -> Option<(SyntaxTerm, SyntaxTerm)> {
-    let SyntaxProposition::Loadable { segment } = proposition else {
-        return None;
-    };
-    segment
-        .surface_range()
-        .map(|(_, start, end)| (start.clone(), end.clone()))
-}
-
 #[path = "../driver/outcome_cases.rs"]
 mod outcome_cases_driver;

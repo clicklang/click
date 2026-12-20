@@ -4,15 +4,15 @@ use super::*;
 /// The declaration supplies the cell types and physical layout. The body
 /// evaluation supplies the address and bounds at this particular opening.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct ResourceCellLayout {
-    pub(crate) element_type: ProgramType,
-    pub(crate) field_count: Option<u32>,
-    pub(crate) fields: Option<Arc<[(u32, ProgramType, u32)]>>,
-    pub(crate) plain_integer: bool,
+pub struct ResourceCellLayout {
+    pub element_type: ProgramType,
+    pub field_count: Option<u32>,
+    pub fields: Option<Arc<[(u32, ProgramType, u32)]>>,
+    pub plain_integer: bool,
 }
 
 impl ResourceCellLayout {
-    pub(crate) fn name_range(
+    pub fn name_range(
         &self,
         mut memory: SymbolicMemory,
         naming_point: &ProgramPoint,
@@ -158,9 +158,10 @@ impl ResourceCellLayout {
             }
         }
         for index in start..end {
-            let pointer = range
-                .base()
-                .offset_by_elements(OldMachineTerm::constant(index), element_width);
+            let pointer = range.base().offset_by_elements(
+                crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(index)),
+                element_width,
+            );
             if memory.cells.contains_key(&pointer) {
                 continue;
             }

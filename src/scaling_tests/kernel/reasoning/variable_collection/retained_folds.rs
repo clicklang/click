@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{KernelFoldIndex, KernelIntegerOperator, KernelTermExport};
 
 #[test]
@@ -189,6 +190,7 @@ fn float_arithmetic_reader_summaries_visit_shared_operands_once() {
                 )
                 .unwrap();
             }
+            let exports = crate::kernel::KernelTermExport::float_export_count();
             for mode in [
                 FoldVariableRead::IntegerFree,
                 FoldVariableRead::ExpressionFree,
@@ -208,11 +210,14 @@ fn float_arithmetic_reader_summaries_visit_shared_operands_once() {
                     "size={size}, mode={mode:?}, work={cold}"
                 );
                 assert!(warm <= 2, "warm={warm}");
-                assert!(
-                    crate::kernel::FloatOperandView::from_shared(&root)
-                        .unwrap()
-                        .old_form()
-                        .is_none()
+                assert!(matches!(
+                    root.node(),
+                    crate::kernel::KernelTermNode::FloatBinary { .. }
+                ));
+                assert!(!root.has_cached_machine_leaf());
+                assert_eq!(
+                    crate::kernel::KernelTermExport::float_export_count(),
+                    exports
                 );
             }
         }
@@ -223,13 +228,13 @@ fn float_arithmetic_reader_summaries_visit_shared_operands_once() {
 fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
     use crate::kernel::{
         BooleanOperandView, IntegerComparisonOperator, IntegerTerm, KernelTermImport,
-        MachineIntegerType, OldMachineTerm,
+        MachineIntegerType,
     };
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let machine = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::var(Variable(979101)),
+            crate::kernel::MachineOperandView::Shared(&roots::uint64_var(Variable(979101))),
         )
         .unwrap();
         let mut operand = KernelTerm::integer_operation(
@@ -290,35 +295,35 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
 }
 
 #[test]
-fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
-    use crate::kernel::{BooleanOperandView, CompareRelation, OldMachineTerm, StoredConditionTerm};
+fn minted_scalar_comparison_readers_reuse_selected_read_work() {
+    use crate::kernel::{
+        BooleanOperandView, CompareRelation, StoredConditionTerm, test_terms as terms,
+    };
+
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
-        let mut offset = OldMachineTerm::var(Variable(979200));
+        let mut offset = terms::int32_var(Variable(979200));
         for n in 1..size {
-            offset = OldMachineTerm::written_binary(
+            offset = terms::binary(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Add,
                 offset,
-                OldMachineTerm::var(Variable(979200 + n)),
+                terms::int32_var(Variable(979200 + n)),
             );
         }
-        let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
+        let memory = intern_memory(SymbolicMemory::new());
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(979199)),
-            AddressOffset::scaled_int32_node(offset, 4),
+            terms::scaled_int32_root(offset, 4),
         );
-        let read = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&memory),
-            Box::new(pointer),
-            LoadKind::Int32,
-        );
-        let zero = OldMachineTerm::constant(0);
-        let stored = StoredConditionTerm::from_written_machine_comparison(
+        let read = terms::read_word(ProgramPoint::at(&memory), pointer.clone(), LoadKind::Int32);
+        let zero = terms::int32_literal(0);
+        let stored = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&read, &zero],
+            [&read, &zero].map(MachineOperandView::Shared),
         );
+        let (point, _, kind) = MachineOperandView::Shared(&read).read_point().unwrap();
         let root = stored.root().expect("minted scalar comparison");
         let exports = KernelTermExport::machine_export_count();
         let repeats = 8;
@@ -330,17 +335,28 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
             FoldVariableRead::MachineBinders,
         ] {
             let mut expected = BTreeSet::new();
-            let (_, native_work) = crate::instrumentation::measure_deterministic_work(|| {
+            let (_, read_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..repeats {
                     expected.clear();
-                    if mode != FoldVariableRead::IntegerFree {
-                        let mut seen = SeenTerms::default();
-                        for operand in [&read, &zero] {
-                            collect_machine_leaf(operand, mode, &mut expected, &mut seen);
+                    match mode {
+                        FoldVariableRead::ExpressionFree => {
+                            collect_machine_read_variables(point, &pointer, kind, &mut expected)
                         }
+                        FoldVariableRead::MachineCapture => collect_pointer_capture_variables(
+                            &pointer,
+                            &mut expected,
+                            &mut SeenTerms::default(),
+                        ),
+                        _ => {}
                     }
                 }
             });
+            // The removed word walk charged one checkpoint per operand for
+            // capture and binder queries. Preserve that exact baseline.
+            let leaf_work = match mode {
+                FoldVariableRead::IntegerFree | FoldVariableRead::ExpressionFree => 0,
+                _ => 2 * repeats,
+            };
             let mut actual = BTreeSet::new();
             let (_, shared_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..repeats {
@@ -350,8 +366,8 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
             });
             assert_eq!(actual, expected, "mode={mode:?}, size={size}");
             assert!(
-                shared_work <= native_work + 2 * repeats,
-                "mode={mode:?}, size={size}, native={native_work}, shared={shared_work}"
+                shared_work <= read_work + leaf_work + 2 * repeats,
+                "mode={mode:?}, size={size}, read={read_work}, leaves={leaf_work}, shared={shared_work}"
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -458,5 +474,50 @@ fn stored_machine_terms_collect_both_arms_and_respect_guard_scope() {
         assert!(work <= 96 * (depth + 1), "depth={depth} work={work}");
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
+    }
+}
+
+#[test]
+fn float_selections_visit_shared_branches_once_and_evaluate_only_the_selected_path() {
+    use super::super::collect_float_scope_summary;
+    use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermExport};
+
+    for size in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let ty = KernelType::Program(format.program_type());
+            let guard = KernelTerm::variable(KernelType::Bool, Variable(1_039_501));
+            let other = KernelTerm::variable(ty.clone(), Variable(1_039_502));
+            let mut root = format.literal_from_bits(7);
+            for i in 0..size {
+                // The unselected branch refers to the same prefix and an
+                // additional variable. Only scope collection needs both.
+                let alternate =
+                    KernelTerm::written_conditional([guard.clone(), root.clone(), other.clone()])
+                        .expect("type-preserving conditional");
+                let choose = KernelTerm::boolean_literal(i % 2 == 0);
+                let arms = if i % 2 == 0 {
+                    [choose, root, alternate]
+                } else {
+                    [choose, alternate, root]
+                };
+                root = KernelTerm::written_conditional(arms).expect("type-preserving conditional");
+            }
+            let exports = KernelTermExport::float_export_count();
+            let (scope, scope_work) = crate::instrumentation::measure_deterministic_work(|| {
+                collect_float_scope_summary(&root, &mut Default::default())
+            });
+            assert_eq!(scope.max, 1_039_502);
+            assert!(
+                scope_work <= 20 * size + 10,
+                "size={size}, work={scope_work}"
+            );
+            let (bits, work) = crate::instrumentation::measure_deterministic_work(|| {
+                FloatOperandView::Shared(&root).constant_bits()
+            });
+            assert_eq!(bits, Some(7));
+            assert!(work <= size + 2, "size={size}, work={work}");
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
     }
 }

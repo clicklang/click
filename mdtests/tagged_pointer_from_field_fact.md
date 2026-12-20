@@ -34,7 +34,7 @@ int32 parent_value(struct node* node, struct node* next) {
         deduce();
     }
     have load<Pointer>(&node->word) == at(statement(0).entry, load<Pointer>(&node->word)) by {
-        preserve(memory(node->word), statement(0).region(0));
+        close();
     }
     have ((node->word & ~3) as (struct node *)) == next by { close(); }
     step();

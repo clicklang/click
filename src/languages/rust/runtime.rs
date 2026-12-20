@@ -6,7 +6,21 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HOST: &str = "x86_64-unknown-linux-gnu";
+// The native compiler runs on the bundle host. Its verification target
+// stays fixed across hosts so captures have the same semantics.
+fn bundle_host() -> Option<&'static str> {
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) {
+        Some("x86_64-unknown-linux-gnu")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("aarch64-apple-darwin")
+    } else {
+        None
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +37,7 @@ struct Manifest {
     sysroot: String,
 }
 
+#[derive(Clone)]
 pub(super) struct Runtime {
     pub executable: PathBuf,
     pub driver: PathBuf,
@@ -33,20 +48,16 @@ pub(super) struct Runtime {
     recovery: String,
 }
 
-pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
-    if let Some(path) = legacy {
-        return with_recovery(
-            Runtime::legacy(path),
-            "Correct the legacy `exporter` path; for a source build run `scripts/build-charon.sh --install-toolchain`, or omit `exporter` to select the installed Rust frontend"
-                .into(),
-        );
-    }
+pub(super) fn resolve() -> Result<Runtime, String> {
     if let Some(path) = std::env::var_os("CLICK_CHARON").filter(|s| !s.is_empty()) {
         let path = PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("CLICK_CHARON must be an absolute installation path".into());
+        }
         let runtime = if path.is_dir() {
             Runtime::bundle(&path)
         } else {
-            Runtime::legacy(&path)
+            Runtime::source_build(&path)
         };
         return with_recovery(
             runtime,
@@ -56,13 +67,9 @@ pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
             ),
         );
     }
-    if !cfg!(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
-    )) {
+    if bundle_host().is_none() {
         return Err(format!(
-            "Rust frontend bundle for Click {VERSION} is unavailable on {}/{}; the packaged host is {HOST}",
+            "Rust frontend bundle for Click {VERSION} is unavailable on {}/{}; packaged hosts are x86_64-unknown-linux-gnu and aarch64-apple-darwin",
             std::env::consts::OS,
             std::env::consts::ARCH
         ));
@@ -76,6 +83,9 @@ pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
                 .map(|p| PathBuf::from(p).join(".click"))
         })
         .ok_or("cannot locate the Rust frontend; set CLICK_HOME")?;
+    if !home.is_absolute() {
+        return Err("Rust frontend requires an absolute Click home".into());
+    }
     let bundle = home.join("versions").join(VERSION).join("frontends/rust");
     if !bundle.exists() {
         return Err(format!(
@@ -117,7 +127,7 @@ fn bundled_path(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 impl Runtime {
-    fn legacy(path: &Path) -> Result<Self, String> {
+    fn source_build(path: &Path) -> Result<Self, String> {
         let executable = std::fs::canonicalize(path)
             .map_err(|e| format!("Rust frontend `{}`: {e}", path.display()))?;
         let driver = executable.with_file_name(if cfg!(windows) {
@@ -141,6 +151,20 @@ impl Runtime {
         .into_iter()
         .filter_map(|key| std::env::var(key).ok().map(|v| (key.to_string(), v)))
         .collect();
+        for key in ["HOME", "RUSTUP_HOME", "CARGO_HOME"] {
+            if environment
+                .get(key)
+                .is_some_and(|v| !Path::new(v).is_absolute())
+            {
+                return Err(format!("development Charon requires an absolute {key}"));
+            }
+        }
+        if environment
+            .get("PATH")
+            .is_some_and(|v| std::env::split_paths(v).any(|dir| !dir.is_absolute()))
+        {
+            return Err("development Charon requires absolute PATH entries".into());
+        }
         let compiler = std::env::split_paths(
             environment.get("PATH").ok_or("development Charon runtime needs PATH")?,
         )
@@ -194,15 +218,10 @@ impl Runtime {
                 short_identity(&m.compiler_commit)
             ));
         }
-        if m.host != HOST
-            || !cfg!(all(
-                target_os = "linux",
-                target_arch = "x86_64",
-                target_env = "gnu"
-            ))
-        {
+        if bundle_host() != Some(m.host.as_str()) {
             return Err(format!(
-                "this Rust frontend bundle requires host {HOST}; this Click runs on {}/{}",
+                "this Rust frontend bundle requires host {}; this Click runs on {}/{}",
+                short_identity(&m.host),
                 std::env::consts::OS,
                 std::env::consts::ARCH
             ));
@@ -219,7 +238,12 @@ impl Runtime {
         }
         let compiler = bundled_path(root, &m.rustc)?;
         let sysroot = bundled_path(root, &m.sysroot)?;
-        if !sysroot.join("lib/rustlib").join(HOST).join("lib").is_dir() {
+        if !sysroot
+            .join("lib/rustlib")
+            .join(super::schema::TARGET)
+            .join("lib")
+            .is_dir()
+        {
             return Err("Rust frontend bundle lacks the pinned target libraries".into());
         }
         let environment = BTreeMap::from([
@@ -228,7 +252,12 @@ impl Runtime {
                 compiler.parent().unwrap().to_string_lossy().into_owned(),
             ),
             (
-                "LD_LIBRARY_PATH".into(),
+                if cfg!(target_os = "macos") {
+                    "DYLD_LIBRARY_PATH"
+                } else {
+                    "LD_LIBRARY_PATH"
+                }
+                .into(),
                 sysroot.join("lib").to_string_lossy().into_owned(),
             ),
             ("CHARON_TOOLCHAIN_IS_IN_PATH".into(), "1".into()),

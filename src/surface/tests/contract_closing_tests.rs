@@ -52,12 +52,7 @@ fn per_clause_contract_closing_expands_after_its_source_proof() {
     let source = r#"verifying "closing.c";
         int32 value() { ensures result == 7 by { step_until(function.exit); }; }
     "#;
-    let expanded = expand_c_claim_source_by_label(
-        source,
-        C,
-        &crate::surface::claim_labels::claim(source, C, "ensures"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(source, C, "ensures");
     without_implicit_solve(|| verify_c_sources(&expanded, C))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
@@ -353,15 +348,11 @@ fn reassigned_numeric_parameter_descent_expands_into_ordinary_steps() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: anonymous resource verification, expansion, and cold recheck"]
 fn anonymous_resource_descent_completes_and_expands_without_a_source_walk() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/c_decreases_resource_avoids_recursive_loop.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path =
+        crate::workspace_root().join("mdtests/c_decreases_resource_avoids_recursive_loop.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.unwrap();
-    let inputs = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(&source, &inputs).unwrap();
     let expanded = expand_function_proof_source(&source, &inputs, "walk").unwrap();
     without_implicit_solve(|| verify_c_sources(&expanded, &inputs))

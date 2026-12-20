@@ -2,6 +2,33 @@
 
 use super::*;
 
+// The parser stores four concrete declaration types. Check their common
+// properties in diagnostic order after each type's compatibility checks.
+macro_rules! check_redeclaration {
+    ($parser:expr, $kind:literal, $name:ident, $old:ident, $new:ident $(, $pointee_conflict:expr)?) => {
+        if $old.is_constant() != $new.is_constant() {
+            return Err($parser.error_here(format!("conflicting const qualifiers for {} `{}`", $kind, $name)));
+        }
+        $(if $pointee_conflict {
+            return Err($parser.error_here(format!("conflicting pointee const qualifiers for {} `{}`", $kind, $name)));
+        })?
+        if $old.is_file_static() != $new.is_file_static() {
+            return Err($parser.error_here(format!("conflicting linkage declarations for {} `{}`", $kind, $name)));
+        }
+        if $old.is_initialized_definition() && $new.is_initialized_definition() {
+            return Err($parser.error_here(format!("duplicate definition of {} `{}`", $kind, $name)));
+        }
+    };
+}
+
+// Array declarations have separate precedence for incomplete shapes.
+macro_rules! keep_definition {
+    ($old:ident, $new:ident $(, $fallback:expr)?) => {
+        $old.is_initialized_definition()
+            || (!$new.is_initialized_definition() && ($old.is_tentative() $(|| $fallback)?))
+    };
+}
+
 impl Parser {
     pub(super) fn global_declaration_ahead(&mut self) -> Result<bool, CSyntaxError> {
         let saved_position = self.position;
@@ -44,11 +71,6 @@ impl Parser {
         if parsed_type.interface_type.is_function_pointer() {
             return Err(self.error_here("global function-pointer objects are not supported"));
         }
-        let struct_pointer_name = parsed_type
-            .interface_type
-            .pointee()
-            .and_then(|target| target.base_type().struct_name())
-            .map(str::to_owned);
         let aggregate_struct = if is_plain_struct_type(&parsed_type) {
             if parsed_type.is_volatile {
                 return Err(self.error_here(
@@ -57,31 +79,16 @@ impl Parser {
             }
             let struct_name = parsed_type
                 .interface_type
-                .base_type()
                 .struct_name()
-                .map(str::to_owned)
                 .expect("plain struct global carries a struct name");
-            let layout = self.scalar_struct_value_layout(&struct_name)?;
-            Some((struct_name, layout))
+            Some(self.scalar_struct_value_layout(struct_name)?.clone())
         } else {
             self.validate_volatile_type(&parsed_type)?;
-            if (parsed_type
-                .interface_type
-                .base_type()
-                .struct_name()
-                .is_some()
-                && struct_pointer_name.is_none())
-                || parsed_type.enum_name.is_some()
-                || parsed_type
-                    .interface_type
-                    .base_type()
-                    .union_name()
-                    .is_some()
-                || (struct_pointer_name.is_none()
-                    && !parsed_type.interface_type.is_supported_static_scalar())
+            if parsed_type.enum_name.is_some()
+                || !parsed_type.interface_type.is_supported_static_scalar()
             {
                 return Err(self.error_here(
-                    "file-scope declarations currently support only scalar integer, floating-point, struct-pointer, or supported struct globals",
+                    "file-scope declarations currently support arithmetic types, object pointers and supported structs",
                 ));
             }
             None
@@ -107,7 +114,8 @@ impl Parser {
             } else {
                 name.clone().into()
             };
-            if let Some((struct_name, layout)) = &aggregate_struct {
+            if let Some(layout) = &aggregate_struct {
+                let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
                     let mut array_length = self
                         .parse_global_array_length(&name)?
@@ -164,7 +172,6 @@ impl Parser {
                                     CGlobalAggregateArray::definition(
                                         name.clone(),
                                         kernel_name.clone(),
-                                        struct_name.clone(),
                                         layout.clone(),
                                         length,
                                         initializer,
@@ -175,7 +182,6 @@ impl Parser {
                                     CGlobalAggregateArray::declaration(
                                         name.clone(),
                                         kernel_name.clone(),
-                                        struct_name.clone(),
                                         layout.clone(),
                                         Some(length),
                                         is_file_static,
@@ -203,7 +209,6 @@ impl Parser {
                             CGlobalAggregateArray::declaration(
                                 name.clone(),
                                 kernel_name.clone(),
-                                struct_name.clone(),
                                 layout.clone(),
                                 None,
                                 is_file_static,
@@ -217,16 +222,12 @@ impl Parser {
                         .get(&name)
                         .and_then(CGlobalAggregateArray::array_length)
                     {
-                        self.variable_types.insert(
-                            kernel_name.clone(),
-                            InterfaceType::struct_type(struct_name).array(length),
-                        );
+                        self.variable_types
+                            .insert(kernel_name.clone(), record_value_type(layout).array(length));
                         self.incomplete_array_names.remove(&kernel_name.clone());
                     } else {
-                        self.variable_types.insert(
-                            kernel_name.clone(),
-                            InterfaceType::struct_type(struct_name).ptr(),
-                        );
+                        self.variable_types
+                            .insert(kernel_name.clone(), record_value_type(layout).ptr());
                         self.incomplete_array_names.insert(kernel_name.clone());
                     }
                     if parsed_type.is_constant {
@@ -257,7 +258,6 @@ impl Parser {
                     CGlobalAggregate::definition(
                         name.clone(),
                         kernel_name.clone(),
-                        struct_name.clone(),
                         layout.clone(),
                         initializer,
                         is_file_static,
@@ -266,7 +266,6 @@ impl Parser {
                     CGlobalAggregate::declaration(
                         name.clone(),
                         kernel_name.clone(),
-                        struct_name.clone(),
                         layout.clone(),
                         is_file_static,
                     )
@@ -469,8 +468,7 @@ impl Parser {
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
                         &initializer,
-                        "global",
-                        false,
+                        InitializerStorage::Global,
                     )?;
                     Some(initializer)
                 } else if is_extern {
@@ -572,8 +570,7 @@ impl Parser {
                         element_type,
                         pointee_constant,
                         &value,
-                        "global",
-                        false,
+                        InitializerStorage::Global,
                     )?,
                 );
                 next_index = next_index.checked_add(1).ok_or_else(|| {
@@ -581,25 +578,10 @@ impl Parser {
                         "inferred file-scope scalar array `{name}` has too many initializers"
                     ))
                 })?;
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in inferred file-scope scalar array `{name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in inferred file-scope scalar array `{name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!(
+                    "inferred file-scope scalar array `{name}` initializer"
+                ))? {
+                    break;
                 }
             }
         }
@@ -633,37 +615,16 @@ impl Parser {
                     inner_shape.len()
                 )));
             }
-            self.parse_sparse_array_initializer_level(
-                name,
-                inner_shape,
-                0,
-                &mut values,
-                &mut next,
-            )?;
+            self.parse_sparse_array_initializer_level(name, inner_shape, &mut values, &mut next)?;
             outer_length = outer_length.checked_add(1).ok_or_else(|| {
                 self.error_here(format!(
                     "inferred file-scope multidimensional array `{name}` has too many initializer rows"
                 ))
             })?;
-            match self.peek() {
-                Some(Token::Comma) => {
-                    self.position += 1;
-                    if self.peek() == Some(&Token::RBrace) {
-                        break;
-                    }
-                }
-                Some(Token::RBrace) => break,
-                Some(token) => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in inferred file-scope multidimensional array `{name}` initializer, got {}",
-                        token.describe()
-                    )));
-                }
-                None => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in inferred file-scope multidimensional array `{name}` initializer, got end of input"
-                    )));
-                }
+            if !self.more_braced_items(format_args!(
+                "inferred file-scope multidimensional array `{name}` initializer"
+            ))? {
+                break;
             }
         }
         self.expect(Token::RBrace)?;
@@ -675,8 +636,7 @@ impl Parser {
                 "inferred file-scope multidimensional array `{name}` dimensions are too large"
             ))
         })?;
-        let initializer =
-            self.normalized_array_initializer(element_type, length, values, "global", false)?;
+        let initializer = self.normalized_array_initializer(element_type, length, values)?;
         Ok((shape, initializer))
     }
 
@@ -687,51 +647,15 @@ impl Parser {
         if self.peek() != Some(&Token::LBracket) {
             return Ok(None);
         }
-        self.position += 1;
-        if self.peek() == Some(&Token::RBracket) {
-            self.position += 1;
-            let mut incomplete_shape = Vec::new();
-            while self.peek() == Some(&Token::LBracket) {
-                self.position += 1;
-                let length = match self.peek().cloned() {
-                    Some(Token::Number(number)) => {
-                        self.position += 1;
-                        let length =
-                            parse_integer_literal_magnitude(&number).map_err(|reason| {
-                                self.error_at_previous(format!(
-                                    "invalid file-scope array length `{number}`: {reason}"
-                                ))
-                            })?;
-                        u32::try_from(length).map_err(|_| {
-                            self.error_at_previous(format!(
-                                "file-scope array length `{number}` is out of range"
-                            ))
-                        })?
-                    }
-                    Some(token) => {
-                        return Err(self.error_at_previous(format!(
-                            "expected positive file-scope array length, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(
-                            "expected positive file-scope array length, got end of input",
-                        ));
-                    }
-                };
-                if length == 0 {
-                    return Err(self.error_at_previous(format!(
-                        "file-scope array `{name}` must have positive length"
-                    )));
-                }
-                incomplete_shape.push(length);
-                self.expect(Token::RBracket)?;
-            }
-            return Ok(Some(GlobalArrayLength::Incomplete(incomplete_shape)));
-        }
         let mut dimensions = Vec::new();
-        loop {
+        let mut incomplete = false;
+        while self.peek() == Some(&Token::LBracket) {
+            self.position += 1;
+            if !incomplete && dimensions.is_empty() && self.peek() == Some(&Token::RBracket) {
+                incomplete = true;
+                self.position += 1;
+                continue;
+            }
             let length = match self.peek().cloned() {
                 Some(Token::Number(number)) => {
                     self.position += 1;
@@ -765,12 +689,12 @@ impl Parser {
             }
             dimensions.push(length);
             self.expect(Token::RBracket)?;
-            if self.peek() != Some(&Token::LBracket) {
-                break;
-            }
-            self.position += 1;
         }
-        Ok(Some(GlobalArrayLength::Complete(dimensions)))
+        Ok(Some(if incomplete {
+            GlobalArrayLength::Incomplete(dimensions)
+        } else {
+            GlobalArrayLength::Complete(dimensions)
+        }))
     }
 
     pub(super) fn parse_global_array_initializer(
@@ -781,25 +705,29 @@ impl Parser {
     ) -> Result<CArrayInitializer, CSyntaxError> {
         let length = array_shape_element_count(shape).expect("validated global array shape");
         if shape.len() == 1 {
-            self.parse_scalar_array_initializer(name, element_type, false, length, false)
+            self.parse_scalar_array_initializer(
+                name,
+                element_type,
+                false,
+                length,
+                InitializerStorage::Global,
+            )
         } else {
             let mut values = Vec::new();
             let mut next = 0u32;
-            self.parse_sparse_array_initializer_level(name, shape, 0, &mut values, &mut next)?;
-            self.normalized_array_initializer(element_type, length, values, "global", false)
+            self.parse_sparse_array_initializer_level(name, shape, &mut values, &mut next)?;
+            self.normalized_array_initializer(element_type, length, values)
         }
     }
 
     /// The initializer of `length` elements of `element_type` whose written
     /// elements are `values`, ascending by index, each normalized as a
-    /// static initializer of `storage`.
+    /// global initializer.
     pub(super) fn normalized_array_initializer(
         &self,
         element_type: InterfaceType,
         length: u32,
         values: Vec<(u32, CExpression)>,
-        storage: &str,
-        static_local: bool,
     ) -> Result<CArrayInitializer, CSyntaxError> {
         let values = values
             .into_iter()
@@ -809,8 +737,7 @@ impl Parser {
                     element_type,
                     false,
                     &value,
-                    storage,
-                    static_local,
+                    InitializerStorage::Global,
                 )
                 .map(|value| (index, value))
             })
@@ -824,12 +751,11 @@ impl Parser {
         element_type: InterfaceType,
         pointee_constant: bool,
         length: u32,
-        static_local: bool,
+        storage: InitializerStorage,
     ) -> Result<CArrayInitializer, CSyntaxError> {
-        let context = if static_local {
-            "static local scalar array"
-        } else {
-            "file-scope scalar array"
+        let context = match storage {
+            InitializerStorage::StaticLocal => "static local scalar array",
+            InitializerStorage::Global => "file-scope scalar array",
         };
         self.expect(Token::LBrace)?;
         let mut values = BTreeMap::new();
@@ -840,9 +766,6 @@ impl Parser {
                     self.position += 1;
                     let index = self.parse_scalar_array_designator(name, length, context)?;
                     self.expect(Token::Equal)?;
-                    next_element_index = index
-                        .checked_add(1)
-                        .expect("validated scalar array designator index");
                     index
                 } else {
                     if next_element_index >= length {
@@ -850,57 +773,27 @@ impl Parser {
                             "too many initializers for {context} `{name}[{length}]`"
                         )));
                     }
-                    let index = next_element_index;
-                    next_element_index = next_element_index
-                        .checked_add(1)
-                        .expect("validated scalar array initializer index");
-                    index
+                    next_element_index
                 };
+                next_element_index = element_index
+                    .checked_add(1)
+                    .expect("validated scalar array initializer index");
                 if values.contains_key(&element_index) {
                     return Err(self.error_here(format!(
                         "duplicate designator for {context} `{name}[{element_index}]`"
                     )));
                 }
                 let value = self.parse_expression()?;
-                let value = if static_local {
-                    normalize_static_initializer(
-                        self,
-                        element_type,
-                        pointee_constant,
-                        &value,
-                        "static local",
-                        true,
-                    )?
-                } else {
-                    normalize_static_initializer(
-                        self,
-                        element_type,
-                        pointee_constant,
-                        &value,
-                        "global",
-                        false,
-                    )?
-                };
+                let value = normalize_static_initializer(
+                    self,
+                    element_type,
+                    pointee_constant,
+                    &value,
+                    storage,
+                )?;
                 values.insert(element_index, value);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in {context} `{name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in {context} `{name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!("{context} `{name}` initializer"))? {
+                    break;
                 }
             }
         }
@@ -974,33 +867,19 @@ impl Parser {
                     "conflicting volatile qualifiers for global `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(
-                    self.error_here(format!("conflicting const qualifiers for global `{name}`"))
-                );
-            }
-            if previous.pointee_is_constant() != declaration.pointee_is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting pointee const qualifiers for global `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for global `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(self.error_here(format!("duplicate definition of global `{name}`")));
+            check_redeclaration!(
+                self,
+                "global",
+                name,
+                previous,
+                declaration,
+                previous.pointee_is_constant() != declaration.pointee_is_constant()
+            );
+            if keep_definition!(previous, declaration, previous.hosted_stdout) {
+                return Ok(());
             }
         }
-        let merged = match self.globals.get(&name) {
-            Some(previous) if previous.is_initialized_definition() => previous.clone(),
-            Some(_) if declaration.is_initialized_definition() => declaration,
-            Some(previous) if previous.is_tentative() => previous.clone(),
-            Some(previous) if previous.hosted_stdout => previous.clone(),
-            _ => declaration,
-        };
-        self.globals.insert(name, merged);
+        self.globals.insert(name, declaration);
         Ok(())
     }
 
@@ -1019,7 +898,8 @@ impl Parser {
                 "global `{name}` conflicts with a function or scalar global declaration"
             )));
         }
-        if let Some(previous) = self.global_arrays.get(&name) {
+        let previous = self.global_arrays.get(&name);
+        if let Some(previous) = previous {
             if previous.element_type() != element_type
                 || !array_shapes_compatible(previous, &declaration)
             {
@@ -1027,23 +907,9 @@ impl Parser {
                     "conflicting declarations for global array `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting const qualifiers for global array `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for global array `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(
-                    self.error_here(format!("duplicate definition of global array `{name}`"))
-                );
-            }
+            check_redeclaration!(self, "global array", name, previous, declaration);
         }
-        let merged = merge_global_array_declarations(self.global_arrays.get(&name), declaration);
+        let merged = merge_global_array_declarations(previous, declaration);
         self.global_arrays.insert(name, merged);
         Ok(())
     }
@@ -1063,36 +929,17 @@ impl Parser {
             )));
         }
         if let Some(previous) = self.global_aggregates.get(&name) {
-            if previous.struct_name() != declaration.struct_name()
-                || previous.layout() != declaration.layout()
-            {
+            if previous.layout() != declaration.layout() {
                 return Err(self.error_here(format!(
                     "conflicting declarations for aggregate global `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting const qualifiers for aggregate global `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for aggregate global `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(
-                    self.error_here(format!("duplicate definition of aggregate global `{name}`"))
-                );
+            check_redeclaration!(self, "aggregate global", name, previous, declaration);
+            if keep_definition!(previous, declaration) {
+                return Ok(());
             }
         }
-        let merged = match self.global_aggregates.get(&name) {
-            Some(previous) if previous.is_initialized_definition() => previous.clone(),
-            Some(_) if declaration.is_initialized_definition() => declaration,
-            Some(previous) if previous.is_tentative() => previous.clone(),
-            _ => declaration,
-        };
-        self.global_aggregates.insert(name, merged);
+        self.global_aggregates.insert(name, declaration);
         Ok(())
     }
 
@@ -1111,37 +958,19 @@ impl Parser {
             )));
         }
         if let Some(previous) = self.global_aggregate_arrays.get(&name) {
-            if previous.struct_name() != declaration.struct_name()
-                || previous.layout() != declaration.layout()
+            if previous.layout() != declaration.layout()
                 || !array_lengths_compatible(previous.array_length(), declaration.array_length())
             {
                 return Err(self.error_here(format!(
                     "conflicting declarations for aggregate global array `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting const qualifiers for aggregate global array `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for aggregate global array `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(self.error_here(format!(
-                    "duplicate definition of aggregate global array `{name}`"
-                )));
+            check_redeclaration!(self, "aggregate global array", name, previous, declaration);
+            if keep_definition!(previous, declaration) {
+                return Ok(());
             }
         }
-        let merged = match self.global_aggregate_arrays.get(&name) {
-            Some(previous) if previous.is_initialized_definition() => previous.clone(),
-            Some(_) if declaration.is_initialized_definition() => declaration,
-            Some(previous) if previous.is_tentative() => previous.clone(),
-            _ => declaration,
-        };
-        self.global_aggregate_arrays.insert(name, merged);
+        self.global_aggregate_arrays.insert(name, declaration);
         Ok(())
     }
 }

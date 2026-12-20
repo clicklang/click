@@ -218,33 +218,49 @@ fn sequence_state_independent_node(node: SpecNode<'_>) -> Visit<()> {
     }
 }
 
+/// Stateful refinement also descends into sequence and algebraic comparisons.
+fn refinement_proposition(
+    proposition: &SpecProposition,
+    sequence_or_algebraic: Visit<()>,
+) -> Visit<()> {
+    match proposition {
+        SpecProposition::SequenceComparison { .. }
+        | SpecProposition::SequenceMembership { .. }
+        | SpecProposition::AlgebraicComparison { .. } => sequence_or_algebraic,
+        SpecProposition::Comparison { .. }
+        | SpecProposition::FloatClassification { .. }
+        | SpecProposition::Truth(_)
+        | SpecProposition::Defined(_)
+        | SpecProposition::OperationDefined(_)
+        | SpecProposition::And(..)
+        | SpecProposition::Or(..)
+        | SpecProposition::Implies(..)
+        | SpecProposition::Not(_)
+        | SpecProposition::ForAllMachineInteger { .. }
+        | SpecProposition::ForAllInt32 { .. }
+        | SpecProposition::ForAllInteger { .. }
+        | SpecProposition::ForAllAlgebraic { .. }
+        | SpecProposition::ForAllPointer { .. }
+        | SpecProposition::ExistsMachineInteger { .. }
+        | SpecProposition::ExistsInt32 { .. }
+        | SpecProposition::ExistsInteger { .. }
+        | SpecProposition::ExistsAlgebraic { .. }
+        | SpecProposition::ExistsPointer { .. }
+        | SpecProposition::IntegerComparison { .. } => Visit::Descend,
+        SpecProposition::MutexHeld(_)
+        | SpecProposition::Predicate { .. }
+        | SpecProposition::ResourceSeparate { .. }
+        | SpecProposition::ResourceViewable { .. }
+        | SpecProposition::ResourceContains { .. }
+        | SpecProposition::MemoryLoadable { .. } => Visit::Stop(()),
+    }
+}
+
 /// Whether one spec node reads no program state of its own. Anything not
 /// listed reads state, or is not supported here, and refuses.
 pub(super) fn state_independent_node(node: SpecNode<'_>) -> Visit<()> {
     match node {
-        SpecNode::Proposition(proposition) => match proposition {
-            SpecProposition::Comparison { .. }
-            | SpecProposition::IntegerComparison { .. }
-            | SpecProposition::FloatClassification { .. }
-            | SpecProposition::Truth(_)
-            | SpecProposition::Defined(_)
-            | SpecProposition::OperationDefined(_)
-            | SpecProposition::And(..)
-            | SpecProposition::Or(..)
-            | SpecProposition::Implies(..)
-            | SpecProposition::Not(_)
-            | SpecProposition::ForAllMachineInteger { .. }
-            | SpecProposition::ForAllInt32 { .. }
-            | SpecProposition::ForAllInteger { .. }
-            | SpecProposition::ForAllAlgebraic { .. }
-            | SpecProposition::ForAllPointer { .. }
-            | SpecProposition::ExistsMachineInteger { .. }
-            | SpecProposition::ExistsInt32 { .. }
-            | SpecProposition::ExistsInteger { .. }
-            | SpecProposition::ExistsAlgebraic { .. }
-            | SpecProposition::ExistsPointer { .. } => Visit::Descend,
-            _ => Visit::Stop(()),
-        },
+        SpecNode::Proposition(proposition) => refinement_proposition(proposition, Visit::Stop(())),
         SpecNode::Expression(expression) => match expression {
             SpecExpression::Value(_) => Visit::Skip,
             SpecExpression::ProgramExpression(expression)
@@ -332,37 +348,7 @@ pub(super) fn spec_proposition_supports_stateful_memory_refinement(
 /// reverse.
 pub(super) fn stateful_memory_refinement_node(node: SpecNode<'_>) -> Visit<()> {
     match node {
-        SpecNode::Proposition(proposition) => match proposition {
-            SpecProposition::SequenceComparison { .. }
-            | SpecProposition::SequenceMembership { .. }
-            | SpecProposition::Comparison { .. }
-            | SpecProposition::AlgebraicComparison { .. }
-            | SpecProposition::FloatClassification { .. }
-            | SpecProposition::Truth(_)
-            | SpecProposition::Defined(_)
-            | SpecProposition::OperationDefined(_)
-            | SpecProposition::And(..)
-            | SpecProposition::Or(..)
-            | SpecProposition::Implies(..)
-            | SpecProposition::Not(_)
-            | SpecProposition::ForAllMachineInteger { .. }
-            | SpecProposition::ForAllInt32 { .. }
-            | SpecProposition::ForAllInteger { .. }
-            | SpecProposition::ForAllAlgebraic { .. }
-            | SpecProposition::ForAllPointer { .. }
-            | SpecProposition::ExistsMachineInteger { .. }
-            | SpecProposition::ExistsInt32 { .. }
-            | SpecProposition::ExistsInteger { .. }
-            | SpecProposition::ExistsAlgebraic { .. }
-            | SpecProposition::ExistsPointer { .. }
-            | SpecProposition::IntegerComparison { .. } => Visit::Descend,
-            SpecProposition::MutexHeld(_)
-            | SpecProposition::Predicate { .. }
-            | SpecProposition::ResourceSeparate { .. }
-            | SpecProposition::ResourceViewable { .. }
-            | SpecProposition::ResourceContains { .. }
-            | SpecProposition::MemoryLoadable { .. } => Visit::Stop(()),
-        },
+        SpecNode::Proposition(proposition) => refinement_proposition(proposition, Visit::Descend),
         SpecNode::Sequence(_) => Visit::Descend,
         SpecNode::Expression(expression) => match expression {
             // A field read names an instance the two interfaces share. Both the
@@ -372,13 +358,9 @@ pub(super) fn stateful_memory_refinement_node(node: SpecNode<'_>) -> Visit<()> {
             SpecExpression::ObjectAddress(_) => Visit::Descend,
             SpecExpression::ResourceField { .. } | SpecExpression::Value(_) => Visit::Skip,
             SpecExpression::IntegerToMachine { .. } => Visit::Stop(()),
-            SpecExpression::ProgramExpression(expression) => {
-                if program_expression_supports_stateful_memory_refinement(expression) {
-                    Visit::Skip
-                } else {
-                    Visit::Stop(())
-                }
-            }
+            // Every executable expression form is supported here. State
+            // independence is a separate, stricter check.
+            SpecExpression::ProgramExpression(_) => Visit::Skip,
             crate::kernel::binary_spec_expression!(_, _)
             | SpecExpression::Negate(_)
             | SpecExpression::BitwiseNot(_)
@@ -573,8 +555,8 @@ pub(super) fn obligation_free_node(node: SpecNode<'_>) -> Visit<()> {
             SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {
                 Visit::Skip
             }
-            SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                if name == "to_nat" =>
+            SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                if call.name() == "to_nat" =>
             {
                 Visit::Stop(())
             }
@@ -637,12 +619,12 @@ pub(super) fn algebraic_match_covers_each_variant_once(
     scrutinee: &SpecAlgebraicExpression,
     arms: &[SpecAlgebraicResultMatchArm],
 ) -> bool {
-    if arms.len() != scrutinee.algebraic_type.variants.len() {
+    if arms.len() != scrutinee.algebraic_type.variants().len() {
         return false;
     }
     let variants = scrutinee
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| (variant.name.as_str(), variant.fields.len()))
         .collect::<BTreeMap<_, _>>();
@@ -653,126 +635,18 @@ pub(super) fn algebraic_match_covers_each_variant_once(
     })
 }
 
-pub(super) fn program_expression_supports_stateful_memory_refinement(
-    expression: &ProgramExpression,
-) -> bool {
-    match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => true,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(_, expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression)
-        | ProgramExpression::Load(expression) => {
-            program_expression_supports_stateful_memory_refinement(expression)
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            program_expression_supports_stateful_memory_refinement(pointer)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .all(program_expression_supports_stateful_memory_refinement),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_supports_stateful_memory_refinement(condition)
-                && program_expression_supports_stateful_memory_refinement(then_branch)
-                && program_expression_supports_stateful_memory_refinement(else_branch)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_supports_stateful_memory_refinement(left)
-                && program_expression_supports_stateful_memory_refinement(right)
-        }
-    }
-}
-
 pub(in crate::kernel) fn program_expression_is_state_independent(
     expression: &ProgramExpression,
 ) -> bool {
     match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => true,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_is_state_independent(expression)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            fields.iter().all(program_expression_is_state_independent)
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_is_state_independent(condition)
-                && program_expression_is_state_independent(then_branch)
-                && program_expression_is_state_independent(else_branch)
-        }
-        crate::kernel::binary_c_operation!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_is_state_independent(left)
-                && program_expression_is_state_independent(right)
-        }
         ProgramExpression::AddressOf(_)
         | ProgramExpression::CheckedObjectAddress(_, _)
         | ProgramExpression::Load(_)
         | ProgramExpression::TypedLoad { .. }
         | ProgramExpression::Index(_, _) => false,
+        _ => !crate::kernel::program_expression::any_child(expression, |child| {
+            !program_expression_is_state_independent(child)
+        }),
     }
 }
 
@@ -816,61 +690,9 @@ pub(super) fn program_expression_mentions_variable(
 ) -> bool {
     match expression {
         ProgramExpression::Variable(variable) => same_program_binding(variable, name),
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => false,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(_, expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_mentions_variable(expression, name)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_mentions_variable(field, name)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_mentions_variable(condition, name)
-                || program_expression_mentions_variable(then_branch, name)
-                || program_expression_mentions_variable(else_branch, name)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_mentions_variable(left, name)
-                || program_expression_mentions_variable(right, name)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_mentions_variable(child, name)
+        }),
     }
 }
 
@@ -883,60 +705,9 @@ pub(super) fn program_expression_takes_address_of_variable(
         | ProgramExpression::CheckedObjectAddress(_, expression) => {
             program_expression_mentions_variable(expression, name)
         }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => false,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_takes_address_of_variable(expression, name)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_takes_address_of_variable(field, name)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_takes_address_of_variable(condition, name)
-                || program_expression_takes_address_of_variable(then_branch, name)
-                || program_expression_takes_address_of_variable(else_branch, name)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_takes_address_of_variable(left, name)
-                || program_expression_takes_address_of_variable(right, name)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_takes_address_of_variable(child, name)
+        }),
     }
 }
 
@@ -987,13 +758,13 @@ pub(super) fn spec_expression_constant(expression: &SpecExpression) -> Option<u3
         return None;
     };
     if let Some((format, word)) = value.value().written_machine() {
-        return (format.format().bits() <= 64)
+        return (format.bits() <= 64)
             .then(|| word.word32_constant())
             .flatten();
     }
     let value = value.old_form().numeric_value();
     if let Some((format, word)) = value.written_integer_operand() {
-        return (format.format().bits() <= 64)
+        return (format.bits() <= 64)
             .then(|| word.word32_constant())
             .flatten();
     }
@@ -1062,50 +833,9 @@ pub(super) fn program_expression_uses_object_address(
             expression => program_expression_uses_object_address(expression, name),
         },
 
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_uses_object_address(expression, name)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_uses_object_address(field, name)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_uses_object_address(condition, name)
-                || program_expression_uses_object_address(then_branch, name)
-                || program_expression_uses_object_address(else_branch, name)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_uses_object_address(left, name)
-                || program_expression_uses_object_address(right, name)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_uses_object_address(child, name)
+        }),
     }
 }
 
@@ -1187,74 +917,15 @@ pub(super) fn statement_writes_aggregate_parameter(
                 *unknown_write = true;
             }
         }
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                statement_writes_aggregate_parameter(
-                    statement,
-                    parameter_name,
-                    writes,
-                    unknown_write,
-                );
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_writes_aggregate_parameter(
-                then_branch,
-                parameter_name,
-                writes,
-                unknown_write,
-            );
-            statement_writes_aggregate_parameter(
-                else_branch,
-                parameter_name,
-                writes,
-                unknown_write,
-            );
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_writes_aggregate_parameter(try_body, parameter_name, writes, unknown_write);
-            statement_writes_aggregate_parameter(handler, parameter_name, writes, unknown_write);
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_writes_aggregate_parameter(body, parameter_name, writes, unknown_write);
-            if let Some(test) = test {
-                statement_writes_aggregate_parameter(
-                    &test.statement,
-                    parameter_name,
-                    writes,
-                    unknown_write,
-                );
-            }
-            if let Some(update) = update {
-                statement_writes_aggregate_parameter(update, parameter_name, writes, unknown_write);
-            }
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                statement_writes_aggregate_parameter(
-                    &case.body,
-                    parameter_name,
-                    writes,
-                    unknown_write,
-                );
-            }
+        ProgramStatement::Seq(_)
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. }
+        | ProgramStatement::If { .. }
+        | ProgramStatement::Loop { .. }
+        | ProgramStatement::Switch { .. } => {
+            crate::kernel::for_each_statement_child(statement, |child| {
+                statement_writes_aggregate_parameter(child, parameter_name, writes, unknown_write);
+            })
         }
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
@@ -1331,7 +1002,7 @@ pub(super) fn spec_proposition_current_parameter_accesses(
 /// parameter through the caller-side contract view. This source-level check
 /// runs while the function contract is assembled, before any proof tactic can
 /// publish the private copy as a caller fact.
-pub(crate) fn modified_by_value_aggregate_parameter_with_current_ensure_in_source(
+pub fn modified_by_value_aggregate_parameter_with_current_ensure_in_source(
     function: &ProgramFunction,
 ) -> Option<String> {
     function
@@ -1369,28 +1040,12 @@ pub(crate) fn modified_by_value_aggregate_parameter_with_current_ensure_in_sourc
         .map(|parameter| parameter.name().to_string())
 }
 
-pub(super) fn statement_outcome_state(outcome: &StatementOutcome) -> Option<&ExecutionState> {
-    match outcome {
-        StatementOutcome::Normal(state)
-        | StatementOutcome::LoopTestFalse(state)
-        | StatementOutcome::Break(state)
-        | StatementOutcome::Continue(state)
-        | StatementOutcome::Jump { state, .. } => Some(state),
-        StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. } => {
-            Some(state)
-        }
-        StatementOutcome::VerificationDiverges
-        | StatementOutcome::UndefinedBehavior(_)
-        | StatementOutcome::RuntimeError(_) => None,
-    }
-}
-
 pub(super) fn aggregate_parameter_copy_changed(
     entry_state: &ExecutionState,
     outcome: &StatementOutcome,
     parameter: &ProgramParameter,
 ) -> bool {
-    let Some(exit_state) = statement_outcome_state(outcome) else {
+    let Some(exit_state) = outcome.state() else {
         return false;
     };
     let Some(LocalBinding::AggregateObject { slot, layout, .. }) =

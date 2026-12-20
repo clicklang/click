@@ -29,6 +29,7 @@ derive_or_rule
 derive_proposition
 derive_proposition_using
 derive_solve_atomic_proposition
+signed_lower_bound_extension
 signed_order_chain_premises
 derive_solve_proposition
 derive_solve_proposition_without_exact_goal
@@ -247,6 +248,7 @@ apply_signed_interval_composition
 apply_specialized_composition
 prepare_integer_read_domain
 try_single_theorem_using
+apply_discovered_theorem
 try_product_bound_using
 try_multiply_order_using
 try_division_bound_using
@@ -300,6 +302,7 @@ try_index_disequality_from_order
 find_connected_arithmetic_bound
 select_float_bound_chain
 try_float_bound_chain
+try_intermediate_float_bound
 try_same_float_bound_weakening
 try_exact_float_bound_transfer
 try_float_bound_weakening
@@ -332,4 +335,7 @@ try_struct_field_store_bridge
 try_selected_float_interval
 try_reveal_function_for_goal
 try_rewrite_revealed_equation
+try_range_fold_append_closure
 plan_function_definition
+try_footprint_observation
+close_from_separated_range

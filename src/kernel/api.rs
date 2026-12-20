@@ -2,7 +2,7 @@ use super::borrows::{
     BorrowBinding, BorrowBindings, BorrowLedger, BorrowRefusal, BorrowRefusalOperation,
     BorrowRefusalSubject, BorrowedContractInputBacking,
 };
-pub(crate) use super::functions::admit_declared_entry_resources;
+pub use super::functions::admit_declared_entry_resources;
 use super::functions::{
     apply_verified_contract_resource_transition,
     checked_expand_composite_resource_fact_with_children,
@@ -13,17 +13,15 @@ use super::functions::{
 pub(super) use super::memory_history::*;
 use super::prelude::*;
 pub(super) use super::resource_tracker::cell_source::*;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::ResourceDescription;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::proof::PropositionSource;
 use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree, OffsetView};
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CHECKED_FUNCTION_BODY_EXECUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -51,18 +49,31 @@ thread_local! {
 /// index; the object's size divided by its stride is the count). It decides
 /// nothing; a refusal uses it to say which bound it could not show.
 #[derive(Clone, Debug)]
-pub(crate) struct MemoryAccessElementBound {
-    pub(crate) index: OldMachineTerm,
-    pub(crate) count: OldMachineTerm,
-    pub(crate) stride: u32,
+pub struct MemoryAccessElementBound {
+    index: SharedMachineIntegerTerm,
+    pub count: KernelTerm,
+    pub stride: u32,
 }
 
-pub(crate) fn memory_access_element_bound(
+impl MemoryAccessElementBound {
+    /// The element index, spelled as the C index it is: a widened index is
+    /// the index it widens (a `uint32` index zero-extends to the 64-bit
+    /// offset).
+    pub fn index(&self) -> MachineOperandView<'_> {
+        let index = self.index.operand_view();
+        match index.cast() {
+            Some((MachineCastSpelling::UInt64From32, _, _, widened)) => widened,
+            _ => index,
+        }
+    }
+}
+
+pub fn memory_access_element_bound(
     memory: &SymbolicMemory,
     pointer: &Address,
     byte_width: u32,
 ) -> Option<MemoryAccessElementBound> {
-    let size = memory.block_size(&pointer.base)?;
+    let size = memory.block_allocation_size(&pointer.base)?;
     let mut pending = vec![&pointer.offset];
     let mut widest: Option<(SharedMachineIntegerTerm, u32)> = None;
     while let Some(term) = pending.pop() {
@@ -88,15 +99,12 @@ pub(crate) fn memory_access_element_bound(
     if stride < byte_width {
         return None;
     }
-    // A widened index is spelled as the C index it widens: a `uint32` index
-    // zero-extends to the 64-bit offset.
-    let index = match index.structural_value() {
-        cast_term!(UInt64From32, index) => OldMachineTerm::clone(index),
-        value => value.clone(),
-    };
     Some(MemoryAccessElementBound {
         index,
-        count: crate::kernel::reasoning::element_count_from_bytes(size, stride)?,
+        count: crate::kernel::reasoning::element_count_from_byte_operand(
+            size.byte_operand(),
+            stride,
+        )?,
         stride,
     })
 }
@@ -105,17 +113,13 @@ pub(crate) fn clear_borrowed_input_root_memo() {
     BORROWED_INPUT_ROOTS.with(|roots| roots.borrow_mut().clear());
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn record_checked_function_body_execution() {
     CHECKED_FUNCTION_BODY_EXECUTIONS.with(|count| count.set(count.get() + 1));
 }
 
-#[cfg(not(test))]
-#[cfg(test)]
-fn record_checked_function_body_execution() {}
-
-#[cfg(test)]
-pub(crate) fn take_checked_function_body_execution_count() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_checked_function_body_execution_count() -> usize {
     CHECKED_FUNCTION_BODY_EXECUTIONS.with(|count| count.replace(0))
 }
 
@@ -125,30 +129,118 @@ mod algebraic_cases;
 pub(in crate::kernel) use algebraic_cases::algebraic_constructor_case_equations;
 pub use algebraic_cases::algebraic_constructor_cases;
 use contract_certification::contract_resource_condition_cases;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use contract_certification::prove_symbolic_program_function_verification_paths;
 
-pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(bits.into()))
+/// An input to a kernel value constructor: an `int32` literal, a stored
+/// machine term, or a machine root.
+pub trait MachineWordInput {
+    fn into_stored_word(self) -> StoredMachineTerm;
 }
 
-/// The C `bool` value of a `bool` cell whose byte is the `uint8` term
+impl MachineWordInput for u32 {
+    fn into_stored_word(self) -> StoredMachineTerm {
+        self.into()
+    }
+}
+
+impl MachineWordInput for StoredMachineTerm {
+    fn into_stored_word(self) -> StoredMachineTerm {
+        self
+    }
+}
+
+impl MachineWordInput for KernelTerm {
+    fn into_stored_word(self) -> StoredMachineTerm {
+        StoredMachineTerm::from_root(self).expect("a machine integer root")
+    }
+}
+
+/// An `int32` value holding `bits`: a literal word, a typed producer, or a
+/// stored operand (see [`machine_value`]).
+pub fn int32(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::Int32, bits.into_stored_word())
+}
+
+/// `input` as an operand of the 8-, 16- or 32-bit `format`. An operand
+/// already of `format` is kept. Otherwise a 32-bit literal is respelled as
+/// the literal of `format` (at a narrow format, the value its word
+/// sign- or zero-extends), a variable is the same variable at `format`, and
+/// any other producer is its root observed at `format`.
+fn machine_operand(format: MachineIntegerType, input: StoredMachineTerm) -> StoredMachineTerm {
+    if input.format() == format {
+        return input;
+    }
+    let view = input.operand_view();
+    let root = if let Some(word) = view.written_word32_bits()
+        && (format.bits() < 32 || format == MachineIntegerType::UInt32)
+    {
+        debug_assert!(
+            format.bits() == 32 || {
+                let word = constant_u32(word);
+                let value = MachineIntegerConstant::from_term_bits(
+                    format,
+                    u128::from(word) & format.mask(),
+                );
+                value.to_i128()
+                    == Some(if format.is_signed() {
+                        i128::from(word as i32)
+                    } else {
+                        i128::from(word)
+                    })
+            },
+            "{word:#x} is not the word of a {format:?} value",
+        );
+        KernelTerm::written_machine_literal(format, word & format.mask())
+    } else if let Some(root) = input.root()
+        && let KernelTermNode::Variable(variable) = root.node()
+    {
+        KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
+    } else {
+        input
+            .into_value()
+            .common_operand()
+            .with_machine_observation_type(format)
+    };
+    StoredMachineTerm::from_root(root).expect("a machine integer operand")
+}
+
+/// The program value of the 8-, 16- or 32-bit `format` holding `input`,
+/// taken at `format` by [`machine_operand`].
+fn machine_value(format: MachineIntegerType, input: StoredMachineTerm) -> ProgramValue {
+    machine_operand(format, input).into_value().into_native()
+}
+
+/// The C `bool` value of a `bool` cell whose byte is the `uint8` operand
 /// `byte`: the byte rule (Stage 5), the `Bool` `byte != 0` at `uint8`,
-/// carried as its cast (rule C1).
-pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
-    let byte = byte.into().in_narrow_format(MachineIntegerType::UInt8);
-    ProgramValue::from_written_bool(OldMachineTerm::bool_word_as(
-        MachineIntegerType::UInt8,
-        &byte,
-    ))
+/// carried as its cast (rule C1). A byte that is itself the cast of a `Bool`
+/// carries that `Bool`, and the `uint8` literal 0 or 1 is its truth.
+pub fn bool_value(byte: impl MachineWordInput) -> ProgramValue {
+    let format = MachineIntegerType::UInt8;
+    let byte = machine_operand(format, byte.into_stored_word());
+    let view = byte.operand_view();
+    let truth = if let Some((_, condition)) = view.boolean_conversion() {
+        condition
+    } else if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) = view.written_literal_bits() {
+        StoredConditionTerm::constant(bits != 0)
+    } else {
+        let zero = KernelTerm::written_machine_literal(format, 0);
+        StoredConditionTerm::machine_compare(
+            format,
+            CompareRelation::Equal,
+            [view, MachineOperandView::Shared(&zero)],
+        )
+        .negated()
+    };
+    ProgramValue::of_stored_bool(truth)
 }
 
-pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
+pub fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
     if value.program_type().is_thin_pointer() {
         return None;
     }
     if let Some(root) = value.shared() {
-        if let Some(PureFunctionArgument::Value(written)) = root.written_argument() {
+        if let Some(written) = root.written_program_argument() {
             return program_bool_cast_range_facts(written);
         }
         if root.requires_stored_boolean() {
@@ -162,7 +254,7 @@ pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<V
         return program_bool_cast_range_facts(native);
     }
     let (format, _) = value.written_machine()?;
-    if format.format().bits() > 64 {
+    if format.bits() > 64 {
         return None;
     }
     bool_cast_range_facts(value.shared()?)
@@ -189,7 +281,7 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
         ));
     }
     let (format, word) = numeric.written_integer_operand()?;
-    if format.format().bits() > 64 {
+    if format.bits() > 64 {
         return None;
     }
     let (destination, guard) = word.boolean_conversion()?;
@@ -201,7 +293,7 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
     let KernelTermNode::BoolCast { destination, .. } = cast.node() else {
         return None;
     };
-    let width = destination.format().bits();
+    let width = destination.bits();
     let literal_format = match width {
         8 | 16 | 64 => *destination,
         _ => T::Int32,
@@ -212,19 +304,14 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
         literal_format
     };
     let compare = |relation, bits| {
-        let literal = literal_format
-            .constant_term(crate::kernel::MachineIntegerConstant::from_term_bits(
-                literal_format.format(),
-                bits,
-            ))
-            .expect("Boolean range endpoint");
+        let literal = KernelTerm::written_machine_literal(literal_format, bits);
         Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 comparison_format,
                 relation,
                 [
                     MachineOperandView::Shared(cast),
-                    MachineOperandView::Old(&literal),
+                    MachineOperandView::Shared(&literal),
                 ],
             ),
             true,
@@ -248,7 +335,7 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
 /// The range `[lower, upper]` every value of a narrow C integer type lies
 /// in, with the term holding it: a `uint8` is in `[0, 255]`, an `int16` in
 /// `[-32768, 32767]`. `None` for every other type, whose range is its word.
-pub(crate) fn program_narrow_integer_range(
+pub fn program_narrow_integer_range(
     value: &ProgramValue,
 ) -> Option<(crate::kernel::MachineOperandView<'_>, i32, i32)> {
     let (format, operand) = value.written_integer_operand()?;
@@ -262,104 +349,191 @@ pub(crate) fn program_narrow_integer_range(
     Some((operand, lower, upper))
 }
 
-/// An `int8` value. A 32-bit constant given for it is read as its value's
-/// word (`OldMachineTerm::in_narrow_format`).
-pub fn int8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::Int8),
-    ))
+/// An `int8` value. A 32-bit literal given for it is read as its value's
+/// word, and a variable is taken at `int8` (see [`machine_operand`]).
+pub fn int8(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::Int8, bits.into_stored_word())
 }
 
 /// An `int16` value; see [`int8`].
-pub fn int16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::Int16),
-    ))
+pub fn int16(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::Int16, bits.into_stored_word())
 }
 
 /// A `uint8` value; see [`int8`].
-pub fn uint8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::UInt8),
-    ))
+pub fn uint8(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::UInt8, bits.into_stored_word())
 }
 
 /// A `uint16` value; see [`int8`].
-pub fn uint16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::UInt16),
-    ))
+pub fn uint16(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::UInt16, bits.into_stored_word())
 }
 
-/// A `uint32` value. A root 32-bit constant takes the `uint32` format
-/// (`OldMachineTerm::in_format32`), so it prints as itself.
+/// A `uint32` value. A 32-bit literal takes the `uint32` format, so it
+/// prints as itself, and a variable is taken at `uint32`.
 #[track_caller]
-pub fn uint32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    let bits = bits.into();
-    if crate::kernel::machine_integer::format_audit::is_sign_free_word_operator(&bits) {
-        crate::kernel::machine_integer::format_audit::record(
-            crate::kernel::machine_integer::format_audit::WordIdentity::UInt32OperatorAtInt32,
-            std::panic::Location::caller(),
-        );
+pub fn uint32(bits: impl MachineWordInput) -> ProgramValue {
+    use crate::kernel::machine_integer::format_audit;
+    let bits = bits.into_stored_word();
+    if bits.format() == MachineIntegerType::Int32 {
+        format_audit::record_word_operator(MachineIntegerType::UInt32, bits.operand_view());
     }
-    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-        bits.in_format32(crate::kernel::MachineIntegerType::UInt32),
-    ))
+    machine_value(MachineIntegerType::UInt32, bits)
 }
 
-/// A written signed 64-bit value. A plain 32-bit literal is sign-extended,
-/// and a refused symbolic input is returned to its caller.
-pub fn int64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachineTerm> {
-    let bits = bits.into();
-    if let Some(literal) = bits.written_word32_bits() {
-        return Ok(ProgramValue::int64_literal(i64::from(
-            constant_u32(literal) as i32,
-        )));
-    }
-    crate::kernel::RetainedInt64::from_exact_word(bits.clone())
-        .map(ProgramValue::Int64)
-        .ok_or(bits)
+/// A written signed 64-bit value. A 32-bit literal is sign-extended and a
+/// variable is taken at `int64`; a refused input is returned to its caller.
+pub fn int64(bits: impl MachineWordInput) -> Result<ProgramValue, StoredMachineTerm> {
+    word64(MachineIntegerType::Int64, bits.into_stored_word())
+}
+
+/// A written unsigned 64-bit value. A 32-bit literal is zero-extended and a
+/// variable is taken at `uint64`; a refused input is returned to its caller.
+pub fn uint64(bits: impl MachineWordInput) -> Result<ProgramValue, StoredMachineTerm> {
+    word64(MachineIntegerType::UInt64, bits.into_stored_word())
+}
+
+/// The 64-bit `format` value holding `input`. An operand of another format
+/// is admitted only as a 32-bit literal or a variable; the retained 64-bit
+/// word decides which producers it admits.
+fn word64(
+    format: MachineIntegerType,
+    input: StoredMachineTerm,
+) -> Result<ProgramValue, StoredMachineTerm> {
+    let signed = format == MachineIntegerType::Int64;
+    let input = if input.format() == format {
+        input
+    } else if let Some(word) = input.operand_view().written_word32_bits() {
+        let word = constant_u32(word);
+        return Ok(if signed {
+            ProgramValue::int64_literal(i64::from(word as i32))
+        } else {
+            ProgramValue::uint64_literal(u64::from(word))
+        });
+    } else if let Some(root) = input.root()
+        && let KernelTermNode::Variable(variable) = root.node()
+    {
+        StoredMachineTerm::variable(format, *variable)
+    } else {
+        return Err(input);
+    };
+    // A rooted operand is admitted from its root. A written producer is
+    // admitted by its own output: a refused producer has no 64-bit word.
+    let admitted = match input.root() {
+        Some(root) if signed => {
+            crate::kernel::RetainedInt64::from_exact_root(root).map(ProgramValue::Int64)
+        }
+        Some(root) => {
+            crate::kernel::RetainedUInt64::from_exact_root(root).map(ProgramValue::UInt64)
+        }
+        None => match input.clone().into_value() {
+            ExecutionValue::Native(value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_))) => {
+                Some(value)
+            }
+            _ => None,
+        },
+    };
+    admitted.ok_or(input)
 }
 
 #[test]
 fn int64_ingress_sign_extends_a_literal_and_refuses_a_wide_word() {
     let _session = crate::kernel::VerificationSession::enter();
-    let negative = int64(OldMachineTerm::constant(-1i32 as u32)).expect("a signed literal");
+    let negative = int64(-1i32 as u32).expect("a signed literal");
     let (carrier, operand) = negative.written_integer_operand().unwrap();
-    assert_eq!(carrier, crate::kernel::MachineIntegerType::Int64);
+    assert_eq!(carrier, MachineIntegerType::Int64);
     assert_eq!(
         operand.written_literal_bits(),
         Some((carrier, u128::from(u64::MAX)))
     );
-    let wide = OldMachineTerm::machine_constant(
-        crate::kernel::MachineIntegerConstant::from_bits(
-            crate::kernel::MachineIntegerType::UInt128.format(),
-            1u128 << 96,
-        )
-        .unwrap(),
-    );
+    let wide = StoredMachineTerm::from_root(KernelTerm::written_machine_literal(
+        MachineIntegerType::UInt128,
+        1u128 << 96,
+    ))
+    .unwrap();
     assert_eq!(int64(wide.clone()), Err(wide));
 }
 
-/// A written unsigned 64-bit value. The original input is returned on refusal.
-pub fn uint64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachineTerm> {
-    let bits = bits.into();
-    if let Some(literal) = bits.written_word32_bits() {
-        return Ok(ProgramValue::uint64_literal(u64::from(constant_u32(
-            literal,
-        ))));
+/// The written word of a floating-point value, the input of [`float32`]
+/// and [`float64`]. A literal's carrier is part of its identity: a `float32`
+/// literal is written at `int32` or `uint32`, a `float64` literal at
+/// `uint64`.
+#[derive(Clone, Debug)]
+pub enum FloatWord {
+    Literal {
+        carrier: MachineIntegerType,
+        bits: u128,
+    },
+    Variable(Variable),
+    Root(KernelTerm),
+}
+
+impl FloatWord {
+    /// A `float32` literal written as the `int32` word `bits`.
+    pub fn int32_bits(bits: u32) -> Self {
+        Self::Literal {
+            carrier: MachineIntegerType::Int32,
+            bits: bits.into(),
+        }
     }
-    crate::kernel::RetainedUInt64::from_exact_word(bits.clone())
-        .map(ProgramValue::UInt64)
-        .ok_or(bits)
+
+    /// A `float32` literal written as the `uint32` word `bits`.
+    pub fn uint32_bits(bits: u32) -> Self {
+        Self::Literal {
+            carrier: MachineIntegerType::UInt32,
+            bits: bits.into(),
+        }
+    }
+
+    /// A `float64` literal written as the `uint64` word `bits`.
+    pub fn uint64_bits(bits: u64) -> Self {
+        Self::Literal {
+            carrier: MachineIntegerType::UInt64,
+            bits: bits.into(),
+        }
+    }
+
+    fn root(self, format: crate::kernel::KernelFloatType) -> KernelTerm {
+        match self {
+            Self::Literal { carrier, bits } => format
+                .literal_at(carrier, bits)
+                .unwrap_or_else(|| panic!("a {format:?} literal written at {carrier:?}")),
+            Self::Variable(variable) => {
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable)
+            }
+            Self::Root(root) => {
+                assert_eq!(
+                    root.ty(),
+                    &KernelType::Program(format.program_type()),
+                    "a {format:?} producer"
+                );
+                root
+            }
+        }
+    }
 }
 
-pub fn float32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    crate::kernel::KernelFloatType::Float32.value(bits.into())
+impl From<Variable> for FloatWord {
+    fn from(variable: Variable) -> Self {
+        Self::Variable(variable)
+    }
 }
 
-pub fn float64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    crate::kernel::KernelFloatType::Float64.value(bits.into())
+impl From<KernelTerm> for FloatWord {
+    fn from(root: KernelTerm) -> Self {
+        Self::Root(root)
+    }
+}
+
+pub fn float32(bits: impl Into<FloatWord>) -> ProgramValue {
+    let format = crate::kernel::KernelFloatType::Float32;
+    format.retain(bits.into().root(format))
+}
+
+pub fn float64(bits: impl Into<FloatWord>) -> ProgramValue {
+    let format = crate::kernel::KernelFloatType::Float64;
+    format.retain(bits.into().root(format))
 }
 
 /// True when `pointer` addresses within a live heap allocation of `memory`,
@@ -509,16 +683,14 @@ pub fn prove_program_condition_fact_target_transport(
 #[derive(Clone, Debug)]
 pub struct LoopPreservationContext {
     state: ExecutionState,
-    /// Guard facts for this entry path, retained before publishing the entry join.
-    entry_guard: Vec<Proposition>,
     /// Retain the exact frame paired with this persistent body checkpoint.
     /// Rebuilding an equal loop head gives a different mutation history.
     exit_frame: Option<ResourceContext>,
     loop_entry_state: ExecutionState,
     pure_facts: Vec<Proposition>,
-    /// One selected semantic proposition per declared invariant, including
-    /// clauses already present in the ambient fact context.
-    invariant_propositions: Vec<Proposition>,
+    /// Only an invariant with the same reading on every live path can
+    /// name a single proposition at the body's entry.
+    invariant_propositions: Vec<Option<Proposition>>,
     /// The binders this loop's `owns name: resource(...)` clauses declare.
     /// The back edge binds those names again on whatever the body ends
     /// holding, so the join needs them beside the head state.
@@ -545,7 +717,7 @@ pub struct LoopPreservationContext {
 /// Facts retained by a checked loop exit. Explicit constructor inputs have
 /// their own scope; existing proof scopes retain their store and its context.
 #[derive(Clone)]
-pub(crate) enum LoopExitFacts {
+pub enum LoopExitFacts {
     Explicit(std::sync::Arc<[Proposition]>),
     Retained(std::sync::Arc<crate::kernel::proof::PureFactStore>),
 }
@@ -566,7 +738,7 @@ impl From<Vec<Proposition>> for LoopExitFacts {
     }
 }
 impl LoopExitFacts {
-    pub(crate) fn iter(&self) -> Box<dyn Iterator<Item = &Proposition> + '_> {
+    pub fn iter(&self) -> Box<dyn Iterator<Item = &Proposition> + '_> {
         match self {
             Self::Explicit(facts) => Box::new(facts.iter()),
             Self::Retained(facts) => Box::new(facts.propositions()),
@@ -654,7 +826,7 @@ impl crate::kernel::proof::PropositionSource for LoopExitFacts {
 /// checked false post-body condition. A natural cycle's checked forward jump
 /// instead carries its target and is exported at its own state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct LoopFinalExitCandidate {
+pub struct LoopFinalExitCandidate {
     state: ExecutionState,
     jump_target: Option<ControlTargetId>,
     guard_points_index: Option<usize>,
@@ -664,10 +836,7 @@ pub(crate) struct LoopFinalExitCandidate {
 }
 
 impl LoopFinalExitCandidate {
-    pub(crate) fn from_store(
-        state: ExecutionState,
-        facts: &crate::kernel::proof::PureFactStore,
-    ) -> Self {
+    pub fn from_store(state: ExecutionState, facts: &crate::kernel::proof::PureFactStore) -> Self {
         Self {
             state,
             jump_target: None,
@@ -689,7 +858,7 @@ impl LoopFinalExitCandidate {
         }
     }
 
-    pub(crate) fn with_jump_target(mut self, target: ControlTargetId) -> Self {
+    pub fn with_jump_target(mut self, target: ControlTargetId) -> Self {
         self.jump_target = Some(target);
         self
     }
@@ -698,7 +867,7 @@ impl LoopFinalExitCandidate {
         self.jump_target
     }
 
-    pub(crate) fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
+    pub fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
         self.guard_points_index = index;
         self
     }
@@ -707,7 +876,7 @@ impl LoopFinalExitCandidate {
         self.guard_points_index
     }
 
-    pub(crate) fn with_borrow_evidence(
+    pub fn with_borrow_evidence(
         mut self,
         borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     ) -> Self {
@@ -715,11 +884,11 @@ impl LoopFinalExitCandidate {
         self
     }
 
-    pub(crate) fn state(&self) -> &ExecutionState {
+    pub fn state(&self) -> &ExecutionState {
         &self.state
     }
 
-    pub(crate) fn pure_facts(&self) -> &LoopExitFacts {
+    pub fn pure_facts(&self) -> &LoopExitFacts {
         &self.pure_facts
     }
 
@@ -739,7 +908,7 @@ impl LoopFinalExitCandidate {
 /// loop rule reads their writes from the memory history and records them on
 /// the loop's exits.
 #[derive(Clone, Debug)]
-pub(crate) struct LoopBackEdges {
+pub struct LoopBackEdges {
     pub(super) head: std::sync::Arc<super::loops::LoopHead>,
     pub(super) states: Vec<ExecutionState>,
     /// The fresh-variable counter after the head was built: identities
@@ -750,7 +919,7 @@ pub(crate) struct LoopBackEdges {
 /// The loop rule joins these paths with its direct guard-false exit into the
 /// single successor the enclosing frontier continues from.
 #[derive(Clone, Debug)]
-pub(crate) struct LoopEarlyExit {
+pub struct LoopEarlyExit {
     state: ExecutionState,
     guard_false: bool,
     guard_points_index: Option<usize>,
@@ -783,10 +952,7 @@ impl LoopEarlyExit {
     }
 
     /// Retain the checked context alongside the exact facts it indexed.
-    pub(crate) fn from_store(
-        state: ExecutionState,
-        facts: &crate::kernel::proof::PureFactStore,
-    ) -> Self {
+    pub fn from_store(state: ExecutionState, facts: &crate::kernel::proof::PureFactStore) -> Self {
         Self {
             state,
             guard_false: false,
@@ -796,7 +962,7 @@ impl LoopEarlyExit {
         }
     }
 
-    pub(crate) fn with_guard_false(mut self, guard_false: bool) -> Self {
+    pub fn with_guard_false(mut self, guard_false: bool) -> Self {
         self.guard_false = guard_false;
         self
     }
@@ -812,7 +978,7 @@ impl LoopEarlyExit {
         }
     }
 
-    pub(crate) fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
+    pub fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
         self.guard_points_index = index;
         self
     }
@@ -821,7 +987,7 @@ impl LoopEarlyExit {
         self.guard_points_index
     }
 
-    pub(crate) fn with_borrow_evidence(
+    pub fn with_borrow_evidence(
         mut self,
         borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     ) -> Self {
@@ -829,11 +995,11 @@ impl LoopEarlyExit {
         self
     }
 
-    pub(crate) fn state(&self) -> &ExecutionState {
+    pub fn state(&self) -> &ExecutionState {
         &self.state
     }
 
-    pub(crate) fn pure_facts(&self) -> &LoopExitFacts {
+    pub fn pure_facts(&self) -> &LoopExitFacts {
         &self.pure_facts
     }
 
@@ -845,7 +1011,7 @@ impl LoopEarlyExit {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum LoopExitValue {
+pub enum LoopExitValue {
     Returned(StoredExecutionValue),
     Thrown(StoredExecutionValue),
 }
@@ -862,7 +1028,7 @@ pub(crate) enum LoopExitValue {
 /// loop guard: a guard that is never false, a natural cycle's `while (1)`,
 /// would otherwise swallow it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct LoopReturnExit {
+pub struct LoopReturnExit {
     value: LoopExitValue,
     state: ExecutionState,
     /// A checked exit is copied into the loop rule; its facts stay shared.
@@ -871,7 +1037,7 @@ pub(crate) struct LoopReturnExit {
 }
 
 impl LoopReturnExit {
-    pub(crate) fn from_store(
+    pub fn from_store(
         value: LoopExitValue,
         state: ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
@@ -884,7 +1050,7 @@ impl LoopReturnExit {
         }
     }
 
-    pub(crate) fn with_borrow_evidence(
+    pub fn with_borrow_evidence(
         mut self,
         borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     ) -> Self {
@@ -940,9 +1106,15 @@ mod loop_exit_sharing_tests {
     #[test]
     fn retained_exit_context_records_opposite_truth_without_changing_parent() {
         use crate::kernel::proof::PureFactStore;
-        let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(9_901_100)),
-            OldMachineTerm::constant(0),
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(9_901_100));
+        let condition = StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                MachineOperandView::Shared(&variable),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+            ],
         );
         let before = Proposition::condition_is(condition.clone(), true);
         let after = Proposition::condition_is(condition, false);
@@ -1017,7 +1189,7 @@ mod loop_exit_sharing_tests {
 impl LoopPreservationContext {
     /// The states this context's checked body reached when it returned to
     /// the head, for the loop rule.
-    pub(crate) fn back_edges(&self, states: Vec<ExecutionState>) -> LoopBackEdges {
+    pub fn back_edges(&self, states: Vec<ExecutionState>) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
@@ -1025,7 +1197,7 @@ impl LoopPreservationContext {
         }
     }
 
-    pub(crate) fn restored_exit(
+    pub fn restored_exit(
         &self,
         state: &ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
@@ -1034,7 +1206,7 @@ impl LoopPreservationContext {
         (self.restored_exit_state(state, assumptions), facts.clone())
     }
 
-    pub(crate) fn restored_exit_state(
+    pub fn restored_exit_state(
         &self,
         state: &ExecutionState,
         assumptions: &PureFactContext,
@@ -1061,7 +1233,7 @@ impl LoopPreservationContext {
 
     // A return has no post-loop scope. Preserve the body's output bindings;
     // rebinding them to loop names would invalidate named `produces` results.
-    pub(crate) fn restored_return(
+    pub fn restored_return(
         &self,
         state: &ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
@@ -1096,15 +1268,11 @@ impl LoopPreservationContext {
         &self.head.body
     }
 
-    pub(crate) fn entry_guard(&self) -> &[Proposition] {
-        &self.entry_guard
-    }
-
     pub fn pure_facts(&self) -> &[Proposition] {
         &self.pure_facts
     }
 
-    pub fn invariant_propositions(&self) -> &[Proposition] {
+    pub fn invariant_propositions(&self) -> &[Option<Proposition>] {
         &self.invariant_propositions
     }
 
@@ -1167,7 +1335,7 @@ impl From<String> for LoopHeadRefusal {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn loop_preservation_contexts(
+pub fn loop_preservation_context(
     loop_entry_state: &ExecutionState,
     condition: &ProgramExpression,
     invariant_checks: &[LoopInvariantCheck],
@@ -1177,8 +1345,8 @@ pub fn loop_preservation_contexts(
     body: &ProgramStatement,
     assumptions: &PureFactContext,
     next_kernel_variable: u64,
-) -> Result<Vec<LoopPreservationContext>, LoopHeadRefusal> {
-    loop_phase_preservation_contexts(
+) -> Result<Option<LoopPreservationContext>, LoopHeadRefusal> {
+    loop_phase_preservation_context(
         loop_entry_state,
         Some(condition),
         invariant_checks,
@@ -1191,10 +1359,10 @@ pub fn loop_preservation_contexts(
     )
 }
 
-/// Computes loop-body preservation contexts for a C `do ... while` loop.
+/// Computes the loop-body preservation context for a C `do ... while` loop.
 /// Unlike a pre-tested `while`, the first body entry cannot assume that the
 /// post-test condition is true; the condition only guards later iterations.
-pub fn program_do_while_preservation_contexts(
+pub fn program_do_while_preservation_context(
     loop_entry_state: &ExecutionState,
     condition: &ProgramExpression,
     invariant_checks: &[LoopInvariantCheck],
@@ -1204,10 +1372,10 @@ pub fn program_do_while_preservation_contexts(
     body: &ProgramStatement,
     assumptions: &PureFactContext,
     next_kernel_variable: u64,
-) -> Result<Vec<LoopPreservationContext>, LoopHeadRefusal> {
+) -> Result<Option<LoopPreservationContext>, LoopHeadRefusal> {
     let test = LoopTestRegion::expression(condition.clone(), LoopTestPosition::AfterBody);
     let pass = program_loop_pass(body, None, Some(&test));
-    loop_phase_preservation_contexts(
+    loop_phase_preservation_context(
         loop_entry_state,
         None,
         invariant_checks,
@@ -1221,7 +1389,7 @@ pub fn program_do_while_preservation_contexts(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn loop_phase_preservation_contexts(
+pub fn loop_phase_preservation_context(
     loop_entry_state: &ExecutionState,
     condition: Option<&ProgramExpression>,
     invariant_checks: &[LoopInvariantCheck],
@@ -1231,7 +1399,7 @@ pub(crate) fn loop_phase_preservation_contexts(
     body: &ProgramStatement,
     assumptions: &PureFactContext,
     next_kernel_variable: u64,
-) -> Result<Vec<LoopPreservationContext>, LoopHeadRefusal> {
+) -> Result<Option<LoopPreservationContext>, LoopHeadRefusal> {
     // The head inherits the execution's counter instead of restarting at the
     // base of the identity range. Restarting it in the middle of an execution
     // is how a havocked local, a re-bound binder's model field or an
@@ -1319,7 +1487,7 @@ pub(crate) fn loop_phase_preservation_contexts(
         .then(|| head.top.resources().clone());
     let top_state = head.body;
     let iterations = head.iterations;
-    let mut contexts = Vec::new();
+    let mut entry = MaintenanceEntry::default();
     for (invariant_facts, invariant_obligations, invariant_propositions) in assume_invariant_checks(
         &top_state,
         loop_entry_state,
@@ -1351,30 +1519,9 @@ pub(crate) fn loop_phase_preservation_contexts(
             &mut budget,
         )
         .map_err(|error| format!("could not assume the loop test: {}", error.describe()))?;
-        // A disjunctive guard such as `while (a || b)` has one way *in* per
-        // disjunct, and the body runs on each of them with only that path's
-        // own guard facts. The mirror of the exit join: export the
-        // disjunction of what each entry path states alone, so one written
-        // proof can reason by cases over the ways the guard was true instead
-        // of needing a different certificate per entry path.
-        let entry_guards = condition_contexts
-            .iter()
-            .map(|assumption| {
-                assumption
-                    .facts
-                    .iter()
-                    .map(|fact| fact.proposition().clone())
-                    .filter(|proposition| {
-                        !invariant_facts
-                            .iter()
-                            .any(|fact| fact.proposition() == proposition)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        let entry_disjunction = crate::kernel::loops::guard_path_disjunction(&entry_guards);
-        for (assumption, guard) in condition_contexts.into_iter().zip(entry_guards) {
-            let entry_guard = guard;
+        // Check every short-circuit evaluation in its own context before
+        // joining. A sibling's facts cannot justify an unreadable operand.
+        for assumption in condition_contexts {
             // A guard operand this function may not read leaves the head's
             // premises undefined; there is no iteration to describe here.
             if let Some(outcome) = assumption.undecided_outcome() {
@@ -1398,7 +1545,7 @@ pub(crate) fn loop_phase_preservation_contexts(
                     state: top_state.clone(),
                 });
             }
-            let mut pure_facts = facts
+            let pure_facts = facts
                 .into_iter()
                 .map(|fact| fact.proposition().clone())
                 .collect::<Vec<_>>();
@@ -1409,45 +1556,114 @@ pub(crate) fn loop_phase_preservation_contexts(
             // `parent != 0` against the `Top` arm's `fact parent == 0`, which
             // is what lets its proof `match` close that arm by contradiction
             // instead of unfolding a frame it does not hold.
-            pure_facts.extend(
-                crate::kernel::publish_instance_arms(
-                    top_state.resources(),
-                    definitions,
-                    &top_state,
-                    &context_assumptions,
-                )
-                .model_facts,
-            );
-            if let Some(disjunction) = &entry_disjunction {
-                pure_facts.push(disjunction.clone());
-            }
-            pure_facts.sort();
-            pure_facts.dedup();
-            contexts.push(LoopPreservationContext {
-                entry_guard,
-                state: top_state.clone(),
-                exit_frame: exit_frame.clone(),
-                loop_entry_state: loop_entry_state.clone(),
-                pure_facts,
-                invariant_propositions: invariant_propositions.iter().cloned().collect(),
-                binders: crate::kernel::loop_binders(resource_specs),
-                iterations: iterations.clone(),
-                // Filled in below from the one budget every context here was
-                // built with, so each reports the same high-water mark rather
-                // than the mark at the moment it happened to be pushed.
-                next_kernel_variable,
-                head: shared_head.clone(),
-            });
+            let model_facts = crate::kernel::publish_instance_arms(
+                top_state.resources(),
+                definitions,
+                &top_state,
+                &context_assumptions,
+            )
+            .model_facts;
+            entry.add(pure_facts, model_facts, invariant_propositions.iter());
         }
     }
-    // One budget served every context above, so its final mark bounds every
-    // identity any of them carries. An execution continuing from any of them
-    // continues from here.
-    let reached = budget.next_kernel_variable();
-    for context in &mut contexts {
-        context.next_kernel_variable = reached;
+
+    // Every reading above starts from this same body state and frame. A
+    // false guard has no iteration, hence no maintenance proof to check.
+    let Some((pure_facts, invariant_propositions)) = entry.finish() else {
+        return Ok(None);
+    };
+    Ok(Some(LoopPreservationContext {
+        state: top_state,
+        exit_frame,
+        loop_entry_state: loop_entry_state.clone(),
+        pure_facts,
+        invariant_propositions,
+        binders: crate::kernel::loop_binders(resource_specs),
+        iterations,
+        next_kernel_variable: budget.next_kernel_variable(),
+        head: shared_head,
+    }))
+}
+
+/// Deltas of the invariant readings and true guard paths only. Ambient
+/// assumptions remain in the caller. Model consequences may be shared but
+/// are not operands of the guard disjunction.
+#[derive(Default)]
+struct MaintenanceEntry {
+    alternatives: Vec<Vec<Proposition>>,
+    common: Vec<Proposition>,
+    readings: Vec<Option<Proposition>>,
+}
+
+impl MaintenanceEntry {
+    fn add<'a>(
+        &mut self,
+        facts: Vec<Proposition>,
+        model: impl IntoIterator<Item = Proposition>,
+        readings: impl Iterator<Item = &'a Proposition>,
+    ) {
+        let mut path = facts.iter().cloned().chain(model).collect::<Vec<_>>();
+        crate::instrumentation::record_deterministic_work(path.len());
+        path.sort();
+        path.dedup();
+        if self.alternatives.is_empty() {
+            self.common = path;
+            self.readings = readings.cloned().map(Some).collect();
+        } else {
+            self.common.retain(|fact| path.binary_search(fact).is_ok());
+            for (slot, reading) in self.readings.iter_mut().zip(readings) {
+                if slot.as_ref() != Some(reading) {
+                    *slot = None;
+                }
+            }
+        }
+        self.alternatives.push(facts);
     }
-    Ok(contexts)
+
+    fn finish(mut self) -> Option<(Vec<Proposition>, Vec<Option<Proposition>>)> {
+        if self.alternatives.is_empty() {
+            return None;
+        }
+        if self.alternatives.len() > 1 {
+            for path in &mut self.alternatives {
+                path.retain(|fact| self.common.binary_search(fact).is_err());
+            }
+            if let Some(disjunction) =
+                crate::kernel::loops::guard_path_disjunction(&self.alternatives)
+                && let Err(index) = self.common.binary_search(&disjunction)
+            {
+                self.common.insert(index, disjunction);
+            }
+        }
+        Some((self.common, self.readings))
+    }
+}
+
+#[test]
+fn maintenance_shares_only_common_readings_and_model_consequences() {
+    let [shared, left, right, model, private] = [1, 2, 3, 4, 5].map(|id| {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(crate::kernel::Variable(id)),
+            true,
+        )
+    });
+    let mut entry = MaintenanceEntry::default();
+    entry.add(
+        vec![shared.clone(), left.clone()],
+        [model.clone(), private.clone()],
+        [&shared, &left].into_iter(),
+    );
+    entry.add(
+        vec![shared.clone(), right.clone()],
+        [model.clone()],
+        [&shared, &right].into_iter(),
+    );
+    let (facts, readings) = entry.finish().unwrap();
+    assert_eq!(readings, [Some(shared.clone()), None]);
+    assert!(facts.contains(&shared));
+    assert!(facts.contains(&model));
+    assert!(facts.contains(&Proposition::Or(Box::new(left), Box::new(right))));
+    assert_eq!(facts.len(), 3);
 }
 
 /// Names the loop invariant that could not be read at the abstract loop head.
@@ -1605,7 +1821,7 @@ pub fn program_execution_environment_with_recursion_anchor(
     .map_err(|error| error.to_string())
 }
 
-pub(crate) fn program_execution_environment_with_recursion_anchor_reporting(
+pub fn program_execution_environment_with_recursion_anchor_reporting(
     environment: ExecutionEnvironment,
     function: &ProgramFunction,
     caller_state: &ExecutionState,
@@ -1662,18 +1878,25 @@ pub fn loop_ranking_obligations_at_back_edge(
     )
 }
 
-/// Exact entry judgments grouped by invariant declaration. Lowering's path
-/// facts and loadability conditions remain guards on each judgment, with their
-/// introduction metadata. A declaration can have several path judgments; an
-/// empty group means no reachable lowering path. These are goals, not evidence
-/// that initialization has proved them.
+/// A member of the joint entry proof. The invariant itself can quote the
+/// declaration. A path-guarded reading, a side condition or an impossible
+/// reading must be spelled as its own proposition.
+#[derive(Clone, Debug)]
+pub struct LoopEntryGoal {
+    pub obligation: ProofObligation,
+    pub uses_declaration: bool,
+}
+
+/// Entry judgments grouped by declaration, including already known and
+/// repeated declarations. Evidence for the whole collection is required
+/// before any invariant may be assumed at the loop head.
 #[derive(Clone, Debug)]
 pub struct LoopEntryGoals {
-    declarations: Vec<Vec<ProofObligation>>,
+    declarations: Vec<Vec<LoopEntryGoal>>,
 }
 
 impl LoopEntryGoals {
-    pub fn declarations(&self) -> &[Vec<ProofObligation>] {
+    pub fn declarations(&self) -> &[Vec<LoopEntryGoal>] {
         &self.declarations
     }
 }
@@ -2110,73 +2333,17 @@ fn abstract_execution_state_for_join_across_with_policy(
                 .iter()
                 .all(|sibling| sibling.locals.get(name) == Some(value)),
         };
-        let abstract_value =
-            if stable {
-                value.clone()
-            } else {
-                match program_type {
-                    ProgramType::Void => continue,
-                    // A `Bool` the arms disagree on is a fresh `Bool` binder.
-                    ProgramType::Bool => {
-                        ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
-                    }
-                    ProgramType::Int8 => int8(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::Int16 => int16(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::Int32 => {
-                        ProgramValue::int32_variable(join_variable(&mut variables, &mut budget)?)
-                    }
-                    ProgramType::Int64 => crate::kernel::MachineIntegerType::Int64
-                        .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                    ProgramType::UInt32 => uint32(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::UInt8 => uint8(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::UInt16 => uint16(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::UInt64 => MachineIntegerType::UInt64
-                        .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                    ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(
-                        join_variable(&mut variables, &mut budget)?,
-                    )),
-                    ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(
-                        join_variable(&mut variables, &mut budget)?,
-                    )),
-                    ProgramType::Pointer(interned!(ProgramType::Function(_))) => {
-                        ProgramValue::typed_pointer(
-                            Address::symbolic_function(join_variable(&mut variables, &mut budget)?),
-                            *program_type,
-                        )
-                    }
-                    ProgramType::Array(..) => {
-                        unreachable!("array objects use LocalBinding::ArrayObject")
-                    }
-                    // A slice the arms disagree on is a fresh slice binder, its
-                    // data pointer and count named by one variable.
-                    ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
-                        crate::kernel::symbolic_call_result(
-                            *program_type,
-                            join_variable(&mut variables, &mut budget)?,
-                        )
-                    }
-                    _ => ProgramValue::typed_pointer(
-                        Address::symbolic(join_variable(&mut variables, &mut budget)?),
-                        *program_type,
-                    ),
-                }
+        let abstract_value = if stable {
+            value.clone()
+        } else {
+            if *program_type == ProgramType::Void {
+                continue;
+            }
+            program_type
+                .symbolic_binding(join_variable(&mut variables, &mut budget)?)
+                .expect("array objects use LocalBinding::ArrayObject")
                 .into()
-            };
+        };
         preserved_blocks.insert(slot.base.clone());
         abstract_objects.push((name.clone(), abstract_value, *program_type));
     }
@@ -2347,7 +2514,7 @@ fn branch_memory_delta_supported(
 /// Read only the expression's existing C type metadata; no load or access
 /// check is performed. Surface branch spelling uses this to keep native
 /// address comparisons separate from contract pointer-value equalities.
-pub(crate) fn program_expression_has_pointer_type(
+pub fn program_expression_has_pointer_type(
     state: &ExecutionState,
     expression: &ProgramExpression,
 ) -> bool {
@@ -2357,7 +2524,7 @@ pub(crate) fn program_expression_has_pointer_type(
 /// Whether `expression` is a C `bool` value this state can type: a `bool`
 /// constant, or a read of a `bool` object. A branch on it is the `Bool`
 /// claim on the value itself (Stage 5), not its comparison with an integer.
-pub(crate) fn program_expression_has_bool_type(
+pub fn program_expression_has_bool_type(
     state: &ExecutionState,
     expression: &ProgramExpression,
 ) -> bool {
@@ -2376,9 +2543,7 @@ pub(crate) fn program_expression_has_bool_type(
             };
             value_type
                 .algebraic_type()
-                .variants
-                .iter()
-                .find(|declared| declared.name == *variant)
+                .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 == Some(&AlgebraicValueType::Program(ProgramType::Bool))
         }),
@@ -2476,7 +2641,7 @@ pub fn program_call_value(
     )
 }
 
-pub(crate) fn program_create_closure(
+pub fn program_create_closure(
     step: u32,
     closure: String,
     captures: Vec<ProgramExpression>,
@@ -2702,7 +2867,7 @@ pub fn program_declare_aggregate(
 }
 
 /// [`program_declare_aggregate`] of an object whose class is `declared_class`.
-pub(crate) fn program_declare_classed_aggregate(
+pub fn program_declare_classed_aggregate(
     name: impl Into<BindingName>,
     layout: AggregateLayout,
     declared_class: Option<crate::kernel::effective_type::CAccessClass>,
@@ -2865,7 +3030,7 @@ pub fn program_typed_store(
 
 /// A typed store whose lvalue has `access_class` when `value_type` erases
 /// it, as [`crate::kernel::program_expression::classed_load`] does for a load.
-pub(crate) fn program_qualified_typed_store(
+pub fn program_qualified_typed_store(
     pointer: ProgramExpression,
     value: ProgramExpression,
     value_type: ProgramType,
@@ -3031,7 +3196,7 @@ impl LoopTestRegion {
 
     /// A decision with no source preparation or temporary cleanup. This is
     /// source-layout metadata, not a different executable loop form.
-    pub(crate) fn source_condition(&self) -> Option<&ProgramExpression> {
+    pub fn source_condition(&self) -> Option<&ProgramExpression> {
         match self.statement.as_ref() {
             ProgramStatement::LoopTest {
                 condition,
@@ -3043,21 +3208,143 @@ impl LoopTestRegion {
 
     /// Code that owns source statement numbers. A pure decision is named by
     /// its loop's test position and never renumbers the body.
-    pub(crate) fn source_region(&self) -> Option<&Self> {
+    pub fn source_region(&self) -> Option<&Self> {
         self.source_condition().is_none().then_some(self)
     }
 
     /// A preparation-free pre-test can seed a preservation proof with its
     /// checked entry guard. Every executable pass still owns its test region.
-    pub(crate) fn entry_condition(&self) -> Option<&ProgramExpression> {
+    pub fn entry_condition(&self) -> Option<&ProgramExpression> {
         (self.position == LoopTestPosition::BeforeBody)
             .then(|| self.source_condition())
             .flatten()
     }
 }
 
+/// Visit immediate source statements in structural order. Pure loop
+/// decisions belong to their loop and have no source statement number.
+pub fn for_each_statement_child<'a>(
+    statement: &'a ProgramStatement,
+    mut visit: impl FnMut(&'a ProgramStatement),
+) {
+    let Ok(()) = try_for_each_statement_child(statement, StatementOrder::Structural, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
+}
+
+/// Stop at the first immediate child that matches, in structural order.
+pub fn any_statement_child(
+    statement: &ProgramStatement,
+    mut matches: impl FnMut(&ProgramStatement) -> bool,
+) -> bool {
+    try_for_each_statement_child(statement, StatementOrder::Structural, |child| {
+        if matches(child) { Err(()) } else { Ok(()) }
+    })
+    .is_err()
+}
+
+/// Visit direct children in the order used to number source loops.
+pub fn for_each_numbered_child<'a>(
+    statement: &'a ProgramStatement,
+    mut visit: impl FnMut(&'a ProgramStatement),
+) {
+    let Ok(()) = try_for_each_statement_child(statement, StatementOrder::Source, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
+}
+
+/// Loop tests distinguish the three traversals. All other statements
+/// have a single child order.
+pub enum StatementOrder {
+    /// Body, source test region, update.
+    Structural,
+    /// Execution order, omitting pure decisions for source loop numbering.
+    Source,
+    /// Execution order, including pure decisions for matching executable shapes.
+    Executable,
+}
+
+pub fn try_for_each_statement_child<'a, E>(
+    statement: &'a ProgramStatement,
+    order: StatementOrder,
+    mut visit: impl FnMut(&'a ProgramStatement) -> Result<(), E>,
+) -> Result<(), E> {
+    match statement {
+        ProgramStatement::Loop {
+            test, update, body, ..
+        } => match order {
+            StatementOrder::Structural => {
+                visit(body)?;
+                if let Some(region) = test.source_region() {
+                    visit(&region.statement)?;
+                }
+                if let Some(update) = update {
+                    visit(update)?;
+                }
+                Ok(())
+            }
+            StatementOrder::Source => {
+                program_loop_regions(body, update.as_deref(), test.source_region())
+                    .try_for_each(visit)
+            }
+            StatementOrder::Executable => {
+                program_loop_regions(body, update.as_deref(), Some(test)).try_for_each(visit)
+            }
+        },
+        ProgramStatement::Seq(items) => items.iter().try_for_each(|item| visit(item)),
+        ProgramStatement::If {
+            then_branch: first,
+            else_branch: second,
+            ..
+        }
+        | ProgramStatement::TryCatchInt32 {
+            try_body: first,
+            handler: second,
+            ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: first,
+            cleanup: second,
+        } => {
+            visit(first)?;
+            visit(second)
+        }
+        ProgramStatement::Switch { cases, .. } => {
+            cases.iter().try_for_each(|case| visit(&case.body))
+        }
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => Ok(()),
+    }
+}
+
 /// Child source regions in executable order, without copying their statements.
-pub(crate) fn program_loop_regions<'a>(
+pub fn program_loop_regions<'a>(
     body: &'a ProgramStatement,
     update: Option<&'a ProgramStatement>,
     test: Option<&'a LoopTestRegion>,
@@ -3089,7 +3376,7 @@ pub(crate) fn program_loop_body_region(
 
 /// The destination of every continuing edge, shared independently of its
 /// incoming proof state: update, then the post-test when this loop has one.
-pub(crate) fn program_loop_continuation(
+pub fn program_loop_continuation(
     update: Option<&ProgramStatement>,
     test: Option<&LoopTestRegion>,
 ) -> Option<std::sync::Arc<ProgramStatement>> {
@@ -3105,7 +3392,7 @@ pub(crate) fn program_loop_continuation(
     }
 }
 
-pub(crate) fn program_loop_preservation_pass(
+pub fn program_loop_preservation_pass(
     body: &ProgramStatement,
     update: Option<&ProgramStatement>,
     test: &LoopTestRegion,
@@ -3120,7 +3407,7 @@ pub(crate) fn program_loop_preservation_pass(
     }
 }
 
-pub(crate) fn program_loop_pass(
+pub fn program_loop_pass(
     body: &ProgramStatement,
     update: Option<&ProgramStatement>,
     test: Option<&LoopTestRegion>,
@@ -3160,7 +3447,7 @@ impl ProgramStatement {
         self
     }
 
-    pub(crate) fn with_optional_loop_test(
+    pub fn with_optional_loop_test(
         self,
         test: Option<ProgramStatement>,
         position: LoopTestPosition,
@@ -3331,7 +3618,7 @@ pub fn program_check_contract_clauses_lower(
     check_contract_argument_clauses_lower(function, state, arguments, assumptions)
 }
 
-pub(crate) fn check_contract_argument_clauses_lower(
+pub fn check_contract_argument_clauses_lower(
     function: &ProgramFunction,
     state: &ExecutionState,
     arguments: &[impl crate::kernel::functions::ContractArgumentValue],
@@ -3522,7 +3809,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
             "a conditional's arms have one type: one is an integer and the other a `Bool`; write `b as int32`, or use `true` and `false` arms".to_string()
         }
         ExecutionLimit::SymbolicPointerConditional => {
-            "Click cannot yet represent a symbolic choice between distinct pointers. Put the comparison inside both cases, using `or`".to_string()
+            "This operation needs a single pointer. Compare the conditional with `==` or `!=`, or split on its guard first.".to_string()
         }
         ExecutionLimit::UnsupportedMatchArmResult { pointer: true } => {
             "a `match` whose arms produce a pointer is not supported yet when the matched value is not a known constructor".to_string()
@@ -3680,7 +3967,7 @@ pub(in crate::kernel) fn exactly_selected_spec_proposition_path<'a>(
 
 /// Proof-side lowering keeps mandatory verification conditions distinct from
 /// assumable evaluation obligations until the caller checks their evidence.
-pub(crate) fn program_lower_spec_proposition_with_checked_obligations(
+pub fn program_lower_spec_proposition_with_checked_obligations(
     state: &ExecutionState,
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
@@ -3709,7 +3996,7 @@ pub(crate) fn program_lower_spec_proposition_with_checked_obligations(
 /// ensuring` fact at its join. Every arm lowered the fact with ordinary
 /// lowering, so the join may introduce its typed calls' argument domains for
 /// the joined values (see `spec::lower_assumed_interface_proposition`).
-pub(crate) fn program_lower_assumed_interface_proposition_with_checked_obligations(
+pub fn program_lower_assumed_interface_proposition_with_checked_obligations(
     state: &ExecutionState,
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
@@ -3921,7 +4208,7 @@ pub fn program_evaluate_speprogram_expression_at_state(
 /// Capture a typed common root without materializing its native expression tree.
 /// Path facts and required constructions remain attached to this result; capture
 /// alone grants no authority to use them as established premises.
-pub(crate) fn program_evaluate_retained_spec_expression(
+pub fn program_evaluate_retained_spec_expression(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
@@ -3931,7 +4218,7 @@ pub(crate) fn program_evaluate_retained_spec_expression(
         .map(|path| path.map_value(|value| value.common_operand()))
 }
 
-pub(crate) fn evaluate_speprogram_expression_path(
+pub fn evaluate_speprogram_expression_path(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
@@ -3957,7 +4244,7 @@ pub(crate) fn evaluate_speprogram_expression_path(
     Ok(paths.into_iter().next().expect("one evaluation path"))
 }
 
-pub(crate) fn evaluate_checked_resource_value(
+pub fn evaluate_checked_resource_value(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
@@ -3986,9 +4273,7 @@ pub(crate) fn evaluate_checked_resource_value(
 
 /// Freeze protocols before evaluating an independent contract's assumed guard
 /// inputs. This grants no resources and is not a call-site transfer operation.
-pub(crate) fn execution_state_with_assumed_mutex_inputs(
-    mut state: ExecutionState,
-) -> ExecutionState {
+pub fn execution_state_with_assumed_mutex_inputs(mut state: ExecutionState) -> ExecutionState {
     if state.resources.facts().iter().any(|fact| {
         matches!(
             fact.resource(),
@@ -4000,7 +4285,7 @@ pub(crate) fn execution_state_with_assumed_mutex_inputs(
     state
 }
 
-pub(crate) fn program_iterated_projection(
+pub fn program_iterated_projection(
     state: &ExecutionState,
     projection: &crate::kernel::IteratedProjection,
     arguments: &crate::kernel::ResourceArguments,
@@ -4018,7 +4303,7 @@ pub(crate) fn program_iterated_projection(
     .flatten()
 }
 
-pub(crate) fn program_mutex_guard_resource(
+pub fn program_mutex_guard_resource(
     state: &ExecutionState,
     mutex: &Address,
     abstract_entry: bool,
@@ -4026,7 +4311,7 @@ pub(crate) fn program_mutex_guard_resource(
     crate::kernel::mutexes::guard_resource(state, mutex, abstract_entry)
 }
 
-pub(crate) fn program_mutex_live_resource(
+pub fn program_mutex_live_resource(
     state: &ExecutionState,
     mutex: &Address,
     abstract_entry: bool,
@@ -4035,7 +4320,7 @@ pub(crate) fn program_mutex_live_resource(
 }
 
 /// Construct a contract requirement; this does not establish ownership.
-pub(crate) fn program_mutex_use_resource_with_type(
+pub fn program_mutex_use_resource_with_type(
     state: &ExecutionState,
     mutex: &Address,
     protected: ResourceDescription,
@@ -4048,7 +4333,7 @@ pub(crate) fn program_mutex_use_resource_with_type(
     ResourceFact::own(Resource::MutexUse(identity))
 }
 
-pub(crate) fn program_mutex_use_resource(state: &ExecutionState, mutex: &Address) -> ResourceFact {
+pub fn program_mutex_use_resource(state: &ExecutionState, mutex: &Address) -> ResourceFact {
     crate::kernel::mutexes::use_resource(state, mutex)
 }
 
@@ -4110,7 +4395,7 @@ pub fn program_function_input_objects_state(
 
 /// Keeps the identity of each aggregate proof input explicitly named by a
 /// logical resource. Select by the materialized slot's exact pointer key.
-pub(crate) fn with_resource_keyed_aggregate_proof_inputs(
+pub fn with_resource_keyed_aggregate_proof_inputs(
     mut state: ExecutionState,
     function: &ProgramFunction,
 ) -> ExecutionState {
@@ -4200,7 +4485,7 @@ fn program_function_entry_state_with(
 /// proof. Only principal resource occurrences selected by checked input-view
 /// clauses may receive authority here. Ordinary and nested calls must use the
 /// checked lending/reborrow planner instead.
-pub(crate) fn execution_state_with_borrowed_contract_inputs(
+pub fn execution_state_with_borrowed_contract_inputs(
     state: ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
@@ -4525,7 +4810,7 @@ fn install_borrowed_contract_inputs(
         };
         let viewed = state
             .resources()
-            .view_fact_at_occurrence(occurrence)
+            .view_fact_for_occurrence(occurrence)
             .cloned()
             .ok_or_else(|| {
                 BorrowRefusal::MissingBorrowBinding.diagnostic_with_subject(
@@ -4598,7 +4883,7 @@ fn install_borrowed_contract_inputs(
                 if let [occurrence] = candidates.as_slice()
                     && let Some(actual) = state
                         .resources()
-                        .view_fact_at_occurrence(*occurrence)
+                        .view_fact_for_occurrence(*occurrence)
                         .cloned()
                     && !pieces.contains(&actual)
                 {
@@ -4714,7 +4999,7 @@ pub fn program_function_contract_entry_state(
     .map_err(ContractEntryRefusal::into_message)
 }
 
-pub(crate) fn program_function_contract_entry_state_with_refusal(
+pub fn program_function_contract_entry_state_with_refusal(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
@@ -4818,7 +5103,7 @@ pub fn apply_program_function_contract_resource_transition(
 /// creates no theorem or invariant facts: the eventual specification must
 /// still be certified against the checked exit outcome. In particular callers
 /// must not project resource invariant facts from this provisional state.
-pub(crate) fn function_body_with_return_counts(
+pub fn function_body_with_return_counts(
     body: &FunctionOutcome,
     checked_exit: &FunctionOutcome,
 ) -> FunctionOutcome {
@@ -4899,7 +5184,7 @@ pub fn program_function_outcome_from_statement_outcome(
 /// transition boundary when a conditional resource effect is undecided. The
 /// C body is not executed again: each returned case reuses the supplied statement
 /// outcome and carries the guard facts that authorized its boundary check.
-pub(crate) fn program_function_outcomes_from_statement_outcome_with_resource_cases(
+pub fn program_function_outcomes_from_statement_outcome_with_resource_cases(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
@@ -4988,21 +5273,35 @@ pub fn proposition_and_all(mut propositions: Vec<Proposition>) -> Proposition {
 pub fn substitute_int32_variable_in_proposition(
     proposition: &Proposition,
     variable: Variable,
-    value: impl Into<StoredMachineTerm>,
+    value: impl MachineWordInput,
 ) -> Proposition {
-    let value = value.into();
-    substitute_bitvector_variable_in_proposition(proposition, variable, value.operand_view())
+    let value = value.into_stored_word();
+    substitute_bitvector_variable_in_proposition(proposition, variable, value.operand_root())
+}
+
+/// Speculative instantiation can run out of search work while walking a
+/// candidate's indexed reads. In that case discard the entire instance.
+pub fn try_instantiate_guided_candidate(
+    body: &Proposition,
+    variable: Variable,
+    value: &StoredMachineTerm,
+) -> Option<Proposition> {
+    crate::kernel::planning_api::try_substitute_bitvector_variable_in_proposition(
+        body,
+        variable,
+        value.operand_root(),
+    )
 }
 
 /// Planning evidence for certificate lowering: the guided instantiation
 /// values the atomic prover would try for one universally quantified int32
 /// fact against a target condition fact, plus every value of a
-/// constant-bounded binder range. Simple check never calls this; the
+/// small constant-bounded binder range. Simple check never calls this; the
 /// selected value is recorded explicitly in the emitted certificate.
 pub fn forall_instantiation_candidate_values(
     quantified: &Proposition,
     target: &Proposition,
-) -> Vec<OldMachineTerm> {
+) -> Vec<crate::kernel::StoredMachineTerm> {
     let Proposition::ForAll { var, body, .. } = quantified else {
         return Vec::new();
     };
@@ -5019,20 +5318,20 @@ pub fn forall_instantiation_candidate_values(
     let variables = vec![**var];
     if let Some(ranges) = crate::kernel::reasoning::finite_forall_ranges(&variables, body)
         && let [range] = ranges.as_slice()
-        && let Ok(width) = usize::try_from(range.upper - range.lower + 1)
+        && let Some(width) = crate::kernel::reasoning::automatic_table_size(&ranges)
     {
         crate::instrumentation::record_deterministic_work(width);
-        for value in range.lower..=range.upper {
-            candidates.insert(range.constant(value).into());
+        for value in range.values() {
+            candidates.insert(crate::kernel::StoredMachineTerm::new(
+                crate::kernel::MachineIntegerType::Int32,
+                range.constant(value),
+            ));
         }
     }
-    candidates
-        .into_iter()
-        .map(|value| value.old_form().clone())
-        .collect()
+    candidates.into_iter().collect()
 }
 
-/// Returns only target-guided universal-instantiation values.
+/// Retain only the witnesses named by the target, including a selected read's point.
 ///
 /// Unlike [`forall_instantiation_candidate_values`], this query does not
 /// enumerate or solve the quantified body's finite range. Proof-object smart
@@ -5042,7 +5341,7 @@ pub fn forall_instantiation_candidate_values(
 pub fn forall_guided_instantiation_candidate_values(
     quantified: &Proposition,
     target: &Proposition,
-) -> Vec<OldMachineTerm> {
+) -> Vec<StoredMachineTerm> {
     let Proposition::ForAll {
         var, sort, body, ..
     } = quantified
@@ -5057,7 +5356,6 @@ pub fn forall_guided_instantiation_candidate_values(
                 condition.producer_view(),
             )
             .into_iter()
-            .map(|value| value.old_form().clone())
             .collect()
         }
         Proposition::MemoryReadDefined {
@@ -5091,7 +5389,7 @@ fn guided_byte_read_index(
     binder: Variable,
     pattern: &Address,
     pointer: &Address,
-) -> Option<OldMachineTerm> {
+) -> Option<StoredMachineTerm> {
     crate::instrumentation::record_deterministic_work(1);
     let (base_offset, index_offset) = match pattern.offset.view() {
         OffsetView::Add(base, index) => (base.clone(), index),
@@ -5111,11 +5409,41 @@ fn guided_byte_read_index(
     let base = pattern.with_offset(base_offset);
     let index = pointer.shared_wide_element_index_from_base(&base, 1)?;
     let index = index.operand_view();
-    index
-        .variable()
-        .copied()
-        .map(OldMachineTerm::var)
-        .or_else(|| index.uint64_constant().map(OldMachineTerm::uint64_constant))
+    let format = MachineIntegerType::UInt64;
+    if let Some(variable) = index.variable() {
+        return Some(StoredMachineTerm::variable(format, *variable));
+    }
+    let bits = index.uint64_constant()?;
+    StoredMachineTerm::from_root(KernelTerm::machine_word(format, bits.into()))
+}
+
+#[test]
+fn guided_byte_read_indices_keep_the_unsigned_witness_and_refuse_other_shapes() {
+    use crate::kernel::{KernelTermExport, test_terms as t};
+    let _session = crate::kernel::VerificationSession::enter();
+    let origin = Address::symbolic(Variable(998_120));
+    let binder = Variable(998_121);
+    let index = Variable(998_122);
+    let at = |offset| origin.with_offset(AddressOffset::add(AddressOffset::constant(12), offset));
+    let scaled =
+        |variable, unsigned| at(t::scaled_int64_root(t::uint64_var(variable), 1, unsigned));
+    let pattern = scaled(binder, true);
+    let target = scaled(index, true);
+    let large = u64::from(u32::MAX) + 19;
+    let constant = at(AddressOffset::constant(large as i64));
+    let exports = KernelTermExport::machine_export_count();
+    for (pointer, expected) in [
+        (&target, t::uint64_var(index)),
+        (&constant, t::uint64_literal(large)),
+    ] {
+        let witness = guided_byte_read_index(binder, &pattern, pointer).unwrap();
+        assert_eq!(witness.root(), Some(&expected));
+        assert!(!witness.has_written_output());
+    }
+    assert!(guided_byte_read_index(binder, &scaled(binder, false), &target).is_none());
+    assert!(guided_byte_read_index(index, &pattern, &target).is_none());
+    assert!(guided_byte_read_index(binder, &pattern, &at(AddressOffset::constant(-1))).is_none());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// Chooses a variable identity absent from both the free variables and logical
@@ -5134,7 +5462,7 @@ pub fn fresh_int32_variable_for_propositions(
 /// Collects every free variable and logical binder identity in one
 /// proposition. Proof facts retain this set incrementally so freshness checks
 /// do not rebuild the entire ambient fact list for each universal intro.
-pub(crate) fn proposition_variables(proposition: &Proposition) -> BTreeSet<Variable> {
+pub fn proposition_variables(proposition: &Proposition) -> BTreeSet<Variable> {
     let mut variables = BTreeSet::new();
     collect_proposition_bitvector_variables(proposition, &mut variables);
     collect_proposition_bound_variables(proposition, &mut variables);
@@ -5171,12 +5499,21 @@ pub fn program_max_state(a: ProgramValue, b: ProgramValue) -> ExecutionState {
     ExecutionState::new().with_local("a", a).with_local("b", b)
 }
 
-#[cfg(test)]
-pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> StoredConditionTerm {
-    StoredConditionTerm::signed_less_than(a, b)
+#[cfg(any(test, feature = "test-support"))]
+pub fn program_max_lt_condition(a: Variable, b: Variable) -> StoredConditionTerm {
+    let [a, b] = [a, b]
+        .map(|variable| KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable));
+    StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [
+            MachineOperandView::Shared(&a),
+            MachineOperandView::Shared(&b),
+        ],
+    )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_program_expression_evaluation(
     state: ExecutionState,
     expression: ProgramExpression,
@@ -5283,7 +5620,7 @@ pub fn prove_symbolic_program_condition_evaluation(
     SymbolicConditionEvaluation { paths, limit: None }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_execution_statement_execution(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5291,7 +5628,7 @@ pub fn prove_execution_statement_execution(
     prove_symbolic_program_execution(state, statement, PureFactContext::new())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5301,7 +5638,7 @@ pub fn prove_symbolic_program_execution(
     prove_symbolic_program_execution_with_budget(state, statement, assumptions, budget)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_with_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5318,7 +5655,7 @@ pub fn prove_symbolic_program_execution_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_with_environment(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5337,7 +5674,7 @@ pub fn prove_symbolic_program_execution_with_environment(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_with_environment_and_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5365,7 +5702,7 @@ pub fn prove_symbolic_program_execution_with_environment_and_budget(
     Some(path.theorem)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5375,7 +5712,7 @@ pub fn prove_symbolic_program_execution_paths(
     prove_symbolic_program_execution_paths_with_budget(state, statement, assumptions, budget)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths_with_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5392,7 +5729,7 @@ pub fn prove_symbolic_program_execution_paths_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths_with_environment(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5411,7 +5748,7 @@ pub fn prove_symbolic_program_execution_paths_with_environment(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths_with_environment_and_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5542,7 +5879,7 @@ fn statement_kernel_variables<'scope>(
     .reserving_through(fact_bound)
 }
 
-pub(crate) fn prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget(
+pub fn prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget(
     state: ExecutionState,
     statement: impl Into<crate::kernel::StatementProofInput>,
     assumptions: PureFactContext,
@@ -5624,7 +5961,7 @@ pub(crate) fn prove_symbolic_loop_exit_with_proven_phases(
     )
 }
 
-pub(crate) enum LoopOtherwiseExit {
+pub enum LoopOtherwiseExit {
     Joining(ExecutionFacts),
     Finishing(ExecutionFacts),
 }
@@ -5633,7 +5970,7 @@ pub(crate) enum LoopOtherwiseExit {
 /// that frontier's checked facts and the caller's record index for a unique
 /// checked false-guard path, if available. The proof may keep a separate
 /// checked successor for its own continuation.
-pub(crate) type LoopOtherwiseProof<'a> = dyn FnMut(
+pub type LoopOtherwiseProof<'a> = dyn FnMut(
         &ExecutionState,
         &ExecutionState,
         &ExecutionFacts,
@@ -5645,7 +5982,7 @@ pub(crate) type LoopOtherwiseProof<'a> = dyn FnMut(
 /// common facts in producer order. Written exports are checked in every
 /// concrete predecessor and returned in terms of the abstract successor.
 /// The final argument selects whether this successor owes the interface.
-pub(crate) type LoopExitFactScope<'a> = dyn Fn(
+pub type LoopExitFactScope<'a> = dyn Fn(
         &ExecutionState,
         &IntegerTerm,
         &[(ExecutionState, ExecutionFacts)],
@@ -5654,7 +5991,7 @@ pub(crate) type LoopExitFactScope<'a> = dyn Fn(
     ) -> (Vec<bool>, Vec<Proposition>)
     + 'a;
 
-pub(crate) fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
+pub fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
     state: ExecutionState,
     statement: impl Into<crate::kernel::StatementProofInput>,
     assumptions: PureFactContext,
@@ -5803,7 +6140,7 @@ fn symbolic_execution_statement_execution_with_loop_rule(
             // and is recorded with it; copying every context fact into the
             // theorem as a premise cost a clone of the whole context per
             // step, and the premises were then only looked up again in the
-            // same context (`roadmap/scaling.md` cause 4).
+            // same context.
             let theorem = Theorem::new(wrap_proof_facts(
                 proposition,
                 &PureFactContext::new(),
@@ -5864,7 +6201,7 @@ pub fn prove_symbolic_program_function_execution_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_with_environment(
     state: ExecutionState,
     function: ProgramFunction,
@@ -5915,7 +6252,7 @@ pub fn prove_symbolic_program_function_execution_with_environment_and_budget(
     Some(path.theorem)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_paths(
     state: ExecutionState,
     function: ProgramFunction,
@@ -5933,7 +6270,7 @@ pub fn prove_symbolic_program_function_execution_paths(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_paths_with_budget(
     state: ExecutionState,
     function: ProgramFunction,
@@ -5952,7 +6289,7 @@ pub fn prove_symbolic_program_function_execution_paths_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_paths_with_environment(
     state: ExecutionState,
     function: ProgramFunction,
@@ -6035,7 +6372,19 @@ fn prove_symbolic_program_function_execution_paths_with_contract_resources(
             };
         }
     };
-    let paths = paths
+    let paths =
+        assemble_function_verification_paths(paths, &state, &function, &arguments, &assumptions);
+    SymbolicExecution { paths, limit: None }
+}
+
+fn assemble_function_verification_paths(
+    paths: Vec<super::primitives::FunctionPath>,
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+) -> Vec<SymbolicExecutionPath> {
+    paths
         .into_iter()
         .map(|path| {
             let effect_facts = memory_effect_execution_facts(&path.facts);
@@ -6045,12 +6394,12 @@ fn prove_symbolic_program_function_execution_paths_with_contract_resources(
             let proposition = Proposition::ProgramFunctionVerifies {
                 state: Box::new(state.clone()),
                 function: Box::new(function.clone()),
-                arguments: arguments.clone(),
+                arguments: arguments.to_vec(),
                 outcome: path.outcome,
             };
             let theorem = Theorem::new(wrap_proof_facts(
                 proposition,
-                &assumptions,
+                assumptions,
                 &facts,
                 &path.obligations,
             ));
@@ -6068,9 +6417,7 @@ fn prove_symbolic_program_function_execution_paths_with_contract_resources(
                 borrow_evidence: path.borrow_evidence,
             }
         })
-        .collect();
-
-    SymbolicExecution { paths, limit: None }
+        .collect()
 }
 
 #[cfg(test)]
@@ -6120,7 +6467,7 @@ pub fn prove_symbolic_program_function_verification_paths_with_environment_and_b
 
 /// Executes one whole-function judgment and retains its exact authority inputs
 /// together with the resulting frontier for later contract certification.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_checked_program_function_execution_with_environment(
     state: ExecutionState,
     function: ProgramFunction,
@@ -6298,7 +6645,7 @@ pub(in crate::kernel) fn proof_evidence_initial_state<'e>(
         | CheckedExecutionEvent::Context(_)
         | CheckedExecutionEvent::CompletedContext(_)
         | CheckedExecutionEvent::Call(_)
-        | CheckedExecutionEvent::LoopEntry { .. } => None,
+        | CheckedExecutionEvent::LoopEntry => None,
         CheckedExecutionEvent::AutomaticLifetimeEnd(end) => Some(end.before_state()),
         CheckedExecutionEvent::ViewRelease(release) => Some(release.before_state()),
         CheckedExecutionEvent::ResourceObservation(observation) => Some(observation.before_state()),
@@ -6370,7 +6717,7 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
                 }
                 CheckedExecutionEvent::Statement(_)
                 | CheckedExecutionEvent::RefutedFrontier(_)
-                | CheckedExecutionEvent::LoopEntry { .. }
+                | CheckedExecutionEvent::LoopEntry
                 | CheckedExecutionEvent::Call(_)
                 | CheckedExecutionEvent::Condition(_)
                 | CheckedExecutionEvent::ReturnProposition(_)
@@ -6392,6 +6739,11 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
     let mut covered = std::collections::BTreeMap::new();
     for trace in evidence {
         let mut path_partitions = std::collections::BTreeSet::new();
+        for cases in trace.joined_outcome_cases() {
+            if !collect(cases, &mut covered, &mut std::collections::BTreeSet::new()) {
+                return false;
+            }
+        }
         if !collect(trace.iter(), &mut covered, &mut path_partitions) {
             return false;
         }
@@ -6783,6 +7135,97 @@ mod proof_case_evidence_tests {
             1,
             "a rejected tree changes nothing"
         );
+        let rejoin = |corrupt, continuing| OutcomeEvidenceFork::Rejoin {
+            fork: Box::new(plan(corrupt)),
+            continuing,
+        };
+        let nested = |indices| OutcomeEvidenceFork::Rejoin {
+            fork: Box::new(OutcomeEvidenceFork::binary(
+                outer.clone(),
+                outer_facts.clone(),
+                [
+                    OutcomeEvidenceFork::Rejoin {
+                        fork: Box::new(OutcomeEvidenceFork::binary(
+                            inner.clone(),
+                            inner_facts.clone(),
+                            [OutcomeEvidenceFork::Keep, OutcomeEvidenceFork::Keep],
+                        )),
+                        continuing: indices,
+                    },
+                    OutcomeEvidenceFork::Keep,
+                ],
+            )),
+            continuing: vec![0, 1],
+        };
+        let mut sequential = core.clone();
+        for rejected in [
+            nested(vec![0, 0]),
+            OutcomeEvidenceFork::Sequence(vec![]),
+            OutcomeEvidenceFork::Sequence(vec![plan(false), OutcomeEvidenceFork::Keep]),
+            OutcomeEvidenceFork::Sequence(vec![nested(vec![0, 1]), plan(true)]),
+        ] {
+            assert!(sequential.fork_outcome_evidence(&[rejected]).is_err());
+            assert_eq!(sequential.execution_evidence.len(), 1);
+            assert_eq!(
+                sequential.execution_evidence[0]
+                    .joined_outcome_cases()
+                    .count(),
+                0
+            );
+        }
+        sequential
+            .fork_outcome_evidence(&[OutcomeEvidenceFork::Sequence(vec![
+                nested(vec![0, 1]),
+                OutcomeEvidenceFork::Keep,
+            ])])
+            .unwrap();
+        assert_eq!(sequential.execution_evidence.len(), 1);
+        assert_eq!(sequential.execution_evidence[0].len(), 0);
+        assert_eq!(
+            sequential.execution_evidence[0]
+                .joined_outcome_cases()
+                .count(),
+            4
+        );
+        assert!(proof_case_partitions_are_exhaustive(
+            sequential.execution_evidence.as_slice()
+        ));
+        let mut joined = core.clone();
+        assert!(
+            joined
+                .fork_outcome_evidence(&[rejoin(true, vec![1, 2])])
+                .is_err()
+        );
+        let mut sole = core.clone();
+        sole.fork_outcome_evidence(&[rejoin(false, vec![1])])
+            .unwrap();
+        assert_eq!(sole.execution_evidence.len(), 3);
+        assert_eq!(sole.execution_evidence[2].len(), 2);
+        assert!(proof_case_partitions_are_exhaustive(
+            sole.execution_evidence.as_slice()
+        ));
+        for leaves in [vec![], vec![1, 1], vec![1, 3], vec![2, 0]] {
+            assert!(
+                joined
+                    .fork_outcome_evidence(&[rejoin(false, leaves)])
+                    .is_err()
+            );
+        }
+        joined
+            .fork_outcome_evidence(&[rejoin(false, vec![1, 2])])
+            .unwrap();
+        let evidence = joined.execution_evidence.as_slice();
+        assert_eq!(evidence.len(), 2);
+        assert_eq!(evidence[0].len(), 2);
+        assert_eq!(
+            evidence[1].len(),
+            0,
+            "a shared path inherits no private assumptions"
+        );
+        assert!(proof_case_partitions_are_exhaustive(evidence));
+        assert!(!proof_case_partitions_are_exhaustive(&evidence[..1]));
+        assert!(!proof_case_partitions_are_exhaustive(&evidence[1..]));
+
         core.fork_outcome_evidence(&[plan(false)]).unwrap();
         assert_eq!(core.execution_evidence.len(), 3);
         assert_eq!(
@@ -6874,39 +7317,15 @@ fn checked_int32_reassociated_add_domain_as_written(
         }
     }
     let checks = |a: View<'_>, [b, c]: [View<'_>; 2]| {
-        let sum = match [a, b] {
-            [View::Old(a), View::Old(b)] => crate::kernel::SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::add(a.clone(), b.clone()),
-            ),
-            operands => {
-                let roots = operands.map(|operand| match operand {
-                    View::Shared(root) => root.clone(),
-                    View::Old(value) => crate::kernel::KernelTermImport::default()
-                        .machine(MachineIntegerType::Int32, value),
-                });
-                crate::kernel::SharedMachineIntegerTerm::from_shared(
-                    MachineIntegerType::Int32,
-                    crate::kernel::KernelTerm::machine_binary_shared(
-                        MachineIntegerType::Int32,
-                        MachineBinaryOp::Add,
-                        roots,
-                    ),
-                )
-                .unwrap_or_else(|| {
-                    // Opaque legacy families still use their existing producer
-                    // boundary until they acquire shared operand identities.
-                    crate::kernel::SharedMachineIntegerTerm::intern(
-                        MachineIntegerType::Int32,
-                        OldMachineTerm::add(
-                            a.retain(MachineIntegerType::Int32).value().clone(),
-                            b.retain(MachineIntegerType::Int32).value().clone(),
-                        ),
-                    )
-                })
-            }
-        };
-        [[a, b], [sum.operand_view(), c], [b, c]]
+        let ty = MachineIntegerType::Int32;
+        // Written inputs use the ordinary folding rules. A retained guard
+        // cites the original addition with its two selected producers.
+        let sum = KernelTerm::machine_binary_shared(
+            ty,
+            MachineBinaryOp::Add,
+            [a, b].map(|value| KernelTerm::retained_machine_operand(ty, value)),
+        );
+        [[a, b], [View::Shared(&sum), c], [b, c]]
             .into_iter()
             .all(|pair| {
                 [pair, [pair[1], pair[0]]].into_iter().any(|pair| {
@@ -7029,8 +7448,8 @@ pub(super) fn owned_quantity_nonnegative_claim(owned: &ResourceFact) -> Option<P
     let ResourceFact::Own(_, quantity) = owned else {
         return None;
     };
-    let zero = OldMachineTerm::constant(0);
-    let operands = [MachineOperandView::Old(&zero), quantity.operand_view()];
+    let zero = KernelTerm::int32_literal(0);
+    let operands = [MachineOperandView::Shared(&zero), quantity.operand_view()];
     let format = MachineIntegerType::Int32;
     let relation = CompareRelation::LessEqual;
     // A checked call is opaque to the signed order. Keep that exact call
@@ -7075,11 +7494,9 @@ pub(crate) fn population_observations_equal(left: &ExecutionState, right: &Execu
 
 #[cfg(test)]
 pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Theorem> {
-    let a_bits = OldMachineTerm::var(a);
-    let b_bits = OldMachineTerm::var(b);
-    let a_value = int32(a_bits.clone());
-    let b_value = int32(b_bits.clone());
-    let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let a_value = ProgramValue::int32_variable(a);
+    let b_value = ProgramValue::int32_variable(b);
+    let condition = program_max_lt_condition(a, b);
     let state = program_max_state(a_value, b_value.clone());
     let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), true);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
@@ -7111,11 +7528,9 @@ pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Th
 
 #[cfg(test)]
 pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option<Theorem> {
-    let a_bits = OldMachineTerm::var(a);
-    let b_bits = OldMachineTerm::var(b);
-    let a_value = int32(a_bits.clone());
-    let b_value = int32(b_bits.clone());
-    let condition = program_max_lt_condition(a_bits, b_bits);
+    let a_value = ProgramValue::int32_variable(a);
+    let b_value = ProgramValue::int32_variable(b);
+    let condition = program_max_lt_condition(a, b);
     let state = program_max_state(a_value.clone(), b_value);
     let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), false);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
@@ -7147,20 +7562,24 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
 
 /// Two signed int32 values are equal when the first is no greater than the
 /// second and is not strictly less than it.
-pub fn prove_int32_le_antisymmetric(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    let le_premise = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
-        true,
-    );
-    let reverse_le_premise = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(right.clone(), left.clone()),
-        true,
-    );
+pub fn prove_int32_le_antisymmetric(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    let less_equal = |operands| {
+        StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            operands,
+        )
+    };
+    let le_premise = Proposition::condition_is(less_equal([left, right]), true);
+    let reverse_le_premise = Proposition::condition_is(less_equal([right, left]), true);
     let conclusion = Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right],
+            [left, right],
         ),
         true,
     );
@@ -7182,7 +7601,7 @@ pub fn prove_population_member_count_zero(
     population_member_count_zero(state, name, arguments, assumptions)
 }
 
-pub(crate) fn population_member_count_zero(
+pub fn population_member_count_zero(
     state: &ExecutionState,
     name: &str,
     arguments: &[impl crate::kernel::functions::ContractArgumentValue],
@@ -7250,38 +7669,27 @@ fn shifted_fold_endpoint(
     format: MachineIntegerType,
     operation: MachineBinaryOp,
 ) -> SharedIntegerRangeEndpoint {
-    use crate::kernel::{KernelTermImport, MachineOperandView as V};
-    let one = match format {
-        MachineIntegerType::Int32 => OldMachineTerm::constant(1),
-        MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(1),
-        _ => unreachable!("machine fold endpoint format"),
-    };
+    assert!(
+        matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt64
+        ),
+        "machine fold endpoint format"
+    );
     let operand = endpoint.machine_operand().operand_view();
-    let root = match operand {
-        V::Old(term) => {
-            return SharedIntegerRangeEndpoint::intern(OldMachineTerm::machine_binary(
-                format,
-                operation,
-                term.clone(),
-                one,
-            ));
-        }
-        V::Shared(root) => root.with_machine_observation_type(format),
-    };
+    let root = KernelTerm::written_machine_operand_view(format, operand);
     // The native uint64 constructor reads constant arithmetic and casts;
     // int32 constructors read only literal roots. The shared constant reading
     // is cached with the syntax node, including unsuccessful readings.
     let root = if format == MachineIntegerType::UInt64 {
         operand
             .uint64_constant()
-            .map(|bits| {
-                KernelTermImport::default().machine(format, &OldMachineTerm::uint64_constant(bits))
-            })
+            .map(|bits| KernelTerm::machine_word(format, u128::from(bits)))
             .unwrap_or(root)
     } else {
         root
     };
-    let one = KernelTermImport::default().machine(format, &one);
+    let one = KernelTerm::machine_word(format, 1);
     let shifted = crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
         format, operation, root, one,
     )
@@ -7374,7 +7782,7 @@ pub fn prove_integer_range_fold_append(
                 CompareRelation::LessThan,
                 [
                     end.machine_operand().operand_view(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
                         i32::MAX as u32,
                     )),
                 ],
@@ -7413,8 +7821,9 @@ pub fn prove_integer_range_fold_append(
                 CompareRelation::LessThan,
                 [
                     end.machine_operand().operand_view(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                        u64::MAX,
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::machine_word(
+                        MachineIntegerType::UInt64,
+                        u128::from(u64::MAX),
                     )),
                 ],
             );
@@ -7673,7 +8082,7 @@ pub fn integer_range_fold_predecessor_application(
     };
     let mut arguments = applied.arguments().to_vec();
     arguments[position] = match arguments.get(position)? {
-        PureFunctionArgument::SharedMachine(endpoint)
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(endpoint))
             if matches!(
                 endpoint.ty(),
                 MachineIntegerType::Int32 | MachineIntegerType::UInt64
@@ -7681,10 +8090,7 @@ pub fn integer_range_fold_predecessor_application(
         {
             let format = endpoint.ty();
             let root = KernelTerm::retained_machine_operand(format, endpoint.operand_view());
-            let one = KernelTerm::retained_native_machine_operand(
-                format,
-                &crate::kernel::machine_integer::range::constant_word(format, &1.into()).unwrap(),
-            );
+            let one = KernelTerm::machine_word(format, 1);
             let operands = [root, one];
             let node = KernelTerm::machine_binary_shared(
                 format,
@@ -7694,25 +8100,7 @@ pub fn integer_range_fold_predecessor_application(
             let node = crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
                 &node, &operands,
             )?;
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::from_shared(
-                format, node,
-            )?)
-        }
-        PureFunctionArgument::Value(ProgramValue::Int32(endpoint)) => {
-            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::subtract(
-                MachineOperandView::Shared(endpoint.operand_root())
-                    .written_predicate_operand()
-                    .into_owned(),
-                OldMachineTerm::constant(1),
-            )))
-        }
-        PureFunctionArgument::Value(ProgramValue::UInt64(endpoint)) => {
-            let one = KernelTerm::machine_word(MachineIntegerType::UInt64, 1);
-            let previous = endpoint
-                .clone()
-                .operator_binary(MachineBinaryOp::Subtract, one)
-                .ok()?;
-            PureFunctionArgument::Value(ProgramValue::UInt64(previous))
+            PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(format, node)?)
         }
         PureFunctionArgument::Integer(endpoint) => {
             PureFunctionArgument::Integer(integer_fold_predecessor(endpoint.as_ref()).into())
@@ -7726,6 +8114,57 @@ pub fn integer_range_fold_predecessor_application(
             applied.declared().clone(),
         ),
     ))
+}
+
+#[test]
+fn fold_predecessors_keep_the_written_machine_producer_for_both_argument_forms() {
+    use crate::kernel::test_terms::{int32_literal, int32_value, uint64_value, uint64_var};
+    use MachineIntegerType::{Int32, UInt64};
+
+    let variable = uint64_var(Variable(45));
+    let difference = KernelTerm::machine_binary_shared(
+        UInt64,
+        MachineBinaryOp::Subtract,
+        [variable.clone(), KernelTerm::machine_word(UInt64, 1)],
+    );
+    for (format, root, boxed, expected) in [
+        (
+            Int32,
+            int32_literal(0),
+            int32_value(int32_literal(0)),
+            int32_literal(u32::MAX),
+        ),
+        (UInt64, variable.clone(), uint64_value(variable), difference),
+    ] {
+        for endpoint in [
+            PureFunctionArgument::from(boxed),
+            PureFunctionArgument::from(
+                SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
+            ),
+        ] {
+            let other = PureFunctionArgument::from(ProgramValue::bool_constant(true));
+            let whole = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+                "prefix".into(),
+                vec![other.clone(), endpoint],
+            ));
+            let prior = integer_range_fold_predecessor_application(&whole, 1).unwrap();
+            let IntegerTerm::PureFunctionApplication(call) = prior else {
+                panic!()
+            };
+            assert_eq!(call.name(), "prefix");
+            assert_eq!(call.arity(), 2);
+            assert_eq!(call.argument(0), &other);
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                call.argument(1)
+            else {
+                panic!()
+            };
+            assert_eq!(word.ty(), format);
+            assert_eq!(word.producer(), &expected);
+            assert!(integer_range_fold_predecessor_application(&whole, 0).is_none());
+            assert!(integer_range_fold_predecessor_application(&whole, 2).is_none());
+        }
+    }
 }
 
 /// A range-fold law restated over the terms a pure function's defining
@@ -7868,7 +8307,7 @@ pub fn prove_integer_range_fold_over_equal_terms(
 /// `requirements`, and every free bitvector variable of both is listed exactly
 /// once in `variables`. This is the sole constructor for authority that lets
 /// a Click pure theorem participate in whole-contract certification.
-pub(crate) fn prove_universally_quantified_pure_implication(
+pub fn prove_universally_quantified_pure_implication(
     requirements: Vec<Proposition>,
     conclusion: Proposition,
     variables: Vec<Variable>,
@@ -7926,7 +8365,7 @@ fn universally_close_pure_implication(
         });
     let binders = variables
         .into_iter()
-        .map(|var| (Default::default(), var, Sort::ProgramInt32))
+        .map(|var| (Default::default(), var, Sort::INT32))
         .collect::<Vec<_>>();
     let proposition = crate::kernel::quantifiers::close_foralls(&binders, &implication)?;
     Some(VerifiedPureTheorem {
@@ -7955,7 +8394,7 @@ pub fn program_function_contract_refinement_context(
     .ok()
 }
 
-pub(crate) enum ConcreteRefinementRefusal {
+pub enum ConcreteRefinementRefusal {
     MissingContract,
     InvalidContractArguments,
     MissingTarget,
@@ -7965,7 +8404,7 @@ pub(crate) enum ConcreteRefinementRefusal {
     ContextUnavailable,
 }
 
-pub(crate) fn program_function_contract_refinement_context_reporting(
+pub fn program_function_contract_refinement_context_reporting(
     environment: &ExecutionEnvironment,
     contract_name: &str,
     target_name: &str,
@@ -8056,19 +8495,19 @@ pub fn program_function_refines_function_contract(
     .map_err(ExecutionLimit::describe)
 }
 
-pub(crate) enum OverrideInterface<'a> {
+pub enum OverrideInterface<'a> {
     Named(&'a str),
     OnImplementation(&'a FunctionContract),
     Verified(&'a ProgramFunction),
 }
 
-pub(crate) enum OverrideRefusal {
+pub enum OverrideRefusal {
     InterfaceUnavailable,
     UnprovedRequirement(usize),
     Incompatible,
 }
 
-pub(crate) fn program_override_refinement_failure(
+pub fn program_override_refinement_failure(
     environment: &ExecutionEnvironment,
     interface: OverrideInterface<'_>,
     function: &ProgramFunction,
@@ -8151,7 +8590,7 @@ pub fn contract_refinement_context(
     )
 }
 
-pub(crate) fn contract_refinement_context_with_values(
+pub fn contract_refinement_context_with_values(
     environment: &ExecutionEnvironment,
     target_contract_name: &str,
     target_values: &[impl crate::kernel::functions::ContractArgumentValue],
@@ -8201,9 +8640,9 @@ pub fn program_function_contract_refinement_obligations(
     check_program_function_contract_refinement_obligations(context).ok()
 }
 
-pub(crate) use super::functions::ContractRefinementPreparationError;
+pub use super::functions::ContractRefinementPreparationError;
 
-pub(crate) fn check_program_function_contract_refinement_obligations(
+pub fn check_program_function_contract_refinement_obligations(
     context: &FunctionContractRefinementContext,
 ) -> Result<FunctionContractRefinementObligations, ContractRefinementPreparationError> {
     prepare_contract_refinement_obligations(context)
@@ -8222,7 +8661,7 @@ impl FunctionContractRefinementObligations {
 }
 
 /// Issues contract authority only from the exact closed ordinary proof obligation.
-pub(crate) fn prove_program_function_contract_refinement(
+pub fn prove_program_function_contract_refinement(
     obligations: &FunctionContractRefinementObligations,
     conclusion: Proposition,
     proof: &crate::kernel::proof::CheckedProposition,
@@ -8290,7 +8729,7 @@ pub(crate) fn prove_program_function_contract_refinement(
             crate::kernel::quantifiers::close_forall(
                 Default::default(),
                 *variable,
-                Sort::ProgramPointer(context.pointer.program_type()),
+                Sort::for_pointer(context.pointer.program_type(), None)?,
                 &Proposition::Implies(Box::new(premise), Box::new(conclusion)),
             )?
         }
@@ -8306,7 +8745,7 @@ mod contract_interface_identity;
 /// only extra inputs are source contracts for its last, arbitrary callback
 /// parameter. Its body must call precisely that parameter with every other
 /// parameter in order. No target-contract assumption authorizes this call.
-pub(crate) fn prove_executed_contract_refinement(
+pub fn prove_executed_contract_refinement(
     environment: &ExecutionEnvironment,
     sources: &[(&str, Vec<StoredProgramValue>)],
     target_name: &str,
@@ -8436,7 +8875,8 @@ pub(crate) fn prove_executed_contract_refinement(
             crate::kernel::quantifiers::close_forall(
                 Default::default(),
                 variable,
-                Sort::ProgramPointer(pointer.program_type()),
+                Sort::for_pointer(pointer.program_type(), None)
+                    .ok_or(ExecutedRefinementRefusal::ConclusionShape)?,
                 &implication,
             )
             .ok_or(ExecutedRefinementRefusal::ConclusionShape)?,
@@ -8446,7 +8886,7 @@ pub(crate) fn prove_executed_contract_refinement(
 
 /// Why a checked one-call wrapper does not establish a contract implication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExecutedRefinementRefusal {
+pub enum ExecutedRefinementRefusal {
     /// The target contract is not declared.
     MissingTarget,
     /// A source contract is not declared.
@@ -8588,7 +9028,7 @@ fn project_function_interface<'a>(
 /// call does. No target-contract assumption authorizes this call, and no
 /// source contract is quantified over: the source is the callee's own verified
 /// or explicitly external contract, already used by the checked call.
-pub(crate) fn prove_executed_concrete_contract_refinement(
+pub fn prove_executed_concrete_contract_refinement(
     environment: &ExecutionEnvironment,
     callee_name: &str,
     target_name: &str,
@@ -8657,86 +9097,6 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
     })
 }
 
-fn rewrite_int32_term_by_exact_equality(
-    term: &OldMachineTerm,
-    from: &OldMachineTerm,
-    to: &OldMachineTerm,
-) -> OldMachineTerm {
-    if term == from {
-        return to.clone();
-    }
-    let binary = |left: &OldMachineTerm, right: &OldMachineTerm| {
-        (
-            rewrite_int32_term_by_exact_equality(left, from, to),
-            rewrite_int32_term_by_exact_equality(right, from, to),
-        )
-    };
-    match term {
-        OldMachineTerm::SharedLeaf(_) => term.clone(),
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            ..
-        } => term.clone(),
-
-        binary_term!(Int32, Add, left, right) => {
-            let (left, right) = binary(left, right);
-            OldMachineTerm::add(left, right)
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            let (left, right) = binary(left, right);
-            OldMachineTerm::subtract(left, right)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => OldMachineTerm::If {
-            condition: condition.clone(),
-            then_term: Box::new(rewrite_int32_term_by_exact_equality(then_term, from, to)),
-            else_term: Box::new(rewrite_int32_term_by_exact_equality(else_term, from, to)),
-        },
-        OldMachineTerm::PureFunctionApplication { name, arguments } => {
-            OldMachineTerm::rebuild_pure_application(
-                name.clone(),
-                arguments
-                    .iter()
-                    .map(|argument| rewrite_int32_term_by_exact_equality(argument, from, to))
-                    .collect(),
-            )
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_)
-        | OldMachineTerm::AlgebraicMatch { .. } => term.clone(),
-        OldMachineTerm::RetainedLiteral(_)
-        | OldMachineTerm::RetainedVariable(_)
-        | OldMachineTerm::MemoryLoad(_, _, _)
-        | OldMachineTerm::IntegerAddress(_, _)
-        | cast_term!(Int64From32, _)
-        | cast_term!(Int64FromUInt32, _)
-        | cast_term!(UInt64From32, _)
-        | cast_term!(UInt32From64, _)
-        | cast_term!(UInt64FromInt32, _)
-        | cast_term!(UInt64FromInt64, _)
-        | crate::kernel::binary_wide_term!(..)
-        | OldMachineTerm::RangeFold { .. }
-        | OldMachineTerm::BoolCast { .. }
-        | OldMachineTerm::IntegerToMachine { .. } => term.clone(),
-        OldMachineTerm::RetainedUnary(unary) if unary.parts().0.format().bits() != 32 => {
-            term.clone()
-        }
-        term => match (term.as_binary(), term.as_unary()) {
-            (Some((op, left, right)), _) => op.build_raw(
-                rewrite_int32_term_by_exact_equality(left, from, to),
-                rewrite_int32_term_by_exact_equality(right, from, to),
-            ),
-            (_, Some((op, value))) => {
-                op.build_raw(rewrite_int32_term_by_exact_equality(value, from, to))
-            }
-            _ => unreachable!("every other variant has its own arm"),
-        },
-    }
-}
-
 /// Universally closes a pure int32 implication whose checked proof rewrote the
 /// conclusion by an explicit ordered list of int32 equalities.
 ///
@@ -8748,7 +9108,7 @@ fn rewrite_int32_term_by_exact_equality(
 /// the equality goal reached so far, and is applied in the supplied
 /// orientation. Reordering the list, dropping one, or naming an equality the
 /// requirements do not contain is therefore rejected.
-pub(crate) fn prove_universally_quantified_pure_implication_by_int32_rewrites(
+pub fn prove_universally_quantified_pure_implication_by_int32_rewrites(
     requirements: Vec<Proposition>,
     conclusion: Proposition,
     variables: Vec<Variable>,
@@ -8758,68 +9118,121 @@ pub(crate) fn prove_universally_quantified_pure_implication_by_int32_rewrites(
     if !checked_pure_implication_matches(&requirements, &conclusion, completion) {
         return None;
     }
+    fn equality(proposition: &Proposition) -> Option<[&KernelTerm; 2]> {
+        let Proposition::ConditionIs(condition, true) = proposition else {
+            return None;
+        };
+        let (
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            operands,
+        ) = condition.producer_view().comparison_roots()?
+        else {
+            return None;
+        };
+        Some(operands)
+    }
+
     let mut goal = conclusion.clone();
     for rewrite in rewrites {
         crate::kernel::proof::fact_reasoning::exactly_available_fact(&rewrite, &requirements)?;
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [from, to],
-            true,
-        ) = rewrite.written_machine_comparison()?
-        else {
-            return None;
-        };
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-            true,
-        ) = goal.written_machine_comparison()?
-        else {
-            return None;
-        };
-        let rewritten_left = rewrite_int32_term_by_exact_equality(left, from, to);
-        let rewritten_right = rewrite_int32_term_by_exact_equality(right, from, to);
-        if &rewritten_left == left && &rewritten_right == right {
+        let [from, to] = equality(&rewrite)?;
+        equality(&goal)?;
+        let mut step = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(from, to);
+        let next = step.proposition(&goal);
+        if step.refusal().is_some() || !step.changed || next == goal {
             return None;
         }
-        goal = Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&rewritten_left, &rewritten_right],
-            ),
-            true,
-        );
+        goal = next;
     }
     universally_close_pure_implication(requirements, conclusion, variables)
 }
 
+/// An operand's root at `format`, for a law that builds an operation over it.
+fn law_operand(format: MachineIntegerType, operand: MachineOperandView<'_>) -> KernelTerm {
+    KernelTerm::written_machine_operand_view(format, operand)
+}
+
+/// The exact Integer observation of a law's machine operand or operation.
+fn law_observation(format: MachineIntegerType, operand: MachineOperandView<'_>) -> IntegerTerm {
+    operand
+        .observe(format)
+        .expect("every machine bit pattern has an exact Integer interpretation")
+}
+
+/// The unfolded node `left op right` at `format`, as a law states it.
+fn law_node(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_binary_shared(format, op, [left.clone(), right.clone()])
+}
+
+/// `operand <= 65535` at an unsigned word format.
+fn uint16_field_bound(format: MachineIntegerType, operand: &KernelTerm) -> Proposition {
+    let bound = KernelTerm::machine_word(format, 65535);
+    let views = [
+        MachineOperandView::Shared(operand),
+        MachineOperandView::Shared(&bound),
+    ];
+    Proposition::condition_is(
+        match format {
+            MachineIntegerType::UInt64 => StoredConditionTerm::unsigned_word64_order_views(
+                CompareRelation::LessEqual,
+                views[0],
+                views[1],
+            ),
+            _ => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::UInt32,
+                CompareRelation::LessEqual,
+                views,
+            ),
+        },
+        true,
+    )
+}
+
 /// Observe unsigned machine division in Integer arithmetic. Both domains
 /// explicitly exclude a zero divisor; no no-wrap premise is needed.
-pub fn prove_uint32_divide_to_integer(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    prove_uint32_integer_division_bridge(left, right, false)
+pub fn prove_uint32_divide_to_integer(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, false)
 }
 
 /// Observe unsigned machine remainder in nonnegative Integer arithmetic.
-pub fn prove_uint32_remainder_to_integer(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    prove_uint32_integer_division_bridge(left, right, true)
+pub fn prove_uint32_remainder_to_integer(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, true)
 }
 
-fn prove_uint32_integer_division_bridge(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+/// `left / right` (or `%`) at an unsigned word format, observed exactly.
+/// The 32-bit operation is built as C arithmetic builds it; the 64-bit one
+/// is its written node.
+fn prove_unsigned_integer_division_bridge(
+    format: MachineIntegerType,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     remainder: bool,
 ) -> Theorem {
-    let observe = |value| {
-        IntegerTerm::from_machine(MachineIntegerType::UInt32, value)
-            .expect("every uint32 bit pattern has an unsigned Integer interpretation")
-    };
-    let dividend = observe(left.clone());
-    let divisor = observe(right.clone());
+    let dividend = law_observation(format, left);
+    let divisor = law_observation(format, right);
+    let zero = KernelTerm::machine_word(format, 0);
+    let zero = MachineOperandView::Shared(&zero);
     let native_nonzero = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(right.clone(), OldMachineTerm::constant(0)),
+        match format {
+            MachineIntegerType::UInt64 => StoredConditionTerm::word64_equal_views([right, zero]),
+            _ => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [right, zero],
+            ),
+        },
         false,
     );
     let integer_nonzero = Proposition::condition_is(
@@ -8827,20 +9240,30 @@ fn prove_uint32_integer_division_bridge(
             .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
         true,
     );
-    let (machine, exact) = if remainder {
-        (
-            OldMachineTerm::unsigned_remainder(left, right),
-            IntegerTerm::TruncatingRemainder(dividend.into(), divisor.into()),
-        )
+    let op = if remainder {
+        MachineBinaryOp::Remainder
     } else {
-        (
-            OldMachineTerm::unsigned_divide(left, right),
-            IntegerTerm::TruncatingQuotient(dividend.into(), divisor.into()),
-        )
+        MachineBinaryOp::Divide
+    };
+    let machine = match format {
+        MachineIntegerType::UInt64 => law_node(
+            format,
+            op,
+            &law_operand(format, left),
+            &law_operand(format, right),
+        ),
+        _ => KernelTerm::machine_binary_folded(format, op, [left, right]),
+    };
+    let exact = if remainder {
+        IntegerTerm::TruncatingRemainder(dividend.into(), divisor.into())
+    } else {
+        IntegerTerm::TruncatingQuotient(dividend.into(), divisor.into())
     };
     let conclusion = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::Equal
-            .written(observe(machine).into(), exact.into()),
+        crate::kernel::IntegerComparisonOperator::Equal.written(
+            law_observation(format, MachineOperandView::Shared(&machine)).into(),
+            exact.into(),
+        ),
         true,
     );
     implication([native_nonzero, integer_nonzero], conclusion)
@@ -8851,8 +9274,8 @@ fn prove_uint32_integer_division_bridge(
 /// disjoint, and the high shift must preserve all bits.
 pub fn prove_unsigned_pack_u16_to_integer(
     ty: MachineIntegerType,
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
 ) -> Option<Theorem> {
     prove_unsigned_pack_u16_in_order_to_integer(ty, low, high, false)
 }
@@ -8860,73 +9283,73 @@ pub fn prove_unsigned_pack_u16_to_integer(
 /// The same disjoint-field packing law for `(high << 16) | low`.
 pub fn prove_unsigned_pack_u16_high_first_to_integer(
     ty: MachineIntegerType,
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
 ) -> Option<Theorem> {
     prove_unsigned_pack_u16_in_order_to_integer(ty, low, high, true)
 }
 
+/// `high << 16` at an unsigned word format: the 32-bit node as written,
+/// and the 64-bit shift by an `int64` count as C arithmetic builds it.
+fn shifted_uint16_field(format: MachineIntegerType, high: &KernelTerm) -> KernelTerm {
+    match format {
+        MachineIntegerType::UInt64 => KernelTerm::machine_binary_folded(
+            format,
+            MachineBinaryOp::ShiftLeft,
+            [
+                MachineOperandView::Shared(high),
+                MachineOperandView::Shared(&KernelTerm::machine_word(
+                    MachineIntegerType::Int64,
+                    16,
+                )),
+            ],
+        ),
+        _ => law_node(
+            format,
+            MachineBinaryOp::ShiftLeft,
+            high,
+            &KernelTerm::machine_word(format, 16),
+        ),
+    }
+}
+
+/// `left | right` at an unsigned word format: the 32-bit node as written,
+/// and the 64-bit operation as C arithmetic builds it.
+fn packed_uint16_fields(
+    format: MachineIntegerType,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    match format {
+        MachineIntegerType::UInt64 => KernelTerm::machine_binary_folded(
+            format,
+            MachineBinaryOp::BitwiseOr,
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ],
+        ),
+        _ => law_node(format, MachineBinaryOp::BitwiseOr, left, right),
+    }
+}
+
 fn prove_unsigned_pack_u16_in_order_to_integer(
     ty: MachineIntegerType,
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
     high_first: bool,
 ) -> Option<Theorem> {
-    let (packed, low_bound, high_bound) = match ty {
-        MachineIntegerType::UInt32 => (
-            binary_node!(
-                UInt32,
-                BitwiseOr,
-                low.clone(),
-                binary_node!(
-                    UInt32,
-                    ShiftLeft,
-                    high.clone(),
-                    OldMachineTerm::uint32_constant(16),
-                ),
-            ),
-            StoredConditionTerm::unsigned_less_equal(low.clone(), OldMachineTerm::constant(65535)),
-            StoredConditionTerm::unsigned_less_equal(high.clone(), OldMachineTerm::constant(65535)),
-        ),
-        MachineIntegerType::UInt64 => (
-            OldMachineTerm::uint64_bitwise_or(
-                low.clone(),
-                OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
-            ),
-            StoredConditionTerm::uint64_less_equal(
-                low.clone(),
-                OldMachineTerm::uint64_constant(65535),
-            ),
-            StoredConditionTerm::uint64_less_equal(
-                high.clone(),
-                OldMachineTerm::uint64_constant(65535),
-            ),
-        ),
-        _ => return None,
-    };
+    if !matches!(ty, MachineIntegerType::UInt32 | MachineIntegerType::UInt64) {
+        return None;
+    }
+    let (low_root, high_root) = (law_operand(ty, low), law_operand(ty, high));
+    let shifted = shifted_uint16_field(ty, &high_root);
     let packed = if high_first {
-        match ty {
-            MachineIntegerType::UInt32 => binary_node!(
-                UInt32,
-                BitwiseOr,
-                binary_node!(
-                    UInt32,
-                    ShiftLeft,
-                    high.clone(),
-                    OldMachineTerm::uint32_constant(16),
-                ),
-                low.clone(),
-            ),
-            MachineIntegerType::UInt64 => OldMachineTerm::uint64_bitwise_or(
-                OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
-                low.clone(),
-            ),
-            _ => unreachable!("packing accepts unsigned word types"),
-        }
+        packed_uint16_fields(ty, &shifted, &low_root)
     } else {
-        packed
+        packed_uint16_fields(ty, &low_root, &shifted)
     };
-    let observe = |value| IntegerTerm::from_machine(ty, value);
+    let observe = |value: MachineOperandView<'_>| value.observe(ty);
     let exact = IntegerTerm::Add(
         observe(low)?.into(),
         IntegerTerm::Multiply(
@@ -8937,11 +9360,12 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
     );
     Some(implication(
         [
-            Proposition::condition_is(low_bound, true),
-            Proposition::condition_is(high_bound, true),
+            uint16_field_bound(ty, &low_root),
+            uint16_field_bound(ty, &high_root),
         ],
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal.condition(observe(packed)?, exact),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observe(MachineOperandView::Shared(&packed))?, exact),
             true,
         ),
     ))
@@ -8949,101 +9373,89 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
 
 /// Recover the low word of `(high << 16) | low` for two bounded uint16 fields.
 /// The bounds are part of the issued theorem, never inferred from its operands.
-pub fn prove_uint32_unpack_uint16_low(low: OldMachineTerm, high: OldMachineTerm) -> Theorem {
-    prove_uint32_unpack_uint16_word(low, high, false)
+pub fn prove_uint32_unpack_uint16_low(
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_unpack_uint16_word(MachineIntegerType::UInt32, low, high, false)
 }
 
 /// Recover the high word using an unsigned (logical) right shift and mask.
-pub fn prove_uint32_unpack_uint16_high(low: OldMachineTerm, high: OldMachineTerm) -> Theorem {
-    prove_uint32_unpack_uint16_word(low, high, true)
+pub fn prove_uint32_unpack_uint16_high(
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_unpack_uint16_word(MachineIntegerType::UInt32, low, high, true)
 }
 
-fn prove_uint32_unpack_uint16_word(
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+/// Recover a bounded uint16 field from its packing at an unsigned word
+/// format. Each bound confines the field to 16 bits. Shifting high left 16
+/// then ORing low puts the fields in disjoint halves without discarding high
+/// bits. Masking selects the low half; logically shifting right first selects
+/// the high half, including when the packed word's sign bit is set. The
+/// 32-bit law packs `(high << 16) | low` as written; the 64-bit law is the
+/// LP64 C expression `low | (high << 16)`.
+fn prove_unsigned_unpack_uint16_word(
+    format: MachineIntegerType,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
     high_word: bool,
 ) -> Theorem {
-    // Each bound confines the field to 16 bits. Shifting high left 16 then
-    // ORing low puts the fields in disjoint halves without discarding high
-    // bits. Masking selects the low half; logically shifting right first
-    // selects the high half, including when the packed word's sign bit is set.
-    let packed = binary_node!(
-        UInt32,
-        BitwiseOr,
-        binary_node!(
-            UInt32,
-            ShiftLeft,
-            high.clone(),
-            OldMachineTerm::uint32_constant(16)
+    let (low_root, high_root) = (law_operand(format, low), law_operand(format, high));
+    let shifted = shifted_uint16_field(format, &high_root);
+    let wide = format == MachineIntegerType::UInt64;
+    let packed = if wide {
+        packed_uint16_fields(format, &low_root, &shifted)
+    } else {
+        packed_uint16_fields(format, &shifted, &low_root)
+    };
+    let count = KernelTerm::machine_word(
+        if wide {
+            MachineIntegerType::Int64
+        } else {
+            format
+        },
+        16,
+    );
+    let mask = KernelTerm::machine_word(format, 65535);
+    let operation = |op, left: &KernelTerm, right: &KernelTerm| {
+        if wide {
+            KernelTerm::machine_binary_folded(
+                format,
+                op,
+                [
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                ],
+            )
+        } else {
+            law_node(format, op, left, right)
+        }
+    };
+    let selected = if high_word {
+        operation(MachineBinaryOp::ShiftRight, &packed, &count)
+    } else {
+        packed
+    };
+    let extracted = operation(MachineBinaryOp::BitwiseAnd, &selected, &mask);
+    let exact = if high_word { &high_root } else { &low_root };
+    let views = [
+        MachineOperandView::Shared(&extracted),
+        MachineOperandView::Shared(exact),
+    ];
+    implication(
+        [
+            uint16_field_bound(format, &low_root),
+            uint16_field_bound(format, &high_root),
+        ],
+        Proposition::condition_is(
+            if wide {
+                StoredConditionTerm::word64_equal_views(views)
+            } else {
+                StoredConditionTerm::word32_compare_views(format, CompareRelation::Equal, views)
+            },
+            true,
         ),
-        low.clone(),
-    );
-    let selected = if high_word {
-        binary_node!(
-            UInt32,
-            ShiftRight,
-            packed,
-            OldMachineTerm::uint32_constant(16)
-        )
-    } else {
-        packed
-    };
-    let extracted = binary_node!(
-        UInt32,
-        BitwiseAnd,
-        selected,
-        OldMachineTerm::uint32_constant(65535)
-    );
-    let exact = if high_word { high.clone() } else { low.clone() };
-    implication(
-        [
-            Proposition::condition_is(
-                StoredConditionTerm::unsigned_less_equal(low, OldMachineTerm::constant(65535)),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::unsigned_less_equal(high, OldMachineTerm::constant(65535)),
-                true,
-            ),
-        ],
-        Proposition::condition_is(StoredConditionTerm::uint32_equal(extracted, exact), true),
-    )
-}
-
-/// Recover a bounded uint16 field from the LP64 C packing expression.
-/// Both bounds are necessary: no operand may overlap the other field.
-fn prove_uint64_unpack_uint16_word(
-    low: OldMachineTerm,
-    high: OldMachineTerm,
-    high_word: bool,
-) -> Theorem {
-    let packed = OldMachineTerm::uint64_bitwise_or(
-        low.clone(),
-        OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
-    );
-    let selected = if high_word {
-        OldMachineTerm::uint64_logical_shift_right(packed, OldMachineTerm::int64_constant(16))
-    } else {
-        packed
-    };
-    let extracted =
-        OldMachineTerm::uint64_bitwise_and(selected, OldMachineTerm::uint64_constant(65535));
-    let exact = if high_word { high.clone() } else { low.clone() };
-    implication(
-        [
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(low, OldMachineTerm::uint64_constant(65535)),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(
-                    high,
-                    OldMachineTerm::uint64_constant(65535),
-                ),
-                true,
-            ),
-        ],
-        Proposition::condition_is(StoredConditionTerm::uint64_equal(extracted, exact), true),
     )
 }
 
@@ -9052,94 +9464,78 @@ fn prove_uint64_unpack_uint16_word(
 /// in both evaluation domains, but impose no bound on the dividend.
 pub fn prove_uint64_integer_bridge(
     name: &str,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> Option<Theorem> {
-    if name == "click::integer::uint64_pack_uint16_to_integer" {
-        return prove_unsigned_pack_u16_to_integer(MachineIntegerType::UInt64, left, right);
-    }
-    if matches!(
-        name,
-        "click::integer::uint64_unpack_uint16_low" | "click::integer::uint64_unpack_uint16_high"
-    ) {
-        return Some(prove_uint64_unpack_uint16_word(
+    let uint64 = MachineIntegerType::UInt64;
+    match name {
+        "click::integer::uint64_pack_uint16_to_integer" => {
+            prove_unsigned_pack_u16_to_integer(uint64, left, right)
+        }
+        "click::integer::uint64_unpack_uint16_low"
+        | "click::integer::uint64_unpack_uint16_high" => Some(prove_unsigned_unpack_uint16_word(
+            uint64,
             left,
             right,
             name == "click::integer::uint64_unpack_uint16_high",
-        ));
-    }
-    if !matches!(
-        name,
-        "click::integer::uint64_divide_to_integer" | "click::integer::uint64_remainder_to_integer"
-    ) {
-        return None;
-    }
-    let observe = |value| {
-        IntegerTerm::from_machine(MachineIntegerType::UInt64, value)
-            .expect("every uint64 bit pattern has an unsigned Integer interpretation")
-    };
-    let a = observe(left.clone());
-    let b = observe(right.clone());
-    let native_nonzero = Proposition::condition_is(
-        StoredConditionTerm::uint64_equal(right.clone(), OldMachineTerm::uint64_constant(0)),
-        false,
-    );
-    let integer_nonzero = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::NotEqual
-            .condition(b.clone(), IntegerTerm::constant_i64(0)),
-        true,
-    );
-    let (machine, exact) = if name == "click::integer::uint64_divide_to_integer" {
-        (
-            OldMachineTerm::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Divide,
+        )),
+        "click::integer::uint64_divide_to_integer"
+        | "click::integer::uint64_remainder_to_integer" => {
+            Some(prove_unsigned_integer_division_bridge(
+                uint64,
                 left,
                 right,
-            ),
-            IntegerTerm::TruncatingQuotient(a.into(), b.into()),
-        )
-    } else {
-        (
-            OldMachineTerm::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Remainder,
-                left,
-                right,
-            ),
-            IntegerTerm::TruncatingRemainder(a.into(), b.into()),
-        )
-    };
-    let conclusion = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::Equal
-            .written(observe(machine).into(), exact.into()),
-        true,
-    );
-    Some(implication([native_nonzero, integer_nonzero], conclusion))
+                name == "click::integer::uint64_remainder_to_integer",
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// Exact mathematical remainder of a defined signed 32-bit operation.
 /// Both zero division and MIN / -1 are excluded by the native definedness
 /// premise, even though mathematical remainder itself has no overflow.
-pub fn prove_int32_remainder_to_integer(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    let observe = |value| {
-        IntegerTerm::from_machine(MachineIntegerType::Int32, value)
-            .expect("typed operands have exact Integer interpretations")
-    };
-    let native_defined =
-        Proposition::signed_division_defined(MachineIntegerType::Int32, &left, &right);
+pub fn prove_int32_remainder_to_integer(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    let int32 = MachineIntegerType::Int32;
+    let zero = KernelTerm::int32_literal(0);
+    let native_defined = Proposition::And(
+        Box::new(Proposition::condition_is(
+            StoredConditionTerm::machine_compare_views(
+                int32,
+                CompareRelation::Equal,
+                [right, MachineOperandView::Shared(&zero)],
+            ),
+            false,
+        )),
+        Box::new(Proposition::signed_division_exclusion_views(
+            int32, left, right,
+        )),
+    );
     let integer_nonzero = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::NotEqual
-            .condition(observe(right.clone()), IntegerTerm::constant_i64(0)),
+            .condition(law_observation(int32, right), IntegerTerm::constant_i64(0)),
         true,
     );
-    let exact = IntegerTerm::truncating_remainder(observe(left.clone()), observe(right.clone()));
-    let machine = binary_node!(Int32, Remainder, left, right);
+    let exact = IntegerTerm::truncating_remainder(
+        law_observation(int32, left),
+        law_observation(int32, right),
+    );
+    let machine = law_node(
+        int32,
+        MachineBinaryOp::Remainder,
+        &law_operand(int32, left),
+        &law_operand(int32, right),
+    );
     implication(
         [native_defined, integer_nonzero],
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal
-                .written(observe(machine).into(), exact.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(
+                law_observation(int32, MachineOperandView::Shared(&machine)).into(),
+                exact.into(),
+            ),
             true,
         ),
     )
@@ -9183,104 +9579,137 @@ fn uint32_transitivity(
 /// Unsigned non-strict order followed by strict order is strict order.
 #[cfg(test)]
 pub fn prove_uint32_le_lt_transitive(
-    first: OldMachineTerm,
-    middle: OldMachineTerm,
-    last: OldMachineTerm,
+    first: KernelTerm,
+    middle: KernelTerm,
+    last: KernelTerm,
 ) -> Theorem {
+    use crate::kernel::test_terms::conditions;
     uint32_transitivity(
-        StoredConditionTerm::unsigned_less_equal(first.clone(), middle.clone()),
-        StoredConditionTerm::unsigned_less_than(middle, last.clone()),
-        StoredConditionTerm::unsigned_less_than(first, last),
+        conditions::unsigned_less_equal(first.clone(), middle.clone()),
+        conditions::unsigned_less_than(middle, last.clone()),
+        conditions::unsigned_less_than(first, last),
     )
 }
 
 /// `lower < greater` and `greater > lower` are one uint32 order.
 #[cfg(test)]
-pub fn prove_uint32_lt_implies_reversed_gt(
-    lower: OldMachineTerm,
-    greater: OldMachineTerm,
-) -> Theorem {
+pub fn prove_uint32_lt_implies_reversed_gt(lower: KernelTerm, greater: KernelTerm) -> Theorem {
+    use crate::kernel::test_terms::conditions;
     uint32_implication(
-        StoredConditionTerm::unsigned_less_than(lower.clone(), greater.clone()),
-        StoredConditionTerm::unsigned_greater_than(greater, lower),
+        conditions::unsigned_less_than(lower.clone(), greater.clone()),
+        conditions::unsigned_greater_than(greater, lower),
     )
 }
 
 /// `greater >= lower` and `lower <= greater` are one uint32 order.
 #[cfg(test)]
-pub fn prove_uint32_ge_implies_reversed_le(
-    greater: OldMachineTerm,
-    lower: OldMachineTerm,
-) -> Theorem {
+pub fn prove_uint32_ge_implies_reversed_le(greater: KernelTerm, lower: KernelTerm) -> Theorem {
+    use crate::kernel::test_terms::conditions;
     uint32_implication(
-        StoredConditionTerm::unsigned_greater_equal(greater.clone(), lower.clone()),
-        StoredConditionTerm::unsigned_less_equal(lower, greater),
+        conditions::unsigned_greater_equal(greater.clone(), lower.clone()),
+        conditions::unsigned_less_equal(lower, greater),
     )
 }
 
 #[cfg(test)]
 mod retained_fold_law_tests {
     use super::*;
-    use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, VerificationSession,
-    };
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, VerificationSession};
 
-    fn endpoint(native: &OldMachineTerm) -> SharedIntegerRangeEndpoint {
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, native)
-            .unwrap();
-        SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0))
-            .with_shared_operand(root)
-            .unwrap()
+    /// The fold endpoint holding `root`, observed at the endpoint's `int32`
+    /// carrier.
+    fn endpoint(root: KernelTerm) -> SharedIntegerRangeEndpoint {
+        SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::machine_literal(
+            MachineIntegerType::Int32,
+            0,
+        ))
+        .unwrap()
+        .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
+        .unwrap()
     }
 
     #[test]
-    fn retained_endpoint_shifts_match_the_existing_word_constructors() {
+    fn retained_endpoint_shifts_fold_literal_arithmetic() {
+        use crate::kernel::test_terms::{binary, machine_literal, machine_variable};
+        use MachineBinaryOp::{Add, Subtract};
         let _session = VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let constant = |n| {
-                if format == MachineIntegerType::Int32 {
-                    OldMachineTerm::constant(n as u32)
-                } else {
-                    OldMachineTerm::uint64_constant(n)
-                }
-            };
-            let x = OldMachineTerm::var(Variable(1005000));
-            let raw = |op, a, b| OldMachineTerm::written_binary(format, op, a, b);
+            let max = u128::from(if format == MachineIntegerType::Int32 {
+                u64::from(u32::MAX)
+            } else {
+                u64::MAX
+            });
+            let constant = |bits: u128| machine_literal(format, bits);
+            let x = machine_variable(format, Variable(1005000));
+            let raw = |op, a, b| binary(format, op, a, b);
+            let one = || constant(1);
+            // Each endpoint, then the endpoint one after and one before it.
             let mut cases = vec![
-                x.clone(),
-                constant(0),
-                constant(1),
-                constant(u64::MAX),
-                raw(MachineBinaryOp::Add, x.clone(), constant(1)),
-                raw(MachineBinaryOp::Add, constant(1), x.clone()),
-                raw(MachineBinaryOp::Subtract, x, constant(1)),
-                raw(MachineBinaryOp::Add, constant(2), constant(3)),
+                (
+                    x.clone(),
+                    raw(Add, x.clone(), one()),
+                    raw(Subtract, x.clone(), one()),
+                ),
+                (constant(0), constant(1), constant(max)),
+                (constant(1), constant(2), constant(0)),
+                (constant(max), constant(0), constant(max - 1)),
+                (
+                    raw(Add, x.clone(), one()),
+                    raw(Add, raw(Add, x.clone(), one()), one()),
+                    x.clone(),
+                ),
+                (
+                    raw(Add, one(), x.clone()),
+                    raw(Add, raw(Add, one(), x.clone()), one()),
+                    // `int32` subtraction cancels the leading literal too.
+                    if format == MachineIntegerType::Int32 {
+                        x.clone()
+                    } else {
+                        raw(Subtract, raw(Add, one(), x.clone()), one())
+                    },
+                ),
+                (
+                    raw(Subtract, x.clone(), one()),
+                    x.clone(),
+                    raw(Subtract, raw(Subtract, x.clone(), one()), one()),
+                ),
+                // `uint64` reads the constant arithmetic; `int32` reads only
+                // literal roots, so the unfolded sum keeps its node.
+                if format == MachineIntegerType::UInt64 {
+                    (raw(Add, constant(2), constant(3)), constant(6), constant(4))
+                } else {
+                    let sum = raw(Add, constant(2), constant(3));
+                    (
+                        sum.clone(),
+                        raw(Add, sum.clone(), one()),
+                        raw(Subtract, sum, one()),
+                    )
+                },
             ];
             if format == MachineIntegerType::UInt64 {
-                cases.push(OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: MachineIntegerType::Int32,
-                    to: format,
-                    value: Box::new(OldMachineTerm::constant(7)),
-                });
+                // A retained conversion node is not a literal root: the
+                // shift keeps it as the operand.
+                let cast = KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    MachineIntegerType::Int32,
+                    format,
+                    machine_literal(MachineIntegerType::Int32, 7),
+                );
+                cases.push((
+                    cast.clone(),
+                    raw(Add, cast.clone(), one()),
+                    raw(Subtract, cast, one()),
+                ));
             }
-            for native in cases {
-                for operation in [MachineBinaryOp::Add, MachineBinaryOp::Subtract] {
-                    let end = endpoint(&native);
+            for (case, (start, after, before)) in cases.into_iter().enumerate() {
+                for (operation, expected) in [(Add, after.clone()), (Subtract, before.clone())] {
+                    let end = endpoint(start.clone());
                     let exports = KernelTermExport::machine_export_count();
                     let shifted = shifted_fold_endpoint(&end, format, operation);
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    let expected = OldMachineTerm::machine_binary(
-                        format,
-                        operation,
-                        native.clone(),
-                        constant(1),
-                    );
-                    assert_eq!(
-                        shifted.value(),
-                        &expected,
-                        "{format:?} {operation:?}: {native:?}"
+                    assert!(
+                        shifted == endpoint(expected.clone()),
+                        "{format:?} {operation:?}: case {case}"
                     );
                 }
             }
@@ -9307,7 +9736,7 @@ mod retained_lowering_result_tests {
             vec![],
         );
         let quantity = StoredMachineTerm::from_root(count.clone()).unwrap();
-        let owned = ResourceFact::own_quantity_stored(
+        let owned = ResourceFact::own_quantity(
             ResourceFact::own_token("ticket".into(), vec![])
                 .resource()
                 .clone(),

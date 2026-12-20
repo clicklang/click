@@ -9,11 +9,15 @@ fn exact_materialization_work_scales_near_linearly_with_chain_length() {
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|length| {
+            let _session = crate::kernel::VerificationSession::enter();
             let chain = load_chain(length, 23);
+            let exports = KernelTermExport::machine_export_count();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                exact_materialized_load_fixed_point(&chain)
+                exact_materialized_load_fixed_point(chain.clone())
             });
-            assert_eq!(result, OldMachineTerm::constant(23));
+            assert_eq!(result, roots::int32_literal(23));
+            assert!(!chain.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(work > 0);
             (length, work)
         })
@@ -30,12 +34,7 @@ fn exact_materialization_work_scales_near_linearly_with_chain_length() {
 fn retained_materialization_equality_keeps_growing_indices_shared() {
     use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp};
     let format = MachineIntegerType::Int32;
-    let root = |v| {
-        KernelTerm::retained_machine_operand(
-            format,
-            MachineOperandView::Old(&OldMachineTerm::var(Variable(v))),
-        )
-    };
+    let root = roots::int32_variable;
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();

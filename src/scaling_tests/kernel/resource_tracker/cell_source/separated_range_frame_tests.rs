@@ -3,7 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms::{binary_root, conditions, int32_var};
 
 #[test]
 fn model_start_membership_ignores_unrelated_order_bounds() {
@@ -19,24 +19,21 @@ fn model_start_membership_ignores_unrelated_order_bounds() {
             _ => unreachable!(),
         };
         for extra in 0..size {
-            let noise = OldMachineTerm::var(Variable(9_949_000 + extra));
+            let noise = int32_var(Variable(9_949_000 + extra));
+            let (start, end) = range.retained_bounds();
+            let [start, end] =
+                [start, end].map(|bound| bound.root().expect("a rooted bound").clone());
             context = context
-                .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(range.start().clone(), noise.clone()),
-                    true,
-                )
-                .assume_condition_field(
-                    StoredConditionTerm::signed_less_than(noise, range.end().clone()),
-                    true,
-                );
+                .assume_condition_field(conditions::signed_less_equal(start, noise.clone()), true)
+                .assume_condition_field(conditions::signed_less_than(noise, end), true);
         }
-        let index = binary_node!(
+        let index = binary_root!(
             Int32,
             Add,
-            OldMachineTerm::var(Variable(9_941_002)),
-            OldMachineTerm::var(Variable(9_941_004)),
+            int32_var(Variable(9_941_002)),
+            int32_var(Variable(9_941_004)),
         );
-        let access = data.offset_by_elements(index, 4);
+        let access = data.offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
         PureFactContext::reset_exact_order_evidence_visits();
         let (membership, work) = crate::instrumentation::measure_deterministic_work(|| {
             PointerInRangeEvidence::for_pointer(&access, &range, &context)

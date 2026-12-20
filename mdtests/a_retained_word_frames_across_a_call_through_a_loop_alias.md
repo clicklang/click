@@ -114,7 +114,7 @@ void probe(struct node* g, struct node* n) {
                         loop(0).statement(4).footprint, memory(n->word)));
                     have n->word == at(before_call, n->word) by {
                         have n->word == at(before_call, n->word) by {
-                            preserve(memory(n->word), loop(0).statement(4));
+                            close();
                         }
                         close();
                     }

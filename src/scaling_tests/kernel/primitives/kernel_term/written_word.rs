@@ -1,29 +1,59 @@
 use super::*;
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+use crate::kernel::test_terms as roots;
+
+/// Both slots of a call point to the same child. Computing the written key
+/// must not recursively reselect every path through this shared graph.
+#[test]
+fn mixed_call_keys_admit_each_shared_uint64_producer_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for depth in [4usize, 32, 256] {
+        let mut levels = vec![roots::uint64_literal(depth as u64)];
+        for _ in 0..depth {
+            let child = levels.last().unwrap();
+            levels.push(KernelTerm::fixture_call(
+                KernelType::Program(ProgramType::UInt64),
+                "pair".into(),
+                vec![child.clone(), child.clone()],
+            ));
+        }
+        let exports = KernelTermExport::machine_export_count();
+        let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+            levels.last().unwrap().exact_written_scalar_atom()
+        });
+        assert!(matches!(key, Some(ExactWrittenKey::MixedCall(_))));
+        assert!(
+            work >= depth && work <= depth * 8 + 24,
+            "depth {depth}: {work}"
+        );
+        assert!(
+            levels
+                .iter()
+                .all(|root| !root.has_cached_native_argument() && !root.has_cached_machine_leaf())
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
 
 #[test]
 fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold() {
     let _session = crate::kernel::VerificationSession::enter();
     let x = Variable(997550);
     for arity in [2, 64, 1024] {
-        let variables = || (0..arity).map(|i| OldMachineTerm::var(Variable(998000 + i as u64)));
-        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
-            name: name.into(),
-            arguments,
+        let variable = |id| WrittenWordSlot::rewritten_argument(roots::int32_var(id)).unwrap();
+        let slots = || {
+            let large = WrittenWordSlot::untyped_call(
+                "large".into(),
+                (0..arity).map(|i| variable(Variable(998000 + i as u64))),
+            );
+            [WrittenWordSlot::untyped_call(
+                "g".into(),
+                [variable(x), large],
+            )]
         };
-        let written = call(
-            "f",
-            vec![call(
-                "g",
-                vec![OldMachineTerm::var(x), call("large", variables().collect())],
-            )],
-        );
-        let root =
-            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, written.clone());
-        let KernelTermNode::WrittenMachine(KernelWrittenMachine {
-            source: WrittenMachineSource::Expression(value),
-            ..
-        }) = root.node()
+        let root = KernelTerm::written_word_call(MachineIntegerType::UInt8, "f".into(), slots());
+        let KernelTermNode::WrittenMachine(KernelWrittenMachine { source: value, .. }) =
+            root.node()
         else {
             panic!("written f")
         };
@@ -41,9 +71,9 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
             panic!("ordered arguments of g")
         };
         let assert_cold_calls = || {
-            assert!(f.native.get().is_none());
-            assert!(g.native.get().is_none());
-            assert!(large.native.get().is_none());
+            assert!(!f.has_native_output());
+            assert!(!g.has_native_output());
+            assert!(!large.has_native_output());
             assert!(large.slots.iter().all(
                 |slot| matches!(slot, WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(_), word) if word.get().is_none())
             ));
@@ -77,11 +107,17 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
 
         assert_eq!(
             root.scalar_storage_key(),
-            ScalarStorageKey::native(&written)
+            ScalarStorageKey::for_written_call("f", &slots())
         );
         assert_cold_calls();
-        assert_eq!(root.retained_machine_input(), Some(&written));
-        assert!(f.native.get().is_some());
+        let reopened = root.opened_written_machine().unwrap();
+        let (name, args) = reopened.node().written_word_slots().unwrap();
+        assert_eq!(name, "f");
+        assert!(std::ptr::eq(args, f.slots.as_ref()));
+        assert_eq!(reopened.scalar_storage_key(), root.scalar_storage_key());
+        assert!(!reopened.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_cold_calls();
     }
 }
 
@@ -187,8 +223,7 @@ fn written_address_leaves_keep_their_object_class() {
 #[test]
 fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
     use crate::kernel::{
-        AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
-        KernelMatch, ProgramType,
+        AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch, ProgramType,
     };
     use std::hash::{Hash, Hasher};
     /// Counts the bytes a key writes: its hashing work.
@@ -201,7 +236,7 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
             self.0 += bytes.len();
         }
     }
-    let match_word = |size: u64, variant: &str| {
+    let scrutinee = |size: u64| {
         let field = |index: u64| {
             AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(
                 988_000 + index,
@@ -216,40 +251,38 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
             variant: "Arm".into(),
             fields: (0..size).map(field).collect(),
         };
-        OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(scrutinee),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: variant.into(),
-                bindings: vec![],
-                body: OldMachineTerm::var(Variable(987_999)),
-                binding_names: Default::default(),
-            }],
-        }
+        scrutinee
     };
+    let format = MachineIntegerType::UInt64;
     let (mut builds, mut hashes) = (Vec::new(), Vec::new());
     for size in [4, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = match_word(size, "Arm");
-        let (first, build) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word)
-        });
-        // Another native copy of the same match is the same leaf; another
-        // arm variant is another leaf.
-        let again = KernelTerm::owned_written_machine_operand(
-            MachineIntegerType::UInt64,
-            match_word(size, "Arm"),
-        );
+        let body = crate::kernel::test_terms::machine_variable(format, Variable(987_999));
+        let import = |value, variant| {
+            let slot = crate::kernel::WrittenWordSlot::fixture_match_arm(
+                value,
+                variant,
+                vec![],
+                Default::default(),
+                body.clone(),
+            );
+            KernelTerm::from_written_word_slot(format, slot)
+        };
+        // Allocate fields outside the measurement, keeping the import and key construction inside.
+        let value = scrutinee(size);
+        let (first, build) =
+            crate::instrumentation::measure_deterministic_work(|| import(value, "Arm"));
+        let again = import(scrutinee(size), "Arm");
         assert_eq!(first, again);
-        let other = KernelTerm::owned_written_machine_operand(
-            MachineIntegerType::UInt64,
-            match_word(size, "Other"),
-        );
+        let other = import(scrutinee(size), "Other");
         assert_ne!(first, other);
         let KernelTermNode::WrittenMachine(leaf) = first.node() else {
             panic!("written match leaf")
         };
         let mut bytes = Bytes(0);
         leaf.hash(&mut bytes);
+        assert!(!first.has_exported_machine_leaf());
+        assert!(!other.has_exported_machine_leaf());
         builds.push(build);
         hashes.push(bytes.0);
     }
@@ -266,4 +299,40 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
             .all(|pair| pair[1] <= pair[0] * 4 * 2 + 100),
         "{builds:?}"
     );
+}
+
+#[test]
+fn building_nested_casts_visits_each_operand_once() {
+    use MachineIntegerType::{Int32, UInt64};
+    let mut samples = Vec::new();
+    for depth in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let input = crate::kernel::test_terms::int32_variable(997668);
+        let exports = KernelTermExport::machine_export_count();
+        let (root, work) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..depth).fold(input.clone(), |root, _| {
+                let wide = KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    Int32,
+                    UInt64,
+                    root,
+                );
+                KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, UInt64, Int32, wide)
+            })
+        });
+        let mut word = &root;
+        for _ in 0..2 * depth {
+            let KernelTermNode::MachineCast { operand, .. } = word.node() else {
+                panic!("retained cast");
+            };
+            word = operand;
+        }
+        assert_eq!(word, &input);
+        assert!(!root.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 5 * pair[0], "{samples:?}");
+    }
 }

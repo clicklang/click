@@ -1,10 +1,11 @@
+use crate::kernel::test_terms as t;
 // Scaling tests of `src/surface/tests/surface_syntax.rs`: deterministic work measured at several
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn integer_symbolic_aliases_keep_simple_verification_bounded() {
@@ -192,17 +193,18 @@ fn qualified_storage_source_index_preserves_forks_and_scales() {
             right: current_int(index),
         };
         let kernel = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                &OldMachineTerm::read_named(
+                &t::machine_read(
+                    MachineIntegerType::Int64,
                     crate::kernel::ProgramPoint::at(
                         &(crate::kernel::intern_memory(SymbolicMemory::new())),
                     ),
-                    Box::new(pointer.clone()),
+                    pointer.clone(),
                     crate::kernel::LoadKind::Int32,
                 ),
-                &OldMachineTerm::uint64_constant(u64::from(index)),
+                &t::int64_literal(i64::from(index)),
             ),
             true,
         );
@@ -284,4 +286,36 @@ fn requirement_spelling_selects_one_recorded_enclosing_clause() {
         work.push(cost);
     }
     assert!(work.iter().all(|cost| *cost == work[0]), "{work:?}");
+}
+
+#[test]
+fn cloning_nested_anchors_copies_each_node_once() {
+    use crate::surface::{CLICK_PROPOSITION_NODES_COPIED, ProgramPointSelector, bool_literal};
+    for depth in [64, 256, 1024] {
+        let mut root = SyntaxProposition::Value(bool_literal(true));
+        for i in 0..depth {
+            root = SyntaxProposition::At {
+                selector: ProgramPointSelector::test_entry(i.to_string()),
+                proposition: Box::new(root),
+            };
+        }
+        let before = CLICK_PROPOSITION_NODES_COPIED.get();
+        let copy = root.clone();
+        assert_eq!(CLICK_PROPOSITION_NODES_COPIED.get() - before, depth + 1);
+        // Unwrap iteratively so the test does not depend on recursive drop or equality.
+        for mut node in [root, copy] {
+            for i in (0..depth).rev() {
+                let SyntaxProposition::At {
+                    selector,
+                    proposition,
+                } = node
+                else {
+                    panic!("missing anchor")
+                };
+                assert_eq!(selector, ProgramPointSelector::test_entry(i.to_string()));
+                node = *proposition;
+            }
+            assert_eq!(node, SyntaxProposition::Value(bool_literal(true)));
+        }
+    }
 }

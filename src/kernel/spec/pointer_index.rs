@@ -16,13 +16,15 @@ pub(super) fn pointer_index_displacement(
         if root.ty() != &crate::kernel::KernelType::Program(ProgramType::Bool) {
             return None;
         }
-        let truth =
-            |word: &OldMachineTerm| StoredConditionTerm::truth_of_bool_word(word).kernel_operand();
         match root.node() {
-            KernelTermNode::Variable(variable) => Some(truth(&OldMachineTerm::var(*variable))),
-            KernelTermNode::ImportedScalar(input) => Some(truth(input.value())),
+            KernelTermNode::Variable(_) => Some(root.bool_word_truth()),
+            KernelTermNode::ImportedScalar(_) => Some(
+                crate::kernel::KernelTermImport::for_exact_field_inputs()
+                    .open_machine_input(T::UInt8, root)
+                    .bool_word_truth(),
+            ),
             _ => match root.written_argument()? {
-                PureFunctionArgument::Value(ProgramValue::Bool(word)) => Some(word.truth()),
+                crate::kernel::program_argument!(ProgramValue::Bool(word)) => Some(word.truth()),
                 _ => None,
             },
         }
@@ -117,9 +119,7 @@ mod tests {
         let before = ExecutionState::new();
         let after = before.clone().with_memory(before.memory().clone().store(
             Address::symbolic(Variable(10993685)),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                17u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(17),
         ));
         for (format, kind, cast) in [
             (T::Int8, LoadKind::Int8, Cast::Generic),
@@ -180,7 +180,7 @@ mod tests {
         let name = Variable(10993689);
         let declared =
             KernelTerm::variable(crate::kernel::KernelType::Program(ProgramType::Bool), name);
-        let input = ProgramValue::from_written_bool(OldMachineTerm::var(name));
+        let input = ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(name));
         let expected = pointer_index_displacement(&input.into(), 4).unwrap();
         let exports = KernelTermExport::machine_export_count();
         let selected = pointer_index_displacement(&declared.clone().into(), 4).unwrap();
@@ -195,6 +195,32 @@ mod tests {
                 Some(bytes)
             );
         }
+    }
+
+    #[test]
+    fn specification_boolean_index_keeps_an_imported_guard_cold() {
+        use crate::kernel::{StoredConditionTerm, WrittenWordSlot};
+        let _session = crate::kernel::VerificationSession::enter();
+        let guard = StoredConditionTerm::variable(Variable(10993686));
+        let input = KernelTerm::owned_imported_scalar(
+            ProgramType::Bool,
+            WrittenWordSlot::BoolCast(T::UInt8, guard.clone(), Default::default()),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let offset = pointer_index_displacement(&input.clone().into(), 4).unwrap();
+        let OffsetView::Int32Scaled {
+            index,
+            byte_width: 4,
+        } = offset.view()
+        else {
+            panic!("scaled Boolean displacement")
+        };
+        assert_eq!(
+            index.producer(),
+            &KernelTerm::boolean_cast(T::Int32, guard.kernel_operand())
+        );
+        assert!(!input.node().written_boolean_cast_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

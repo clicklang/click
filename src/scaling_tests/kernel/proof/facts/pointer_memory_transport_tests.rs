@@ -43,9 +43,7 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         .clone()
         .with_memory(declared.memory().clone().store(
             cell.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::int32_literal(0)),
         ))
         .program_point();
     let wrong_state = fact(pointer(&overwritten));
@@ -54,18 +52,17 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&source));
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(992_100 + index)),
-                    OldMachineTerm::constant(7),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(992_100 + index)),
+                    crate::kernel::test_terms::int32_literal(7),
                 ),
                 true,
             ));
         }
         for index in 0..size {
-            let selected = pointer(&before).with_bounds(Some(SubobjectBounds::new(
-                cell.clone(),
-                OldMachineTerm::constant(u32::try_from(index + 1).unwrap()),
-            )));
+            let width = crate::kernel::test_terms::int32_literal(u32::try_from(index + 1).unwrap());
+            let selected =
+                pointer(&before).with_bounds(Some(SubobjectBounds::new(cell.clone(), &width)));
             facts = facts.with_fact(Proposition::condition_is(
                 StoredConditionTerm::written_pointer_equal(&selected.clone(), &selected),
                 true,

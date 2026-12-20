@@ -60,7 +60,7 @@ fn corner_order(
 
 type ResolvedIntervalBound = (SyntaxProposition, (SyntaxTerm, SyntaxTerm));
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     fn resolve_float_interval_bound(
         input: &Proof<'a>,
         bound: &Proposition,
@@ -154,14 +154,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             },
             premises,
         };
-        attempt::candidate_outcome(
-            input
-                .driver()
-                .apply_step(super::super::wide_arithmetic::have(
-                    intermediate.clone(),
-                    vec![application, ProofStep::CloseByFact],
-                )),
-        )
+        attempt::candidate_outcome(input.driver().apply_step(have(
+            intermediate.clone(),
+            vec![application, ProofStep::CloseByFact],
+        )))
     }
 
     pub(in crate::surface::proof) fn try_rounded_integer_cast(
@@ -196,7 +192,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let native_endpoint = SyntaxTerm::ProgramExpression(
             crate::kernel::program_expression::checked_integer_literal(endpoint),
         );
-        let source_type = MachineIntegerType::of_format(endpoint.format());
+        let source_type = endpoint.format();
         let endpoint = endpoint.to_integer();
         let ordered = |endpoint: SyntaxTerm| {
             if plan.lower {
@@ -216,7 +212,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let [left, right] = ordered(integer_endpoint(&original));
             let strict = less(left.clone(), right.clone());
             vec![
-                super::super::wide_arithmetic::have(strict.clone(), vec![ProofStep::CloseByFact]),
+                have(strict.clone(), vec![ProofStep::CloseByFact]),
                 ProofStep::ApplyPlannedTheorem {
                     application: TheoremApplication {
                         name: format!("click::integer::{law}"),
@@ -229,9 +225,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else {
             vec![ProofStep::CloseByFact]
         };
-        let Some(proof) = attempt::candidate_outcome(input.driver().apply_step(
-            super::super::wide_arithmetic::have(inclusive.clone(), proof_steps),
-        ))?
+        let Some(proof) = attempt::candidate_outcome(
+            input
+                .driver()
+                .apply_step(have(inclusive.clone(), proof_steps)),
+        )?
         else {
             return Ok(None);
         };
@@ -444,9 +442,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             );
             // Selected applications cite the disjunction itself. Retain it
             // even when the two literal comparisons decide its truth.
-            let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-                super::super::wide_arithmetic::have(sign.clone(), vec![ProofStep::CloseByFact]),
-            ))?
+            let Some(proof) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .apply_step(have(sign.clone(), vec![ProofStep::CloseByFact])),
+            )?
             else {
                 return Ok(None);
             };
@@ -546,12 +546,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 },
                 premises,
             };
-            let Some(next) = attempt::candidate_outcome(proof.driver().apply_step(
-                super::super::wide_arithmetic::have(
-                    nonstrict.clone(),
-                    vec![application, ProofStep::CloseByFact],
-                ),
-            ))?
+            let Some(next) = attempt::candidate_outcome(proof.driver().apply_step(have(
+                nonstrict.clone(),
+                vec![application, ProofStep::CloseByFact],
+            )))?
             else {
                 return Ok(None);
             };
@@ -588,9 +586,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 Box::new(at_most(divisor.clone(), bound.clone())),
             )),
         );
-        let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-            super::super::wide_arithmetic::have(sign.clone(), vec![ProofStep::CloseByFact]),
-        ))?
+        let Some(proof) = attempt::candidate_outcome(
+            proof
+                .driver()
+                .apply_step(have(sign.clone(), vec![ProofStep::CloseByFact])),
+        )?
         else {
             return Ok(None);
         };

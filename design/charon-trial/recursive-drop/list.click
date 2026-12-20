@@ -98,10 +98,12 @@ impl recursive_drop::Stack {
                 reveal(rest(List::Cons(v, tail_values)));
                 match tail_values {
                     List::Nil => {
+                        finish();
                         let {} = unfold(tail);
                         let after = fold(nodes(self.head), { values: List<u32>::Nil });
                     }
                     List::Cons(w, more) => {
+                        finish();
                         let { tail: next } = unfold(tail);
                         let after = fold(nodes(self.head), { values: List::Cons(w, more), tail: next });
                     }

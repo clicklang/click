@@ -110,7 +110,7 @@ void probe(struct node* g, struct node* n) {
                         loop(0).statement(4).footprint, memory(n->right)));
                     have n->right == at(before_call,n->right) by {
                         have n->right == at(before_call, n->right) by {
-                            preserve(memory(n->right), loop(0).statement(4));
+                            close();
                         }
                         close();
                     }

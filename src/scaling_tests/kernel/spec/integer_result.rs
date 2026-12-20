@@ -26,10 +26,7 @@ fn integer_result_storage_keeps_growing_shared_dags_and_constant_handoffs() {
         assert!(!root.has_cached_native_argument());
         (size, cold)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -68,10 +65,7 @@ fn integer_result_nested_conditionals_do_not_reexport_prefixes() {
         (size, work)
     });
     eprintln!("Integer result conditional work: {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -103,10 +97,7 @@ fn integer_result_fold_assembly_does_not_export_growing_bodies() {
         (size, work)
     });
     eprintln!("Integer result fold body work: {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }

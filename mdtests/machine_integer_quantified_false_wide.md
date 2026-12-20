@@ -11,5 +11,5 @@ theorem bad(n: int64) {
 ```
 
 ```expect
-fail: could not establish `to_integer(n) == (to_integer(n) + to_integer(1i64))`
+fail: could not establish `to_integer(n) == (to_integer(n) + 1)`
 ```

@@ -706,67 +706,12 @@ pub(in crate::surface::proof) fn certified_loop_exit_transitions_with_proven_pha
 }
 
 pub(in crate::surface::proof) fn statement_contains_call(statement: &ProgramStatement) -> bool {
-    match statement {
+    matches!(
+        statement,
         ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. } => true,
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .any(|statement| statement_contains_call(statement)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => statement_contains_call(try_body) || statement_contains_call(handler),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => statement_contains_call(then_branch) || statement_contains_call(else_branch),
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_contains_call(body)
-                || test
-                    .as_ref()
-                    .is_some_and(|test| statement_contains_call(&test.statement))
-                || update
-                    .as_ref()
-                    .is_some_and(|update| statement_contains_call(update))
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            cases.iter().any(|case| statement_contains_call(&case.body))
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::Update { .. } => false,
-        ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::EndAutomaticLifetimes { .. } => false,
-    }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. }
+    ) || crate::kernel::any_statement_child(statement, statement_contains_call)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1200,32 +1145,12 @@ fn generated_load_bindings_from_facts(
         let Some(binding) = fact.generated_load_binding() else {
             continue;
         };
-        let variable = match binding {
-            crate::kernel::GeneratedLoadBinding::Exact { variable, .. }
-            | crate::kernel::GeneratedLoadBinding::Ambiguous { variable } => *variable,
-        };
-        let next = match bindings.get(&variable) {
-            Some(crate::kernel::GeneratedLoadBinding::Ambiguous { .. }) => continue,
-            Some(crate::kernel::GeneratedLoadBinding::Exact {
-                retained_state,
-                pointer,
-                load,
-                ..
-            }) => match binding {
-                crate::kernel::GeneratedLoadBinding::Exact {
-                    retained_state: next_state,
-                    pointer: next_pointer,
-                    load: next_load,
-                    ..
-                } if retained_state == next_state
-                    && pointer == next_pointer
-                    && load == next_load =>
-                {
-                    continue;
-                }
-                _ => crate::kernel::GeneratedLoadBinding::Ambiguous { variable },
-            },
-            None => binding.clone(),
+        let Some((variable, next)) =
+            crate::surface::proof::proof_object::generated_load_update(binding, |key| {
+                bindings.get(key)
+            })
+        else {
+            continue;
         };
         bindings.insert(variable, next);
     }
@@ -1246,7 +1171,6 @@ fn generated_load_source_events_from_facts(
 mod condition_transition_tests {
     use super::*;
     use crate::kernel::RuntimeError;
-    use crate::surface::tests::raw_machine_comparison;
 
     #[test]
     fn condition_transition_still_checks_execution_obligations() {
@@ -1286,11 +1210,8 @@ mod condition_transition_tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let load = |pointer: Address| {
-            OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                Box::new(pointer),
-                crate::kernel::LoadKind::Int32,
-            )
+            crate::kernel::KernelMemoryRead::at(crate::kernel::ProgramPoint::at(&memory), &pointer)
+                .written_read(crate::kernel::LoadKind::Int32)
         };
         let variable = Variable(0xfeed);
         let producer_fact = |pointer: Address| {
@@ -1345,10 +1266,10 @@ mod condition_transition_tests {
                 crate::kernel::test_terms::int32_pointer(pointer.clone()),
             )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    0,
+                    1,
                 )),
             ));
         let mut next_opaque_call = 0;
@@ -1427,10 +1348,10 @@ mod condition_transition_tests {
                 crate::kernel::test_terms::int32_pointer(pointer.clone()),
             )
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    0,
+                    1,
                 )),
             ));
         let mut next_opaque_call = 0;
@@ -1464,11 +1385,13 @@ mod condition_transition_tests {
         };
         assert!(crate::kernel::proposition_mentions_scalar_read(
             &Proposition::condition_is(
-                raw_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     crate::kernel::MachineIntegerType::UInt32,
                     crate::kernel::CompareRelation::Equal,
-                    &value.export_written_word().unwrap(),
-                    &OldMachineTerm::constant(0)
+                    [
+                        value.operand_view(),
+                        (&crate::kernel::test_terms::uint32_literal(0)).into()
+                    ],
                 ),
                 true
             )
@@ -1478,9 +1401,7 @@ mod condition_transition_tests {
     #[test]
     fn failed_typed_load_publishes_no_source_event() {
         let statement = ProgramStatement::Return(ProgramExpression::TypedLoad {
-            pointer: Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(7),
-            ))),
+            pointer: Box::new(ProgramExpression::value(crate::kernel::int32(7))),
             value_type: ProgramType::Int32,
             volatile: false,
             pointee_constant: false,

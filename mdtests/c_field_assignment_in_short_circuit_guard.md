@@ -52,7 +52,7 @@ int32 select_item(struct holder *h, struct item *fallback) {
             deduce(at(statement(0).region(4).entry, separate(memory(h->item), memory(calls))));
         }
         have exact(calls) == at(statement(0).region(4).entry, exact(calls)) by {
-            preserve(memory(calls), statement(0).region(4));
+            close();
         }
         have to_integer(calls) == to_integer(old(calls)) + 1;
         if fallback == 0 { step_until(function.exit); close(); }

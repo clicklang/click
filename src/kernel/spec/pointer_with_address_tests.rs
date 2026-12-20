@@ -17,7 +17,7 @@ fn thin(id: u64) -> Pointer {
 }
 
 fn word(id: u64) -> RetainedUInt64 {
-    RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(id)))
+    RetainedUInt64::from_declared_variable(Variable(id)).expect("declared variable")
 }
 
 fn with_address(pointer: ProgramValue, address: ProgramValue) -> SpecExpression {
@@ -64,12 +64,7 @@ fn with_address_keeps_the_pointer_at_the_words_integer_address() {
     };
     assert_eq!(built.provenance(), pointer.provenance());
     assert_eq!(built.program_type(), pointer.program_type());
-    assert_eq!(
-        built.integer_cast_operand(),
-        Some(&crate::kernel::RetainedProgramValue::from(
-            ProgramValue::UInt64(word.clone())
-        ))
-    );
+    assert_eq!(built.integer_cast_root(), Some(word.operand_root()));
     // The C conversion of a recorded pointer word builds the same term.
     let converted = pointer.with_address(
         Address::from_numeric_program_word(&ProgramValue::UInt64(word))
@@ -102,9 +97,7 @@ fn with_address_of_the_literal_zero_is_null_and_reads_no_facts() {
     let pointer = thin(1_007_610);
     let Ok(ProgramValue::Pointer(built)) = evaluated(&with_address(
         ProgramValue::Pointer(pointer.clone()),
-        ProgramValue::UInt64(RetainedUInt64::from_test_word(
-            OldMachineTerm::uint64_constant(0),
-        )),
+        ProgramValue::UInt64(RetainedUInt64::literal(0)),
     )) else {
         panic!("a pointer value");
     };

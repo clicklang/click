@@ -1,35 +1,38 @@
 use super::*;
-
+use crate::kernel::{
+    KernelTerm,
+    test_terms::{self as terms, root_condition as guards},
+};
 #[test]
 fn native_order_sources_do_not_add_native_query_work() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+    use crate::kernel::{KernelTermExport, MachineOperandView as V};
     for size in [4u64, 32, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut index = ObservationComparisons::default();
         let mut context = PureFactContext::new();
-        let bound = OldMachineTerm::constant(1000);
+        let bound = terms::int32_literal(1000);
         let operand_at = |id: u64| {
-            OldMachineTerm::written_binary(
+            terms::machine_binary(
                 MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(989_200 + id)),
-                OldMachineTerm::constant(1),
+                terms::int32_var(Variable(989_200 + id)),
+                terms::int32_literal(1),
             )
         };
         for id in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(operand_at(id), bound.clone()),
+                guards::signed_less_than(operand_at(id), bound.clone()),
                 true,
             );
             index.adjust(
-                &StoredConditionTerm::signed_less_than(operand_at(id), bound.clone()),
+                &guards::signed_less_than(operand_at(id), bound.clone()),
                 true,
             );
         }
         let operand = operand_at(0);
-        let native = StoredConditionTerm::signed_less_than(operand.clone(), bound.clone());
-        let equality = StoredConditionTerm::int32_equal(operand.clone(), bound.clone());
+        let native = guards::signed_less_than(operand.clone(), bound.clone());
+        let equality = guards::int32_equal(operand.clone(), bound.clone());
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             // Native premises already have their own lookup. This bucket
@@ -39,13 +42,11 @@ fn native_order_sources_do_not_add_native_query_work() {
             index.adjust(&equality, true);
         });
         assert_eq!(work, 0, "{size} native order sources");
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &operand)
-            .unwrap();
+        let root = operand;
         let shared = condition_for_operand_views(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [V::Shared(&root), V::Old(&bound)],
+            [V::Shared(&root), V::Shared(&bound)],
         );
         assert_eq!(
             context.selected_comparison_source(shared.producer_view(), true),
@@ -60,7 +61,7 @@ fn native_order_sources_do_not_add_native_query_work() {
         let shared_equality = condition_for_operand_views(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [V::Shared(&root), V::Old(&bound)],
+            [V::Shared(&root), V::Shared(&bound)],
         );
         let without_orders =
             PureFactContext::new().assume_condition_field(shared_equality.clone(), true);
@@ -105,12 +106,13 @@ fn observed_call_condition(
     format: MachineIntegerType,
     relation: CompareRelation,
     root: &crate::kernel::KernelTerm,
-    bound: &OldMachineTerm,
+    bound: &KernelTerm,
 ) -> StoredConditionTerm {
     let left = IntegerTerm::Machine(
         crate::kernel::SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap(),
     );
-    let right = IntegerTerm::from_machine(format, bound.clone()).unwrap();
+    let right = IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Shared(bound))
+        .unwrap();
     match relation {
         CompareRelation::Equal => {
             crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)
@@ -125,12 +127,7 @@ fn observed_call_condition(
 #[test]
 fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
     use crate::kernel::{KernelTermExport, KernelTermImport, SharedPureApplication};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
         let application = SharedPureApplication::intern_declared(
             "fact_call".into(),
@@ -138,19 +135,15 @@ fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
             crate::kernel::DeclaredResultType::int32(),
         );
         let root = KernelTermImport::default().machine_call(format, &application);
-        let native = OldMachineTerm::ClickFunctionApplication {
-            name: "fact_call".into(),
-            arguments: vec![],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let bound =
-            crate::kernel::machine_integer::range::constant_word(format, &7.into()).unwrap();
+        let bound = KernelTerm::machine_word(format, 7);
         for relation in [CompareRelation::Equal, CompareRelation::LessThan] {
             let written = StoredConditionTerm::machine_compare(
                 format,
                 relation,
-                native.clone(),
-                bound.clone(),
+                [
+                    crate::kernel::MachineOperandView::Shared(&root),
+                    crate::kernel::MachineOperandView::Shared(&bound),
+                ],
             );
             let shared = observed_call_condition(format, relation, &root, &bound);
             for (source, query) in [(&written, &shared), (&shared, &written)] {
@@ -188,26 +181,21 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
         let format = MachineIntegerType::Int32;
         let application = SharedPureApplication::intern_fixture("indexed_call".into(), vec![]);
         let root = KernelTermImport::default().machine_call(format, &application);
-        let native = OldMachineTerm::ClickFunctionApplication {
-            name: "indexed_call".into(),
-            arguments: vec![],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
         let mut context = PureFactContext::new();
         for n in 1..=size {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(native.clone(), OldMachineTerm::constant(n)),
+                guards::signed_less_than(root.clone(), terms::int32_literal(n)),
                 true,
             );
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(995840 + n as u64)),
-                    OldMachineTerm::constant(n),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(995840 + n as u64)),
+                    crate::kernel::test_terms::int32_literal(n),
                 ),
                 true,
             );
         }
-        let bound = OldMachineTerm::constant(1);
+        let bound = terms::int32_literal(1);
         let query = observed_call_condition(format, CompareRelation::LessThan, &root, &bound);
         assert!(
             context
@@ -241,15 +229,14 @@ fn cancelled_compound_lookup_ignores_unrelated_facts_without_exports() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
     use crate::kernel::{KernelTermExport, MachineBinaryOp};
     let fact = |id: u64, shared: bool| {
-        let sum = OldMachineTerm::written_binary(
+        let sum = terms::machine_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(992_000 + id)),
-            OldMachineTerm::constant(1),
+            terms::int32_var(Variable(992_000 + id)),
+            terms::int32_literal(1),
         );
         let leaf = |bound| {
-            let native =
-                StoredConditionTerm::int32_equal(sum.clone(), OldMachineTerm::constant(bound));
+            let native = guards::int32_equal(sum.clone(), terms::int32_literal(bound));
             Proposition::condition_is(
                 if shared {
                     retained_arithmetic_comparison(native.producer_view()).unwrap()
@@ -296,23 +283,21 @@ fn compound_native_sum_cancellation_reads_selected_operands_once() {
     for size in [8, 16, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let sum = |id| {
-            (0..size).fold(OldMachineTerm::var(Variable(id)), |left, _| {
-                OldMachineTerm::written_binary(
+            (0..size).fold(terms::int32_var(Variable(id)), |left, _| {
+                terms::machine_binary(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Add,
                     left,
-                    OldMachineTerm::constant(1),
+                    terms::int32_literal(1),
                 )
             })
         };
-        let source = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(sum(996_000), sum(996_001)),
-            true,
-        );
+        let source =
+            Proposition::condition_is(guards::int32_equal(sum(996_000), sum(996_001)), true);
         let reduced = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(996_000)),
-                OldMachineTerm::var(Variable(996_001)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(996_000)),
+                crate::kernel::test_terms::int32_var(Variable(996_001)),
             ),
             true,
         );

@@ -18,14 +18,16 @@ fn shared_pointer_equality_visits_offset_pairs_and_load_pairs_once() {
                 let native = Address::new(
                     AddressBase::Concrete("shared-check-array".into()),
                     AddressOffset::int32_scaled(
-                        SharedMachineIntegerTerm::index(
+                        SharedMachineIntegerTerm::from_shared(
                             MachineIntegerType::Int32,
-                            OldMachineTerm::read_named(
+                            crate::kernel::WrittenMachineRead::named(
                                 ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                                 Box::new(cell.clone()),
                                 LoadKind::Int32,
-                            ),
-                        ),
+                            )
+                            .producer(MachineIntegerType::Int32),
+                        )
+                        .unwrap(),
                         4,
                     ),
                 );

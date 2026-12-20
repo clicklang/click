@@ -24,10 +24,7 @@ int32 keep(int32 a[]) {
     requires a[0] == 7;
     ensures result == 7;
 } by {
-    have total(a, 0, 0) == 0 by {
-        apply(integer_range_fold_empty(total(a, 0, 0)));
-        close();
-    }
+    have total(a, 0, 0) == 0;
     step();
     step();
     step();

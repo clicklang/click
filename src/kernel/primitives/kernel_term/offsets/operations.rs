@@ -30,7 +30,7 @@ impl KernelAddressOffset {
 }
 
 impl SharedAddressOffset {
-    pub(crate) fn as_const(&self) -> Option<i64> {
+    pub fn as_const(&self) -> Option<i64> {
         self.0.constant
     }
 
@@ -222,18 +222,7 @@ impl SharedAddressOffset {
     }
 
     pub(crate) fn exact_index(root: &KernelTerm) -> SharedMachineIntegerTerm {
-        let KernelType::Program(ty) = root.ty() else {
-            unreachable!("typed offset index")
-        };
-        let format = MachineIntegerType::from_program_type(*ty).expect("numeric offset index");
-        if let Some(index) = root.retained_address_index(format) {
-            return index.clone();
-        }
-        if let Some(native) = root.retained_machine_input() {
-            return SharedMachineIntegerTerm::index(format, native.clone());
-        }
-        SharedMachineIntegerTerm::from_shared(format, root.clone())
-            .expect("typed shared offset index")
+        KernelAddressOffset::index_key(root).expect("typed shared offset index")
     }
 
     /// Both constructors use the constants of their own operand view.
@@ -298,7 +287,7 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
     a
 }
 impl KernelTerm {
-    pub(crate) fn address_offset_equal_raw(arguments: [SharedAddressOffset; 2]) -> Self {
+    pub fn address_offset_equal_raw(arguments: [SharedAddressOffset; 2]) -> Self {
         Self::intern(
             KernelType::Bool,
             KernelTermNode::AddressOffsetEqual { arguments },
@@ -327,22 +316,27 @@ mod tests {
         ];
         for width in [0, -8, 4, 1 << 24, (1 << 24) + 1] {
             for bits in [
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(Variable(998002)),
+                crate::kernel::test_terms::int32_literal(0),
+                crate::kernel::test_terms::int32_var(Variable(998002)),
             ] {
-                result.push(AddressOffset::scaled_int32_node(bits, width));
+                result.push(crate::kernel::test_terms::scaled_int32_root(bits, width));
             }
             for unsigned in [false, true] {
-                result.push(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::var(Variable(998003)),
+                result.push(crate::kernel::test_terms::scaled_int64_root(
+                    crate::kernel::test_terms::machine_variable(
+                        crate::kernel::MachineIntegerType::Int64,
+                        Variable(998003),
+                    ),
                     width,
                     unsigned,
                 ));
             }
         }
         for n in [30, 31, 32, 33] {
-            let mut offset =
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998002)), 4);
+            let mut offset = crate::kernel::test_terms::scaled_int32_root(
+                crate::kernel::test_terms::int32_var(Variable(998002)),
+                4,
+            );
             for _ in 0..n {
                 offset = AddressOffset::raw_add(offset, AddressOffset::constant(1));
             }
@@ -372,8 +366,8 @@ mod tests {
 
     #[test]
     fn offset_equality_refuses_residue_reduction_past_the_occurrence_limit() {
-        let index = OldMachineTerm::var(Variable(998004));
-        let mut left = AddressOffset::scaled_int32_node(index, -4);
+        let index = crate::kernel::test_terms::int32_variable(998004);
+        let mut left = crate::kernel::test_terms::scaled_int32_root(index, -4);
         let right = AddressOffset::constant(1);
         for _ in 0..31 {
             left = AddressOffset::raw_add(left, AddressOffset::constant(0));
@@ -409,7 +403,7 @@ mod tests {
             );
             assert!(B::Shared(&root).syntax_equal(source.operand_view()));
             for from in [Variable(998002), Variable(998099)] {
-                let to = OldMachineTerm::constant(3);
+                let to = crate::kernel::test_terms::int32_literal(3);
                 let native = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                     &source, from, &to,
                 );
@@ -449,7 +443,12 @@ mod tests {
         let memory_b = crate::kernel::intern_memory(after);
         for wide in [false, true] {
             let condition = |memory| {
-                let value = OldMachineTerm::read_named(
+                let value = crate::kernel::test_terms::read_root(
+                    if wide {
+                        crate::kernel::MachineIntegerType::Int64
+                    } else {
+                        crate::kernel::MachineIntegerType::Int32
+                    },
                     memory,
                     Box::new(crate::kernel::SymbolicMemory::global_pointer(
                         "offset-condition",
@@ -461,9 +460,9 @@ mod tests {
                     },
                 );
                 let offset = if wide {
-                    AddressOffset::scaled_int64_node(value, 8, false)
+                    crate::kernel::test_terms::scaled_int64_root(value, 8, false)
                 } else {
-                    AddressOffset::scaled_int32_node(value, 4)
+                    crate::kernel::test_terms::scaled_int32_root(value, 4)
                 };
                 StoredConditionTerm::written_offset_equal(&offset, &AddressOffset::constant(0))
             };
@@ -501,72 +500,6 @@ mod tests {
                     )
                 );
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod identity_tests {
-    use super::*;
-    #[test]
-    fn offset_condition_identity_preserves_native_annotation_policy() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let sources = [CScalarClass::Int, CScalarClass::Char].map(|class| {
-            StoredConditionTerm::written_offset_equal(
-                &AddressOffset::scaled_int64_node(
-                    OldMachineTerm::IntegerAddress(
-                        Box::new(Address::symbolic(Variable(998400))),
-                        crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    ),
-                    1,
-                    true,
-                ),
-                &AddressOffset::constant(0),
-            )
-        });
-        let roots = sources
-            .each_ref()
-            .map(|source| KernelTermImport::default().stored_condition(source));
-        assert_eq!(sources[0], sources[1]);
-        assert_ne!(roots[0], roots[1]);
-        assert!(
-            BooleanOperandView::Shared(&roots[0])
-                .syntax_equal(BooleanOperandView::Shared(&roots[1]))
-        );
-        for source in &sources {
-            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                source.clone(),
-                crate::kernel::StoredConditionTerm::constant(false),
-            );
-            let root = nested.kernel_operand();
-            let target = Address::symbolic(Variable(998401));
-            let expected = crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
-                Variable(998400),
-                &target,
-            )
-            .condition(source);
-            let actual = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
-                &root,
-                Variable(998400),
-                &target,
-            )
-            .unwrap();
-            assert_eq!(
-                super::super::super::boolean::written_substitution_result(&actual),
-                super::super::super::boolean::written_substitution_result(
-                    &KernelTerm::boolean_equal([
-                        KernelTermImport::for_exact_field_inputs().stored_condition(&expected),
-                        KernelTerm::boolean_literal(false)
-                    ])
-                )
-            );
-        }
-        for (root, source) in roots.iter().zip(&sources) {
-            assert_eq!(
-                format!("{:?}", KernelTermExport::stored_condition(root).unwrap()),
-                format!("{source:?}")
-            );
         }
     }
 }

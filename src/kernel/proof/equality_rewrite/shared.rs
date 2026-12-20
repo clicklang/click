@@ -2,70 +2,129 @@
 //! These are the existing rewrite constructors, not lowering or comparison
 //! normalization. In particular, 32-bit sums/differences only fold literals.
 use super::*;
-use crate::kernel::WrittenMachineRead;
 use MachineBinaryOp as O;
 use MachineIntegerType as T;
 
-fn literal(term: &KernelTerm) -> Option<OldMachineTerm> {
-    MachineOperandView::Shared(term).literal()
-}
-fn imported(format: T, term: &OldMachineTerm) -> KernelTerm {
-    KernelTermImport::default()
-        .machine_arithmetic(format, term)
-        .expect("arithmetic reconstruction")
-}
-fn retained(format: T, term: &OldMachineTerm) -> KernelTerm {
-    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(term))
-}
-// Preserve the retained identity when the native rewrite reports no change.
-// Native leaves can carry state authority not used by native equality;
-// retaining the original on that path also matches the native observation rule.
-fn rewrite_retained_leaf(
-    term: &KernelTerm,
-    rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
-) -> Option<KernelTerm> {
-    let original = if matches!(term.node(), KernelTermNode::FloatConvert { .. }) {
-        // Selected native rewrite boundary, matching the conversion producer.
-        KernelTermExport::machine(term).ok()?
-    } else {
-        leaf(term)?
-    };
-    let rewritten = rewrite(&original);
-    // An unchanged variable stays written, as native rewriting keeps it; a
-    // re-import would spell a registered load variable as its read.
-    if rewritten == original && matches!(term.node(), KernelTermNode::Variable(_)) {
-        return Some(term.clone());
+fn index_matches_source(index: &KernelTerm, source: &KernelTerm) -> bool {
+    if index == source {
+        return true;
     }
-    Some(term.rewritten_machine_leaf(format(term), &original, &rewritten))
+    match (index.node(), source.node()) {
+        (
+            KernelTermNode::MemoryLoad {
+                point: a,
+                address: p,
+                kind: k,
+                ..
+            },
+            KernelTermNode::MemoryLoad {
+                point: b,
+                address: q,
+                kind: l,
+                ..
+            },
+        ) => k == l && p == q && a.read_key() == b.read_key(),
+        _ => false,
+    }
 }
+
+/// Check the scaled indices, including offsets inside their selected reads.
+/// Calls sharing a name and opaque inputs need the full source matcher.
+fn offset_mentions_source(
+    offset: &SharedAddressOffset,
+    from: &KernelTerm,
+    is_source: &mut dyn FnMut(&KernelTerm) -> bool,
+) -> bool {
+    let source_call = match from.node() {
+        KernelTermNode::Call { name, .. } | KernelTermNode::MachineWordCall { name, .. } => {
+            Some(name.as_str())
+        }
+        node => node.written_word_slots().map(|(name, _)| name),
+    };
+    use crate::kernel::KernelAddressOffset as O;
+    let mut offsets = vec![offset.clone()];
+    let mut roots: Vec<KernelTerm> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        if let Some(offset) = offsets.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match offset.node() {
+                O::Constant(_) | O::Variable(_) => {}
+                O::Add(parts) => offsets.extend(parts.iter().cloned()),
+                O::Int32Scaled { value, .. } | O::Int64Scaled { value, .. } => {
+                    roots.push(value.clone())
+                }
+            }
+            continue;
+        }
+        let Some(root) = roots.pop() else {
+            return false;
+        };
+        if !seen.insert(root.id()) {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        if matches!(root.ty(), KernelType::Program(ty) if T::from_program_type(*ty).is_some())
+            && is_source(&root)
+        {
+            return true;
+        }
+        let call_name = match root.node() {
+            KernelTermNode::Call { name, .. } | KernelTermNode::MachineWordCall { name, .. } => {
+                Some(name.as_str())
+            }
+            _ => None,
+        };
+        // TODO(M5): decide by identity once a call has one identity (#69).
+        if call_name.is_some() && call_name == source_call {
+            return true;
+        }
+        if root.children().is_empty()
+            && !matches!(
+                root.node(),
+                KernelTermNode::Variable(_)
+                    | KernelTermNode::MachineLiteral(_)
+                    | KernelTermNode::IntegerLiteral(_)
+                    | KernelTermNode::MemoryLoad { .. }
+                    | KernelTermNode::IntegerAddress { .. }
+            )
+        {
+            // TODO(M5): expose these leaves' content as roots.
+            return true;
+        }
+        if let KernelTermNode::MemoryLoad { address, .. }
+        | KernelTermNode::IntegerAddress { address, .. } = root.node()
+        {
+            offsets.push(address.offset().clone());
+        }
+        roots.extend(root.children().iter().cloned());
+    }
+}
+
 fn constant(format: T, bits: u64) -> KernelTerm {
     KernelTerm::machine_word(format, u128::from(bits))
 }
 // The native canonicalizer peels the UInt32 spelling for these slots.
 #[track_caller]
 pub(super) fn canonical_literal_operand(format: T, operand: KernelTerm) -> KernelTerm {
-    if let KernelTermNode::MachineLiteral(literal) = operand.node() {
-        crate::instrumentation::record_deterministic_work(1);
-        let (written_format, bits) = literal.written_bits();
-        if written_format == T::UInt32 {
-            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-            format_audit::record(
-                WordIdentity::UInt32ConstantPeeled,
-                std::panic::Location::caller(),
-            );
-            return KernelTerm::written_machine_literal(
-                T::Int32,
-                u128::from(crate::kernel::constant_u32(bits)),
-            )
+    let Some((written, bits)) = MachineOperandView::Shared(&operand).written_literal_bits() else {
+        return operand;
+    };
+    crate::instrumentation::record_deterministic_work(1);
+    if written == T::UInt32 {
+        use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+        format_audit::record(
+            WordIdentity::UInt32ConstantPeeled,
+            std::panic::Location::caller(),
+        );
+        return KernelTerm::int32_literal(crate::kernel::constant_u32(bits))
             .with_machine_observation_type(format);
-        }
-        return operand.with_machine_observation_type(format);
     }
-
-    // A compatibility input may already hold a literal in its native field.
-    literal(&operand)
-        .map(|value| imported(format, &value.constant_word32()))
-        .unwrap_or(operand)
+    if matches!(operand.node(), KernelTermNode::MachineLiteral(_)) {
+        operand.with_machine_observation_type(format)
+    } else {
+        KernelTerm::written_machine_literal(written, bits).with_machine_observation_type(format)
+    }
 }
 
 fn word(term: &KernelTerm) -> Option<u32> {
@@ -316,30 +375,68 @@ pub(super) fn unary(format: T, op: MachineUnaryOp, operand: KernelTerm) -> Kerne
     KernelTerm::machine_unary_shared(format, op, operand)
 }
 
-fn leaf(term: &KernelTerm) -> Option<OldMachineTerm> {
-    if let Some(variable) = MachineOperandView::Shared(term).variable() {
-        Some(OldMachineTerm::var(*variable))
-    } else {
-        literal(term)
-            .or_else(|| term.machine_read_leaf().cloned())
-            .or_else(|| term.machine_conversion_leaf().cloned())
-    }
-}
 fn format(term: &KernelTerm) -> T {
     let KernelType::Program(ty) = term.ty() else {
         unreachable!("shared machine carrier")
     };
     T::from_program_type(*ty).expect("machine format")
 }
-fn children(term: &KernelTerm) -> Vec<&KernelTerm> {
-    match term.node() {
-        KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
-        KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::MachineUnary { operand, .. }
-        | KernelTermNode::MachineCast { operand, .. } => vec![operand],
-        _ => vec![],
+use crate::kernel::primitives::structure::{
+    BindingStack, Head, Operation, Slot, Step, Visits, WalkError, WalkResult,
+};
+
+/// Only word operators share the arithmetic policy. In particular, an
+/// `if` guard is a separate Boolean operation and a mixed application must
+/// replay its producer. All other steps use the ordinary DAG scheduler.
+fn word_inputs(term: &KernelTerm) -> &[KernelTerm] {
+    let layer = term.node().layer();
+    match layer.head {
+        Head::Words(_)
+        | Head::MachineBinary(..)
+        | Head::MachineUnary(..)
+        | Head::MachineCast(..) => layer.children,
+        Head::If => &layer.children[1..],
+        _ => &[],
     }
+}
+
+enum WordStep<'a> {
+    Select,
+    Ready(&'a [KernelTerm]),
+}
+
+fn walk_words(
+    root: &KernelTerm,
+    mut visit: impl FnMut(&KernelTerm, WordStep<'_>) -> Option<Step<()>>,
+) -> Option<()> {
+    struct Words<'a>(&'a mut dyn FnMut(&KernelTerm, WordStep<'_>) -> Option<Step<()>>);
+    impl Operation for Words<'_> {
+        type Value = ();
+        fn visits(&self) -> Visits {
+            // Each owner already indexes completed nodes by handle.
+            Visits::Occurrences
+        }
+        fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<()>> {
+            let inputs = word_inputs(term);
+            let event = if inputs.is_empty() {
+                WordStep::Ready(inputs)
+            } else {
+                WordStep::Select
+            };
+            (self.0)(term, event).ok_or(WalkError::Opaque)
+        }
+        fn input(&mut self, parent: &KernelTerm, slot: Slot<'_>) -> WalkResult<Option<()>> {
+            Ok((slot.index == 0 && matches!(parent.node().layer().head, Head::If)).then_some(()))
+        }
+        fn finish(&mut self, term: &KernelTerm, _: &BindingStack, _: Vec<()>) -> WalkResult<()> {
+            self.checkpoint(1)?;
+            match (self.0)(term, WordStep::Ready(word_inputs(term))) {
+                Some(Step::Done(())) => Ok(()),
+                _ => Err(WalkError::Opaque),
+            }
+        }
+    }
+    root.fold_scoped(&mut Words(&mut visit)).ok()
 }
 
 fn legacy_cast_literal(
@@ -360,7 +457,7 @@ fn legacy_cast_literal(
     }
     let bits = literal
         .constant_at(source)?
-        .convert_modulo(destination.format())
+        .convert_modulo(destination)
         .bits();
     Some(KernelTerm::machine_word(destination, bits))
 }
@@ -556,15 +653,10 @@ pub(in crate::kernel) fn transport_node(
             KernelTermNode::MachineWordCall { name, .. } => {
                 KernelTerm::machine_word_call(format(node), name.clone(), children.to_vec())
             }
-            KernelTermNode::Fold(fold) => crate::kernel::KernelFold {
-                index: fold.index,
-                accumulator: fold.accumulator,
-                item: fold.item,
-                arguments: <&[KernelTerm; 4]>::try_from(children).ok()?.clone(),
-                names: fold.names.clone(),
-            }
-            .into_term(),
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::Fold(fold) => fold
+                .with_arguments(<&[KernelTerm; 4]>::try_from(children).ok()?.clone())?
+                .into_term(),
+            KernelTermNode::If { arguments } => {
                 let [left, right] = children else { return None };
                 KernelTerm::machine_if_shared(
                     format(node),
@@ -597,22 +689,7 @@ pub(in crate::kernel) fn transport_node(
                 source,
                 destination,
                 ..
-            } => {
-                let operand = children.first()?;
-                let literal = MachineOperandView::Shared(operand).written_literal();
-                if let Some(result) = literal.and_then(|literal| {
-                    legacy_cast_literal(*encoding, *source, *destination, &literal)
-                }) {
-                    result
-                } else if let Some(native) = leaf(operand) {
-                    retained(
-                        *destination,
-                        &encoding.unary(*source, *destination).build(native),
-                    )
-                } else {
-                    cast(*encoding, *source, *destination, operand.clone())
-                }
-            }
+            } => cast(*encoding, *source, *destination, children.first()?.clone()),
             _ => return None,
         }
         .with_machine_observation_type(format(node)),
@@ -620,50 +697,45 @@ pub(in crate::kernel) fn transport_node(
 }
 
 mod exact_normalization;
-pub(crate) use exact_normalization::{normalize_node, normalize_selected_node};
+pub(crate) use exact_normalization::normalize_node;
+pub use exact_normalization::normalize_selected_node;
 
-/// Canonicalize an exact held read without opening its compatibility word.
-fn canonical_held_read(term: &KernelTerm, read: &WrittenMachineRead) -> Option<KernelTerm> {
-    use crate::kernel::memory_history::CanonicalReadValue;
-
-    let format = format(term);
-    match crate::kernel::eval::canonical_selected_read_value(read)? {
-        CanonicalReadValue::RetainedRead(_, selected) => {
-            // Native memory words compare the load and kind. A no-op keeps
-            // the producer's original selection, even if canonical lookup
-            // returned a different point for the same load.
-            if selected.borrowed_identity() == read.borrowed_identity() {
-                Some(term.clone())
-            } else {
-                Some(KernelTerm::from_owned_machine_read(format, selected))
-            }
-        }
-        CanonicalReadValue::RetainedOperand(operand) => Some(
-            KernelTerm::written_machine_operand_view(format, operand.operand_view()),
-        ),
-        CanonicalReadValue::Written(_) => None,
+/// Rebuild a word call from its canonical inputs, folding literal float conversions.
+fn rebuilt_call(
+    ty: T,
+    name: &str,
+    inputs: &[KernelTerm],
+    values: &HashMap<u64, KernelTerm>,
+) -> KernelTerm {
+    if let [input] = inputs
+        && let Some(folded) =
+            crate::kernel::primitives::float_conversion::fold_literal_conversion_root(
+                name,
+                &values[&input.id()],
+            )
+    {
+        return folded;
     }
+    KernelTerm::machine_word_call(
+        ty,
+        name.to_owned(),
+        inputs
+            .iter()
+            .map(|input| values[&input.id()].clone())
+            .collect(),
+    )
 }
 
-/// Existing load canonicalization over a retained carrier. Operator rebuilding
-/// is raw, except generic casts, exactly as in the native canonical walk.
 fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64, bool>)> {
     let mut values = HashMap::<u64, KernelTerm>::new();
     let mut loads = HashMap::<u64, bool>::new();
-    let mut pending = vec![(root, false)];
-    while let Some((term, finish)) = pending.pop() {
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return None;
-        }
+    walk_words(root, |term, event| {
         if values.contains_key(&term.id()) {
-            continue;
+            return Some(Step::Done(()));
         }
-        let nodes = children(term);
-        if !finish && !nodes.is_empty() {
-            pending.push((term, true));
-            pending.extend(nodes.into_iter().map(|child| (child, false)));
-            continue;
-        }
+        let WordStep::Ready(nodes) = event else {
+            return Some(Step::Descend);
+        };
         // The native canonicalizer leaves mixed calls and their exact
         // argument descriptors intact, just as it does scoped matches.
         let opaque = matches!(
@@ -676,21 +748,16 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                 term.node().written_word_slot(),
                 Some(WrittenWordSlot::MixedCall(_))
             );
-        let held_read = term
-            .owned_integer_read()
-            .filter(|read| read.is_registered_at_format(format(term)));
-        let has_load = if opaque || held_read.is_some() {
+        let has_load = if opaque || term.integer_read_form().is_some() {
             true
-        } else if matches!(term.node(), KernelTermNode::FloatConvert { .. }) {
-            crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(term))
         } else if !nodes.is_empty() || matches!(term.node(), KernelTermNode::MachineWordCall { .. })
         {
             nodes.iter().any(|node| loads[&node.id()])
         } else {
-            leaf(term).is_some_and(|value| crate::kernel::eval::term_mentions_a_memory_load(&value))
+            crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(term))
         };
         let has_load = has_load
-            || if let KernelTermNode::MachineIf { arguments } = term.node() {
+            || if let KernelTermNode::If { arguments } = term.node() {
                 crate::kernel::eval::shared_condition_mentions_a_memory_load(&arguments[0])
             } else {
                 false
@@ -698,44 +765,21 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
         loads.insert(term.id(), has_load);
         let value = match term.node() {
             _ if opaque => term.clone(),
-            KernelTermNode::MachineWordCall { name, arguments }
-                if arguments.len() != 1
-                    || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name).is_none() =>
-            {
-                KernelTerm::machine_word_call(
-                    format(term),
-                    name.clone(),
-                    arguments.iter().map(|arg| values[&arg.id()].clone()).collect(),
-                )
+            KernelTermNode::MachineWordCall { name, arguments } => {
+                rebuilt_call(format(term), name, arguments, &values)
             }
-            KernelTermNode::MachineIf { arguments } => {
-                let guard_view = BooleanOperandView::Shared(&arguments[0]);
-                let guard = if guard_view.is_bool_value_form() {
-                    arguments[0].clone()
-                } else {
-                    let field = if guard_view.overflow().is_some()
-                        || guard_view.float_predicate().is_some()
-                        || guard_view.algebraic_equality().is_some()
-                    {
-                        guard_view.stored_field()
-                    } else {
-                        StoredConditionTerm::from_root(arguments[0].clone())?
-                    };
-                    let guard = OldMachineTerm::BoolCast {
-                        to: T::UInt8,
-                        value: field,
-                    };
-                    let rewritten = crate::kernel::eval::canonical_term(&guard);
-                    if rewritten == guard {
-                        arguments[0].clone()
-                    } else {
-                        KernelTermImport::default().truth_of_bool_word(&rewritten)
-                    }
+            KernelTermNode::If { arguments } => {
+                // Selection visits a cast guard without reading through an
+                // arithmetic expression stored at the guard's chosen cell.
+                let cast = KernelTerm::bool_cast(T::UInt8, arguments[0].clone()).ok()?;
+                let selected = crate::kernel::eval::canonical_root(&cast);
+                let KernelTermNode::BoolCast { operand: guard, .. } = selected.node() else {
+                    return None;
                 };
                 KernelTerm::machine_if_shared(
                     format(term),
                     [
-                        guard,
+                        guard.clone(),
                         values[&arguments[1].id()].clone(),
                         values[&arguments[2].id()].clone(),
                     ],
@@ -788,85 +832,90 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                     KernelTerm::machine_cast_shared(*encoding, *source, *destination, operand)
                 }
             }
-            _ => held_read
-                .and_then(|read| canonical_held_read(term, &read))
-                .or_else(|| rewrite_retained_leaf(term, crate::kernel::eval::canonical_term))?,
+            _ => crate::kernel::eval::canonical_root(term),
         }
         .with_machine_observation_type(format(term));
         values.insert(term.id(), value);
-    }
+        Some(Step::Done(()))
+    })?;
     Some((values, loads))
 }
 
 pub(in crate::kernel) fn canonical_index(
     value: &SharedMachineIntegerTerm,
 ) -> Option<SharedMachineIntegerTerm> {
-    let shared = value.shared_operand();
-    // A held read is neither a literal nor a variable. The compatibility
-    // operand view would open its word just to check for those two forms.
-    if shared.is_none_or(|root| root.owned_integer_read().is_none()) {
-        let operand = value.operand_view();
-        if operand
-            .variable()
-            .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
-            || operand.written_literal_bits().is_some()
-        {
-            return Some(value.clone());
-        }
+    let root = value.producer();
+    let operand = MachineOperandView::Shared(root);
+    if operand
+        .variable()
+        .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
+        || operand.written_literal_bits().is_some()
+    {
+        return Some(value.clone());
     }
-    if let Some(root) = shared {
-        let (mut nodes, _) = canonical(root)?;
-        SharedMachineIntegerTerm::from_shared(value.ty(), nodes.remove(&root.id())?)
-    } else {
-        Some(SharedMachineIntegerTerm::index(
-            value.ty(),
-            crate::kernel::eval::canonical_term(value.retained_written_operand()?),
-        ))
+    let (mut nodes, _) = canonical(root)?;
+    let result = nodes.remove(&root.id())?;
+    if result == *root {
+        return Some(value.clone());
     }
+    SharedMachineIntegerTerm::from_shared(value.ty(), result)
 }
 
 fn rewrite_guard(
     root: &KernelTerm,
-    from: MachineOperandView<'_>,
-    to: MachineOperandView<'_>,
-    rewrite_leaf: &dyn Fn(&OldMachineTerm) -> OldMachineTerm,
+    from: &KernelTerm,
+    to: &KernelTerm,
+    wide_equality: bool,
 ) -> Option<KernelTerm> {
-    // A whole-guard rewrite of its written byte cast selects the replacement
-    // guard directly. The native leaf rule would substitute the cast and
-    // immediately unpack the same stored guard.
-    if let (MachineOperandView::Shared(from), MachineOperandView::Shared(to)) = (from, to)
-        && let KernelTermNode::BoolCast {
-            destination: T::UInt8,
-            operand: selected,
-        } = from.node()
-        && selected == root
-        && let KernelTermNode::BoolCast { operand, .. } = to.node()
+    // Select a whole byte cast before descending into the guard.
+    if let KernelTermNode::BoolCast {
+        destination: T::UInt8,
+        operand: selected,
+    } = from.node()
+        && (selected == root
+            || BooleanOperandView::Shared(selected).syntax_equal(BooleanOperandView::Shared(root)))
     {
-        return Some(operand.clone());
-    }
-    if matches!(root.node(), KernelTermNode::Call { .. }) {
-        let guard = OldMachineTerm::BoolCast {
-            to: T::UInt8,
-            value: StoredConditionTerm::from_root(root.clone())?,
-        };
-        if super::matches_rewrite_source(&guard, &from.written_predicate_operand()) {
-            let to = to.written_predicate_operand();
-            return Some(if to.as_ref() == &guard {
-                root.clone()
-            } else {
-                KernelTermImport::default().truth_of_bool_word(&to)
-            });
+        if let KernelTermNode::BoolCast { operand, .. } = to.node() {
+            return Some(operand.clone());
         }
-        let call = KernelTermExport::written_boolean_call(root).ok()?;
-        return Some(super::super::term_rewrite::TermRewrite::rewrite_call_guard(
-            root, &call, from, to,
-        ));
+        // A call guard observes a byte. A replacement written as a word32
+        // literal retains its explicit nonzero test at that boundary.
+        if matches!(root.node(), KernelTermNode::Call { .. }) {
+            if let Some(value) = to
+                .machine_literal()
+                .and_then(|literal| literal.constant_at(T::UInt8))
+            {
+                return Some(KernelTerm::boolean_literal(value.bits() != 0));
+            }
+            return Some(KernelTerm::nonzero_byte(
+                to.with_machine_observation_type(T::UInt8),
+            ));
+        }
+    } else if matches!(root.node(), KernelTermNode::Call { .. }) {
+        // A guard keeps its producer when none of its arguments changes.
+        // A stored Boolean field instead rebuilds the exact argument descriptors.
+        return super::super::term_rewrite::TermRewrite::rewrite_call_guard(root, from, to);
+    } else if matches!(
+        root.node(),
+        KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. }
+    ) {
+        use super::super::term_rewrite::{TermRewrite, folded_stored_machine_condition};
+        let mut walk = TermRewrite::for_bits(from, to);
+        let rewritten = walk.shared_boolean_operand(root)?;
+        if walk.refusal().is_some() {
+            return None;
+        }
+        // The comparison walker preserves raw predicates. A newly closed
+        // guard uses the same folding rules as a rewritten Boolean cast.
+        return Some(if rewritten == *root {
+            rewritten
+        } else {
+            folded_stored_machine_condition(StoredConditionTerm::from_root(rewritten)?)
+                .kernel_operand()
+        });
     }
-    // The guard's byte conversion is rewritten as the walker rewrites any
-    // Boolean conversion: a whole-guard source matches at its root, and
-    // otherwise the shared walker substitutes beneath it.
     let cast = KernelTerm::bool_cast(T::UInt8, root.clone()).ok()?;
-    let rewritten = rewrite(&cast, from, to, rewrite_leaf)?;
+    let rewritten = rewrite_at(&cast, from, to, wide_equality)?;
     Some(if rewritten == cast {
         root.clone()
     } else if let KernelTermNode::BoolCast { operand, .. } = rewritten.node() {
@@ -878,68 +927,151 @@ fn rewrite_guard(
     })
 }
 
-/// The only native callback receives an atomic leaf, including a retained
-/// Integer-conversion payload. Shared arithmetic is matched and rebuilt here.
-/// Opaque native replacements remain exact leaves beneath shared parents.
-pub(super) fn rewrite<'a>(
-    root: &KernelTerm,
-    from: impl Into<MachineOperandView<'a>>,
-    to: impl Into<MachineOperandView<'a>>,
-    rewrite_leaf: impl Fn(&OldMachineTerm) -> OldMachineTerm,
+/// A 64-bit literal can be the result of either sign or zero extension
+/// of a cited word. When both fit, an explicit replacement type chooses
+/// the conversion. A bare variable carries no written signedness.
+fn rewritten_widening(
+    term: &KernelTerm,
+    from: &KernelTerm,
+    to: &KernelTerm,
+    wide_equality: bool,
 ) -> Option<KernelTerm> {
-    let (from, to) = (from.into(), to.into());
-    // A read pattern can match the numeric value stored at its selected
-    // point. Use that read descriptor for the same canonical lookup as a
-    // written read; the replacement still names its original producer.
-    let from = match from {
-        MachineOperandView::Shared(root) if let Some(read) = root.machine_read_leaf() => {
-            MachineOperandView::Old(read)
-        }
-        other => other,
+    use KernelTermNode as Node;
+    use MachineCastSpelling as Spelling;
+    let (target @ (T::Int64 | T::UInt64), bits) = term.machine_literal()?.written_bits() else {
+        return None;
     };
-    let from_has_load = match from {
-        MachineOperandView::Shared(root)
-            if let KernelTermNode::BoolCast { operand, .. } = root.node() =>
-        {
-            crate::kernel::eval::shared_condition_mentions_a_memory_load(operand)
-        }
-        _ => crate::kernel::eval::operand_mentions_a_memory_load(from),
-    };
-    // A load-free compound source cannot be a literal or an ordinary variable.
-    // Preserve those siblings without asking the written leaf walker for the pattern.
-    let shared_compound = matches!(from, MachineOperandView::Shared(_))
-        && !from_has_load
-        && from.variable().is_none()
-        && match from {
-            MachineOperandView::Shared(root)
-                if matches!(root.node(), KernelTermNode::MachineLiteral(_)) =>
-            {
-                crate::instrumentation::record_deterministic_work(1);
-                false
+    let low = MachineOperandView::Shared(from).written_word32_bits()? as u32;
+    let signed = bits == u128::from(low as i32 as i64 as u64);
+    let unsigned = bits == u128::from(low);
+    let source = match (signed, unsigned) {
+        (false, false) => return None,
+        (true, false) => T::Int32,
+        (false, true) => T::UInt32,
+        (true, true) => {
+            let declared = match to.node() {
+                Node::MachineLiteral(literal) => Some(literal.written_bits().0),
+                Node::MachineBinary { format, .. } | Node::MachineUnary { format, .. } => {
+                    Some(*format)
+                }
+                Node::BoolCast { destination, .. }
+                | Node::MachineCast { destination, .. }
+                | Node::IntegerToMachine { destination, .. } => Some(*destination),
+                Node::Call { .. } => match to.declared_result().get() {
+                    Some(KernelType::Program(program)) => T::from_program_type(*program),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match declared {
+                Some(ty @ (T::Int32 | T::UInt32)) => ty,
+                _ if target == T::Int64 => T::Int32,
+                _ => T::UInt32,
             }
-            _ => from.literal().is_none(),
+        }
+    };
+    let spelling = match (source, target) {
+        (T::Int32, T::Int64) => Spelling::Int64From32,
+        (T::UInt32, T::Int64) => Spelling::Int64FromUInt32,
+        (T::Int32, T::UInt64) => Spelling::UInt64FromInt32,
+        (T::UInt32, T::UInt64) => Spelling::UInt64From32,
+        _ => unreachable!("word widening"),
+    };
+    let value = MachineOperandView::Shared(to);
+    let operand = if wide_equality
+        && format(to) == T::Int32
+        && source == T::UInt32
+        && value.written_literal_bits().is_none()
+        && !matches!(
+            value.cast(),
+            Some(
+                (Spelling::Generic, T::Int32, T::UInt32, _)
+                    | (Spelling::Generic, T::UInt32, T::Int32, _)
+            )
+        ) {
+        KernelTerm::machine_cast_shared(Spelling::Generic, T::Int32, T::UInt32, to.clone())
+    } else {
+        to.with_machine_observation_type(source)
+    };
+    Some(cast(spelling, source, target, operand))
+}
+
+fn rewrite_selected_address(
+    term: &KernelTerm,
+    from: &KernelTerm,
+    to: &KernelTerm,
+    is_source: &mut dyn FnMut(&KernelTerm) -> bool,
+) -> Option<KernelTerm> {
+    let rewrite = |address: &Address| {
+        address.with_offset(super::rewrite_offset_term(&address.offset, (from, to)))
+    };
+    let ty = format(term);
+    if let KernelTermNode::Variable(variable) = term.node() {
+        let Some((point, pointer, kind, bytes)) = super::named_scalar_read(variable) else {
+            return Some(term.clone());
         };
+        let moved = rewrite(&pointer);
+        if moved == pointer {
+            return Some(term.clone());
+        }
+        let read =
+            crate::kernel::eval::canonical_written_read_at_width(&point, &moved, kind, bytes);
+        return Some(KernelTerm::from_owned_machine_read(ty, read));
+    }
+    if let KernelTermNode::IntegerAddress {
+        address,
+        object_class,
+        ..
+    } = term.node()
+    {
+        return Some(
+            if offset_mentions_source(address.offset(), from, is_source) {
+                KernelTerm::rewritten_integer_address(
+                    ty,
+                    &rewrite(address.written().ok()?),
+                    object_class.clone(),
+                )
+            } else {
+                term.clone()
+            },
+        );
+    }
+    let parts = MachineOperandView::Shared(term).read_point()?;
+    if !offset_mentions_source(parts.1.shared().offset(), from, is_source) {
+        return Some(term.clone());
+    }
+    let read = crate::kernel::eval::read_observation_at(parts);
+    let moved = rewrite(&read.pointer);
+    let cell =
+        crate::kernel::eval::select_exact_scalar_cell(&read.point, &moved, read.kind, read.bytes);
+    Some(KernelTerm::from_owned_machine_read(
+        ty,
+        cell.written_read(read.kind),
+    ))
+}
+
+pub(super) fn rewrite(root: &KernelTerm, from: &KernelTerm, to: &KernelTerm) -> Option<KernelTerm> {
+    rewrite_at(root, from, to, false)
+}
+
+pub(super) fn rewrite_at(
+    root: &KernelTerm,
+    from_root: &KernelTerm,
+    to_root: &KernelTerm,
+    wide_equality: bool,
+) -> Option<KernelTerm> {
+    let from = MachineOperandView::Shared(from_root);
+    let from_has_load = crate::kernel::eval::operand_mentions_a_memory_load(from);
     let root_has_load = root.has_machine_reads()
         || if root.has_machine_conversions() {
             crate::kernel::shared_machine_conversion_leaves(root, || {
                 !crate::instrumentation::deadline_exceeded()
             })?
             .iter()
-            .any(|(_, node)| match node.node() {
-                KernelTermNode::Fold(_)
-                | KernelTermNode::Match(_)
-                | KernelTermNode::IntegerToMachine { .. } => true,
-                KernelTermNode::BoolCast { operand, .. } => {
-                    crate::kernel::eval::shared_condition_mentions_a_memory_load(operand)
-                }
-                KernelTermNode::FloatConvert { .. } => {
-                    crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(
-                        node,
-                    ))
-                }
-                _ => node
-                    .machine_conversion_leaf()
-                    .is_some_and(crate::kernel::eval::term_mentions_a_memory_load),
+            .any(|(_, node)| {
+                crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(
+                    node,
+                ))
             })
         } else {
             false
@@ -949,60 +1081,45 @@ pub(super) fn rewrite<'a>(
     } else {
         None
     };
-    let canonical_native;
-    let canonical_shared;
+    let canonical_source;
     let canonical_from = if canonical_values.is_some() {
-        Some(match from {
-            MachineOperandView::Old(written) => {
-                canonical_native = crate::kernel::eval::canonical_term(written);
-                MachineOperandView::Old(&canonical_native)
-            }
-            MachineOperandView::Shared(_) if !from_has_load => from,
-            MachineOperandView::Shared(root) => {
-                canonical_shared = canonical(root)?.0.remove(&root.id())?;
-                MachineOperandView::Shared(&canonical_shared)
-            }
-        })
+        if from_has_load {
+            canonical_source = canonical(from_root)?.0.remove(&from_root.id())?;
+            Some(&canonical_source)
+        } else {
+            Some(from_root)
+        }
     } else {
         None
     };
     let mut opaque_sources = super::super::machine_source_match::MachineSourceMatcher::new(from);
-    let mut opaque_canonical_sources =
-        canonical_from.map(super::super::machine_source_match::MachineSourceMatcher::new);
-    let source_root = |ty, operand| match operand {
-        MachineOperandView::Old(written) => {
-            KernelTermImport::default().machine_arithmetic(ty, written)
-        }
-        MachineOperandView::Shared(root) => Some(root.with_machine_observation_type(ty)),
-    };
-    let mut sources = HashMap::<T, Option<KernelTerm>>::new();
-    let mut canonical_sources = HashMap::<T, Option<KernelTerm>>::new();
+    let mut opaque_canonical_sources = canonical_from.map(|root| {
+        super::super::machine_source_match::MachineSourceMatcher::new(MachineOperandView::Shared(
+            root,
+        ))
+    });
+    let mut sources = HashMap::<T, KernelTerm>::new();
+    let mut canonical_sources = HashMap::<T, KernelTerm>::new();
     let mut replacements = HashMap::<T, KernelTerm>::new();
     let mut values = HashMap::<u64, KernelTerm>::new();
-    let mut pending = vec![(root, false)];
-    while let Some((term, finish)) = pending.pop() {
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return Some(root.clone());
-        }
+    walk_words(root, |term, event| {
         if values.contains_key(&term.id()) {
-            continue;
+            return Some(Step::Done(()));
         }
         let ty = format(term);
-        let source = sources.entry(ty).or_insert_with(|| source_root(ty, from));
-        let direct_match = source.as_ref() == Some(term)
+        let source = sources
+            .entry(ty)
+            .or_insert_with(|| from_root.with_machine_observation_type(ty));
+        let direct_match = source == term
             || super::same_address_observation(MachineOperandView::Shared(term), from)
             || (root.has_machine_conversions()
-                && (source.is_none()
-                    || matches!(from, MachineOperandView::Shared(value) if value.has_machine_conversions()))
+                && from_root.has_machine_conversions()
                 && opaque_sources.matches(ty, term)?);
         let cache_key = if canonical_values.is_none() && static_syntax(term)? {
-            source.clone().map(|from| {
-                let to = replacements
-                    .entry(ty)
-                    .or_insert_with(|| KernelTerm::retained_machine_operand(ty, to))
-                    .clone();
-                (from, to, term.id())
-            })
+            let to = replacements
+                .entry(ty)
+                .or_insert_with(|| to_root.with_machine_observation_type(ty));
+            Some((source.clone(), to.clone(), term.id()))
         } else {
             None
         };
@@ -1011,21 +1128,20 @@ pub(super) fn rewrite<'a>(
             .and_then(|key| REWRITTEN.with(|cache| cache.borrow().get(key).cloned()))
         {
             values.insert(term.id(), found);
-            continue;
+            return Some(Step::Done(()));
         }
         let canonical_match = if let Some(from) = canonical_from {
             let (values, loads) = canonical_values.as_ref().expect("canonical source");
             if from_has_load || loads[&term.id()] {
                 let source = canonical_sources
                     .entry(ty)
-                    .or_insert_with(|| source_root(ty, from));
-                match source {
-                    Some(source) if Some(&*source) == values.get(&term.id()) => true,
-                    _ => opaque_canonical_sources
+                    .or_insert_with(|| from.with_machine_observation_type(ty));
+                let selected = &values[&term.id()];
+                source == selected
+                    || opaque_canonical_sources
                         .as_mut()
                         .expect("canonical matcher")
-                        .matches(ty, &values[&term.id()])?,
-                }
+                        .matches(ty, selected)?
             } else {
                 false
             }
@@ -1035,28 +1151,21 @@ pub(super) fn rewrite<'a>(
         if direct_match || canonical_match {
             let replacement = replacements
                 .entry(ty)
-                .or_insert_with(|| KernelTerm::retained_machine_operand(ty, to))
+                .or_insert_with(|| to_root.with_machine_observation_type(ty))
                 .clone();
             values.insert(term.id(), replacement);
-            continue;
+            return Some(Step::Done(()));
         }
-        let nodes = children(term);
-        if !finish && !nodes.is_empty() {
-            pending.push((term, true));
-            pending.extend(nodes.into_iter().map(|child| (child, false)));
-            continue;
+        if matches!(event, WordStep::Select) {
+            return Some(Step::Descend);
         }
         let value = match term.node() {
-            KernelTermNode::MachineWordCall { name, arguments } => KernelTerm::machine_word_call(
-                ty,
-                name.clone(),
-                arguments
-                    .iter()
-                    .map(|arg| values[&arg.id()].clone())
-                    .collect(),
-            ),
+            KernelTermNode::MachineWordCall { name, arguments } => {
+                rebuilt_call(ty, name, arguments, &values)
+            }
             KernelTermNode::Match(matched) => {
-                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
+                let mut rewrite =
+                    super::super::term_rewrite::TermRewrite::for_bits(from_root, to_root);
                 match rewrite.retained_match(matched) {
                     Ok(matched) => match rewrite.reduce_retained_match(&matched) {
                         Ok(Some(value)) => value,
@@ -1067,29 +1176,15 @@ pub(super) fn rewrite<'a>(
                 }
             }
             KernelTermNode::Fold(fold) => {
-                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
+                let mut rewrite =
+                    super::super::term_rewrite::TermRewrite::for_bits(from_root, to_root);
                 match rewrite.retained_fold(fold) {
                     Ok(fold) => fold.into_term(),
                     Err(_) => term.clone(),
                 }
             }
-            // A call or Boolean conversion is rewritten by the shared walker,
-            // as its native leaf was, without exporting it. A refused
-            // occurrence stays as it was.
-            KernelTermNode::Call { .. } | KernelTermNode::BoolCast { .. } => {
-                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
-                let value = rewrite.shared_machine_operand(term);
-                match value {
-                    Some(value) if rewrite.refusal().is_none() => value,
-                    // A declined walk still reads the refusal it may carry.
-                    _ => {
-                        let _ = rewrite.refusal();
-                        term.clone()
-                    }
-                }
-            }
-            KernelTermNode::MachineIf { arguments } => {
-                let guard = rewrite_guard(&arguments[0], from, to, &rewrite_leaf)?;
+            KernelTermNode::If { arguments } => {
+                let guard = rewrite_guard(&arguments[0], from_root, to_root, wide_equality)?;
                 // A guard the rewrite changed selects its arm as lowering
                 // does for the written conditional: rewriting `flag(x)` by
                 // `flag(x) == 1` in `if flag(x) == 1 { a } else { 0 }` gives
@@ -1137,46 +1232,42 @@ pub(super) fn rewrite<'a>(
                 *destination,
                 values[&operand.id()].clone(),
             ),
-            // A retained written call leaf is rewritten as a call: imported as
-            // its shared call, as a rewritten call leaf is rebuilt, and walked
-            // here. An unchanged call keeps the retained leaf.
-            KernelTermNode::WrittenMachine(_) | KernelTermNode::MachineObservationInput { .. }
-                if let Some(OldMachineTerm::ClickFunctionApplication {
-                    name,
-                    arguments,
-                    declared,
-                }) = term.retained_machine_input() =>
-            {
-                let call = KernelTermImport::default().machine_call(
-                    ty,
-                    &SharedPureApplication::intern_carried(
-                        name.clone(),
-                        arguments.clone(),
-                        declared.clone(),
-                    ),
-                );
-                let leaf: &dyn Fn(&OldMachineTerm) -> OldMachineTerm = &rewrite_leaf;
-                let rewritten = rewrite(&call, from, to, leaf)?;
-                if rewritten == call {
-                    term.clone()
-                } else {
-                    rewritten
-                }
+            KernelTermNode::MachineLiteral(_) => {
+                rewritten_widening(term, from_root, to_root, wide_equality)
+                    .unwrap_or_else(|| term.clone())
             }
-            KernelTermNode::MachineLiteral(_) if shared_compound => term.clone(),
-            KernelTermNode::Variable(variable)
-                if shared_compound && !crate::kernel::is_load_variable(variable) =>
-            {
+            KernelTermNode::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
                 term.clone()
             }
-            _ => rewrite_retained_leaf(term, &rewrite_leaf)?,
+            KernelTermNode::Variable(_)
+            | KernelTermNode::MemoryLoad { .. }
+            | KernelTermNode::IntegerAddress { .. } => {
+                rewrite_selected_address(term, from_root, to_root, &mut |root| {
+                    let ty = format(root);
+                    let source = sources
+                        .entry(ty)
+                        .or_insert_with(|| from_root.with_machine_observation_type(ty));
+                    index_matches_source(root, source)
+                })?
+            }
+            _ => {
+                let mut rewrite =
+                    super::super::term_rewrite::TermRewrite::for_bits(from_root, to_root);
+                let value = rewrite.shared_machine_operand(term);
+                let refusal = rewrite.refusal();
+                if refusal.is_some() {
+                    return None;
+                }
+                value?
+            }
         }
         .with_machine_observation_type(ty);
         if let Some(key) = cache_key {
             REWRITTEN.with(|cache| cache.borrow_mut().insert(key, value.clone()));
         }
         values.insert(term.id(), value);
-    }
+        Some(Step::Done(()))
+    })?;
     values.remove(&root.id())
 }
 
@@ -1186,37 +1277,27 @@ pub(super) fn rewrite<'a>(
 fn static_syntax(root: &KernelTerm) -> Option<bool> {
     STATIC.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let mut pending = vec![(root, false)];
-        while let Some((term, finish)) = pending.pop() {
-            if crate::instrumentation::deadline_exceeded_with_work(1) {
-                return None;
-            }
+        walk_words(root, |term, event| {
             if cache.contains_key(&term.id()) {
-                continue;
+                return Some(Step::Done(()));
             }
-            let nodes = children(term);
-            if !finish && !nodes.is_empty() {
-                pending.push((term, true));
-                pending.extend(nodes.into_iter().map(|child| (child, false)));
-                continue;
-            }
-            let value = match term.node() {
-                KernelTermNode::Variable(variable) => !crate::kernel::is_load_variable(variable),
-                KernelTermNode::MachineLiteral(_) => true,
-                KernelTermNode::MachineIf { .. }
-                | KernelTermNode::IntegerToMachine { .. }
-                | KernelTermNode::BoolCast { .. }
-                | KernelTermNode::MemoryLoad { .. }
-                | KernelTermNode::MachineObservationInput { .. }
-                | KernelTermNode::ApplicationCount(_)
-                | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::IntegerAddress { .. }
-                | KernelTermNode::Fold(_)
-                | KernelTermNode::Match(_) => false,
-                _ => nodes.iter().all(|node| cache[&node.id()]),
+            let WordStep::Ready(nodes) = event else {
+                return Some(Step::Descend);
+            };
+            let value = match term.node().layer().head {
+                Head::Variable(variable) => !crate::kernel::is_load_variable(&variable),
+                Head::Atom => true,
+                Head::Words(_)
+                | Head::MachineBinary(..)
+                | Head::MachineUnary(..)
+                | Head::MachineCast(..) => nodes.iter().all(|node| cache[&node.id()]),
+                // Hidden inputs and scoped bodies have their own load and
+                // binder context. An empty word projection proves nothing.
+                _ => false,
             };
             cache.insert(term.id(), value);
-        }
+            Some(Step::Done(()))
+        })?;
         Some(cache[&root.id()])
     })
 }
@@ -1225,116 +1306,221 @@ fn static_syntax(root: &KernelTerm) -> Option<bool> {
 mod tests {
     use super::*;
 
+    fn int32_variable(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id))
+    }
+
+    /// `x0 + x1 + ... + x(n-1)` over fresh variables from `base`.
+    pub(super) fn variable_sum(base: u64, count: u64) -> KernelTerm {
+        (1..count).fold(int32_variable(base), |sum, i| {
+            KernelTerm::machine_binary_shared(T::Int32, O::Add, [sum, int32_variable(base + i)])
+        })
+    }
+
+    fn read_root_at(base: u64, offset: crate::kernel::AddressOffset) -> KernelTerm {
+        let address = crate::kernel::Address::symbolic(Variable(base)).with_offset(offset);
+        let point = crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(
+            crate::kernel::SymbolicMemory::new(),
+        ));
+        KernelTerm::shared_scalar_read_descriptor(
+            T::Int32,
+            &point,
+            address.shared(),
+            crate::kernel::LoadKind::Int32,
+        )
+    }
+
     #[test]
-    fn retained_float_conversion_exact_rewrite_matches_native() {
+    fn an_empty_word_projection_does_not_make_hidden_reads_static() {
         let _session = VerificationSession::enter();
-        let from = OldMachineTerm::var(Variable(995889));
-        let to = OldMachineTerm::constant(0x3fc00000);
-        let native = OldMachineTerm::opaque_conversion("c_float32_to_int32", from.clone());
-        let expected = super::super::rewrite_term(&native, &from, &to);
-        assert_ne!(expected, native);
+        let word = variable_sum(996_305, 3);
+        let read = read_root_at(
+            996_315,
+            crate::kernel::test_terms::scaled_int32_root(word.clone(), 4),
+        );
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "read_input".into(),
+            vec![read, KernelTerm::integer_literal(1.into())],
+        );
+        let parent =
+            KernelTerm::machine_binary_shared(T::Int32, O::Add, [word.clone(), call.clone()]);
+        assert!(word_inputs(&call).is_empty());
+        assert_eq!(static_syntax(&word), Some(true));
+        assert_eq!(static_syntax(&call), Some(false));
+        assert_eq!(static_syntax(&parent), Some(false));
+    }
+
+    /// A leaf whose roots do not mention the source is unchanged without
+    /// writing the source or its replacement.
+    #[test]
+    fn unrelated_leaves_are_unchanged_without_exporting_the_equality() {
+        let _session = VerificationSession::enter();
+        let root = variable_sum(996_100, 4);
+        let [from, to] = [int32_variable(996_200), int32_variable(996_201)];
+        let conversions = crate::omt_census::conversion_count();
+        let result = rewrite(&root, &from, &to).unwrap();
+        assert_eq!(result, root);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+    }
+
+    #[test]
+    fn reads_are_rewritten_exactly_when_their_index_names_the_source() {
+        let _session = VerificationSession::enter();
+        let read = |index| {
+            read_root_at(
+                996_310,
+                crate::kernel::test_terms::scaled_int32_root(index, 4),
+            )
+        };
+        let [index, other, replacement] = [996_300, 996_301, 996_302].map(int32_variable);
+        let root = read(index.clone());
+        assert_eq!(rewrite(&root, &other, &replacement), Some(root.clone()));
+        let moved = rewrite(&root, &index, &replacement).unwrap();
+        let (_, target, kind) = MachineOperandView::Shared(&moved).read_point().unwrap();
+        assert_eq!(kind, LoadKind::Int32);
+        assert_eq!(
+            target,
+            &Address::symbolic(Variable(996_310))
+                .with_offset(crate::kernel::test_terms::scaled_int32_root(replacement, 4))
+        );
+    }
+
+    /// A call in a read's index observed at another type than the written
+    /// call declares imports as its shared call root, and the read is
+    /// rewritten as the native rewrite rewrites it
+    /// (`string_get_size.click`'s `rewrite(tmp_len(j), 2u64)`).
+    #[test]
+    fn a_read_indexed_by_the_source_call_is_rewritten() {
+        let _session = VerificationSession::enter();
+        let argument = Variable(996_500);
+        let index = KernelTerm::declared_call(
+            KernelType::Program(ProgramType::Int64),
+            "tmp_len".into(),
+            vec![int32_variable(argument.0)],
+            KernelType::Program(ProgramType::UInt64),
+        );
+        let root = read_root_at(
+            996_510,
+            crate::kernel::AddressOffset::int64_scaled(
+                SharedMachineIntegerTerm::from_shared(T::Int64, index.clone()).unwrap(),
+                1,
+                true,
+            ),
+        );
+        let replacement = crate::kernel::test_terms::uint64_literal(2);
+        let moved = rewrite(&root, &index, &replacement).unwrap();
+        let (_, target, kind) = MachineOperandView::Shared(&moved).read_point().unwrap();
+        assert_eq!(kind, LoadKind::Int32);
+        assert_eq!(
+            target,
+            &Address::symbolic(Variable(996_510)).offset_by_bytes(2)
+        );
+    }
+
+    #[test]
+    fn retained_float_conversion_folds_a_rewritten_bit_pattern() {
+        let _session = VerificationSession::enter();
+        let from = int32_variable(995889);
+        let to = KernelTerm::int32_literal(0x3fc00000);
+        let source =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(995889));
+        let conversion =
+            KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, source)
+                .unwrap();
         for format in crate::kernel::machine_integer::FORMATS {
-            let root = imported(format, &native);
-            let result = rewrite(&root, &from, &to, |leaf| {
-                super::super::rewrite_term(leaf, &from, &to)
-            })
-            .expect("retained conversion rewrite");
-            assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
-            let (canonical, _) = canonical(&root).expect("conversion canonicalization");
+            let root = conversion.with_machine_observation_type(format);
+            let result = rewrite(&root, &from, &to).expect("retained conversion rewrite");
             assert_eq!(
-                KernelTermExport::machine(&canonical[&root.id()]).unwrap(),
-                native
+                MachineOperandView::Shared(&result).written_word32(),
+                Some(1)
             );
+            let (canonical, _) = canonical(&root).expect("conversion canonicalization");
+            assert_eq!(canonical[&root.id()], root);
         }
     }
 
     #[test]
     fn common_call_exact_rewriting_preserves_common_results_and_noops() {
-        use crate::kernel::{PureFunctionArgument, SharedPureApplication};
         let _session = VerificationSession::enter();
-        let from = OldMachineTerm::var(Variable(995880));
-        let to = OldMachineTerm::var(Variable(995881));
-        let missing = OldMachineTerm::var(Variable(995882));
+        let [from, to, missing] = [995880, 995881, 995882].map(int32_variable);
         for format in crate::kernel::machine_integer::FORMATS {
-            let application = SharedPureApplication::intern_declared(
-                "exact_call".into(),
-                vec![PureFunctionArgument::Value(crate::kernel::int32(
-                    from.clone(),
-                ))],
-                crate::kernel::DeclaredResultType::int32(),
-            );
-            let root = KernelTermImport::default().machine_call(format, &application);
-            let native = KernelTermExport::machine(&root).unwrap();
-            let expected = super::super::rewrite_term(&native, &from, &to);
+            let call = |id| {
+                KernelTermImport::default().machine_call(
+                    format,
+                    &SharedPureApplication::intern_declared(
+                        "exact_call".into(),
+                        vec![PureFunctionArgument::from(
+                            crate::kernel::test_terms::int32_variable_value(id),
+                        )],
+                        DeclaredResultType::int32(),
+                    ),
+                )
+            };
+            let root = call(995880);
+            let expected = call(995881);
             let exports = KernelTermExport::machine_export_count();
-            let result = rewrite(&root, &from, &to, |leaf| {
-                super::super::rewrite_term(leaf, &from, &to)
-            })
-            .unwrap();
+            let result = rewrite(&root, &from, &to).unwrap();
             assert!(matches!(result.node(), KernelTermNode::Call { .. }));
-            let noop = rewrite(&root, &missing, &to, |leaf| {
-                super::super::rewrite_term(leaf, &missing, &to)
-            })
-            .unwrap();
-            assert_eq!(noop, root);
+            assert_eq!(result, expected);
+            assert_eq!(rewrite(&root, &missing, &to), Some(root));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
         }
     }
 
     #[test]
-    fn opaque_replacements_and_retained_leaves_match_native_without_export() {
+    fn opaque_replacements_preserve_unchanged_leaves_without_export() {
         let _session = VerificationSession::enter();
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1006401));
         for ty in [T::Int32, T::UInt64] {
-            let x = OldMachineTerm::var(Variable(1006400));
-            let opaque = OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::variable(Variable(1006401)),
-                then_term: x.clone().into(),
-                else_term: OldMachineTerm::var(Variable(1006402)).into(),
+            let variable =
+                |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
+            let x = variable(1006400);
+            let other = variable(1006402);
+            let choice = |first: &KernelTerm| {
+                KernelTerm::machine_if_shared(ty, [guard.clone(), first.clone(), other.clone()])
             };
-            let sum = OldMachineTerm::written_binary(ty, O::Add, x.clone(), x.clone());
-            for native in [sum.clone(), opaque.clone()] {
-                let root = retained(ty, &native);
-                for from in [
-                    x.clone(),
-                    sum.clone(),
-                    OldMachineTerm::var(Variable(1006403)),
-                ] {
-                    let expected = super::super::rewrite_term(&native, &from, &opaque);
-                    let exports = KernelTermExport::machine_export_count();
-                    let result = rewrite(&root, &from, &opaque, |leaf| {
-                        super::super::rewrite_term(leaf, &from, &opaque)
-                    })
-                    .unwrap();
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    if expected == native {
-                        assert_eq!(result, root, "missing sources must retain identity");
-                    }
-                    assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
-                }
+            let twice = |input: &KernelTerm| {
+                KernelTerm::machine_binary_shared(ty, O::Add, [input.clone(), input.clone()])
+            };
+            let source = twice(&x);
+            let replacement = choice(&x);
+            let missing = variable(1006403);
+            let exports = KernelTermExport::machine_export_count();
+            for (root, from, expected) in [
+                (&source, &x, twice(&replacement)),
+                (&source, &source, replacement.clone()),
+                (&replacement, &x, choice(&replacement)),
+                (&replacement, &source, replacement.clone()),
+                (&source, &missing, source.clone()),
+                (&replacement, &missing, replacement.clone()),
+            ] {
+                assert_eq!(rewrite(root, from, &replacement), Some(expected));
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
     #[test]
     fn opaque_exact_sources_and_replacements_retain_both_fold_endpoint_formats() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006410));
-        let to = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::variable(Variable(1006411)),
-            then_term: x.clone().into(),
-            else_term: OldMachineTerm::var(Variable(1006412)).into(),
-        };
-        for (x, to) in [(x.clone(), to.clone()), (to, x)] {
+        let x = int32_variable(1006410);
+        let other = KernelTerm::machine_if_shared(
+            T::Int32,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1006411)),
+                x.clone(),
+                int32_variable(1006412),
+            ],
+        );
+        for (from, to) in [(&x, &other), (&other, &x)] {
             for ty in [T::Int32, T::UInt64] {
-                let native = OldMachineTerm::written_binary(ty, O::Add, x.clone(), x.clone());
-                let start = SharedIntegerRangeEndpoint::intern(x.clone())
-                    .with_shared_operand(
-                        retained(ty, &native).with_machine_observation_type(T::Int32),
-                    )
-                    .unwrap();
-                let end =
-                    SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(1006413)));
+                let twice = |value: &KernelTerm| {
+                    let arg = value.with_machine_observation_type(ty);
+                    KernelTerm::machine_binary_shared_as(T::Int32, ty, O::Add, [arg.clone(), arg])
+                };
+                let start = SharedIntegerRangeEndpoint::from_shared(twice(from)).unwrap();
+                let end = SharedIntegerRangeEndpoint::from_shared(int32_variable(1006413)).unwrap();
                 let body: SharedIntegerTerm = IntegerTerm::Variable(Variable(1006414)).into();
                 let fold = IntegerTerm::RangeFold {
                     index: if ty == T::Int32 {
@@ -1348,12 +1534,15 @@ mod tests {
                     body: body.clone(),
                 };
                 let goal = Proposition::condition_is(
-                    crate::kernel::IntegerComparisonOperator::Equal
-                        .condition(fold, IntegerTerm::constant_i64(0)),
+                    IntegerComparisonOperator::Equal.condition(fold, IntegerTerm::constant_i64(0)),
                     true,
                 );
                 let equality = Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(x.clone(), to.clone()),
+                    StoredConditionTerm::written_machine_comparison(
+                        T::Int32,
+                        CompareRelation::Equal,
+                        [from, to].map(MachineOperandView::Shared),
+                    ),
                     true,
                 );
                 let exports = KernelTermExport::machine_export_count();
@@ -1361,7 +1550,7 @@ mod tests {
                     super::super::rewrite_with_admitted_equality_as_written(&goal, &equality)
                         .unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true)) =
+                let Some((IntegerComparisonOperator::Equal, [left, _], true)) =
                     &result.written_integer_comparison()
                 else {
                     panic!("integer equality")
@@ -1380,8 +1569,7 @@ mod tests {
                 else {
                     panic!("machine endpoints")
                 };
-                assert!(start.machine_operand().shared_operand().is_some());
-                assert_eq!(start.value(), &super::super::rewrite_term(&native, &x, &to));
+                assert_eq!(start.machine_operand().shared_operand(), Some(&twice(to)));
             }
         }
     }
@@ -1389,37 +1577,42 @@ mod tests {
     #[test]
     fn opaque_compound_sources_match_without_export() {
         let _session = VerificationSession::enter();
-        let opaque = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::variable(Variable(1006420)),
-            then_term: OldMachineTerm::var(Variable(1006421)).into(),
-            else_term: OldMachineTerm::var(Variable(1006422)).into(),
-        };
-        let source = OldMachineTerm::add(opaque.clone(), opaque);
-        let replacement = OldMachineTerm::constant(7);
-        let root = retained(T::Int32, &source);
-        let input =
-            IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(T::Int32, root).unwrap());
+        let opaque = KernelTerm::machine_if_shared(
+            T::Int32,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1006420)),
+                int32_variable(1006421),
+                int32_variable(1006422),
+            ],
+        );
+        let source_root =
+            KernelTerm::machine_binary_shared(T::Int32, O::Add, [opaque.clone(), opaque]);
+        let replacement_root = crate::kernel::test_terms::int32_literal(7);
+        let input = IntegerTerm::Machine(
+            SharedMachineIntegerTerm::from_shared(T::Int32, source_root.clone()).unwrap(),
+        );
         let exports = KernelTermExport::machine_export_count();
-        let source_root = retained(T::Int32, &source);
-        for from in [
-            MachineOperandView::Old(&source),
-            MachineOperandView::Shared(&source_root),
-        ] {
-            let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                from,
-                MachineOperandView::Old(&replacement),
-            );
-            assert_eq!(rewrite.integer(&input), IntegerTerm::constant_i64(7));
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert!(rewrite.refusal().is_none());
-        }
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+            &source_root,
+            &replacement_root,
+        );
+        assert_eq!(rewrite.integer(&input), IntegerTerm::constant_i64(7));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(rewrite.refusal().is_none());
+        drop(rewrite);
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal
                 .condition(input, IntegerTerm::constant_i64(0)),
             true,
         );
-        let equality =
-            Proposition::condition_is(StoredConditionTerm::int32_equal(source, replacement), true);
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                T::Int32,
+                CompareRelation::Equal,
+                [&source_root, &replacement_root].map(MachineOperandView::Shared),
+            ),
+            true,
+        );
         assert_eq!(
             super::super::rewrite_with_admitted_equality_as_written(&goal, &equality).unwrap(),
             Proposition::condition_is(
@@ -1442,139 +1635,62 @@ mod tests {
             pointer.clone(),
             crate::kernel::test_terms::int32_variable_value(1006433),
         ));
-        let sum = |memory: SharedMemory, literal| {
-            OldMachineTerm::written_binary(
+        let sum = |memory: &SharedMemory, literal| {
+            let choice = KernelTerm::machine_if_shared(
                 T::Int32,
-                O::Add,
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006430)),
-                    then_term: OldMachineTerm::read_named(
-                        ProgramPoint::at(&memory),
+                [
+                    KernelTerm::variable(KernelType::Bool, Variable(1006430)),
+                    crate::kernel::test_terms::read_word(
+                        ProgramPoint::at(memory),
                         pointer.clone(),
                         LoadKind::Int32,
-                    )
-                    .into(),
-                    else_term: OldMachineTerm::var(Variable(1006431)).into(),
-                },
-                literal,
-            )
+                    ),
+                    int32_variable(1006431),
+                ],
+            );
+            KernelTerm::machine_binary_shared(T::Int32, O::Add, [choice, literal])
         };
-        let native = sum(memory.clone(), OldMachineTerm::constant(1));
-        let root = retained(T::Int32, &native);
-        let to = OldMachineTerm::var(Variable(1006432));
-        for (retained_state, hit) in [(memory, true), (later, false)] {
-            let source = sum(retained_state, OldMachineTerm::uint32_constant(1));
-            assert_ne!(native, source);
-            let expected = super::super::rewrite_term(&native, &source, &to);
-            assert_eq!(expected, if hit { to.clone() } else { native.clone() });
-            let retained_source = retained(T::Int32, &source);
-            let retained_to = retained(T::Int32, &to);
-            for from in [
-                MachineOperandView::Old(&source),
-                MachineOperandView::Shared(&retained_source),
-            ] {
-                for replacement in [
-                    MachineOperandView::Old(&to),
-                    MachineOperandView::Shared(&retained_to),
-                ] {
-                    let exports = KernelTermExport::machine_export_count();
-                    let result = rewrite(&root, from, replacement, |leaf| {
-                        super::super::rewrite_term(leaf, &source, &to)
-                    })
-                    .unwrap();
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
-                }
-            }
+        let root = sum(&memory, KernelTerm::int32_literal(1));
+        let to = int32_variable(1006432);
+        for (state, expected) in [(&memory, &to), (&later, &root)] {
+            let source = sum(
+                state,
+                KernelTerm::written_machine_literal(T::UInt32, 1)
+                    .with_machine_observation_type(T::Int32),
+            );
+            assert_ne!(root, source);
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(rewrite(&root, &source, &to).as_ref(), Some(expected));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
     #[test]
-    fn opaque_address_sources_keep_the_native_mask_matching_rule() {
+    fn opaque_address_sources_keep_the_mask_matching_rule() {
         let _session = VerificationSession::enter();
         let pointer = Address::symbolic(Variable(1006440));
-        let plain = OldMachineTerm::integer_address(pointer.clone());
-        let annotated = OldMachineTerm::object_pointer_address(
-            pointer,
+        let plain = KernelTerm::rewritten_integer_address(T::UInt64, &pointer, None);
+        let annotated = KernelTerm::rewritten_integer_address(
+            T::UInt64,
+            &pointer,
             Some(crate::kernel::effective_type::CAccessClass::Struct(
                 crate::kernel::effective_type::CStructClass::opaque("source-node"),
             )),
         );
-        let mask =
-            |left, right| OldMachineTerm::written_binary(T::UInt64, O::BitwiseAnd, left, right);
-        let from = mask(plain, OldMachineTerm::uint64_constant(7));
-        let to = OldMachineTerm::var(Variable(1006441));
-        for native in [
-            mask(annotated.clone(), OldMachineTerm::uint64_constant(7)),
-            mask(OldMachineTerm::uint64_constant(7), annotated),
+        let mask = |args| KernelTerm::machine_binary_shared(T::UInt64, O::BitwiseAnd, args);
+        let seven = KernelTerm::machine_word(T::UInt64, 7);
+        let from = mask([plain, seven.clone()]);
+        let to = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(1006441));
+        for root in [
+            mask([annotated.clone(), seven.clone()]),
+            mask([seven, annotated]),
         ] {
-            assert_eq!(super::super::rewrite_term(&native, &from, &to), to);
-            let root = retained(T::UInt64, &native);
             let exports = KernelTermExport::machine_export_count();
-            let result = rewrite(&root, &from, &to, |leaf| {
-                super::super::rewrite_term(leaf, &from, &to)
-            })
-            .unwrap();
+            assert_eq!(rewrite(&root, &from, &to), Some(to.clone()));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(KernelTermExport::machine(&result).unwrap(), to);
         }
     }
 
-    fn differential(format: T) {
-        let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006000));
-        let y = OldMachineTerm::var(Variable(1006001));
-        let c = |bits| KernelTermExport::machine(&constant(format, bits)).unwrap();
-        let raw = |op, a, b| OldMachineTerm::written_binary(format, op, a, b);
-        let pairs = [
-            (x.clone(), y.clone()),
-            (x.clone(), c(0)),
-            (c(1), x.clone()),
-            (c(7), c(3)),
-            (x.clone(), x.clone()),
-            (c(u64::MAX), x.clone()),
-            (raw(O::Add, x.clone(), c(7)), c(7)),
-            (raw(O::Subtract, x.clone(), c(7)), c(7)),
-            (raw(O::BitwiseAnd, x.clone(), c(3)), c(1)),
-            (raw(O::BitwiseOr, x.clone(), c(3)), c(1)),
-        ];
-        for op in [
-            O::Add,
-            O::Subtract,
-            O::Multiply,
-            O::Divide,
-            O::Remainder,
-            O::BitwiseAnd,
-            O::BitwiseOr,
-            O::BitwiseXor,
-            O::ShiftLeft,
-            O::ShiftRight,
-        ] {
-            if format.format().bits() < 32
-                && !crate::kernel::primitives::is_native_narrow_operator(op)
-            {
-                continue;
-            }
-            for (a, b) in &pairs {
-                let native = raw(op, a.clone(), b.clone());
-                let root = imported(format, &native);
-                for to in [y.clone(), c(0), c(1), c(u64::MAX)] {
-                    let expected = super::super::rewrite_term(&native, &x, &to);
-                    let exports = KernelTermExport::machine_export_count();
-                    let found = rewrite(&root, &x, &to, |leaf| {
-                        super::super::rewrite_term(leaf, &x, &to)
-                    })
-                    .expect("shared result");
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert_eq!(
-                        KernelTermExport::machine(&found).unwrap(),
-                        expected,
-                        "{format:?} {op:?}: {native:?} -> {to:?}"
-                    );
-                }
-            }
-        }
-    }
     #[test]
     fn word32_rewrites_keep_the_original_mixed_width_shift_count() {
         let _session = VerificationSession::enter();
@@ -1615,12 +1731,30 @@ mod tests {
                 let left = KernelTerm::machine_word(format, left_bits);
                 let right = KernelTerm::machine_word(count_format, count_bits);
                 for op in [O::ShiftLeft, O::ShiftRight] {
-                    let expected = OldMachineTerm::machine_binary(
-                        format,
-                        op,
-                        left.machine_literal().unwrap().old_term(),
-                        right.machine_literal().unwrap().old_term(),
-                    );
+                    // The shift count has its own carrier. A count outside
+                    // word32 or an invalid shift keeps the operation intact.
+                    let folded = match (format, op, left_bits, count_format, count_bits) {
+                        (T::UInt64, O::ShiftLeft, 1, T::UInt32, 63) => Some(1u128 << 63),
+                        (_, O::ShiftRight, 1, T::UInt32, 63) => Some(0),
+                        (T::UInt64, O::ShiftLeft, _, T::Int32, 1) => Some(u128::from(u64::MAX - 1)),
+                        (_, O::ShiftRight, _, T::Int32, 1) => {
+                            Some(u128::from(i64::MAX as u64 >> 1))
+                        }
+                        (T::UInt64, O::ShiftLeft, _, T::UInt32, 2) => Some(0),
+                        (T::UInt64, O::ShiftRight, _, T::UInt32, 2) => Some(1u128 << 61),
+                        (T::Int64, O::ShiftRight, _, T::UInt32, 2) => {
+                            Some(u128::from((i64::MIN >> 2) as u64))
+                        }
+                        _ => None,
+                    };
+                    let expected = match folded {
+                        Some(bits) => KernelTerm::machine_word(format, bits),
+                        None => KernelTerm::machine_binary_shared(
+                            format,
+                            op,
+                            [left.clone(), right.clone()],
+                        ),
+                    };
                     let exports = KernelTermExport::machine_export_count();
                     let results = [
                         binary(format, op, left.clone(), right.clone()),
@@ -1628,7 +1762,10 @@ mod tests {
                     ];
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                     for result in results {
-                        assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
+                        assert_eq!(
+                            result, expected,
+                            "{format:?} {op:?} {count_format:?} {count_bits}"
+                        );
                         if let KernelTermNode::MachineBinary { arguments, .. } = result.node() {
                             assert_eq!(arguments[1].ty(), right.ty());
                         }
@@ -1709,18 +1846,7 @@ mod tests {
         );
         let zero = KernelTerm::machine_word(T::Int32, 0);
         let wide_zero = KernelTerm::machine_word(T::UInt64, 0);
-        let leaf = super::super::written_leaf_rewrite_for(
-            MachineOperandView::Shared(&zero),
-            MachineOperandView::Shared(&side),
-            true,
-        );
-        let rewritten = rewrite(
-            &wide_zero,
-            MachineOperandView::Shared(&zero),
-            MachineOperandView::Shared(&side),
-            &leaf,
-        )
-        .expect("rewritten literal");
+        let rewritten = rewrite_at(&wide_zero, &zero, &side, true).expect("rewritten literal");
         let KernelTermNode::MachineCast {
             source, operand, ..
         } = rewritten.node()
@@ -1743,96 +1869,68 @@ mod tests {
     }
 
     #[test]
-    fn exact_rewrite_shared_casts_unaries_and_literal_recovery_match_native() {
+    fn recovered_negative_word_widenings_keep_their_signedness() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006100));
-        let y = OldMachineTerm::var(Variable(1006101));
-        let mut terms = Vec::new();
-        for ty in [T::Int8, T::UInt16, T::Int32, T::UInt32, T::Int64, T::UInt64] {
-            let zero = KernelTermExport::machine(&constant(ty, 0)).unwrap();
-            terms.push((
-                ty,
-                OldMachineTerm::written_unary(ty, MachineUnaryOp::BitwiseNot, x.clone()),
-                zero.clone(),
-            ));
-            for destination in [T::Int8, T::UInt16, T::Int32, T::UInt32, T::Int64, T::UInt64] {
-                terms.push((
-                    destination,
-                    OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        from: ty,
-                        to: destination,
-                        value: Box::new(x.clone()),
-                    },
-                    zero.clone(),
-                ));
-            }
-        }
-        for encoding in [
-            MachineCastSpelling::Int64From32,
-            MachineCastSpelling::UInt64From32,
-            MachineCastSpelling::UInt32From64,
-            MachineCastSpelling::Int64FromUInt32,
-            MachineCastSpelling::UInt64FromInt32,
-            MachineCastSpelling::UInt64FromInt64,
-        ] {
-            let (source, destination) = encoding.legacy_formats().unwrap();
-            let zero = KernelTermExport::machine(&constant(source, 0)).unwrap();
-            terms.push((
-                destination,
-                OldMachineTerm::legacy_cast(encoding, Box::new(x.clone())),
-                zero.clone(),
-            ));
-            for operand in [
-                OldMachineTerm::written_binary(source, O::Add, x.clone(), zero.clone()),
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: T::Int32,
-                    to: source,
-                    value: Box::new(x.clone()),
-                },
-            ] {
-                terms.push((
-                    destination,
-                    OldMachineTerm::legacy_cast(encoding, Box::new(operand)),
-                    zero.clone(),
-                ));
-            }
-        }
-        for (ty, native, zero) in terms {
-            for to in [zero, y.clone()] {
-                let root = imported(ty, &native);
-                let expected = super::super::rewrite_term(&native, &x, &to);
-                let exports = KernelTermExport::machine_export_count();
-                let found = rewrite(&root, &x, &to, |leaf| {
-                    super::super::rewrite_term(leaf, &x, &to)
-                })
-                .unwrap();
-                assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert_eq!(
-                    KernelTermExport::machine(&found).unwrap(),
-                    expected,
-                    "{native:?} -> {to:?}"
-                );
-            }
-        }
-        for (ty, native) in [
-            (T::Int64, OldMachineTerm::int64_constant(-1)),
-            (T::UInt64, OldMachineTerm::uint64_constant(u64::MAX)),
+        let from = KernelTerm::int32_literal(u32::MAX);
+        let to = int32_variable(1006101);
+        for (ty, bits, encoding) in [
+            (T::Int64, u64::MAX, MachineCastSpelling::Int64From32),
+            (T::UInt64, u64::MAX, MachineCastSpelling::UInt64FromInt32),
             (
                 T::UInt64,
-                OldMachineTerm::uint64_constant(u64::from(u32::MAX)),
+                u64::from(u32::MAX),
+                MachineCastSpelling::UInt64From32,
             ),
         ] {
-            let from = OldMachineTerm::constant(u32::MAX);
-            let root = imported(ty, &native);
-            let expected = super::super::rewrite_term(&native, &from, &y);
-            let found = rewrite(&root, &from, &y, |leaf| {
-                super::super::rewrite_term(leaf, &from, &y)
-            })
-            .unwrap();
-            assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
+            let root = KernelTerm::machine_word(ty, u128::from(bits));
+            let actual = rewrite(&root, &from, &to).unwrap();
+            let (source, destination) = encoding.legacy_formats().unwrap();
+            let expected = KernelTerm::machine_cast_shared(
+                encoding,
+                source,
+                destination,
+                to.with_machine_observation_type(source),
+            );
+            assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn exact_rewrite_keeps_raw_word32_complements_and_folds_wide_literals() {
+        let _session = VerificationSession::enter();
+        let x = int32_variable(1006170);
+        let zero = KernelTerm::int32_literal(0);
+        let complement =
+            KernelTerm::machine_unary_shared(T::Int32, MachineUnaryOp::BitwiseNot, x.clone());
+        let widened = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Int64From32,
+            T::Int32,
+            T::Int64,
+            x.clone(),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            rewrite(&complement, &x, &zero),
+            Some(KernelTerm::machine_unary_shared(
+                T::Int32,
+                MachineUnaryOp::BitwiseNot,
+                zero.clone()
+            ))
+        );
+        let wide = KernelTerm::machine_unary_shared(
+            T::UInt64,
+            MachineUnaryOp::BitwiseNot,
+            x.with_machine_observation_type(T::UInt64),
+        );
+        assert_eq!(
+            rewrite(&wide, &x, &KernelTerm::machine_word(T::UInt64, 0)),
+            Some(KernelTerm::machine_word(T::UInt64, u128::from(u64::MAX)))
+        );
+        assert_eq!(
+            rewrite(&widened, &x, &zero),
+            Some(KernelTerm::machine_word(T::Int64, 0))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -1840,83 +1938,72 @@ mod tests {
         let _session = VerificationSession::enter();
         let guard = KernelTerm::variable(KernelType::Bool, Variable(1006220));
         let cast = KernelTerm::bool_cast(T::UInt8, guard.clone()).unwrap();
-        let from = OldMachineTerm::var(Variable(1006221));
-        let to = OldMachineTerm::var(Variable(1006222));
+        let [from, to] = [1006221, 1006222].map(int32_variable);
         let other = KernelTerm::int32_literal(7);
-        let choice = KernelTerm::machine_if_shared(
-            T::Int32,
-            [guard.clone(), imported(T::Int32, &from), other.clone()],
-        );
-        let result = rewrite(&choice, &from, &to, |leaf| {
-            super::super::rewrite_term(leaf, &from, &to)
-        })
-        .unwrap();
-        let KernelTermNode::MachineIf { arguments } = result.node() else {
-            panic!("expected the rewritten choice");
+        let choice =
+            KernelTerm::machine_if_shared(T::Int32, [guard.clone(), from.clone(), other.clone()]);
+        let result = rewrite(&choice, &from, &to).unwrap();
+        let KernelTermNode::If { arguments } = result.node() else {
+            panic!("expected the rewritten choice")
         };
-        assert_eq!(arguments, &[guard, imported(T::Int32, &to), other]);
+        assert_eq!(arguments, &[guard, to, other]);
         assert!(!cast.has_cached_machine_leaf());
     }
 
     #[test]
     fn a_comparison_guard_is_rewritten_by_the_shared_walker_without_a_written_leaf() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006260));
-        let y = OldMachineTerm::var(Variable(1006261));
-        let word = |v: &OldMachineTerm| imported(T::Int32, v);
-        let zero = word(&OldMachineTerm::constant(0));
-        let guard = KernelTerm::boolean_comparison_raw(
-            T::Int32,
-            CompareRelation::Equal,
-            [word(&x), zero.clone()],
-        );
-        let written = OldMachineTerm::BoolCast {
-            to: T::UInt8,
-            value: crate::kernel::StoredConditionTerm::from_root(guard.clone()).unwrap(),
+        let [x, y, unrelated] = [1006260, 1006261, 1006262].map(int32_variable);
+        let comparison = |word| {
+            KernelTerm::boolean_comparison_raw(
+                T::Int32,
+                CompareRelation::Equal,
+                [word, KernelTerm::int32_literal(0)],
+            )
         };
-        let expected = KernelTermImport::default()
-            .truth_of_bool_word(&super::super::rewrite_term(&written, &x, &y));
-        let found = rewrite_guard(&guard, (&x).into(), (&y).into(), &|_| {
-            panic!("a guard that is not the whole source needs no written leaf")
-        });
-        assert_eq!(found, Some(expected));
-        let unrelated = OldMachineTerm::var(Variable(1006262));
+        let guard = comparison(x.clone());
+        let exports = KernelTermExport::machine_export_count();
         assert_eq!(
-            rewrite_guard(
-                &guard,
-                (&unrelated).into(),
-                (&y).into(),
-                &|_| unreachable!()
-            ),
+            rewrite_guard(&guard, &x, &y, false),
+            Some(comparison(y.clone()))
+        );
+        assert_eq!(
+            rewrite_guard(&guard, &unrelated, &y, false),
             Some(guard.clone())
         );
+        assert_eq!(
+            rewrite_guard(&guard, &x, &KernelTerm::int32_literal(9), false),
+            Some(KernelTerm::boolean_literal(false))
+        );
+        assert!(!guard.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn a_retained_written_call_leaf_is_rewritten_as_a_call_without_a_written_leaf() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006270));
-        let y = OldMachineTerm::var(Variable(1006271));
-        let native = OldMachineTerm::ClickFunctionApplication {
-            name: "call_leaf".into(),
-            arguments: vec![crate::kernel::PureFunctionArgument::Value(
-                crate::kernel::int32(x.clone()),
-            )],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let root = KernelTerm::written_machine_operand(T::Int32, &native);
-        assert!(matches!(root.node(), KernelTermNode::WrittenMachine(_)));
-        let expected = super::super::rewrite_term(&native, &x, &y);
-        let found = rewrite(&root, &x, &y, |_| {
-            panic!("a retained call leaf needs no written leaf")
-        })
-        .unwrap();
-        assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
-        let unrelated = OldMachineTerm::var(Variable(1006272));
-        assert_eq!(
-            rewrite(&root, &unrelated, &y, |_| unreachable!()),
-            Some(root.clone())
+        let [x, y, unrelated] = [1006270, 1006271, 1006272].map(int32_variable);
+        let argument =
+            |id| PureFunctionArgument::from(crate::kernel::test_terms::int32_variable_value(id));
+        let root = KernelTerm::written_mixed_call(
+            T::Int32,
+            "call_leaf".into(),
+            vec![argument(1006270)],
+            DeclaredResultType::int32(),
         );
+        assert!(matches!(root.node(), KernelTermNode::WrittenMachine(_)));
+        let expected = KernelTermImport::default().machine_call(
+            T::Int32,
+            &SharedPureApplication::intern_declared(
+                "call_leaf".into(),
+                vec![argument(1006271)],
+                DeclaredResultType::int32(),
+            ),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(rewrite(&root, &x, &y), Some(expected));
+        assert_eq!(rewrite(&root, &unrelated, &y), Some(root.clone()));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -1929,14 +2016,8 @@ mod tests {
         let yes = KernelTerm::int32_literal(7);
         let no = KernelTerm::int32_literal(9);
         let choice = KernelTerm::machine_if_shared(T::Int32, [from_guard, yes.clone(), no.clone()]);
-        let rewritten = rewrite(
-            &choice,
-            MachineOperandView::Shared(&from),
-            MachineOperandView::Shared(&to),
-            |_| panic!("a retained whole-guard rewrite needs no written leaf"),
-        )
-        .unwrap();
-        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+        let rewritten = rewrite(&choice, &from, &to).unwrap();
+        let KernelTermNode::If { arguments } = rewritten.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[to_guard, yes, no]);
@@ -1959,27 +2040,16 @@ mod tests {
         let no = KernelTerm::int32_literal(9);
         let input =
             KernelTerm::machine_if_shared(T::Int32, [guard.clone(), yes.clone(), no.clone()]);
-        let from_view = MachineOperandView::Shared(&from);
-        let to_view = MachineOperandView::Shared(&to);
         let exports = KernelTermExport::machine_export_count();
-        assert_eq!(
-            rewrite_guard(&guard, from_view, to_view, &|_| {
-                panic!("exact retained guard requires no written leaf")
-            }),
-            Some(next.clone())
-        );
+        assert_eq!(rewrite_guard(&guard, &from, &to, false), Some(next.clone()));
         assert!(!from.has_cached_machine_leaf());
         assert!(!to.has_cached_machine_leaf());
         assert!(!guard.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let rewritten = rewrite(&input, from_view, to_view, |leaf| {
-            // The ordinary branch walk can still inspect literal leaves.
-            assert!(leaf.bool_cast_operand().is_none());
-            leaf.clone()
-        })
-        .unwrap();
-        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+        let rewritten = rewrite(&input, &from, &to).unwrap();
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let KernelTermNode::If { arguments } = rewritten.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[next, yes, no]);
@@ -1988,47 +2058,45 @@ mod tests {
     #[test]
     fn exact_rewrite_of_a_call_guard_matches_its_whole_word_before_arguments() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1006201));
-        let y = OldMachineTerm::var(Variable(1006202));
-        let word = |v: &OldMachineTerm| imported(T::Int32, v);
-        let call =
-            KernelTerm::fixture_call(KernelType::Bool, "guard_argument".into(), vec![word(&x)]);
+        let [x, y] = [1006201, 1006202].map(int32_variable);
+        let guard =
+            |arg| KernelTerm::fixture_call(KernelType::Bool, "guard_argument".into(), vec![arg]);
+        let call = guard(x.clone());
         let input = KernelTerm::machine_if_shared(
             T::Int32,
             [
                 call.clone(),
-                word(&OldMachineTerm::constant(4)),
-                word(&OldMachineTerm::constant(9)),
+                KernelTerm::int32_literal(4),
+                KernelTerm::int32_literal(9),
             ],
         );
-        let cast = OldMachineTerm::BoolCast {
-            to: T::UInt8,
-            value: crate::kernel::StoredConditionTerm::from_root(call.clone()).unwrap(),
-        };
-        for (from, to) in [
-            (&x, &y),
-            (&cast, &OldMachineTerm::constant(0)),
-            (&y, &x),
-            (&cast, &cast),
+        let cast = KernelTerm::bool_cast(T::UInt8, call.clone()).unwrap();
+        let byte_zero = KernelTerm::machine_word(T::UInt8, 0);
+        assert_eq!(
+            rewrite(&input, &cast, &byte_zero),
+            Some(KernelTerm::int32_literal(9))
+        );
+        for (from, to, expected) in [
+            (&x, &y, guard(y.clone())),
+            (
+                &cast,
+                &KernelTerm::int32_literal(0),
+                KernelTerm::nonzero_byte(
+                    KernelTerm::int32_literal(0).with_machine_observation_type(T::UInt8),
+                ),
+            ),
+            (&y, &x, call.clone()),
+            (&cast, &cast, call.clone()),
         ] {
-            let result = rewrite(&input, from, to, |leaf| {
-                assert!(
-                    leaf.bool_cast_operand().is_none(),
-                    "guard reached the written-leaf callback"
-                );
-                super::super::rewrite_term(leaf, from, to)
-            })
-            .unwrap();
-            let KernelTermNode::MachineIf { arguments } = result.node() else {
+            let result = rewrite(&input, from, to).unwrap();
+            let KernelTermNode::If { arguments } = result.node() else {
                 panic!("raw conditional")
             };
-            let expected_word = super::super::rewrite_term(&cast, from, to);
-            let expected = KernelTermImport::default().truth_of_bool_word(&expected_word);
             assert!(
                 BooleanOperandView::Shared(&arguments[0])
                     .syntax_equal(BooleanOperandView::Shared(&expected))
             );
-            if expected_word == cast {
+            if expected == call {
                 assert_eq!(arguments[0], call);
             }
         }
@@ -2057,14 +2125,12 @@ mod tests {
         );
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let result = KernelTermExport::machine(&values[&root.id()]).unwrap();
-        assert_eq!(result, OldMachineTerm::uint64_constant(37));
+        let result = &values[&root.id()];
+        assert_eq!(result, &KernelTerm::machine_word(T::UInt64, 37));
         crate::kernel::eval::clear_load_canonicalization_caches();
         crate::kernel::memory_history::clear_canonical_form_caches();
-        assert_eq!(
-            result,
-            crate::kernel::eval::canonical_term(&read.into_word())
-        );
+        assert_eq!(result, &crate::kernel::eval::canonical_root(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let unknown = Address::symbolic(Variable(896_512));
         let point =
@@ -2088,66 +2154,50 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = SymbolicMemory::global_pointer("shared-exact-load");
         let memory = intern_memory(SymbolicMemory::new().with_block("shared-exact-load", 16));
-        let raw = OldMachineTerm::read_named(
+        let read = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&memory),
-            Box::new(pointer.clone()),
+            pointer.clone(),
             LoadKind::Int32,
         );
-        let named = crate::kernel::eval::canonical_term(&raw);
-        assert!(matches!(named, OldMachineTerm::MemoryLoad(..)));
         let add = |value| {
-            OldMachineTerm::written_binary(
+            KernelTerm::machine_binary_shared(
                 T::Int32,
                 O::Add,
-                value,
-                OldMachineTerm::uint32_constant(1),
+                [value, KernelTerm::int32_literal(1)],
             )
         };
-        let native = add(named);
-        let from = add(raw);
-        let to = OldMachineTerm::constant(9);
-        let root = imported(T::Int32, &native);
-        let expected = super::super::rewrite_term(&native, &from, &to);
-        assert_eq!(expected, to);
+        let root = add(crate::kernel::eval::canonical_root(&read));
+        let source = add(read);
+        let to = KernelTerm::int32_literal(9);
         let exports = KernelTermExport::machine_export_count();
-        let found = rewrite(&root, &from, &to, |leaf| {
-            super::super::rewrite_term(leaf, &from, &to)
-        })
-        .unwrap();
+        assert_eq!(rewrite(&root, &source, &to), Some(to));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
 
-        let index = OldMachineTerm::var(Variable(1006200));
-        let indexed = pointer.offset_by_int32_elements(index.clone());
-        let read = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
-            &indexed,
-            LoadKind::Int32,
-        );
-        let native = OldMachineTerm::var(read);
-        let root = imported(T::Int32, &native);
-        let one = OldMachineTerm::constant(1);
-        let expected = super::super::rewrite_term(&native, &index, &one);
-        assert_ne!(expected, native);
-        let found = rewrite(&root, &index, &one, |leaf| {
-            super::super::rewrite_term(leaf, &index, &one)
-        })
-        .unwrap();
-        assert_eq!(found, imported(T::Int32, &expected));
-        let descriptor = KernelTermExport::machine(&root).unwrap();
+        let index = int32_variable(1006200);
+        let indexed = pointer.offset_by_int32_elements(MachineOperandView::Shared(&index));
+        let point = ProgramPoint::starting_at(memory.memory());
+        let name = crate::kernel::eval::load_variable_for_cell(&point, &indexed, LoadKind::Int32);
+        let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), name);
+        let one = KernelTerm::int32_literal(1);
+        let target = pointer.offset_by_int32_elements(MachineOperandView::Shared(&one));
+        let moved = rewrite(&root, &index, &one).unwrap();
+        let (at, address, kind) = MachineOperandView::Shared(&moved).read_point().unwrap();
+        assert_eq!(address, &target);
+        assert_eq!(kind, LoadKind::Int32);
+
+        let descriptor = crate::kernel::test_terms::read_word(at.clone(), indexed, kind);
         crate::kernel::eval::clear_load_variable_registry();
-        let expected = super::super::rewrite_term(&descriptor, &index, &one);
-        assert_ne!(expected, descriptor);
-        let found = rewrite(&root, &index, &one, |leaf| {
-            super::super::rewrite_term(leaf, &index, &one)
-        })
-        .unwrap();
-        assert_eq!(found, imported(T::Int32, &expected));
+        let selected = rewrite(&descriptor, &index, &one).unwrap();
+        let (point, address, actual) = MachineOperandView::Shared(&selected).read_point().unwrap();
+        assert_eq!(address, &target);
+        assert_eq!(kind, actual);
+        assert_eq!(point.id(), at.id());
     }
 
     #[test]
     fn legacy_cast_rewrite_keeps_mixed_width_literal_spelling() {
         let _session = VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
         for encoding in [
             MachineCastSpelling::Int64From32,
             MachineCastSpelling::UInt64From32,
@@ -2156,41 +2206,53 @@ mod tests {
             MachineCastSpelling::UInt32From64,
             MachineCastSpelling::UInt64FromInt64,
         ] {
-            let (source, destination) = encoding.legacy_formats().expect("legacy cast");
-            for format in crate::kernel::machine_integer::FORMATS {
-                let bits = format.format().mask();
-                for bits in [0, 1, bits] {
+            let (source, destination) = encoding.legacy_formats().unwrap();
+            for format in [T::UInt8, T::Int16, T::UInt128] {
+                for bits in [0, 1, format.mask()] {
                     let input = KernelTerm::machine_word(format, bits);
-                    let value = KernelTermExport::machine(&input).expect("native literal");
-                    let raw = OldMachineTerm::legacy_cast(encoding, Box::new(value));
-                    let (operator, operand) = raw.as_unary().expect("native cast");
-                    let expected = imported(destination, &operator.build(operand.clone()));
-                    let count = KernelTermExport::machine_export_count();
+                    let expected = KernelTerm::machine_cast_shared(
+                        encoding,
+                        source,
+                        destination,
+                        input.with_machine_observation_type(source),
+                    );
                     assert_eq!(
                         cast(encoding, source, destination, input),
                         expected,
-                        "{encoding:?} with {format:?} bits {bits:#x}",
+                        "{encoding:?} with {format:?} bits {bits:#x}"
                     );
-                    assert_eq!(KernelTermExport::machine_export_count(), count);
                 }
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
-    fn canonical_literal_slots_match_native_peeling() {
+    fn canonical_literal_slots_peel_only_the_unsigned_word32_tag() {
         let _session = VerificationSession::enter();
+        // An out-of-range payload is a valid written input, but it is not a
+        // machine constant. Only the uint32 spelling takes its low word.
+        let max = KernelTerm::int32_literal(u32::MAX);
+        let unmasked = u128::from(u32::MAX) + 1;
+        let over = KernelTerm::written_machine_literal(T::Int32, unmasked);
+        let wide = KernelTerm::machine_word(T::Int64, 1);
         let inputs = [
-            KernelTerm::int32_literal(u32::MAX),
-            KernelTerm::machine_word(T::UInt32, u128::from(u32::MAX)),
-            KernelTerm::machine_word(T::Int64, 1),
-            KernelTerm::written_machine_literal(T::UInt32, u128::from(u32::MAX) + 1),
-            KernelTerm::written_machine_literal(T::Int32, u128::from(u32::MAX) + 1),
+            (max.clone(), max.clone()),
+            (
+                KernelTerm::machine_word(T::UInt32, u128::from(u32::MAX)),
+                max,
+            ),
+            (wide.clone(), wide),
+            (
+                KernelTerm::written_machine_literal(T::UInt32, unmasked),
+                KernelTerm::int32_literal(0),
+            ),
+            (over.clone(), over),
         ];
-        for operand in inputs {
-            let native = literal(&operand).expect("native control");
+        for (operand, canonical_word) in inputs {
+            let expected = |format| canonical_word.with_machine_observation_type(format);
             for format in [T::Int32, T::UInt32] {
-                let expected = imported(format, &native.clone().constant_word32());
+                let expected = expected(format);
                 assert_eq!(canonical_literal_operand(format, operand.clone()), expected);
                 let unary = KernelTerm::machine_unary_shared(
                     format,
@@ -2198,7 +2260,7 @@ mod tests {
                     operand.clone(),
                 );
                 let (nodes, _) = canonical(&unary).expect("canonical unary");
-                assert_eq!(children(&nodes[&unary.id()]), [&expected]);
+                assert_eq!(word_inputs(&nodes[&unary.id()]), [expected]);
             }
             for encoding in [
                 MachineCastSpelling::Int64From32,
@@ -2207,39 +2269,33 @@ mod tests {
                 MachineCastSpelling::UInt64FromInt32,
             ] {
                 let (source, destination) = encoding.legacy_formats().expect("legacy cast");
-                let expected = imported(source, &native.clone().constant_word32());
+                let expected = expected(source);
                 let cast =
                     KernelTerm::machine_cast_shared(encoding, source, destination, operand.clone());
                 let (nodes, _) = canonical(&cast).expect("canonical widening");
-                assert_eq!(children(&nodes[&cast.id()]), [&expected]);
+                assert_eq!(word_inputs(&nodes[&cast.id()]), [expected]);
             }
         }
     }
 
     #[test]
     fn canonical_call_indices_keep_typed_producers_and_mixed_slots() {
-        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
+        use crate::kernel::KernelMatch;
 
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(1_011_608));
         let point =
             ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())).for_exact_read();
-        let read = OldMachineTerm::read_named(point, cell, LoadKind::Int32);
-        let matched = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: OldMachineTerm::constant(5),
-            }],
-        };
-        let native = OldMachineTerm::PureFunctionApplication {
-            name: "pure_index".into(),
-            arguments: vec![read.clone(), matched.clone()],
-        };
-        let expected = crate::kernel::eval::canonical_term(&native);
-        let [read, matched] = [&read, &matched].map(|word| imported(T::Int32, word));
+        let read = crate::kernel::test_terms::read_word(point, cell, LoadKind::Int32);
+        let expected_read = crate::kernel::eval::canonical_root(&read);
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::test_arm(
+            scrutinee,
+            vec![],
+            Default::default(),
+            KernelTerm::int32_literal(5),
+        )
+        .into_term();
         let word_call = KernelTerm::machine_word_call(
             T::Int32,
             "pure_index".into(),
@@ -2261,34 +2317,17 @@ mod tests {
         let word = word.shared_operand().unwrap();
         assert!(
             matches!(word.node(), KernelTermNode::MachineWordCall { name, arguments }
-            if name == "pure_index" && arguments[1] == matched)
+            if name == "pure_index" && arguments == &[expected_read, matched])
         );
         assert!(!word_call.has_cached_machine_leaf());
         assert!(!mixed.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arms);
-        assert_eq!(KernelTermExport::machine(word).unwrap(), expected);
+        assert!(!word.has_cached_machine_leaf());
     }
 
     mod scaling_tests {
         use super::*;
         include!("../../../scaling_tests/kernel/proof/equality_rewrite/shared.rs");
     }
-
-    macro_rules! parity {
-        ($name:ident, $ty:ident) => {
-            #[test]
-            fn $name() {
-                differential(T::$ty);
-            }
-        };
-    }
-    parity!(exact_rewrite_shared_int8_constructor_parity, Int8);
-    parity!(exact_rewrite_shared_uint8_constructor_parity, UInt8);
-    parity!(exact_rewrite_shared_int16_constructor_parity, Int16);
-    parity!(exact_rewrite_shared_uint16_constructor_parity, UInt16);
-    parity!(exact_rewrite_shared_int32_constructor_parity, Int32);
-    parity!(exact_rewrite_shared_uint32_constructor_parity, UInt32);
-    parity!(exact_rewrite_shared_int64_constructor_parity, Int64);
-    parity!(exact_rewrite_shared_uint64_constructor_parity, UInt64);
 }

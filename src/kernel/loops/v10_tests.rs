@@ -84,8 +84,18 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
         Address::symbolic(Variable(916_201)),
         ProgramType::Int32.ptr(),
     );
-    let field_range = MemoryRange::from_pointer_value(&field, 0u32.into(), 2u32.into(), 4);
-    let data_range = MemoryRange::from_pointer_value(&data, 0u32.into(), 4u32.into(), 4);
+    let field_range = MemoryRange::from_pointer_value(
+        &field,
+        &crate::kernel::test_terms::int32_literal(0),
+        &crate::kernel::test_terms::int32_literal(2),
+        4,
+    );
+    let data_range = MemoryRange::from_pointer_value(
+        &data,
+        &crate::kernel::test_terms::int32_literal(0),
+        &crate::kernel::test_terms::int32_literal(4),
+        4,
+    );
     let initial = SymbolicMemory::new();
     // Restore scalar cache cells covering one complete pointer.
     let memory = initial
@@ -109,9 +119,7 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
         ),
     });
     let scalar = |value: u32| {
-        ProgramExpression::value(ProgramValue::Int32(
-            crate::kernel::RetainedInt32::from_written_word(value.into()),
-        ))
+        ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(value))
     };
     for (name, length, kept) in [("data", 4, true), ("field", 2, false)] {
         let spec = ResourceSpec::owned_memory(MemorySegment::new(

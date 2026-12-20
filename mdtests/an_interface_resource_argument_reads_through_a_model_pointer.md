@@ -65,7 +65,7 @@ int32 peek(struct node* n, int32 x) {
                         deduce();
                     }
                     have n->next == at(statement(2).entry, n->next) by {
-                        preserve(memory(n->next), statement(2));
+                        close();
                     }
                     have defined(id->next) by { rewrite(id, n); close(); }
                     have id->next == n->next by { rewrite(id, n); close(); }
@@ -78,13 +78,13 @@ int32 peek(struct node* n, int32 x) {
                         deduce();
                     }
                     have n->next == at(statement(2).entry, n->next) by {
-                        preserve(memory(n->next), statement(2));
+                        close();
                     }
                     have separate(statement(2).footprint, memory(n->next->next)) by {
                         deduce();
                     }
                     have n->next->next == at(statement(2).entry, n->next->next) by {
-                        preserve(memory(n->next->next), statement(2));
+                        close();
                     }
                     have defined(id->next) by { rewrite(id, n); close(); }
                     have id->next == n->next by { rewrite(id, n); close(); }

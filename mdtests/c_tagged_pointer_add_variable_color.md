@@ -52,6 +52,7 @@ void rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 color) {
             close();
         }
         have ((rb->__rb_parent_color & ~3) as (struct rb_node *)) == p by close();
+        finish();
         close();
     } else {
         have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
@@ -82,6 +83,7 @@ void rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 color) {
             rewrite(color, 1);
             close();
         }
+        finish();
         close();
     }
 }

@@ -9,31 +9,25 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
 ) -> Option<KernelTerm> {
     let mut rewrite = TermRewrite::for_pointer_variable(from, to);
     let mut variables = rewrite.new_carrier_variables();
-    let mut pending = vec![root];
-    let mut seen = std::collections::HashSet::new();
+    use crate::kernel::primitives::structure::{Step, Visits};
     let mut seen_integers = BTreeSet::new();
-    while let Some(term) = pending.pop() {
-        if !seen.insert(term.id()) {
-            continue;
-        }
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(children) = term.boolean_children_and_call_arguments() {
-            pending.extend(children.iter().rev());
-            continue;
+    root.visit_slots(Visits::Intrinsic, |term, _| {
+        if term.is_boolean_connective_or_call() {
+            return Ok(Step::Descend);
         }
         if term.ty() != &KernelType::Bool {
-            collect_argument_carriers(
-                &term.boolean_call_argument_descriptor().ok()?,
+            collect_typed_operand_carriers_seen(
+                std::slice::from_ref(term),
                 &mut variables,
                 &mut seen_integers,
             );
-            continue;
+            return Ok(Step::Done(()));
         }
         let leaf = B::Shared(term);
         if leaf.variable().is_some() || leaf.constant().is_some() {
-            continue;
+            return Ok(Step::Done(()));
         }
-        if let Some((_, operands)) = leaf.machine_arguments() {
+        if let Some((_, operands)) = term.machine_predicate_roots() {
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
             }
@@ -57,15 +51,15 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                 collect_common_offset_node_carriers(node, &mut variables);
             });
         }
-    }
+        Ok(Step::Done(()))
+    })
+    .ok()?;
     rewrite.reserve_source_variables(variables);
     let result = root
         .map_boolean_call_tree::<()>(
             |leaf| {
                 if leaf.ty() != &KernelType::Bool {
-                    let descriptor = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
-                    let mapped = rewrite.argument(&descriptor);
-                    return Ok(KernelTermImport::default().boolean_call_operand(mapped));
+                    return rewrite.rewrite_operand(leaf).ok_or(());
                 }
                 if let KernelTermNode::BoolCompare {
                     format,
@@ -184,14 +178,14 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                 Ok(KernelTermImport::default().stored_condition(&result))
             },
             |original, children| match original.node() {
-                KernelTermNode::Call { name, .. } => Ok(KernelTerm::checked_call(
-                    KernelType::Bool,
-                    name.clone(),
-                    children
-                        .into_iter()
-                        .map(folded_boolean_call_operand)
-                        .collect(),
-                )),
+                KernelTermNode::Call { .. } => original
+                    .rebuild(
+                        children
+                            .into_iter()
+                            .map(folded_boolean_call_operand)
+                            .collect(),
+                    )
+                    .ok_or(()),
                 KernelTermNode::BoolEqual { .. } => Ok(
                     if B::Shared(&children[0]).syntax_equal(B::Shared(&children[1])) {
                         KernelTerm::boolean_literal(true)
@@ -199,7 +193,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                         KernelTerm::boolean_equal_raw([children[0].clone(), children[1].clone()])
                     },
                 ),
-                KernelTermNode::BoolIf { .. } => {
+                KernelTermNode::If { .. } => {
                     let guard = folded_shared_machine_condition(children[0].clone());
                     let yes = B::Shared(&children[1]);
                     let no = B::Shared(&children[2]);
@@ -255,7 +249,7 @@ fn collect_common_offset_node_carriers(
     variables: &mut CarrierVariables,
 ) -> bool {
     collect_offset_node_carriers(node, variables, |value, variables| {
-        collect_machine_operand_carriers(MachineOperandView::Shared(value), variables);
+        collect_machine_operand_carriers(value, variables);
     })
 }
 
@@ -301,9 +295,9 @@ impl TermRewrite<'_> {
 pub(in crate::kernel) fn substitute_application_address_bits(
     source: &crate::kernel::SharedAddress,
     from: Variable,
-    to: MachineOperandView<'_>,
+    to: &KernelTerm,
 ) -> Option<crate::kernel::SharedAddress> {
-    let from = OldMachineTerm::var(from);
+    let from = KernelTerm::variable(KernelType::Program(crate::kernel::ProgramType::Int32), from);
     let mut rewrite = TermRewrite::for_bits(&from, to);
     let mut variables = rewrite.new_carrier_variables();
     collect_common_address_carriers(source, &mut variables);
@@ -392,47 +386,34 @@ impl TermRewrite<'_> {
         // the complete value, without rewriting the retained bounds width or
         // the element count.
         let mapped = V::new(mapped);
+        if renaming() {
+            return self.refusal().is_none().then_some(mapped);
+        }
         let count = mapped.len().cloned();
         mapped
             .map_condition_addresses(
                 |address| {
                     let offset = address.offset().try_map_root(|_, node| {
-                        let mapped = match node {
-                            O::Add([a, b]) => return Ok::<_, ()>(S::add(a, b)),
-                            O::Int32Scaled { value, byte_width } => {
-                                let index = S::exact_index(&value);
-                                if let Some(written) = index.retained_written_operand() {
-                                    return Ok(AddressOffset::scale_int32(
-                                        crate::kernel::eval::canonical_term(written),
-                                        byte_width,
-                                    )
-                                    .into_shared());
-                                }
-                                O::Int32Scaled { value, byte_width }
-                            }
+                        let (root, byte_width, wide) = match node {
+                            O::Add([left, right]) => return Ok::<_, ()>(S::add(left, right)),
+                            O::Int32Scaled { value, byte_width } => (value, byte_width, None),
                             O::Int64Scaled {
                                 value,
                                 byte_width,
                                 unsigned,
-                            } => {
-                                let index = S::exact_index(&value);
-                                if let Some(written) = index.retained_written_operand() {
-                                    return Ok(AddressOffset::scale_int64(
-                                        crate::kernel::eval::canonical_term(written),
-                                        byte_width,
-                                        unsigned,
-                                    )
-                                    .into_shared());
-                                }
-                                O::Int64Scaled {
-                                    value,
-                                    byte_width,
-                                    unsigned,
-                                }
-                            }
-                            node => node,
+                            } => (value, byte_width, Some(unsigned)),
+                            node => return node.into_shared().map_err(|_| ()),
                         };
-                        mapped.into_shared().map_err(|_| ())
+                        // Pointer equality reads a displacement. Canonicalize the
+                        // selected index without consulting its written cache.
+                        let root = crate::kernel::eval::canonical_root(&root);
+                        Ok(crate::kernel::primitives::scaled_index_offset(
+                            MachineOperandView::Shared(&root),
+                            byte_width,
+                            wide == Some(true),
+                            wide.is_some(),
+                        )
+                        .into_shared())
                     })?;
                     Ok::<_, ()>(A::new(address.block(), offset))
                 },
@@ -457,4 +438,38 @@ pub(super) fn folded_shared_machine_condition(guard: KernelTerm) -> KernelTerm {
         guard = KernelTerm::boolean_comparison(*format, *relation, arguments.clone());
     }
     guard
+}
+
+#[test]
+fn pointer_operand_substitution_scales_a_selected_index_without_opening_the_word() {
+    use crate::kernel::test_terms::{int32_literal_value, scaled_int32_root};
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = SymbolicMemory::global_pointer("pointer-scale");
+    let memory = SymbolicMemory::new()
+        .with_block("pointer-scale", 4)
+        .store(cell.clone(), int32_literal_value((-3i32) as u32));
+    let point = ProgramPoint::starting_at(&memory).for_exact_read();
+    let read = WrittenMachineRead::named(point, Box::new(cell), LoadKind::Int32);
+    let index = KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read);
+    let variable = Variable(932652);
+    let replacement = Address::symbolic(Variable(932653));
+    let pointer = Pointer::new(
+        Address::new(
+            AddressBase::Symbolic(variable),
+            scaled_int32_root(index.clone(), 4),
+        ),
+        ProgramType::Int32.ptr(),
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let mut rewrite = TermRewrite::for_pointer_variable(variable, &replacement);
+    let result = rewrite
+        .boolean_pointer_value(pointer.shared())
+        .expect("rewritten pointer");
+    assert_eq!(result.node().address.atom(), &replacement.base);
+    assert!(matches!(
+        result.node().address.offset().node(),
+        KernelAddressOffset::Constant(-12)
+    ));
+    assert!(!index.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

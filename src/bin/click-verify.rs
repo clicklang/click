@@ -8,6 +8,7 @@ use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -1249,7 +1250,7 @@ fn verification_marker_path(repo: &Path, commit: &str, sidecar: &Path) -> Result
     })?;
     let mut hasher = DefaultHasher::new();
     relative.hash(&mut hasher);
-    let output = Command::new("git")
+    let output = crate::git::git_command()?
         .args([
             "-C",
             &repo.display().to_string(),
@@ -1716,6 +1717,7 @@ fn verify_file_within_limits(
         })?;
         println!("{trace}\n");
     }
+    print_build_trust(&inputs);
     print_assumptions(&summary, &verified);
     // The count comes from the summary's resolution of the sources, so
     // reporting it does not parse every source again after verification.
@@ -1833,9 +1835,30 @@ fn verify_location_within_limits(
     } else {
         verify()?
     };
+    print_build_trust(&inputs);
     print_assumptions(&summary, &verified);
     println!("1 selected proof verified");
     Ok(())
+}
+
+fn print_build_trust(inputs: &VerificationInput) {
+    if let VerificationInput::PreparedProgram(click::languages::PreparedProgram::Rust(import)) =
+        inputs
+    {
+        let (scripts, macros) = import.build_trust_counts();
+        let mut parts = Vec::new();
+        for (n, name) in [
+            (scripts, "build script"),
+            (macros, "procedural macro crate"),
+        ] {
+            if n > 0 {
+                parts.push(format!("{n} {name}{}", if n == 1 { "" } else { "s" }));
+            }
+        }
+        if !parts.is_empty() {
+            println!("trusts {} from Cargo capture", parts.join(", "));
+        }
+    }
 }
 
 /// Reports the loaded theorem exports, the thread runtime, and the library
@@ -1867,12 +1890,34 @@ fn print_assumptions(
         .iter()
         .map(|theorem| theorem.function_block.signature().name())
         .collect::<std::collections::BTreeSet<_>>();
+    let mut trusted = std::collections::BTreeSet::new();
     for (function, assumed) in &summary.assumptions {
         if verified_functions.contains(function.as_str()) {
-            // An imported name reads as its source language spells it.
-            let line = format!("assumptions: {function} -> {}", render_assumptions(assumed));
-            println!("{}", click::surface::display_source_names(&line));
+            let other = assumed
+                .iter()
+                .filter(|model| {
+                    if model.family == click::surface::ModelFamily::Extern
+                        && let Some(path) = summary.interface_files.get(&model.name)
+                    {
+                        trusted.insert(path);
+                        return false;
+                    }
+                    true
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if !other.is_empty() {
+                let line = format!("assumptions: {function} -> {}", render_assumptions(&other));
+                println!("{}", click::surface::display_source_names(&line));
+            }
         }
+    }
+    if !trusted.is_empty() {
+        println!(
+            "trusts {} interface file{}",
+            trusted.len(),
+            plural(trusted.len())
+        );
     }
 }
 
@@ -2012,20 +2057,15 @@ mod tests {
 
     #[test]
     #[ignore = "nightly: 0.5s in the parallel gate"]
-    fn refused_preserve_names_the_cell_and_missing_separation() {
+    fn refused_close_names_the_cell_at_the_loop_head() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/loop_binder_instance_footprint_includes_its_memory.md");
         let report =
             entry_with([fixture.display().to_string()]).expect_err("the loop may write the cell");
         assert!(
-            report.contains("preserve separation is not exactly available"),
+            report.contains("separate(loop(0).footprint, memory(occupied[start]))"),
             "{report}"
         );
-        assert!(
-            report.contains("preserve(memory(occupied[start]), loop(0));"),
-            "{report}"
-        );
-        assert!(report.contains("required evidence: at(loop(0).head, occupied[start]) == at(statement(1).exit, occupied[start])"), "{report}");
         assert!(report.contains("i >= end"), "{report}");
     }
 
@@ -2346,7 +2386,7 @@ int32 read_first(int32 m) {
                 deduce(separate(memory(q[m - 1]), memory(q[0])));
             }
             have q[0] == at(before_store, q[0]) by {
-                preserve(memory(q[0]), statement(3));
+                close();
             }
             have q[0] == 7 by {
                 rewrite(q[0], at(before_store, q[0]));

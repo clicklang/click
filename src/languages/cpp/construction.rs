@@ -305,6 +305,7 @@ impl Eligibility<'_, '_> {
         crate::instrumentation::record_deterministic_work(1);
         Ok(match value {
             CppExpression::IntegerLiteral { .. }
+            | CppExpression::StringLiteral { .. }
             | CppExpression::NullPointer { .. }
             | CppExpression::CompilerConstant { .. }
             | CppExpression::ConstantReference { .. }

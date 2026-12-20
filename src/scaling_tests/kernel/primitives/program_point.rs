@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_fold, int32_literal, int32_read, view};
 
 #[test]
 fn external_displacements_and_heap_indexes_use_only_their_selected_storage() {
@@ -207,7 +208,7 @@ fn sealing_checked_footprints_ignores_cells_in_untouched_objects() {
         }
         let written = start.with_memory(memory);
         let original = written.program_point_id();
-        let ranges = [MemoryRange::new(target, 0.into(), 1.into())];
+        let ranges = [crate::kernel::test_terms::int32_literal_range(target, 0, 1)];
         let mut call_memory = written.memory().clone().with_call_memory_havoc(
             Variable(38_131),
             &ranges,
@@ -378,9 +379,10 @@ fn boolean_and_complete_pointer_reads_keep_their_stores_across_sibling_writes() 
     );
     let partial = written.clone().with_memory(written.memory().clone().store(
         object.offset_by_bytes(4),
-        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
-        )),
+        crate::kernel::test_terms::machine_value(
+            crate::kernel::MachineIntegerType::UInt8,
+            crate::kernel::test_terms::machine_literal(crate::kernel::MachineIntegerType::UInt8, 0),
+        ),
     ));
     assert!(
         partial
@@ -459,9 +461,8 @@ fn assert_opaque_integer_call_output(ty: ProgramType) {
     let output = slot();
     let sibling = SymbolicMemory::local_pointer("disjoint");
     let width = ty.byte_width();
-    let output_range =
-        MemoryRange::new_with_element_width(output.clone(), 0.into(), 1.into(), width);
-    let sibling_range = MemoryRange::new(sibling.clone(), 0.into(), 1.into());
+    let output_range = crate::kernel::test_terms::int32_width_range(output.clone(), 0, 1, width);
+    let sibling_range = crate::kernel::test_terms::int32_literal_range(sibling.clone(), 0, 1);
     let entry = ExecutionState::new().begin_function_entry_memory();
     let start = entry.clone().with_memory(
         entry
@@ -564,16 +565,18 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
         .with_memory(entry.memory().clone().with_block(local.base.clone(), 4));
     let accumulator = Variable(38_231);
     let item = Variable(38_232);
-    let symbolic_cell = cell.with_offset(AddressOffset::scale_int32(OldMachineTerm::var(item), 4));
+    let symbolic_cell = cell.with_offset(crate::kernel::test_terms::int32_var_offset(item, 4));
     let read = |source: &ProgramPoint, address: &Address| {
         let point = source
             .entry_integer_version(address, LoadKind::Int32)
             .unwrap();
-        OldMachineTerm::read_named(point, Box::new(address.clone()), LoadKind::Int32)
+        int32_read(point, address.clone())
     };
-    let observation = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
+    let observation = |term: &crate::kernel::KernelTerm| {
+        IntegerTerm::from_machine(MachineIntegerType::Int32, view(term)).unwrap()
+    };
     let expected = read(&entry.program_point(), &cell);
-    let expected_integer = observation(expected.clone());
+    let expected_integer = observation(&expected);
     let mut samples = Vec::new();
     for count in [4, 16, 64, 256] {
         let mut state = declared.clone();
@@ -584,12 +587,12 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
             ));
         }
         let body = read(&state.program_point(), &symbolic_cell);
-        let integer_body = observation(body.clone());
+        let integer_body = observation(&body);
         let ((native, integer), work) = crate::instrumentation::measure_deterministic_work(|| {
-            let native = crate::kernel::KernelFold::checked_machine_word(
-                OldMachineTerm::constant(1),
-                OldMachineTerm::constant(2),
-                OldMachineTerm::constant(0),
+            let native = int32_fold(
+                int32_literal(1),
+                int32_literal(2),
+                int32_literal(0),
                 accumulator,
                 item,
                 body.clone(),
@@ -744,7 +747,7 @@ fn a_static_scalar_entry_version_ignores_disjoint_call_ranges_in_its_block() {
         .clone()
         .with_function_entry_memory(entry.memory().clone().with_block(cell.base.clone(), 8));
     let facts = PureFactContext::new();
-    let range = |address| MemoryRange::new(address, 0u32.into(), 1u32.into());
+    let range = |address| crate::kernel::test_terms::int32_literal_range(address, 0, 1);
     let sibling = range(cell.offset_by_bytes(4));
     let overlap = range(cell.clone());
     let call = |state: &ExecutionState, id, writes: &MemoryRange| {
@@ -939,9 +942,6 @@ fn observations_fold_into_the_point_they_observe() {
 #[test]
 fn interned_reads_compare_without_reading_the_node_table() {
     use std::hash::{Hash, Hasher};
-    let import = |read: &OldMachineTerm| {
-        KernelTermImport::default().machine(MachineIntegerType::Int32, read)
-    };
     let hash = |point: &ProgramPoint| {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         point.hash(&mut hasher);
@@ -958,11 +958,12 @@ fn interned_reads_compare_without_reading_the_node_table() {
         assert!(super::super::session_nodes::len() >= count as usize);
         let point = state.program_point();
         let read_point = point.clone().for_exact_read();
-        let read = OldMachineTerm::read_named(read_point.clone(), super::slot(), LoadKind::Int32);
-        let interned = import(&read);
+        let address = super::slot();
+        let read = || int32_read(read_point.clone(), address.clone());
+        let interned = read();
         let (work, lookups) = super::super::session_nodes::lookups_in(|| {
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(import(&read), interned);
+                assert_eq!(read(), interned);
             });
             work
         });

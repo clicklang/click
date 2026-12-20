@@ -242,7 +242,7 @@ pub(in crate::kernel) fn install_entry(
                     MutexEntry::Unlocked {
                         initialization: MutexInitialization(
                             MutexInitializationId(initialization),
-                            crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
+                            crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
                         ),
                         invariant: None,
                         interface: None,
@@ -412,10 +412,10 @@ pub(in crate::kernel) fn check_call_access(
                 && required.arguments().len() == actual.arguments().len()
                 && required
                     .arguments()
-                    .iter()
-                    .zip(actual.arguments())
+                    .roots()
+                    .zip(actual.arguments().roots())
                     .all(|(left, right)| {
-                        crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
+                        crate::kernel::resource_field_roots_proven_equal(left, right, assumptions)
                     }) => {}
         (None, Some(_)) => {
             return Err("unary mutex transfer helpers require a payload-free protocol".into());

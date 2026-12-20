@@ -20,7 +20,7 @@ void change(int32* p, int32* q) {
         deduce(separate(memory(*p), memory(*q)));
     }
     have defined(*p) by {
-        preserve(memory(*p), statement(0));
+        close();
     }
     step();
     have defined(*p) by { close(); }

@@ -140,8 +140,8 @@ fn native_fold_binders_shadow_shared_let_bindings() {
     };
     let checked = fold.bounded_int32_result().unwrap();
     assert_eq!(
-        MachineOperandView::Shared(&checked).literal(),
-        Some(OldMachineTerm::constant(2))
+        MachineOperandView::Shared(&checked).written_literal_bits(),
+        Some((MachineIntegerType::Int32, 2))
     );
 }
 
@@ -196,7 +196,11 @@ fn generated_pointer_integer_bindings_compare_by_their_numeric_words() {
     let tagged = |variable, block| {
         ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(
-                crate::kernel::uint64(OldMachineTerm::var(Variable(variable))).unwrap(),
+                crate::kernel::uint64(crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::UInt64,
+                    Variable(variable),
+                ))
+                .unwrap(),
             ),
             pointer: Box::new(Pointer::new(
                 Address::symbolic(Variable(block)),

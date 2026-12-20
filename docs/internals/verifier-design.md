@@ -289,6 +289,21 @@ tactics](../concepts/smart-and-simple-tactics.md) defines the tactic classes
 including `close()`, `step_until`, the implicit tail and closer, and searches
 that fill elided arguments.
 
+### Finding a library theorem by statement
+
+Design [`deduce`](../reference/tactics/index.md#simplification-with-selected-premises)
+for a proof author who knows one logical step but remembers only the
+approximate interface of a large library. The goal and cited facts should
+suffice to find a single visible theorem within the supported matching
+fragment. Allow inexpensive variations in how the library states that step,
+such as mirrored comparisons and grouped premises. Leave general search
+over facts in scope to `close()`.
+
+Protect that use case when adding search strategies. Measure the work to
+find a direct match as unrelated libraries grow, and separately as more
+theorems share the same conclusion but require different premises. Expansion
+should show the chosen theorem and any steps that adapt it to the goal.
+
 ## Design check
 
 Answer these before proposing a verifier change that adds work.
@@ -388,7 +403,7 @@ without traversing equality evidence edges.
 Store ownership footprint lookup uses only the additive bases written in the
 access. It does not enumerate their pointer alias classes. When a resource is
 owned under another form, state the alias and separation explicitly and
-use `preserve` and `rewrite` to carry the required read across the write, as in
+use `close()` and `rewrite` to carry the required read across the write, as in
 `mdtests/do_while_restored_field_frame_remains_separate.md`. Build-boundary
 checks reject the removed evidence and alias enumeration routes. Automatic
 store preservation selects at most one owned member per written base. For
@@ -396,7 +411,12 @@ a base with several members, one predecessor lookup in the byte interval
 index selects the member containing the first byte. The lookup needs a
 concrete displacement and an unambiguous entry at the same base. The entire
 access must fit in that member, including all eight bytes of a pointer field.
-The parameter partition still requires a singleton for cached reads. Without
+The write requires an owner. A read can also use a checked borrow in the
+same composition when its occurrence binds that exact view. This keeps the
+pointer in `mdtests/fold_through_a_borrowed_pointer_after_a_store.md`
+available after a store through it. An owner's ordinary view supplies no
+such separation.
+The parameter partition uses the same singleton rule for cached reads. Without
 current store owners, historical selection reads the root and at most one
 composition per written base; it does not enumerate crowded historical buckets.
 A miss may forget the cached value. State separation and use explicit transport

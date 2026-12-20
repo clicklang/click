@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{KernelTermExport, KernelType, MachineBinaryOp};
 
 #[test]
@@ -13,8 +14,8 @@ fn symbolic_subobject_bounds_read_retained_layout_widths() {
         "RetainedBoundLayout",
         vec![("byte".into(), ProgramType::UInt8)],
     );
-    let field = start.with_offset(AddressOffset::scale_int64(layout.offset_term(0), 1, true));
-    for (written, address, extent, accepted) in [
+    let field = start.with_offset(t::scale_int64_root(layout.offset_term(0), 1, true));
+    for (width, address, extent, accepted) in [
         (
             parameter.size_term(),
             &start,
@@ -30,8 +31,6 @@ fn symbolic_subobject_bounds_read_retained_layout_widths() {
         (layout.size_term(), &field, AccessExtent::Bytes(1), true),
         (layout.offset_term(0), &field, AccessExtent::Bytes(1), false),
     ] {
-        let (name, _) = MachineOperandView::Old(&written).word_call().unwrap();
-        let width = KernelTerm::machine_word_call(MachineIntegerType::UInt64, name.into(), vec![]);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             symbolic_field_within_bounds(
@@ -46,49 +45,39 @@ fn symbolic_subobject_bounds_read_retained_layout_widths() {
     }
 }
 
-fn retained(ty: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineIntegerTerm {
-    MachineOperandView::Shared(&KernelTerm::retained_machine_operand(
-        ty,
-        MachineOperandView::Old(term),
-    ))
-    .retain(ty)
+fn retained(ty: MachineIntegerType, term: &KernelTerm) -> SharedMachineIntegerTerm {
+    MachineOperandView::Shared(term).retain(ty)
 }
 
 #[test]
-fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
+fn exact_coordinates_preserve_the_signed_product_and_the_index_spelling() {
     let _session = crate::kernel::VerificationSession::enter();
+    use MachineBinaryOp::{Add, Multiply};
     use MachineIntegerType as T;
-    let variable = OldMachineTerm::var(Variable(993100));
     for ty in [T::Int32, T::Int64, T::UInt64] {
-        let constant = |n| match ty {
-            T::Int32 => OldMachineTerm::constant(n as u32),
-            T::Int64 => OldMachineTerm::int64_constant(n),
-            T::UInt64 => OldMachineTerm::uint64_constant(n as u64),
-            _ => unreachable!(),
-        };
-        let raw = |a, b| OldMachineTerm::written_binary(ty, MachineBinaryOp::Add, a, b);
-        for value in [
-            variable.clone(),
-            constant(0),
-            constant(1),
-            constant(-1),
-            raw(constant(2), constant(3)),
-            raw(variable.clone(), constant(0)),
-            raw(
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::constant(true),
-                    then_term: Box::new(constant(2)),
-                    else_term: Box::new(constant(3)),
-                },
-                constant(5),
+        let variable = t::machine_variable(ty, Variable(993100));
+        let constant = |n: i64| KernelTerm::machine_word(ty, n as u128);
+        let raw = |a, b| t::machine_binary(ty, Add, a, b);
+        let choice = |guard| t::machine_if(&guard, constant(2), constant(3));
+        // Signed extension of a compound Int32 keeps its operand. A 64-bit
+        // expression can supply the value of a constant product directly.
+        for (value, reading) in [
+            (variable.clone(), None),
+            (constant(0), Some(0i64)),
+            (constant(1), Some(1)),
+            (constant(-1), Some(-1)),
+            (raw(constant(2), constant(3)), (ty != T::Int32).then_some(5)),
+            (raw(variable.clone(), constant(0)), None),
+            (
+                raw(choice(StoredConditionTerm::constant(true)), constant(5)),
+                (ty != T::Int32).then_some(7),
             ),
-            raw(
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(993102)),
-                    then_term: Box::new(constant(2)),
-                    else_term: Box::new(constant(3)),
-                },
-                constant(5),
+            (
+                raw(
+                    choice(StoredConditionTerm::variable(Variable(993102))),
+                    constant(5),
+                ),
+                None,
             ),
         ] {
             for stride in [-4, 0, 1, 4] {
@@ -105,22 +94,36 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
                     assert!(actual.is_none());
                     continue;
                 }
-                let expected = if ty != T::Int32 && stride == 0 {
-                    OldMachineTerm::int64_constant(0)
+                let signed = if ty == T::Int32 {
+                    if let Some((T::Int32, bits)) =
+                        MachineOperandView::Shared(&value).written_literal_bits()
+                    {
+                        t::int64_literal(i64::from(bits as i32))
+                    } else {
+                        t::machine_cast_spelled(
+                            crate::kernel::MachineCastSpelling::Int64From32,
+                            T::Int32,
+                            T::Int64,
+                            value.clone(),
+                        )
+                    }
                 } else {
-                    OldMachineTerm::int64_multiply(
-                        if ty == T::Int32 {
-                            OldMachineTerm::int64_from_32(value.clone())
-                        } else {
-                            value.clone()
-                        },
-                        OldMachineTerm::int64_constant(stride),
-                    )
+                    value.with_machine_observation_type(T::Int64)
                 };
-                assert_eq!(
-                    actual.unwrap().structural_value(),
-                    &expected,
-                    "{ty:?} {value:?} * {stride}"
+                let expected = match (reading, stride) {
+                    (_, 0) => t::int64_literal(0),
+                    (_, 1) => signed,
+                    (Some(n), s) => t::int64_literal(n * s),
+                    (None, s) => t::machine_binary(T::Int64, Multiply, signed, t::int64_literal(s)),
+                };
+                let result = actual.unwrap();
+                assert!(
+                    crate::kernel::machine_operand_syntax_cmp(
+                        result.operand_view(),
+                        MachineOperandView::Shared(&expected)
+                    )
+                    .is_eq(),
+                    "{ty:?} {value:?} * {stride} produced {result:?}, expected {expected:?}"
                 );
                 assert!(
                     guards
@@ -151,7 +154,7 @@ fn exact_coordinate_guards_keep_full_width_and_overflow_refusals() {
         (i64::MAX as u64, 2, false),
     ] {
         let offset = AddressOffset::int64_scaled(
-            retained(T::UInt64, &OldMachineTerm::uint64_constant(value)),
+            retained(T::UInt64, &t::uint64_literal(value)),
             stride,
             true,
         );
@@ -209,7 +212,7 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
         );
         let state = ExecutionState::new()
             .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 64));
-        let variable = OldMachineTerm::var(Variable(993200));
+        let variable = t::machine_variable(ty, Variable(993200));
         let pointer = base.with_offset(AddressOffset::int64_scaled(
             retained(ty, &variable),
             4,
@@ -223,18 +226,16 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
             root.decide_boolean_operand(g.condition.producer_view())
                 .is_none()
         }));
-        for n in [-1, 0, 16, 17, 1 << 32] {
-            let literal = if ty == T::UInt64 {
-                OldMachineTerm::uint64_constant(n as u64)
-            } else {
-                OldMachineTerm::int64_constant(n)
-            };
+        for n in [-1i64, 0, 16, 17, 1 << 32] {
+            let literal = KernelTerm::machine_word(ty, n as u128);
             let context = root.clone().assume_condition_field(
-                StoredConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare_views(
                     ty,
                     CompareRelation::Equal,
-                    variable.clone(),
-                    literal,
+                    [
+                        MachineOperandView::Shared(&variable),
+                        MachineOperandView::Shared(&literal),
+                    ],
                 ),
                 true,
             );
@@ -270,7 +271,8 @@ fn coordinate_reconstruction_keeps_the_selected_read_state() {
     let mut results = vec![];
     for memory in [before, after] {
         let memory = crate::kernel::intern_memory(memory);
-        let read = OldMachineTerm::read_named(
+        let read = t::read_root(
+            MachineIntegerType::Int64,
             ProgramPoint::at(&memory),
             Box::new(pointer.clone()),
             LoadKind::Bits64,
@@ -291,18 +293,17 @@ fn coordinate_reconstruction_keeps_the_selected_read_state() {
 fn wide_block_bounds_keep_signed_extension_and_opaque_offset_refusals() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::Int32;
-    let size = AllocationSize::new(
-        OldMachineTerm::uint64_constant(64),
-        AllocationSizeKind::UInt64,
-    );
-    let index = OldMachineTerm::var(Variable(993400));
+    let size = AllocationSize::uint64(crate::kernel::test_terms::stored(
+        crate::kernel::test_terms::uint64_literal(64),
+    ));
+    let index = t::int32_variable(993400);
     let offset = AddressOffset::int32_scaled(retained(ty, &index), 4);
     let exports = KernelTermExport::machine_export_count();
     let guards = wide_block_bounds_of_32_bit_offset(&offset.clone(), &size).unwrap();
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     for n in [-1, 0, 16, 17] {
         let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(n as u32)),
+            t::root_condition::int32_equal(index.clone(), t::int32_literal(n as u32)),
             true,
         );
         assert_eq!(
@@ -322,7 +323,7 @@ fn wide_block_bounds_keep_signed_extension_and_opaque_offset_refusals() {
 }
 
 #[test]
-fn extension_constant_readings_keep_native_literal_requirements() {
+fn extensions_read_only_their_declared_literal_inputs() {
     use MachineCastSpelling as E;
     use MachineIntegerType as T;
     let _session = crate::kernel::VerificationSession::enter();
@@ -333,25 +334,26 @@ fn extension_constant_readings_keep_native_literal_requirements() {
         (E::UInt64FromInt32, T::Int32, T::UInt64),
         (E::UInt64FromInt64, T::Int64, T::UInt64),
     ] {
-        let constant = |n| match source {
-            T::Int64 => OldMachineTerm::int64_constant(n),
-            T::UInt32 => OldMachineTerm::uint32_constant(n as u32),
-            _ => OldMachineTerm::constant(n as u32),
-        };
-        for operand in [
-            constant(3),
-            OldMachineTerm::written_binary(source, MachineBinaryOp::Add, constant(1), constant(2)),
+        let constant = |n| KernelTerm::machine_word(source, n);
+        for (operand, is_literal) in [
+            (constant(3), true),
+            (
+                t::machine_binary(source, MachineBinaryOp::Add, constant(1), constant(2)),
+                false,
+            ),
         ] {
-            let native = encoding.unary(source, destination).build_raw(operand);
-            let shared = retained(destination, &native);
+            let root = t::machine_cast_spelled(encoding, source, destination, operand);
+            let shared = retained(destination, &root);
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 shared.operand_view().int64_constant(),
-                native.int64_as_const()
+                is_literal.then_some(3),
+                "{encoding:?}"
             );
             assert_eq!(
                 shared.operand_view().uint64_constant(),
-                native.uint64_as_const()
+                (is_literal && destination == T::UInt64).then_some(3),
+                "{encoding:?}"
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -363,14 +365,14 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
 
     use MachineIntegerType as T;
-    let i = OldMachineTerm::var(Variable(993120));
-    let n = OldMachineTerm::var(Variable(993121));
+    let i = t::int32_variable(993120);
+    let n = t::uint64_var(Variable(993121));
     let wide_i = retained(T::Int32, &i).checking_cast_operand(T::Int64);
     let query = formation_comparison(
         T::Int64,
         CompareRelation::LessEqual,
         wide_i.operand_view(),
-        MachineOperandView::Old(&n),
+        MachineOperandView::Shared(&n),
     );
     assert_eq!(
         crate::kernel::machine_integer::comparison::comparison_field_view(
@@ -381,25 +383,20 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
         .format,
         T::Int64
     );
-    let native = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-        OldMachineTerm::int64_from_32(i.clone()),
-        n.clone(),
+    let signed = t::root_condition::int64_signed_less_equal(
+        t::machine_cast_spelled(
+            crate::kernel::MachineCastSpelling::Int64From32,
+            T::Int32,
+            T::Int64,
+            i.clone(),
+        ),
+        n.with_machine_observation_type(T::Int64),
     );
     let bounds = [
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), i.clone()),
-        StoredConditionTerm::signed_less_than(i, OldMachineTerm::constant(10)),
-        StoredConditionTerm::machine_compare(
-            T::UInt64,
-            CompareRelation::LessEqual,
-            OldMachineTerm::uint64_constant(10),
-            n.clone(),
-        ),
-        StoredConditionTerm::machine_compare(
-            T::UInt64,
-            CompareRelation::LessEqual,
-            n,
-            OldMachineTerm::uint64_constant(100),
-        ),
+        t::root_condition::signed_less_equal(t::int32_literal(0), i.clone()),
+        t::root_condition::signed_less_than(i, t::int32_literal(10)),
+        t::root_condition::uint64_less_equal(t::uint64_literal(10), n.clone()),
+        t::root_condition::uint64_less_equal(n, t::uint64_literal(100)),
     ];
     let mut context = PureFactContext::new();
     for bound in bounds {
@@ -407,7 +404,7 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
     }
     let exports = KernelTermExport::machine_export_count();
     assert_eq!(
-        context.decide_boolean_operand(native.producer_view()),
+        context.decide_boolean_operand(signed.producer_view()),
         Some(true)
     );
     assert_eq!(

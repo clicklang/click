@@ -1,6 +1,6 @@
 name: nightly
 
-# Everything the budgeted gate leaves out, as five parallel jobs:
+# Everything the budgeted gate leaves out, in parallel:
 #
 #   slow-tests            production builds, Clippy, CLI behavior, the tests
 #                         marked `#[ignore = "nightly: ..."]`, the nightly
@@ -26,6 +26,12 @@ concurrency:
 
 jobs:
   slow-tests:
+    # One serial run can exceed GitHub's six-hour job limit before
+    # writing JUnit. Keep the other partitions running on a failure.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -61,11 +67,11 @@ jobs:
         env:
           CLICK_REQUIRE_FRONTENDS: 1
           CLICK_NIGHTLY_REPORT_DIR: ${{ runner.temp }}/nightly-report
-        run: scripts/check.sh --nightly --no-fail-fast
+        run: scripts/check.sh --nightly --shard ${{ matrix.shard }}/${{ strategy.job-total }} --no-fail-fast
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: slow-tests-results
+          name: slow-tests-results-${{ matrix.shard }}
           path: ${{ runner.temp }}/nightly-report
           if-no-files-found: ignore
 

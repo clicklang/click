@@ -179,16 +179,12 @@ fn float_comparisons_and_ternary_guards_read_shared_dags_in_linear_work() {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             for constant in [false, true] {
                 let mut root = if constant {
-                    KernelTermImport::default().argument(&PureFunctionArgument::Value(
-                        format.value(match format {
-                            KernelFloatType::Float32 => {
-                                OldMachineTerm::uint32_constant(0x3f80_0000)
-                            }
-                            KernelFloatType::Float64 => {
-                                OldMachineTerm::uint64_constant(0x3ff0_0000_0000_0000)
-                            }
-                        }),
-                    ))
+                    match format {
+                        KernelFloatType::Float32 => {
+                            format.written_literal(MachineIntegerType::UInt32, 0x3f80_0000)
+                        }
+                        KernelFloatType::Float64 => format.literal_from_bits(0x3ff0_0000_0000_0000),
+                    }
                 } else {
                     KernelTerm::variable(
                         KernelType::Program(format.program_type()),

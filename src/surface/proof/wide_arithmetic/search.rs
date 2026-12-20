@@ -1,7 +1,7 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Closes a `uint64` or `int64` order goal from the listed premises
     /// through their Integer observations. `Err(None)` is any other goal,
     /// which is left to the certificate families; `Err(Some(reason))` is a
@@ -28,14 +28,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // A `uint32` order this route misses keeps the certificate
             // families' refusal, which names the listed premises.
             if carrier == Carrier::UInt32 {
-                return crate::kernel::search::ProofSearch::wide_arithmetic_with(
+                return crate::surface::proof::ProofSearch::wide_arithmetic_with(
                     search_input,
                     carrier,
                     surface_premises,
                 )
                 .map_err(|_| None);
             }
-            return crate::kernel::search::ProofSearch::wide_arithmetic_with(
+            return crate::surface::proof::ProofSearch::wide_arithmetic_with(
                 search_input,
                 carrier,
                 surface_premises,
@@ -50,8 +50,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Err(None);
         }
-        if !search_input
-            .surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if !goal_spelling
+            .as_ref()
             .and_then(native_relation_parts)
             .is_some_and(|(left, right, ..)| linear(&left) && linear(&right))
         {
@@ -61,23 +62,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             relation_parts(proposition)
                 .and_then(|(lower, upper, ..)| literal_carrier(&lower).or(literal_carrier(&upper)))
         };
+        let goal_spelling = search_input.goal_spelling();
         let stated = surface_premises
             .iter()
             .find_map(|premise| Carrier::of(&premise.kernel))
-            .or_else(|| search_input.surface_goal().and_then(written))
+            .or_else(|| goal_spelling.as_ref().and_then(written))
             .or_else(|| {
                 surface_premises
                     .iter()
                     .find_map(|premise| written(&premise.spelling))
             });
         if let Some(carrier) = stated {
-            return crate::kernel::search::ProofSearch::wide_arithmetic_with(
+            return crate::surface::proof::ProofSearch::wide_arithmetic_with(
                 search_input,
                 carrier,
                 surface_premises,
             );
         }
-        let unsigned = match crate::kernel::search::ProofSearch::wide_arithmetic_with(
+        let unsigned = match crate::surface::proof::ProofSearch::wide_arithmetic_with(
             search_input,
             Carrier::UInt64,
             surface_premises,
@@ -85,7 +87,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             Ok(proof) => return Ok(proof),
             Err(reason) => reason,
         };
-        let signed = match crate::kernel::search::ProofSearch::wide_arithmetic_with(
+        let signed = match crate::surface::proof::ProofSearch::wide_arithmetic_with(
             search_input,
             Carrier::Int64,
             surface_premises,
@@ -113,8 +115,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let describe = crate::surface::diagnostics::describe_contract_expression;
         let spell = crate::surface::printing::source_click_proposition;
         let article = if carrier == Carrier::Int64 { "an" } else { "a" };
-        let (goal_lower, goal_upper, goal_relation, goal_forward) = search_input
-            .surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        let (goal_lower, goal_upper, goal_relation, goal_forward) = goal_spelling
+            .as_ref()
             .and_then(native_relation_parts)
             .ok_or_else(|| Some(format!("the {ty} goal has no source spelling to read")))?;
         // A goal written the other way round, `n > i` or `not (i < n)`, is
@@ -487,7 +490,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if applied.is_complete() || applied.goal() != search_input.goal() {
             return Ok(applied);
         }
-        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
             .ok()
             .flatten()
             .ok_or_else(|| Some("the bridged goal did not close".to_string()))

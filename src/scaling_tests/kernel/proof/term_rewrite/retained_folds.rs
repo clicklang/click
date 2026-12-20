@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
@@ -9,10 +10,7 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
             let mut body = if integer {
                 KernelTerm::variable(KernelType::Integer, Variable(70))
             } else {
-                KernelTerm::retained_machine_operand(
-                    format,
-                    MachineOperandView::Old(&OldMachineTerm::var(Variable(70))),
-                )
+                roots::machine_variable(format, Variable(70))
             };
             for _ in 0..size {
                 body = if integer {
@@ -32,10 +30,7 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
             let zero = if integer {
                 KernelTerm::integer_literal(0.into())
             } else {
-                KernelTerm::retained_machine_operand(
-                    format,
-                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                )
+                roots::machine_literal(format, 0)
             };
             let fold = KernelFold::new(
                 if integer {
@@ -48,9 +43,9 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
                 [zero.clone(), zero, body.clone(), body],
             )
             .unwrap();
-            let from = OldMachineTerm::var(Variable(90));
-            let to = OldMachineTerm::var(Variable(91));
-            let mut rewrite = TermRewrite::for_bits(&from, &to);
+            let from_root = crate::kernel::test_terms::int32_variable(90);
+            let to_replacement = crate::kernel::test_terms::int32_variable(91);
+            let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
             let exports = KernelTermExport::machine_export_count();
             let (result, work) =
                 crate::instrumentation::measure_deterministic_work(|| rewrite.retained_fold(&fold));
@@ -119,10 +114,7 @@ fn integer_fold_capture_summary_scales_without_integer_exports() {
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             work
         });
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
         assert!(
             samples[0] <= 160 * size as usize + 400,
             "size={size}, work={samples:?}"
@@ -213,10 +205,7 @@ fn nested_integer_fold_rewrites_keep_shared_bodies_and_scopes() {
                 }
                 work
             });
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 samples[0] <= 200 * depth + 400,
                 "capture={capture} depth={depth} work={samples:?}"
@@ -268,7 +257,7 @@ fn literal_integer_conditionals_in_folds_keep_retained_arms() {
             // when the two arms coincide. The replacement stays free.
             let mut body = &result.arguments[3];
             for _ in 0..depth {
-                let KernelTermNode::IntegerIf {
+                let KernelTermNode::If {
                     arguments: [condition, yes, no],
                 } = body.node()
                 else {
@@ -290,10 +279,7 @@ fn literal_integer_conditionals_in_folds_keep_retained_arms() {
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             work
         });
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
         assert!(
             samples[0] <= 100 * depth + 400,
             "depth={depth}, work={samples:?}"
@@ -328,10 +314,12 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
         ] {
             let program = BTreeMap::from([(
                 variable,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_literal_word(
-                    MachineIntegerType::UInt8,
-                    truth,
-                )),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::UInt8,
+                        u128::from(truth),
+                    ),
+                ),
             )]);
             let integers = BTreeMap::new();
             let algebraic = BTreeMap::new();
@@ -350,10 +338,7 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
                 assert_eq!(KernelTermExport::integer_export_count(), exports);
                 work
             });
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 samples[0] <= 100 * depth + 400,
                 "depth={depth}, work={samples:?}"
@@ -374,22 +359,22 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
 #[test]
 fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
     let guards = [
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [
-                &OldMachineTerm::constant(u32::MAX),
-                &OldMachineTerm::constant(0),
+                crate::kernel::MachineOperandView::Shared(&roots::int32_literal(u32::MAX)),
+                crate::kernel::MachineOperandView::Shared(&roots::int32_literal(0)),
             ],
         ),
         StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
             [
-                &OldMachineTerm::constant(i32::MAX as u32),
-                &OldMachineTerm::constant(1),
+                &roots::int32_literal(i32::MAX as u32),
+                &roots::int32_literal(1),
             ]
-            .map(MachineOperandView::Old),
+            .map(MachineOperandView::Shared),
         ),
     ];
     for depth in [16, 64, 256] {
@@ -425,10 +410,7 @@ fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
                 assert_eq!(KernelTermExport::integer_export_count(), exports);
                 work
             });
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 samples[0] <= 100 * depth + 400,
                 "depth={depth}, work={samples:?}"
@@ -442,17 +424,25 @@ fn mixed_integer_call_replay_scales_with_ordered_slots() {
     let mut work = Vec::new();
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
-        let source = OldMachineTerm::var(Variable(229));
-        let replacement = OldMachineTerm::constant(7);
-        let mut arguments =
-            vec![PureFunctionArgument::Value(crate::kernel::int32(source.clone())); size];
-        arguments.push(PureFunctionArgument::Integer(
-            IntegerTerm::constant_i64(3).into(),
+        let source = roots::int32_variable(229);
+        let mut slots: Vec<_> = (0..size)
+            .map(|_| {
+                crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_value(source.clone()))
+            })
+            .collect();
+        slots.push(crate::kernel::ApplicationSlot::new(
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(3).into()),
         ));
-        let application = SharedPureApplication::intern("mixed_integer_scaling".into(), arguments);
+        let application = SharedPureApplication::retained_slot_fixture(
+            "mixed_integer_scaling".into(),
+            &slots,
+            crate::kernel::DeclaredResultType::none(),
+        );
         let input = IntegerTerm::PureFunctionApplication(application);
         let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+            let source_root = crate::kernel::test_terms::int32_variable(229);
+            let replacement_root = crate::kernel::test_terms::int32_literal(7);
+            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_root);
             let result = rewrite.integer(&input);
             assert_eq!(rewrite.refusal(), None);
             result

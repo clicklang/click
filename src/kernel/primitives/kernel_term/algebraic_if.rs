@@ -3,32 +3,16 @@
 use super::*;
 
 impl KernelTerm {
-    pub(crate) fn algebraic_if_raw(ty: AlgebraicType, arguments: [Self; 3]) -> Self {
-        Self::intern(
-            KernelType::Algebraic(ty),
-            KernelTermNode::AlgebraicIf { arguments },
-        )
-    }
-
     pub(crate) fn algebraic_if(arguments: [Self; 3]) -> Self {
-        let [condition, then_term, else_term] = arguments;
-        match BooleanOperandView::Shared(&condition).constant() {
-            Some(true) => then_term,
-            Some(false) => else_term,
-            None if then_term.algebraic_syntax_equal(&else_term) => then_term,
-            None => {
-                let KernelType::Algebraic(ty) = then_term.ty() else {
-                    unreachable!("algebraic branch")
-                };
-                Self::algebraic_if_raw(ty.clone(), [condition, then_term, else_term])
-            }
-        }
+        assert!(matches!(arguments[1].ty(), KernelType::Algebraic(_)));
+        Self::conditional(arguments).expect("algebraic conditional operands")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn algebraic_conditionals_preserve_raw_structure_and_native_reductions() {
@@ -42,8 +26,11 @@ mod tests {
         );
         let application = SharedPureApplication::intern(
             "algebraic_guard".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(999723)),
+            vec![PureFunctionArgument::from(crate::kernel::int32(
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(999723),
+                ),
             ))],
         );
         let call = StoredConditionTerm::from_written_call(&application).kernel_operand();
@@ -52,53 +39,56 @@ mod tests {
         let branches = [call.clone(), a.clone(), b];
         assert_eq!(
             KernelTerm::algebraic_if(branches.clone()),
-            KernelTerm::algebraic_if_raw(left.algebraic_type.clone(), branches)
+            KernelTerm::written_conditional(branches).expect("typed algebraic arms")
         );
         assert_eq!(
             KernelTerm::algebraic_if([call.clone(), a.clone(), a.clone()]),
             a
         );
         assert_eq!(call.boolean_call_application().unwrap(), application);
-        let word = OldMachineTerm::var(Variable(999724));
-        let limit = OldMachineTerm::uint32_constant(0x8000_0000);
-        let shifted = OldMachineTerm::written_binary(
+        let word = roots::uint32_var(Variable(999724));
+        let limit = roots::uint32_literal(0x8000_0000);
+        let shifted = roots::binary(
             MachineIntegerType::UInt32,
             MachineBinaryOp::ShiftRight,
             limit.clone(),
             word.clone(),
         );
-        let inverted = OldMachineTerm::written_unary(
+        let inverted = KernelTerm::machine_unary_shared(
             MachineIntegerType::UInt32,
             MachineUnaryOp::BitwiseNot,
             word.clone(),
         );
         for (condition, right) in [
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::LessThan,
                     [
-                        &OldMachineTerm::cast_node(
+                        crate::kernel::MachineOperandView::Shared(&roots::machine_cast_spelled(
                             MachineCastSpelling::Int64FromUInt32,
                             MachineIntegerType::UInt32,
                             MachineIntegerType::Int64,
                             shifted.clone(),
-                        ),
-                        &OldMachineTerm::cast_node(
+                        )),
+                        crate::kernel::MachineOperandView::Shared(&roots::machine_cast_spelled(
                             MachineCastSpelling::Generic,
                             MachineIntegerType::UInt32,
                             MachineIntegerType::Int64,
                             shifted.clone(),
-                        ),
+                        )),
                     ],
                 ),
                 right.clone(),
             ),
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&shifted, &inverted],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&shifted),
+                        crate::kernel::MachineOperandView::Shared(&inverted),
+                    ],
                 ),
                 right.clone(),
             ),
@@ -106,15 +96,18 @@ mod tests {
                 StoredConditionTerm::written_overflow(
                     MachineIntegerType::Int32,
                     OverflowOperation::Subtract,
-                    [&inverted, &shifted].map(MachineOperandView::Old),
+                    [&inverted, &shifted].map(MachineOperandView::Shared),
                 ),
                 right.clone(),
             ),
             (
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&word, &limit],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&word),
+                        crate::kernel::MachineOperandView::Shared(&limit),
+                    ],
                 ),
                 right.clone(),
             ),
@@ -122,7 +115,7 @@ mod tests {
                 StoredConditionTerm::written_overflow(
                     MachineIntegerType::Int32,
                     OverflowOperation::Subtract,
-                    [&limit, &word].map(MachineOperandView::Old),
+                    [&limit, &word].map(MachineOperandView::Shared),
                 ),
                 right.clone(),
             ),
@@ -142,7 +135,7 @@ mod tests {
                 },
             };
             let root = KernelTermImport::default().algebraic(&raw);
-            assert!(matches!(root.node(), KernelTermNode::AlgebraicIf { .. }));
+            assert!(matches!(root.node(), KernelTermNode::If { .. }));
             assert_eq!(KernelTermExport::default().algebraic(&root).unwrap(), raw);
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 crate::kernel::StoredConditionTerm::algebraic_equal(&raw, &left),
@@ -153,7 +146,7 @@ mod tests {
                 .expect("shared equality over an algebraic conditional");
             let exact_guard = condition.kernel_operand();
             let conditional = &stored_root.children()[0].children()[0];
-            let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+            let KernelTermNode::If { arguments } = conditional.node() else {
                 panic!("expected written conditional");
             };
             assert_eq!(arguments[0], exact_guard);
@@ -219,27 +212,17 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let native_condition =
             crate::kernel::StoredConditionTerm::algebraic_equal(&native, &variable);
-        let a = OldMachineTerm::constant(1);
-        let b = OldMachineTerm::constant(2);
-        let common = KernelTerm::machine_if_shared(
-            format,
-            [
-                condition,
-                KernelTermImport::default().machine(format, &a),
-                KernelTermImport::default().machine(format, &b),
-            ],
-        );
+        let a = roots::int32_literal(1);
+        let b = roots::int32_literal(2);
+        let common = KernelTerm::machine_if_shared(format, [condition, a.clone(), b.clone()]);
         let exports = KernelTermExport::machine_export_count();
         let observed = SharedMachineIntegerTerm::observe_shared(format, common).unwrap();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let expected = SharedMachineIntegerTerm::intern(
+        let expected = SharedMachineIntegerTerm::observe_shared(
             format,
-            OldMachineTerm::If {
-                condition: native_condition,
-                then_term: Box::new(a),
-                else_term: Box::new(b),
-            },
-        );
+            roots::machine_if(&native_condition, a, b),
+        )
+        .unwrap();
         assert_eq!(observed, expected);
     }
     #[test]
@@ -247,19 +230,19 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let format = MachineIntegerType::Int32;
-        let argument = SharedMachineIntegerTerm::intern(
+        let argument = roots::shared_machine(
             format,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "word_result".into(),
-                arguments: vec![],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+            roots::click_call(
+                "word_result",
+                vec![],
+                crate::kernel::DeclaredResultType::int32(),
+            ),
         );
         let source = AlgebraicTerm {
             algebraic_type: ty,
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: "wrap_word".into(),
-                arguments: vec![PureFunctionArgument::SharedMachine(argument)],
+                arguments: vec![PureFunctionArgument::from(argument)],
             },
         };
         let root = KernelTermImport::default().algebraic(&source);
@@ -276,7 +259,7 @@ mod tests {
                 );
                 let application = SharedPureApplication::intern_declared(
                     "carrier_pointer".into(),
-                    vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                    vec![PureFunctionArgument::from(ProgramValue::Pointer(
                         pointer.with_declared_object_class(qualified.then_some(
                             crate::kernel::effective_type::CAccessClass::Scalar(
                                 crate::kernel::effective_type::CScalarClass::Int,
@@ -292,13 +275,13 @@ mod tests {
                     )
                     .unwrap()
                 } else {
-                    SharedMachineIntegerTerm::intern(format, application.native_call().clone())
+                    SharedMachineIntegerTerm::from_click_application(format, application.clone())
                 };
                 AlgebraicTerm {
                     algebraic_type: source.algebraic_type.clone(),
                     node: AlgebraicTermNode::PureFunctionApplication {
                         name: "wrap_word".into(),
-                        arguments: vec![PureFunctionArgument::SharedMachine(carrier)],
+                        arguments: vec![PureFunctionArgument::from(carrier)],
                     },
                 }
             });

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 #[test]
 fn retained_syntax_comparison_visits_each_shared_pair_once() {
     let mut work = Vec::new();
@@ -56,7 +57,7 @@ fn algebraic_call_certification_visits_retained_numeric_pairs_once() {
                 algebraic_type: variable.algebraic_type.clone(),
                 node: AlgebraicTermNode::PureFunctionApplication {
                     name: "wrap".into(),
-                    arguments: vec![A::SharedMachine(
+                    arguments: vec![A::from(
                         SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root)
                             .unwrap(),
                     )],
@@ -81,21 +82,29 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
     let mut previous = None;
     for depth in [8, 32, 128] {
         let _session = VerificationSession::enter();
-        let mut source = OldMachineTerm::var(Variable(995953));
+        let format = crate::kernel::KernelFloatType::Float32;
+        let mut source =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(995953));
         for _ in 0..depth {
-            source = crate::kernel::KernelFloatType::Float32.written_negate(&source);
+            source = KernelTerm::float_negate(format, source).unwrap();
         }
-        let native = OldMachineTerm::ClickFunctionApplication {
-            name: "numeric_boundary".into(),
-            arguments: vec![A::Value(crate::kernel::float32(source))],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        assert!(!Comparison::default().machine(Operand::Old(&native), Operand::Old(&native)));
+        let application = crate::kernel::SharedPureApplication::intern_carried(
+            "numeric_boundary".into(),
+            vec![A::from(crate::kernel::float32(source))],
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let ty = MachineIntegerType::Int32;
+        let root = crate::kernel::KernelTermImport::click_call_root(ty, &application);
+        let observation =
+            crate::kernel::SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
+        let captured = KernelTerm::machine_observation_leaf(ty, observation);
+        let operand = Operand::Shared(&captured);
+        assert!(
+            !Comparison::default().machine_operands_at_boundary(operand, operand, false, [true; 2])
+        );
         let exports = KernelTermExport::float_export_count();
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            Comparison::default().machine(Operand::Shared(&root), Operand::Old(&native))
+            Comparison::default().machine(Operand::Shared(&root), operand)
         });
         assert!(!equal);
         assert_eq!(KernelTermExport::float_export_count(), exports);
@@ -107,7 +116,7 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
 }
 
 #[test]
-fn integer_conversion_certification_keeps_native_refusal_without_exporting_the_operand() {
+fn integer_conversion_certification_keeps_boxed_refusal_without_exporting_the_operand() {
     use crate::kernel::IntegerTerm;
     let mut previous = None;
     for depth in [8, 32, 128] {
@@ -116,15 +125,18 @@ fn integer_conversion_certification_keeps_native_refusal_without_exporting_the_o
         for _ in 0..depth {
             source = IntegerTerm::Add(source.into(), IntegerTerm::constant_i64(1).into());
         }
-        let native = OldMachineTerm::IntegerToMachine {
-            destination: MachineIntegerType::Int32,
-            value: source.into(),
-        };
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        assert!(!Comparison::default().machine(Operand::Old(&native), Operand::Old(&native)));
+        let root = roots::integer_to_machine(MachineIntegerType::Int32, source);
+        let operand = Operand::Shared(&root);
+        assert!(
+            !Comparison::default().machine_operands_at_boundary(operand, operand, false, [true; 2])
+        );
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            Comparison::default().machine(Operand::Shared(&root), Operand::Old(&native))
+            Comparison::default().machine_operands_at_boundary(
+                operand,
+                operand,
+                false,
+                [false, true],
+            )
         });
         assert!(!equal);
         if let Some(previous) = previous {
@@ -165,9 +177,7 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
         }
         let boolean = condition.kernel_operand();
         let root = crate::kernel::KernelTermImport::default().algebraic(&algebraic);
-        let native = A::Value(ProgramValue::from_written_bool(
-            OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
-        ));
+        let native = A::from(ProgramValue::of_stored_bool(condition));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(!Comparison::default().call_argument(
                 CallArgument::Shared(&boolean),

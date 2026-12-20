@@ -204,100 +204,100 @@ fn float_significand_as_integer(
     Some((negative && magnitude != 0, magnitude))
 }
 
-fn float_to_integer_value(
-    negative: bool,
-    magnitude: u128,
-    target_type: ProgramType,
-) -> Option<ProgramValue> {
-    let signed_limit = |bits: u32| (1i128 << (bits - 1)) - 1;
-    let (signed, bits) = match target_type {
-        ProgramType::Int8 => (true, 8),
-        ProgramType::Int16 => (true, 16),
-        ProgramType::Int32 => (true, 32),
-        ProgramType::Int64 => (true, 64),
-        ProgramType::UInt8 => (false, 8),
-        ProgramType::UInt16 => (false, 16),
-        ProgramType::UInt32 => (false, 32),
-        ProgramType::UInt64 => (false, 64),
-        _ => return None,
+/// Truncate toward zero and check the destination before constructing
+/// either a retained literal or a program value. A refused cast stays symbolic.
+fn float_to_integer_constant(
+    format: KernelFloatType,
+    bits: u64,
+    target: MachineIntegerType,
+) -> Option<MachineIntegerConstant> {
+    if target.bits() > 64 {
+        return None;
+    }
+    let (negative, magnitude) = match format {
+        KernelFloatType::Float32 => float_significand_as_integer(
+            bits & 0x8000_0000 != 0,
+            (bits as u32 >> 23) & 0xff,
+            bits & 0x007f_ffff,
+            23,
+            8,
+            127,
+        )?,
+        KernelFloatType::Float64 => float_significand_as_integer(
+            bits >> 63 != 0,
+            ((bits >> 52) & 0x7ff) as u32,
+            bits & 0x000f_ffff_ffff_ffff,
+            52,
+            11,
+            1023,
+        )?,
     };
-    if signed {
-        let limit = signed_limit(bits) as u128;
-        let negative_limit = limit + 1;
-        if magnitude > if negative { negative_limit } else { limit } {
-            return None;
-        }
-        let value = if negative {
-            -(magnitude as i128)
-        } else {
-            magnitude as i128
-        };
-        return Some(match target_type {
-            ProgramType::Int8 => crate::kernel::int8(value as i32 as u32),
-            ProgramType::Int16 => crate::kernel::int16(value as i32 as u32),
-            ProgramType::Int32 => ProgramValue::int32_literal(value as i32 as u32),
-            ProgramType::Int64 => ProgramValue::int64_literal(value as i64),
-            _ => unreachable!(),
-        });
+    if negative {
+        MachineIntegerConstant::from_signed(target, -i128::try_from(magnitude).ok()?)
+    } else {
+        MachineIntegerConstant::from_unsigned(target, magnitude)
     }
-    if negative && magnitude != 0 {
-        return None;
-    }
-    let limit = (1u128 << bits) - 1;
-    if magnitude > limit {
-        return None;
-    }
-    let value = magnitude as u64;
-    Some(match target_type {
-        ProgramType::UInt8 => crate::kernel::uint8(value as u32),
-        ProgramType::UInt16 => crate::kernel::uint16(value as u32),
-        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value as u32)),
-        ProgramType::UInt64 => ProgramValue::uint64_literal(value),
-        _ => unreachable!(),
-    })
 }
 
 pub(in crate::kernel) fn float32_to_integer_value(
     bits: u32,
     target_type: ProgramType,
 ) -> Option<ProgramValue> {
-    let negative = bits & 0x8000_0000 != 0;
-    let exponent = (bits >> 23) & 0xff;
-    let fraction = u64::from(bits & 0x007f_ffff);
-    let (negative, magnitude) =
-        float_significand_as_integer(negative, exponent, fraction, 23, 8, 127)?;
-    float_to_integer_value(negative, magnitude, target_type)
+    let target = MachineIntegerType::from_program_type(target_type)?;
+    target.constant_value(float_to_integer_constant(
+        KernelFloatType::Float32,
+        u64::from(bits),
+        target,
+    )?)
 }
 
 pub(in crate::kernel) fn float64_to_integer_value(
     bits: u64,
     target_type: ProgramType,
 ) -> Option<ProgramValue> {
-    let negative = bits & (1u64 << 63) != 0;
-    let exponent = ((bits >> 52) & 0x7ff) as u32;
-    let fraction = bits & 0x000f_ffff_ffff_ffff;
-    let (negative, magnitude) =
-        float_significand_as_integer(negative, exponent, fraction, 52, 11, 1023)?;
-    float_to_integer_value(negative, magnitude, target_type)
+    let target = MachineIntegerType::from_program_type(target_type)?;
+    target.constant_value(float_to_integer_constant(
+        KernelFloatType::Float64,
+        bits,
+        target,
+    )?)
 }
 
-fn conversion_type(name: &str) -> Option<ProgramType> {
-    Some(match name {
-        "int8" => ProgramType::Int8,
-        "uint8" => ProgramType::UInt8,
-        "int16" => ProgramType::Int16,
-        "uint16" => ProgramType::UInt16,
-        "int32" => ProgramType::Int32,
-        "uint32" => ProgramType::UInt32,
-        "int64" => ProgramType::Int64,
-        "uint64" => ProgramType::UInt64,
-        "float32" => ProgramType::Float32,
-        "float64" => ProgramType::Float64,
-        _ => return None,
-    })
+// Use the same spellings in both directions. A reader of an observed
+// conversion can borrow its call name without constructing a call tree.
+macro_rules! conversion_formats {
+    ($($integer:ident => $name:literal),+ $(,)?) => {
+        fn conversion_type(name: &str) -> Option<ProgramType> {
+            Some(match name {
+                $($name => ProgramType::$integer,)+
+                "float32" => ProgramType::Float32,
+                "float64" => ProgramType::Float64,
+                _ => return None,
+            })
+        }
+
+        pub(in crate::kernel) fn numeric_float_conversion_name(source: ProgramType, target: ProgramType) -> Option<&'static str> {
+            use ProgramType as P;
+            Some(match (source, target) {
+                $(
+                    (P::$integer, P::Float32) => concat!("c_", $name, "_to_float32"),
+                    (P::$integer, P::Float64) => concat!("c_", $name, "_to_float64"),
+                    (P::Float32, P::$integer) => concat!("c_float32_to_", $name),
+                    (P::Float64, P::$integer) => concat!("c_float64_to_", $name),
+                )+
+                (P::Float32, P::Float64) => "c_float32_to_float64",
+                (P::Float64, P::Float32) => "c_float64_to_float32",
+                _ => return None,
+            })
+        }
+    };
 }
 
-/// The existing native conversion namespace, with no evaluation or allocation.
+conversion_formats! {
+    Int8 => "int8", UInt8 => "uint8", Int16 => "int16", UInt16 => "uint16",
+    Int32 => "int32", UInt32 => "uint32", Int64 => "int64", UInt64 => "uint64",
+}
+
 pub(crate) fn numeric_float_conversion_types(name: &str) -> Option<(ProgramType, ProgramType)> {
     if name.len() > "c_float64_to_float64".len() {
         return None;
@@ -305,81 +305,112 @@ pub(crate) fn numeric_float_conversion_types(name: &str) -> Option<(ProgramType,
     let (source, target) = name.strip_prefix("c_")?.split_once("_to_")?;
     let source = conversion_type(source)?;
     let target = conversion_type(target)?;
-    if source == target
-        || !matches!(source, ProgramType::Float32 | ProgramType::Float64)
-            && !matches!(target, ProgramType::Float32 | ProgramType::Float64)
-    {
-        return None;
-    }
+    numeric_float_conversion_name(source, target)?;
     Some((source, target))
 }
 
-/// Fold only a literal operand of an existing C numeric float conversion.
-/// Rebuilders already visit children: do not scan a symbolic subtree here.
-fn constant_conversion(name: &str, operand: &OldMachineTerm) -> Option<OldMachineTerm> {
-    crate::instrumentation::record_deterministic_work(1);
-    if !operand.written_literal_bits().is_some() || name.len() > "c_float64_to_float64".len() {
-        return None;
-    }
+/// An unsized conversion names its source format in the callee. Read
+/// only a literal payload. The enclosing call's result width has no bearing
+/// on the argument, including the bit pattern of a floating literal.
+pub(in crate::kernel) fn folded_word_conversion(
+    name: &str,
+    carrier: MachineIntegerType,
+    bits: u128,
+) -> Option<(MachineIntegerType, u128)> {
     let (source, target) = numeric_float_conversion_types(name)?;
-    fold_numeric_conversion(source, target, operand)
+    let operand = if let Some(float) = KernelFloatType::from_program_type(source) {
+        float.written_literal(carrier, bits)
+    } else {
+        let format = MachineIntegerType::from_program_type(source)?;
+        // A promoted 8- or 16-bit value and either spelling of a 32-bit
+        // value can arrive as a 32-bit word. Wider carriers are distinct.
+        if carrier != format && !(carrier.bits() == 32 && format.bits() <= 32) {
+            return None;
+        }
+        KernelTerm::machine_word(format, bits)
+    };
+    let result = folded_numeric_conversion(source, target, &operand)?;
+    match result.node() {
+        KernelTermNode::FloatLiteral { carrier, bits } => Some((*carrier, *bits)),
+        _ => MachineOperandView::Shared(&result).written_literal_bits(),
+    }
 }
 
-/// Fold a literal argument after the producer's numeric signature is known.
-/// A symbolic or out-of-range argument keeps the written conversion.
-pub(in crate::kernel) fn fold_numeric_conversion(
+/// Return the folded machine word of a retained conversion call. Symbols,
+/// unrecognized signatures and undefined conversions keep the call.
+pub(in crate::kernel) fn fold_literal_conversion_root(
+    name: &str,
+    operand: &KernelTerm,
+) -> Option<KernelTerm> {
+    let (carrier, bits) = operand.machine_literal()?.written_bits();
+    let (format, bits) = folded_word_conversion(name, carrier, bits)?;
+    Some(KernelTerm::machine_word(format, bits))
+}
+
+impl KernelTerm {
+    /// Fold defined literal conversions while constructing a C numeric
+    /// conversion. Symbolic inputs and undefined constants retain the node.
+    pub(in crate::kernel) fn numeric_conversion_folded(
+        source: ProgramType,
+        target: ProgramType,
+        operand: KernelTerm,
+    ) -> Result<KernelTerm, &'static str> {
+        if let Some(folded) = folded_numeric_conversion(source, target, &operand) {
+            return Ok(folded);
+        }
+        Self::numeric_float_convert(target, source, operand)
+    }
+}
+
+fn folded_numeric_conversion(
     source: ProgramType,
     target: ProgramType,
-    operand: &OldMachineTerm,
-) -> Option<OldMachineTerm> {
-    if !operand.written_literal_bits().is_some() {
+    operand: &KernelTerm,
+) -> Option<KernelTerm> {
+    use crate::kernel::KernelFloatType::{Float32, Float64};
+    use ProgramType as T;
+    if operand.ty() != &KernelType::Program(source) {
         return None;
     }
+    let float_bits = || {
+        let KernelTermNode::FloatLiteral { .. } = operand.node() else {
+            return None;
+        };
+        FloatOperandView::Shared(operand).literal_bits()
+    };
     match (source, target) {
-        (ProgramType::Float32, ProgramType::Float64) => Some(OldMachineTerm::uint64_constant(
-            float32_to_float64_bits(operand.float32_as_const()?),
-        )),
-        (ProgramType::Float64, ProgramType::Float32) => Some(OldMachineTerm::constant(
-            float64_to_float32_bits(operand.float64_as_const()?),
-        )),
-        (source, ProgramType::Float32 | ProgramType::Float64) => {
-            let format = MachineIntegerType::from_program_type(source)?;
-            let value = format.value_from_term(operand.clone())?;
-            let (negative, magnitude) = integer_constant_as_sign_magnitude(&value)?;
-            Some(if target == ProgramType::Float32 {
-                OldMachineTerm::constant(integer_to_float32_bits(negative, magnitude))
-            } else {
-                OldMachineTerm::uint64_constant(integer_to_float64_bits(negative, magnitude))
-            })
+        (T::Float32, T::Float64) => {
+            Some(Float64.literal_from_bits(float32_to_float64_bits(float_bits()? as u32)))
         }
-        (ProgramType::Float32 | ProgramType::Float64, target) => {
-            let value = if source == ProgramType::Float32 {
-                float32_to_integer_value(operand.float32_as_const()?, target)?
-            } else {
-                float64_to_integer_value(operand.float64_as_const()?, target)?
-            };
-            let (format, _) = value.written_integer_operand()?;
-            if format.format().bits() > 64 {
+        (T::Float64, T::Float32) => {
+            Some(Float32.literal_from_bits(u64::from(float64_to_float32_bits(float_bits()?))))
+        }
+        (source, T::Float32 | T::Float64) => {
+            let format = MachineIntegerType::from_program_type(source)?;
+            if format.bits() > 64 {
                 return None;
             }
-            crate::kernel::spec::program_value_bitvector_term(&value)
+            let value = MachineOperandView::Shared(operand)
+                .written_literal()?
+                .constant_at(format)?
+                .to_i128()?;
+            let (negative, magnitude) = (value < 0, value.unsigned_abs());
+            Some(if target == T::Float32 {
+                Float32.literal_from_bits(u64::from(integer_to_float32_bits(negative, magnitude)))
+            } else {
+                Float64.literal_from_bits(integer_to_float64_bits(negative, magnitude))
+            })
+        }
+        (T::Float32 | T::Float64, target) => {
+            let target = MachineIntegerType::from_program_type(target)?;
+            let constant = float_to_integer_constant(
+                KernelFloatType::from_program_type(source)?,
+                float_bits()?,
+                target,
+            )?;
+            Some(KernelTerm::machine_word(target, constant.bits()))
         }
         _ => None,
-    }
-}
-
-impl OldMachineTerm {
-    /// Rebuild an existing native application. Only recognized numeric float
-    /// conversions with literal operands simplify; ordinary calls keep identity.
-    /// Undefined float-to-integer constants stay symbolic: this operation never
-    /// manufactures or discharges the evaluator's finite/range obligations.
-    pub(crate) fn rebuild_pure_application(name: String, arguments: Vec<Self>) -> Self {
-        if let [operand] = arguments.as_slice()
-            && let Some(value) = constant_conversion(&name, operand)
-        {
-            return value;
-        }
-        Self::PureFunctionApplication { name, arguments }
     }
 }
 
@@ -388,79 +419,185 @@ mod tests {
     use super::*;
 
     #[test]
-    fn conversion_rebuild_preserves_unknown_calls_and_undefined_constants() {
-        for (name, arguments) in [
-            ("ordinary_call", vec![OldMachineTerm::constant(1)]),
-            ("c_int128_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_bool_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_int32_to_float32", vec![]),
+    fn numeric_conversion_names_reverse_exactly_the_supported_float_pairs() {
+        use ProgramType as P;
+        let types = [
+            P::Int8,
+            P::UInt8,
+            P::Int16,
+            P::UInt16,
+            P::Int32,
+            P::UInt32,
+            P::Int64,
+            P::UInt64,
+            P::Int128,
+            P::UInt128,
+            P::Bool,
+            P::Float32,
+            P::Float64,
+        ];
+        let mut admitted = 0;
+        for source in types {
+            for target in types {
+                let name = format!(
+                    "c_{}_to_{}",
+                    crate::kernel::program_type_spelling(source),
+                    crate::kernel::program_type_spelling(target)
+                );
+                let written = numeric_float_conversion_name(source, target);
+                let expected = source != target
+                    && ![source, target]
+                        .iter()
+                        .any(|&ty| matches!(ty, P::Bool | P::Int128 | P::UInt128))
+                    && [source, target]
+                        .iter()
+                        .any(|&ty| matches!(ty, P::Float32 | P::Float64));
+                assert_eq!(written, expected.then_some(name.as_str()));
+                assert_eq!(
+                    numeric_float_conversion_types(&name),
+                    expected.then_some((source, target))
+                );
+                admitted += usize::from(expected);
+            }
+        }
+        assert_eq!(admitted, 34);
+    }
+
+    #[test]
+    fn unsized_conversion_literals_use_the_source_carrier() {
+        use MachineIntegerType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for (name, input, bits, expected) in [
             (
-                "c_int32_to_float32",
-                vec![OldMachineTerm::constant(1), OldMachineTerm::constant(2)],
+                "c_int8_to_float32",
+                Int32,
+                0xffff_ffff,
+                Some((Int32, 0xbf80_0000)),
             ),
             (
-                "c_float32_to_int32",
-                vec![OldMachineTerm::constant(0x7fc00001)],
+                "c_uint16_to_float32",
+                UInt16,
+                0xffff,
+                Some((Int32, 0x477f_ff00)),
             ),
             (
-                "c_float64_to_uint64",
-                vec![OldMachineTerm::uint64_constant(0xbff0000000000000)],
+                "c_uint32_to_float64",
+                Int32,
+                0xffff_ffff,
+                Some((UInt64, 0x41ef_ffff_ffe0_0000)),
             ),
             (
-                "c_float64_to_int64",
-                vec![OldMachineTerm::uint64_constant(0x7ff0000000000000)],
+                "c_float32_to_int16",
+                UInt32,
+                0xbfc0_0000,
+                Some((Int16, 0xffff)),
             ),
+            (
+                "c_float64_to_float32",
+                UInt64,
+                0x8000_0000_0000_0000,
+                Some((Int32, 0x8000_0000)),
+            ),
+            ("c_float64_to_int32", Int64, 0x4000_0000_0000_0000, None),
+            ("c_uint64_to_float32", Int64, 0, None),
+            ("c_float32_to_uint16", Int32, 0x7fc0_0001, None),
+            ("c_float32_to_uint8", UInt32, 0x4380_0000, None),
         ] {
-            let expected = OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments: arguments.clone(),
+            let operand = KernelTerm::written_machine_literal(input, bits);
+            let result = fold_literal_conversion_root(name, &operand);
+            assert_eq!(
+                result,
+                expected.map(|(format, bits)| KernelTerm::machine_word(format, bits)),
+                "{name}"
+            );
+            assert!(!operand.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn undefined_conversions_preserve_the_source_bits_and_destination() {
+        use ProgramType as P;
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for (format, bits, target) in [
+            (KernelFloatType::Float32, 0x7fc00001, P::Int32),
+            (KernelFloatType::Float64, 0xbff0000000000000, P::UInt64),
+            (KernelFloatType::Float64, 0x7ff0000000000000, P::Int64),
+        ] {
+            let operand = format.literal_from_bits(bits);
+            let result = KernelTerm::numeric_conversion_folded(
+                format.program_type(),
+                target,
+                operand.clone(),
+            )
+            .unwrap();
+            let KernelTermNode::FloatConvert {
+                source,
+                destination,
+                operand: input,
+            } = result.node()
+            else {
+                panic!("undefined conversion must remain symbolic")
             };
             assert_eq!(
-                OldMachineTerm::rebuild_pure_application(name.into(), arguments),
-                expected
+                (*source, *destination, input),
+                (format.program_type(), target, &operand)
             );
+            assert!(!operand.has_cached_machine_leaf());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn conversion_rebuild_uses_existing_exact_bits_and_truncation() {
-        for (name, operand, expected) in [
-            (
-                "c_int32_to_float32",
-                OldMachineTerm::constant(16_777_217),
-                OldMachineTerm::constant(0x4b800000),
-            ),
-            (
-                "c_float32_to_float64",
-                OldMachineTerm::constant(0x80000000),
-                OldMachineTerm::uint64_constant(0x8000000000000000),
-            ),
-            (
-                "c_float32_to_float64",
-                OldMachineTerm::constant(0x7f800123),
-                OldMachineTerm::uint64_constant(0x7ff0002460000000),
-            ),
-            (
-                "c_float64_to_float32",
-                OldMachineTerm::uint64_constant(0xfff8000000000123),
-                OldMachineTerm::constant(0xffc00000),
-            ),
-            (
-                "c_float32_to_int32",
-                OldMachineTerm::constant(0xbff00000),
-                OldMachineTerm::constant(u32::MAX),
-            ),
-            (
-                "c_float64_to_uint64",
-                OldMachineTerm::uint64_constant(0x3ffc000000000000),
-                OldMachineTerm::uint64_constant(1),
-            ),
+        use ProgramType as P;
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for (source, target, input, output) in [
+            (P::Int32, P::Float32, 16_777_217, 0x4b800000),
+            (P::Float32, P::Float64, 0x80000000, 0x8000000000000000),
+            (P::Float32, P::Float64, 0x7f800123, 0x7ff0002460000000),
+            (P::Float64, P::Float32, 0xfff8000000000123, 0xffc00000),
+            (P::Float32, P::Int32, 0xbff00000, u64::from(u32::MAX)),
+            (P::Float64, P::UInt64, 0x3ffc000000000000, 1),
         ] {
-            assert_eq!(
-                OldMachineTerm::opaque_conversion(name, operand),
-                expected,
-                "{name}"
+            let literal = |ty, bits| match KernelFloatType::from_program_type(ty) {
+                Some(format) => format.literal_from_bits(bits),
+                None => KernelTerm::machine_word(
+                    MachineIntegerType::from_program_type(ty).unwrap(),
+                    u128::from(bits),
+                ),
+            };
+            let root = literal(source, input);
+            let result =
+                KernelTerm::numeric_conversion_folded(source, target, root.clone()).unwrap();
+            assert_eq!(result, literal(target, output));
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn invalid_float_casts_retain_the_operand_for_obligations() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (bits, target) in [
+            (0x7ff8_0000_0000_0001, ProgramType::Int32),
+            (0x7ff0_0000_0000_0000, ProgramType::UInt64),
+            (0xbff0_0000_0000_0000, ProgramType::UInt32),
+            (0x43f0_0000_0000_0000, ProgramType::UInt64),
+            (0x43e0_0000_0000_0000, ProgramType::Int64),
+            (0x47f0_0000_0000_0000, ProgramType::Int8),
+        ] {
+            let input = KernelFloatType::Float64.literal_from_bits(bits);
+            let result =
+                KernelTerm::numeric_conversion_folded(ProgramType::Float64, target, input.clone())
+                    .unwrap();
+            assert!(
+                matches!(result.node(), KernelTermNode::FloatConvert {operand, ..} if operand == &input)
             );
+            assert!(!input.has_cached_machine_leaf());
         }
     }
 }

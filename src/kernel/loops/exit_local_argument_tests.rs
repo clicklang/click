@@ -98,10 +98,8 @@ fn exit_address_argument_tracks_only_the_declared_current_local() {
         let ProgramValue::Pointer(pointer) = value else {
             unreachable!()
         };
-        AlgebraicValue::Program(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
-                pointer.address().clone(),
-            )),
+        AlgebraicValue::Program(crate::kernel::test_terms::uint64_value(
+            crate::kernel::test_terms::integer_address(pointer.address()),
         ))
     };
     let exits = [

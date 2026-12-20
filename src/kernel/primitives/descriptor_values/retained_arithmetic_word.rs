@@ -14,8 +14,8 @@ pub(in crate::kernel::primitives) struct RetainedArithmeticWord {
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 enum Key {
-    // Match the corresponding OldMachineTerm field order. Binary children
-    // compare and hash as stored operands, not as standalone machine words.
+    // Order binary keys by operation, carrier and the two stored operands.
+    // A unary key follows every binary key.
     Binary(
         MachineBinaryOp,
         MachineIntegerType,
@@ -32,7 +32,7 @@ impl RetainedArithmeticWord {
         ) || !matches!(
             root.node(),
             KernelTermNode::MachineBinary { format, .. }
-            | KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64
+            | KernelTermNode::MachineUnary { format, .. } if format.bits() == 64
         ) {
             return Err(root);
         }
@@ -131,7 +131,7 @@ pub(super) fn has_written_arithmetic_children_in(
             KernelTermNode::MachineBinary { arguments, .. } => pending.extend(arguments),
             KernelTermNode::MachineUnary { operand, .. }
             | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
-            KernelTermNode::MachineIf {
+            KernelTermNode::If {
                 arguments: [condition, yes, no],
             } => {
                 if !RetainedWord64::<false>::accepts_boolean_guard_in(condition, seen) {
@@ -151,7 +151,8 @@ pub(super) fn has_written_arithmetic_children_in(
             // An owned UInt64 read interned as its typed descriptor.
             KernelTermNode::MemoryLoad { .. } if root.owned_integer_read().is_some() => {}
             node if node.exact_written_call_key().is_some() => {}
-            KernelTermNode::Call { .. } if root.exact_written_scalar_atom().is_some() => {}
+            KernelTermNode::Call { .. } | KernelTermNode::FloatConvert { .. }
+                if root.exact_written_scalar_atom().is_some() => {}
             node => match node.written_word_slot() {
                 Some(WrittenWordSlot::Read(read, _))
                     if matches!(
@@ -164,15 +165,11 @@ pub(super) fn has_written_arithmetic_children_in(
                 Some(
                     WrittenWordSlot::Leaf(..)
                     | WrittenWordSlot::Read(..)
-                    | WrittenWordSlot::Binary(..)
                     | WrittenWordSlot::Address(..)
-                    | WrittenWordSlot::IntegerConversion(..)
-                    | WrittenWordSlot::Count(..),
+                    | WrittenWordSlot::IntegerConversion(..),
                 ) => {}
                 Some(WrittenWordSlot::MixedCall(_))
                     if root.exact_written_scalar_atom().is_some() => {}
-                Some(slot @ WrittenWordSlot::Compound(..))
-                    if ExactWrittenKey::from_slot(slot).is_some() => {}
                 Some(WrittenWordSlot::Produced(producer)) => {
                     if let Some(child) = producer.root() {
                         pending.push(child);
@@ -384,24 +381,7 @@ mod tests {
     use super::*;
     use crate::kernel::VerificationSession;
 
-    #[derive(Default)]
-    struct HashWrites(Vec<Vec<u8>>);
-
-    impl Hasher for HashWrites {
-        fn write(&mut self, bytes: &[u8]) {
-            self.0.push(bytes.to_vec());
-        }
-
-        fn finish(&self) -> u64 {
-            0
-        }
-    }
-
-    fn hash_writes(value: &impl Hash) -> Vec<Vec<u8>> {
-        let mut writes = HashWrites::default();
-        value.hash(&mut writes);
-        writes.0
-    }
+    use crate::kernel::test_terms::{HashWrites, hash_writes};
 
     const FORMAT: MachineIntegerType = MachineIntegerType::UInt64;
     const OPS: [MachineBinaryOp; 10] = [
@@ -422,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_operator_keys_match_native_with_ordered_children_and_carriers() {
+    fn retained_operator_keys_preserve_ordered_children_and_carriers() {
         let _session = VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point();
@@ -469,20 +449,48 @@ mod tests {
                 divide,
             ));
         }
-        let native = cases
-            .iter()
-            .map(|root| root.written_operator().unwrap())
-            .collect::<Vec<_>>();
+        // A literal sorts before a read. The read selection itself has no
+        // effect on the key. Both complements have the same numeric operand.
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        enum Expected {
+            Binary(MachineBinaryOp, MachineIntegerType, bool),
+            Complement,
+        }
         let exports = KernelTermExport::machine_export_count();
+        let expected = cases
+            .iter()
+            .map(|root| {
+                let mut writes = HashWrites::default();
+                root.scalar_storage_key().hash_stored_word(&mut writes);
+                let order = match root.node() {
+                    KernelTermNode::MachineBinary {
+                        operator,
+                        format,
+                        arguments,
+                    } => {
+                        let read_first = MachineOperandView::Shared(&arguments[0])
+                            .written_read_parts()
+                            .is_some();
+                        Expected::Binary(*operator, *format, read_first)
+                    }
+                    KernelTermNode::MachineUnary {
+                        operator: MachineUnaryOp::BitwiseNot,
+                        ..
+                    } => Expected::Complement,
+                    _ => panic!("retained operator"),
+                };
+                (order, writes.0)
+            })
+            .collect::<Vec<_>>();
         let retained = cases
             .iter()
             .map(|root| RetainedUInt64::from_written_operator(root.clone()).unwrap())
             .collect::<Vec<_>>();
         for (i, left) in retained.iter().enumerate() {
-            assert_eq!(hash_writes(left), hash_writes(&native[i]));
+            assert_eq!(hash_writes(left), expected[i].1);
             for (j, right) in retained.iter().enumerate() {
-                assert_eq!(left == right, native[i] == native[j]);
-                assert_eq!(left.cmp(right), native[i].cmp(&native[j]));
+                assert_eq!(left == right, expected[i].0 == expected[j].0);
+                assert_eq!(left.cmp(right), expected[i].0.cmp(&expected[j].0));
             }
             assert!(left.clone().into_operator_root().id() == cases[i].id());
         }
@@ -505,7 +513,7 @@ mod tests {
         let point = state.program_point().for_indexed_cell_read();
         let cell = Address::symbolic(Variable(998_452));
         let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
-        let unowned = KernelMemoryRead::at(point, &cell).scalar_operand(FORMAT, kind);
+        let unowned = KernelMemoryRead::at(point.clone(), &cell).scalar_operand(FORMAT, kind);
         let address = KernelTerm::integer_pointer_word(&cell);
         let operation =
             |root| KernelTerm::machine_unary_shared(FORMAT, MachineUnaryOp::BitwiseNot, root);
@@ -519,69 +527,94 @@ mod tests {
         assert_eq!(operand.integer_address(), Some(cell.shared()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        // Exporting the descriptor interns its load, but no read site built
-        // it: the read stays unowned.
-        let exported = KernelTermExport::machine(&unowned).unwrap();
-        let exports = KernelTermExport::machine_export_count();
+        // Caching a descriptor interns its load without acquiring a read site.
+        let read = unowned.cache_descriptor_read().unwrap();
+        assert_eq!(read.written_read_parts(), (&point, &cell, kind));
+        assert!(read.point().written_read_key() == point.written_read_key());
         assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_err());
-        assert!(matches!(exported, OldMachineTerm::MemoryLoad(..)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    fn literal_result(op: MachineBinaryOp, a: u64, b: u64) -> Option<u64> {
+        use MachineBinaryOp::*;
+        match op {
+            Add => Some(a.wrapping_add(b)),
+            Subtract => Some(a.wrapping_sub(b)),
+            Multiply => Some(a.wrapping_mul(b)),
+            Divide => a.checked_div(b),
+            Remainder => a.checked_rem(b),
+            ShiftLeft => a.checked_shl(b.try_into().ok()?),
+            ShiftRight => a.checked_shr(b.try_into().ok()?),
+            BitwiseAnd => Some(a & b),
+            BitwiseOr => Some(a | b),
+            BitwiseXor => Some(a ^ b),
+        }
     }
 
     #[test]
     fn retained_operator_logical_results_keep_symbolic_spelling() {
         let _session = VerificationSession::enter();
+        let x = variable(998_454);
+        let word = |bits: u64| KernelTerm::machine_word(FORMAT, bits.into());
+        let exports = KernelTermExport::machine_export_count();
         for op in OPS {
-            for left in [variable(998_454), KernelTerm::machine_word(FORMAT, 13)] {
-                for bits in [0, 1, 64] {
-                    let right = KernelTerm::machine_word(FORMAT, bits);
-                    let [old_left, old_right] =
-                        [&left, &right].map(|root| KernelTermExport::machine(root).unwrap());
-                    let native =
-                        OldMachineTerm::logical_machine_binary(FORMAT, op, old_left, old_right);
-                    let exports = KernelTermExport::machine_export_count();
-                    let result = RetainedUInt64::from_operator_result(left.clone())
+            for bits in [0, 1, 64] {
+                for left in [x.clone(), word(13)] {
+                    let expected = if left == x {
+                        None
+                    } else {
+                        literal_result(op, 13, bits)
+                    }
+                    .map(word)
+                    .unwrap_or_else(|| {
+                        KernelTerm::machine_binary_shared(FORMAT, op, [left.clone(), word(bits)])
+                    });
+                    let result = RetainedUInt64::from_operator_result(left)
                         .unwrap()
-                        .operator_logical_binary(op, right)
+                        .operator_logical_binary(op, word(bits))
                         .unwrap()
                         .into_operator_root();
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert_eq!(KernelTermExport::machine(&result).unwrap(), native);
+                    assert_eq!(result, expected, "{op:?} {bits}");
                 }
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
-    fn retained_operator_results_keep_native_reductions_and_invalid_literals() {
+    fn retained_operator_results_keep_reductions_and_invalid_literals() {
+        use MachineBinaryOp::*;
         let _session = VerificationSession::enter();
         let x = variable(998_453);
-        let word = |bits| KernelTerm::machine_word(FORMAT, bits);
+        let word = |bits: u64| KernelTerm::machine_word(FORMAT, bits.into());
+        let exports = KernelTermExport::machine_export_count();
         for op in OPS {
-            for (left, right) in [
-                (x.clone(), word(0)),
-                (word(54), word(0)),
-                (word(54), word(64)),
-                (word(54), word(7)),
-                (
-                    x.clone(),
-                    KernelTerm::machine_word(MachineIntegerType::Int32, 3),
-                ),
-            ] {
-                let [old_left, old_right] =
-                    [&left, &right].map(|root| KernelTermExport::machine(root).unwrap());
-                let native = OldMachineTerm::machine_binary(FORMAT, op, old_left, old_right);
-                let exports = KernelTermExport::machine_export_count();
-                let retained = RetainedUInt64::from_operator_result(left)
+            let run = |left, right| {
+                RetainedUInt64::from_operator_result(left)
                     .unwrap()
                     .operator_binary(op, right)
                     .unwrap()
-                    .into_operator_root();
-                assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert_eq!(KernelTermExport::machine(&retained).unwrap(), native);
+                    .into_operator_root()
+            };
+            let raw = |a, b| KernelTerm::machine_binary_shared(FORMAT, op, [a, b]);
+            let expected = match op {
+                Add | Subtract | BitwiseOr => x.clone(),
+                Multiply | BitwiseAnd => word(0),
+                _ => raw(x.clone(), word(0)),
+            };
+            assert_eq!(run(x.clone(), word(0)), expected);
+            for bits in [0, 64, 7] {
+                let expected = literal_result(op, 54, bits)
+                    .map(word)
+                    .unwrap_or_else(|| raw(word(54), word(bits)));
+                assert_eq!(run(word(54), word(bits)), expected, "{op:?} {bits}");
             }
+            let count = KernelTerm::machine_word(MachineIntegerType::Int32, 3);
+            assert_eq!(run(x.clone(), count.clone()), raw(x.clone(), count));
         }
-        let native = OldMachineTerm::uint64_bitwise_not(KernelTermExport::machine(&x).unwrap());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let expected =
+            KernelTerm::machine_unary_shared(FORMAT, MachineUnaryOp::BitwiseNot, x.clone());
         let exports = KernelTermExport::machine_export_count();
         let complement = RetainedUInt64::from_operator_result(x)
             .unwrap()
@@ -589,6 +622,6 @@ mod tests {
             .unwrap()
             .into_operator_root();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(KernelTermExport::machine(&complement).unwrap(), native);
+        assert_eq!(complement, expected);
     }
 }

@@ -20,8 +20,11 @@ pub(crate) fn fact_operand_identity<'a>(
     fact_operand_identity_with(format, relation, operands, View::word32_constant)
 }
 
-/// Written keys read only literal words. Proof matching also folds closed
-/// word expressions. The two readers share cast, signedness and widening rules.
+/// K6 reads a 32-bit equality at Int32 through one signedness cast per
+/// side. K8 identifies promotions of two operands of one narrow format
+/// at their source width. An in-range literal can stand for either side.
+/// Written keys read only literals. Proof matching also folds closed
+/// expressions. Neither changes the spelling retained by the condition.
 pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -29,7 +32,7 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     word32: impl Fn(View<'a>) -> Option<u32>,
 ) -> (MachineIntegerType, [FactOperand<'a>; 2]) {
     let format = relation.fact_format(format);
-    if relation == CompareRelation::Equal && format.format().bits() == 32 {
+    if relation == CompareRelation::Equal && format.bits() == 32 {
         let peel = |term: View<'a>| match term.cast() {
             Some((Encoding::Generic, source, destination, operand))
                 if crate::kernel::is_sign_cast32(source, destination) =>
@@ -51,7 +54,7 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
             .unwrap_or(FactOperand::Term(term)),
         _ => FactOperand::Term(term),
     };
-    if format.format().bits() < 32 {
+    if format.bits() < 32 {
         return (format, [narrow_value(left), narrow_value(right)]);
     }
     let widening = |term: View<'a>| match term.cast() {
@@ -65,8 +68,8 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     if format == MachineIntegerType::Int32
         && let Some((source, _)) = widening(left).or_else(|| widening(right))
     {
-        let bits = source.format().bits();
-        let (low, high) = if source.format().is_signed() {
+        let bits = source.bits();
+        let (low, high) = if source.is_signed() {
             (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
         } else {
             (0, (1i128 << bits) - 1)
@@ -96,10 +99,10 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     }
     let side = |term: View<'a>| {
         // K6: either 32-bit literal spelling denotes the same word in an
-        // equality. Match ComparisonSide's signed identity value without
+        // equality. Read its signed identity value without
         // converting or exporting the surrounding operand.
         if relation == CompareRelation::Equal
-            && format.format().bits() == 32
+            && format.bits() == 32
             && let Some(bits) = word32(term)
         {
             FactOperand::Value(i128::from(bits as i32))
@@ -113,30 +116,37 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::primitives::ComparisonSide;
-    use crate::kernel::{MachineBinaryOp, OldMachineTerm, Variable};
+    use crate::kernel::{MachineBinaryOp, test_terms as terms};
 
     #[test]
     fn written_equality_keeps_closed_arithmetic_while_fact_matching_reads_its_bits() {
-        let operand = OldMachineTerm::written_binary(
+        let operand = terms::machine_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            OldMachineTerm::constant(2),
-            OldMachineTerm::constant(3),
+            terms::int32_literal(2),
+            terms::int32_literal(3),
         );
-        let variable = OldMachineTerm::var(Variable(994713));
-        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let variable = terms::int32_variable(994713);
+        let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            [&operand, &variable],
+            [
+                crate::kernel::MachineOperandView::Shared(&operand),
+                crate::kernel::MachineOperandView::Shared(&variable),
+            ],
         );
-        let (format, _, left, _) = condition.comparison_fact().unwrap();
+        let (format, relation, operands) = condition.producer_view().comparison().unwrap();
+        let (format, [left, _]) =
+            fact_operand_identity_with(format, relation, operands, View::written_word32);
         assert_eq!(format, MachineIntegerType::Int32);
-        assert_eq!(left, ComparisonSide::Term(&operand));
+        let FactOperand::Term(term) = left else {
+            panic!("the comparison keeps its expression")
+        };
+        assert!(matches!(term, View::Shared(root) if root == &operand));
         let (format, [left, _]) = fact_operand_identity(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            [&operand, &variable].map(View::Old),
+            [&operand, &variable].map(View::Shared),
         );
         assert_eq!(format, MachineIntegerType::Int32);
         assert!(matches!(left, FactOperand::Value(5)));

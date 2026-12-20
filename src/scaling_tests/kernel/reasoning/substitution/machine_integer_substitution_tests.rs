@@ -1,3 +1,4 @@
+use crate::kernel::test_terms as roots;
 // Scaling tests of `src/kernel/reasoning/substitution.rs` (module `machine_integer_substitution_tests`): deterministic work measured at several
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
@@ -7,10 +8,11 @@ use super::*;
 #[test]
 fn machine_backed_integer_substitution_scales_with_shared_dag() {
     for depth in [8, 16, 32, 64] {
-        let source = SharedMachineIntegerTerm::intern(
+        let source = SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(7)),
-        );
+            roots::int32_variable(7),
+        )
+        .unwrap();
         let mut term = IntegerTerm::Machine(source);
         for _ in 0..depth {
             term = IntegerTerm::add(term.clone(), term.clone());
@@ -19,7 +21,7 @@ fn machine_backed_integer_substitution_scales_with_shared_dag() {
             substitute_bitvector_variable_in_integer(
                 &term,
                 Variable(7),
-                &OldMachineTerm::constant(7),
+                &crate::kernel::test_terms::int32_literal(7),
             )
         });
         assert!(
@@ -32,7 +34,7 @@ fn machine_backed_integer_substitution_scales_with_shared_dag() {
 /// A chain of `size` machine operations at `format`, each a `Binary` node
 /// (`design/machine-integers.md`, Stage 3): the operators cycle through
 /// `+`, `/`, `%`, `>>` and `^`, read signed or unsigned by the format.
-fn machine_operation_chain(format: MachineIntegerType, size: u32) -> OldMachineTerm {
+fn machine_operation_chain(format: MachineIntegerType, size: u32) -> crate::kernel::KernelTerm {
     use crate::kernel::MachineBinaryOp as Op;
     let ops = [
         Op::Add,
@@ -41,11 +43,10 @@ fn machine_operation_chain(format: MachineIntegerType, size: u32) -> OldMachineT
         Op::ShiftRight,
         Op::BitwiseXor,
     ];
-    let mut term = OldMachineTerm::var(Variable(151_000));
+    let mut term = roots::machine_variable(format, Variable(151_000));
     for index in 0..size {
-        let operand = OldMachineTerm::var(Variable(151_001 + u64::from(index)));
-        term =
-            OldMachineTerm::machine_binary(format, ops[index as usize % ops.len()], term, operand);
+        let operand = roots::machine_variable(format, Variable(151_001 + u64::from(index)));
+        term = roots::binary(format, ops[index as usize % ops.len()], term, operand);
     }
     term
 }
@@ -61,16 +62,20 @@ fn machine_operator_chains_cost_the_same_per_node_at_every_format() {
         // imports retained by the preceding format in the same session.
         let _session = crate::kernel::VerificationSession::enter();
         let chain = machine_operation_chain(format, size);
-        let target = OldMachineTerm::var(Variable(152_000));
+        let target = roots::machine_variable(format, Variable(152_000));
         let equality = crate::kernel::StoredConditionTerm::machine_compare(
             format,
             crate::kernel::CompareRelation::Equal,
-            chain,
-            target,
+            [
+                crate::kernel::MachineOperandView::Shared(&chain),
+                crate::kernel::MachineOperandView::Shared(&target),
+            ],
         );
-        let substituted =
-            BitvectorSubstitution::new(Variable(151_000), &OldMachineTerm::constant(1))
-                .stored_condition(&equality);
+        let substituted = BitvectorSubstitution::from_operand(
+            Variable(151_000),
+            &crate::kernel::test_terms::int32_literal(1),
+        )
+        .stored_condition(&equality);
         assert_ne!(substituted, equality);
         crate::instrumentation::measure_deterministic_work(|| {
             let context = crate::kernel::PureFactContext::new()

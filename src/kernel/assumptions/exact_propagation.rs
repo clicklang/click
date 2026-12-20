@@ -36,7 +36,7 @@ impl Drop for GuardedReadSelectionScope {
 /// Check a local proposition proof with guarded reads available for selection.
 /// The caller can check the original proof with ordinary propagation if the
 /// selection missed. The child proof never modifies its parent fact store.
-pub(crate) fn with_guarded_read_selection<T>(check: impl FnOnce() -> T) -> (T, bool) {
+pub fn with_guarded_read_selection<T>(check: impl FnOnce() -> T) -> (T, bool) {
     if GUARDED_READ_SELECTION.get() != GuardedReadSelection::Eager {
         return (check(), false);
     }
@@ -355,6 +355,34 @@ impl Index {
             Proposition::Or(_, _) | Proposition::Implies(_, _) => {
                 self.register_clause(&fact.proposition, &mut derived);
             }
+            Proposition::ConditionIs(condition, truth)
+                if condition.operand_view().conditional().is_some()
+                    || matches!(
+                        condition.operand_view().root().node(),
+                        crate::kernel::KernelTermNode::PointerTermEqual { .. }
+                    ) =>
+            {
+                // Knowing the result of a choice constrains only its selected
+                // arm. Watch both implications so guard and result may arrive
+                // in either order. Nested choices are admitted by the queue.
+                let Some([guard, yes, no]) = condition
+                    .operand_view()
+                    .conditional()
+                    .map(|args| args.map(|a| a.stored_field()))
+                    .or_else(|| condition.pointer_cases())
+                else {
+                    return derived;
+                };
+                for (selected, arm) in [(true, yes), (false, no)] {
+                    self.register_clause(
+                        &Proposition::Implies(
+                            Box::new(Proposition::condition_is(guard.clone(), selected)),
+                            Box::new(Proposition::condition_is(arm, *truth)),
+                        ),
+                        &mut derived,
+                    );
+                }
+            }
             proposition => {
                 if let Some(view) = crate::kernel::spec::sequence_membership_view(proposition) {
                     derived.push(view);
@@ -492,7 +520,7 @@ impl PureFactContext {
         self
     }
 
-    pub(crate) fn has_guarded_read_watches(&self) -> bool {
+    pub fn has_guarded_read_watches(&self) -> bool {
         !self.exact_propagation.guarded_read_watches.is_empty()
     }
 

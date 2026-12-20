@@ -14,5 +14,5 @@ theorem wrong_byte(p: const uint8*, bytes: uint8[], n: uint64) {
 ```
 
 ```expect
-fail: could not establish `to_integer(((bytes + n)[0] as int32)) == to_integer(((bytes + n)[1] as int32))`
+fail: could not establish `to_integer((bytes[n] as int32)) == to_integer(((bytes + n)[1] as int32))`
 ```

@@ -946,6 +946,25 @@ fn compute_contract(source: &str) -> String {
     format!("{}‸by {{", &source[start..by])
 }
 
+#[cfg(not(feature = "fast-gate"))]
+#[track_caller]
+fn audit_borrow_site(p: &Project, source: &str, offset: usize) -> std::process::Output {
+    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
+    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
+    Command::new(env!("CARGO_BIN_EXE_click"))
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
+        .arg(p.root.join("borrow.click"))
+        .output()
+        .unwrap()
+}
+
 /// The `compute` contract of `p`'s sidecar, as a `--claim` location.
 #[cfg(not(feature = "fast-gate"))]
 fn compute_claim(p: &Project) -> String {
@@ -1262,20 +1281,7 @@ fn charon_adler2_empty_compute_tools_recheck_original_contract() {
     }
     let source = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     let offset = source.find("step_until(assignment(b, 4).entry)").unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -1354,20 +1360,7 @@ fn recheck_compute_tools(contract: &str, bytes: usize) {
         "step_until(loop(5).statement(0).entry);"
     };
     let offset = source.rfind(site).unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -1897,7 +1890,7 @@ fn charon_adler2_small_batch_compute_rejects_false_induction_and_final_bounds() 
 fn charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking() {
     for (before, after) in [
         (
-            "have loop(5).iter.as_slice().as_ptr() == remainder by",
+            "have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() by",
             "have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() + 1 by",
         ),
         (
@@ -2525,12 +2518,12 @@ fn charon_adler2_general_compute_proves_original_body() {
 #[ignore = "nightly: general whole-body proof-tool agreement and expansion"]
 fn charon_adler2_general_compute_tools_recheck_original_contract() {
     let p = compute_project(GENERAL_COMPUTE);
+    profile_general_project(&p);
     let claim = &compute_claim(&p);
-    // Profile verifies the complete original input. The final full CLI verify
-    // below checks every proof again after expanding the computation.
-    assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit", "expansion", "--claim", claim]);
     assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    // Recheck both units after expanding the computation.
+    check_arithmetic(&p, "verify");
     assert_cli(&p, &["verify"]);
 }
 
@@ -2776,20 +2769,7 @@ fn charon_adler2_checksum_tools_recheck_original_contract() {
     // checks the expanded proofs. Avoid a duplicate original verification.
     assert_cli(&p, &["profile"]);
     let offset = source.find("have result == old(((self.b as u32)").unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -2904,20 +2884,7 @@ fn charon_adler2_public_checksum_tools_recheck_original_contracts() {
     let offset = source
         .find("have to_integer(statement(2).call(0).result) == old(adler_spec_checksum_u64(data")
         .unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "stdout:\n{}\nstderr:\n{}",
@@ -3017,7 +2984,7 @@ fn charon_adler2_resumed_client_matches_concatenated_input_and_rejects_false_cla
 #[ignore = "nightly: unchanged restoration/update/getter bodies and client expansion"]
 fn charon_adler2_resumed_client_tools_check_all_original_bodies() {
     let p = resumed_project();
-    assert_cli(&p, &["profile"]);
+    profile_general_project(&p);
     assert_cli(
         &p,
         &[
@@ -3027,7 +2994,7 @@ fn charon_adler2_resumed_client_tools_check_all_original_bodies() {
             "--in-place",
         ],
     );
-    let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
+    let expanded = inline_arithmetic(&p.root, "borrow.click");
     verify_public_checksum_unit(&expanded, &p.prepared().unwrap(), "adler_resumed::resumed")
         .unwrap();
 }
@@ -3082,7 +3049,7 @@ fn charon_adler2_incremental_client_matches_concatenated_input() {
 #[ignore = "nightly: unchanged incremental callees and client contract expansion"]
 fn charon_adler2_incremental_client_tools_check_all_original_bodies() {
     let p = incremental_project();
-    assert_cli(&p, &["profile"]);
+    profile_general_project(&p);
     assert_cli(
         &p,
         &[
@@ -3092,7 +3059,7 @@ fn charon_adler2_incremental_client_tools_check_all_original_bodies() {
             "--in-place",
         ],
     );
-    let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
+    let expanded = inline_arithmetic(&p.root, "borrow.click");
     verify_public_checksum_unit(
         &expanded,
         &p.prepared().unwrap(),
@@ -3169,6 +3136,48 @@ fn adler_incremental_bridges_expand_and_reject_false_observations() {
 const PUBLIC_GENERAL: &str =
     include_str!("../../design/adler32/project/adler2/public-general.click");
 
+// Keep every imported Rust function body together. The pure arithmetic
+// theorems also used by the demo form a separately checked library.
+#[cfg(not(feature = "fast-gate"))]
+const ARITHMETIC_IMPORT: &str = r#"import "arithmetic.click";"#;
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_arithmetic(p: &Project, command: &str) {
+    let result = Command::new(env!("CARGO_BIN_EXE_click"))
+        .arg(command)
+        .arg(p.root.join("arithmetic.click"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{command}: {result:?}");
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn profile_general_project(p: &Project) {
+    let compute = compute_proof(GENERAL_COMPUTE);
+    let arithmetic = compute
+        .strip_prefix(helper_library())
+        .unwrap()
+        .split_once(GENERAL_COMPUTE)
+        .unwrap()
+        .0
+        .trim();
+    let path = p.root.join("borrow.click");
+    let source = fs::read_to_string(&path).unwrap();
+    assert!(source.contains(arithmetic));
+    fs::write(p.root.join("arithmetic.click"), arithmetic).unwrap();
+    fs::write(path, source.replacen(arithmetic, ARITHMETIC_IMPORT, 1)).unwrap();
+    check_arithmetic(p, "profile");
+    assert_cli(p, &["profile"]);
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn inline_arithmetic(root: &Path, name: &str) -> String {
+    let source = fs::read_to_string(root.join(name)).unwrap();
+    let arithmetic = fs::read_to_string(root.join("arithmetic.click")).unwrap();
+    assert!(source.contains(ARITHMETIC_IMPORT));
+    source.replacen(ARITHMETIC_IMPORT, &arithmetic, 1)
+}
+
 fn public_general_proof() -> String {
     format!(
         "{}\n{PACKING}\n{CHECKSUM}\n{PUBLIC_CONSTRUCTORS}\n{PUBLIC_GENERAL}",
@@ -3197,10 +3206,10 @@ fn charon_adler2_general_public_checksum_matches_common_spec() {
         ("incremental", incremental_proof()),
         ("resumed", resumed_proof()),
     ] {
-        let generated = fs::read_to_string(
-            demo.join(format!("design/adler32/project/adler2/{name}-demo.click")),
-        )
-        .unwrap();
+        let generated = inline_arithmetic(
+            &demo.join("design/adler32/project/adler2"),
+            &format!("{name}-demo.click"),
+        );
         assert!(
             generated
                 .split_whitespace()
@@ -3239,9 +3248,11 @@ fn adler32_prepared_demonstration_verifies_offline() {
     let home = t.path().join("home");
     let trial = demo.join("design/adler32/project");
     for sidecar in [
+        "zlib/arithmetic.click",
         "zlib/canonical-demo.click",
         "zlib/incremental-demo.click",
         "zlib/reset-demo.click",
+        "adler2/arithmetic.click",
         "adler2/public-demo.click",
         "adler2/incremental-demo.click",
         "adler2/resumed-demo.click",
@@ -3273,7 +3284,7 @@ fn adler32_prepared_demonstration_verifies_offline() {
 fn charon_adler2_general_public_checksum_tools_check_all_original_bodies() {
     let p = adler2_helpers_project();
     fs::write(p.root.join("borrow.click"), public_general_proof()).unwrap();
-    assert_cli(&p, &["profile"]);
+    profile_general_project(&p);
     for (name, head) in [
         (
             "adler2::Adler32::write_slice",
@@ -3285,7 +3296,7 @@ fn charon_adler2_general_public_checksum_tools_check_all_original_bodies() {
             &p,
             &["expand", "--claim", &function_claim(&p, head), "--in-place"],
         );
-        let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
+        let expanded = inline_arithmetic(&p.root, "borrow.click");
         verify_public_checksum_unit(&expanded, &p.prepared().unwrap(), name).unwrap();
     }
 }
@@ -3361,20 +3372,7 @@ fn check_public_boundary_tools(lengths: &[usize]) {
             "have to_integer(statement(2).call(0).result) == old(adler_spec_checksum_u64(data.as_ptr(), {length}u64"
         );
         let offset = source.find(&needle).unwrap();
-        let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-        let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-        let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-            .args([
-                "audit",
-                "expansion",
-                "--start-at",
-                &cursor,
-                "--max-sites",
-                "1",
-            ])
-            .arg(p.root.join("borrow.click"))
-            .output()
-            .unwrap();
+        let audit = audit_borrow_site(&p, &source, offset);
         assert!(
             audit.status.success(),
             "stdout:\n{}\nstderr:\n{}",
@@ -3530,20 +3528,7 @@ fn adler_deferred_batch_b_tools_expand_and_reverify() {
     // checks the expanded proofs. Avoid a duplicate original verification.
     assert_cli(&p, &["profile"]);
     let offset = source.find("have defined(pos + 4)").unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",
@@ -3684,20 +3669,7 @@ fn adler_native_vector_prefix_tools_expand_and_reverify() {
     let offset = source
         .find("have to_integer(total - remaining) <= 2147483643")
         .unwrap();
-    let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
-    let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
-    let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args([
-            "audit",
-            "expansion",
-            "--start-at",
-            &cursor,
-            "--max-sites",
-            "1",
-        ])
-        .arg(p.root.join("borrow.click"))
-        .output()
-        .unwrap();
+    let audit = audit_borrow_site(&p, &source, offset);
     assert!(
         audit.status.success(),
         "{}",

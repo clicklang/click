@@ -1,10 +1,11 @@
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
 
 fn work(selected: usize, unrelated: u32) -> usize {
     let _session = crate::kernel::VerificationSession::enter();
     let mut state = entry_state();
     for index in 0..unrelated {
-        state = state.with_local(format!("other_{index}"), crate::kernel::int32(index));
+        state = state.with_local(format!("other_{index}"), int32_literal_value(index));
     }
     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
         for _ in 0..selected {
@@ -35,7 +36,7 @@ fn recorded_aggregate_place_lookup_ignores_unrelated_locals() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut state = entry_state();
         for index in 0..count {
-            state = state.with_local(format!("unrelated_{index}"), crate::kernel::int32(index));
+            state = state.with_local(format!("unrelated_{index}"), int32_literal_value(index));
         }
         lower_recorded_input(&state).1
     });

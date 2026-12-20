@@ -1,5 +1,4 @@
 use super::*;
-use crate::surface::expansion::LoopEntryBranches;
 
 pub(in crate::surface::proof) fn verify_execution_proofs_forward(
     mut expansion_capture: Option<&mut ExpansionCapture>,
@@ -159,7 +158,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     clause.initialize_proof().unwrap_or(&default_initialization),
                 )
             });
-            let mut iteration_contexts = Vec::new();
+            let mut contexts = contexts;
             let mut initialization_path_certificates = Vec::new();
             let mut checked_initializations = Vec::new();
             let mut preservation_path_certificates = Vec::new();
@@ -173,7 +172,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 .and_then(StructuralClause::otherwise_proof)
                 .and_then(SourceProof::tactics)
                 .is_some_and(|tactics| !tactics.is_empty());
-            for context in &contexts {
+            for context in &mut contexts {
                 let mut final_exit_candidates = Vec::new();
                 let mut early_exits = Vec::new();
                 let mut back_edges = Vec::new();
@@ -201,9 +200,9 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     initialization_path_certificates.push(PathCertificate {
                         case_path: context.case_path.clone(),
                         case_offsets: None,
-                        certificate: initialization.certificate.clone(),
+                        certificate: initialization.certificate,
                     });
-                    checked_initializations.push(initialization);
+                    checked_initializations.push(initialization.completion);
                 } else {
                     loop_invariants_hold_at_entry(&context.state, invariant_checks, &assumptions)
                         .map_err(|message| {
@@ -218,7 +217,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 // change, from this execution's counter rather than from the
                 // base of the identity range.
                 let pass_body = crate::kernel::program_loop_pass(body, update.as_deref(), test);
-                let preservation_contexts = crate::kernel::loop_phase_preservation_contexts(
+                let preservation = crate::kernel::loop_phase_preservation_context(
                     &context.state,
                     condition,
                     invariant_checks,
@@ -252,10 +251,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                         crate::kernel::LoopHeadRefusal::Message(_) => diagnostic,
                     }
                 })?;
-                let multiple_entries = preservation_contexts.len() > 1;
-                let mut entry_certificates = Vec::new();
-                let mut entry_captures = Vec::new();
-                for preservation in &preservation_contexts {
+                if let Some(preservation) = preservation.as_ref() {
                     // Retain the checked graph prefix paired with the head's
                     // resources. The preservation assumptions are its explicit
                     // delta, not a newly rebuilt equality namespace.
@@ -296,19 +292,8 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                 tactics.extend(body_certificate.to_proof_tactics().iter().cloned());
                                 (tactics, Some(first_generated_tactic_index))
                             };
-                        let mut path_capture = multiple_entries
-                            .then(|| {
-                                expansion_capture
-                                    .as_deref()
-                                    .map(ExpansionCapture::fork_loop_entry)
-                            })
-                            .flatten();
                         let result = verify_one_loop_preservation_proof(
-                            if multiple_entries {
-                                path_capture.as_mut()
-                            } else {
-                                expansion_capture.as_deref_mut()
-                            },
+                            expansion_capture.as_deref_mut(),
                             loop_index,
                             &preservation_tactics,
                             first_generated_tactic_index,
@@ -336,6 +321,10 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                 },
                             )
                         })?;
+                        // A body join can leave fresh identities in the exit state.
+                        context.next_kernel_variable = context
+                            .next_kernel_variable
+                            .max(result.next_kernel_variable);
                         verified_loop_rules.extend(result.nested_loop_rules);
                         final_exit_candidates.extend(result.final_exit_candidates);
                         early_exits.extend(result.early_exits);
@@ -347,58 +336,12 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                             .borrow_mut()
                             .returns
                             .extend(result.return_proofs);
-                        if let Some(capture) = path_capture {
-                            entry_captures.push(capture);
-                        }
-                        entry_certificates.push(result.certificate);
+                        preservation_path_certificates.push(PathCertificate {
+                            case_path: context.case_path.clone(),
+                            case_offsets: None,
+                            certificate: result.certificate,
+                        });
                     }
-                    iteration_contexts.push(PlanningExecutionContext {
-                        state: preservation.state().clone(),
-                        pure_facts,
-                        surface_propositions: context.surface_propositions.clone(),
-                        recorded_states: context.recorded_states.clone(),
-                        case_path: context.case_path.clone(),
-                        next_opaque_call: context.next_opaque_call,
-                        // The head state this context carries holds the
-                        // identities the head invented; continue from where
-                        // that left the counter, not from where it started.
-                        next_kernel_variable: preservation.next_kernel_variable(),
-                        finishes_loop_guard: context.finishes_loop_guard,
-                        resume_at_statement: context.resume_at_statement,
-                    });
-                }
-                // Keep the existing identical-certificate path. Only differing
-                // proofs need a tree of the guard decisions that distinguish them.
-                let identical = entry_certificates.first().is_none_or(|first| {
-                    entry_certificates.iter().skip(1).all(|certificate| {
-                        crate::instrumentation::record_deterministic_work(
-                            certificate.steps().len(),
-                        );
-                        certificate == first
-                    })
-                });
-                let entry_branches = if identical {
-                    LoopEntryBranches::Leaf((0..entry_certificates.len()).collect())
-                } else {
-                    loop_entry_branches(&preservation_contexts, environment, loop_index)?
-                };
-                if let Some(capture) = expansion_capture.as_deref_mut()
-                    && !entry_captures.is_empty()
-                {
-                    capture.merge_loop_entries(
-                        &entry_captures.iter().collect::<Vec<_>>(),
-                        &entry_branches,
-                    );
-                }
-                if !entry_certificates.is_empty() {
-                    preservation_path_certificates.push(PathCertificate {
-                        case_path: context.case_path.clone(),
-                        case_offsets: None,
-                        certificate: entry_branches.certificate(
-                            &entry_certificates,
-                            environment.frontier_loop_source.claim_label.as_str(),
-                        )?,
-                    });
                 }
                 final_exit_candidates_by_context.push(final_exit_candidates);
                 early_exits_by_context.push(early_exits);
@@ -423,29 +366,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 environment
                     .frontier_loop_certificates
                     .borrow_mut()
-                    .initialize = Some(initialization_certificate.clone());
-                let selected = match (&source.proof_site, source.initialize_source_index) {
-                    (Some(site), Some(_)) => {
-                        selected_tactic_indices_for_site(expansion_capture.as_deref(), site)
-                    }
-                    _ => Vec::new(),
-                };
-                if let Some(initialization) = checked_initializations.first()
-                    && let Some(site) = source.proof_site.as_ref()
-                {
-                    for index in selected {
-                        if let Some(expansion) = initialization
-                            .phase_closer_expansion(index, &initialization_certificate)
-                        {
-                            record_proof_site_tactic_expansion(
-                                expansion_capture.as_deref_mut(),
-                                site,
-                                index,
-                                &expansion,
-                            );
-                        }
-                    }
-                }
+                    .initialize = Some(initialization_certificate);
             }
             if !preservation_path_certificates.is_empty() {
                 let preservation_certificate = merge_path_aligned_certificates(
@@ -647,7 +568,7 @@ fn advance_execution_proof_statement(
     environment: &ExecutionProofEnvironment<'_>,
     verified_loop_rules: &mut Vec<VerifiedLoopRule>,
     loop_preservation_source: LoopPreservationSource,
-    initializations: Option<&[CheckedLoopInitialization]>,
+    initializations: Option<&[crate::kernel::proof::CheckedProposition]>,
     loop_final_exit_candidates: Option<&[Vec<LoopFinalExitCandidate>]>,
     loop_early_exits: Option<&[Vec<LoopEarlyExit>]>,
     loop_return_exits: Option<&[Vec<LoopReturnExit>]>,
@@ -658,6 +579,7 @@ fn advance_execution_proof_statement(
     let input = opening.cloned().unwrap_or_else(|| statement.into());
     let mut advanced = Vec::new();
     let mut otherwise_certificates = Vec::new();
+    let mut otherwise_transfer = None;
     for (context_index, mut context) in contexts.into_iter().enumerate() {
         record_code_region_program_state(
             &mut context.recorded_states,
@@ -689,10 +611,7 @@ fn advance_execution_proof_statement(
             .unwrap_or(&[]);
         let initialization_proven = match initializations {
             Some(initializations) => {
-                if !initializations
-                    .get(context_index)
-                    .is_some_and(CheckedLoopInitialization::is_complete)
-                {
+                if initializations.get(context_index).is_none() {
                     return Err(ClickError::new(
                         "missing checked loop initialization completion",
                     ));
@@ -721,11 +640,10 @@ fn advance_execution_proof_statement(
                 &guard_points_by_context.expect("checked guard point records")[context_index][index]
             });
             let (index, tactics) = otherwise.expect("only installed for an otherwise block");
-            let (prefix, finishing) = crate::surface::verification::split_loop_otherwise(tactics);
             match verify_loop_otherwise(
                 expansion_capture.as_deref_mut(),
                 index,
-                prefix,
+                tactics,
                 loop_entry,
                 exit_state,
                 facts,
@@ -733,7 +651,8 @@ fn advance_execution_proof_statement(
                 &context,
                 environment,
             ) {
-                Ok((facts, certificate)) => {
+                Ok((facts, certificate, finishing)) => {
+                    otherwise_transfer = finishing;
                     otherwise_certificate = Some(certificate);
                     Some(if finishing.is_some() {
                         crate::kernel::LoopOtherwiseExit::Finishing(facts)
@@ -818,6 +737,11 @@ fn advance_execution_proof_statement(
             });
         }
         if matches!(statement, ProgramStatement::Loop { .. }) {
+            {
+                let mut certificates = environment.frontier_loop_certificates.borrow_mut();
+                certificates.next_kernel_variable =
+                    certificates.next_kernel_variable.max(next_kernel_variable);
+            }
             let loop_index = loop_index.ok_or_else(|| {
                 ClickError::new(format!(
                     "execution proof traversal region({statement_index}) is a loop without a loop index"
@@ -1040,10 +964,13 @@ fn advance_execution_proof_statement(
         environment
             .frontier_loop_certificates
             .borrow_mut()
-            .otherwise = Some(merge_path_aligned_certificates(
-            environment.frontier_loop_source.claim_label.printed(),
-            otherwise_certificates,
-        )?);
+            .otherwise = Some((
+            merge_path_aligned_certificates(
+                environment.frontier_loop_source.claim_label.printed(),
+                otherwise_certificates,
+            )?,
+            otherwise_transfer,
+        ));
     }
     Ok(advanced)
 }
@@ -1058,105 +985,4 @@ fn locate_loop_phase_error(
     environment
         .frontier_loop_source
         .locate_phase_error(error, phase)
-}
-
-/// Rebuild the decision tree from the guard facts produced by the entry check.
-/// Only these explicit deltas are indexed; ambient proof facts are never read.
-fn loop_entry_branches(
-    entries: &[crate::kernel::LoopPreservationContext],
-    environment: &ExecutionProofEnvironment<'_>,
-    loop_index: usize,
-) -> Result<LoopEntryBranches, ClickError> {
-    let guards = entries
-        .iter()
-        .map(|entry| {
-            crate::instrumentation::record_deterministic_work(entry.entry_guard().len());
-            entry.entry_guard().iter().cloned().collect::<BTreeSet<_>>()
-        })
-        .collect::<Vec<_>>();
-    fn build(
-        entries: &[crate::kernel::LoopPreservationContext],
-        guards: &[BTreeSet<Proposition>],
-        indices: Vec<usize>,
-        mut decided: BTreeSet<crate::kernel::StoredConditionTerm>,
-        environment: &ExecutionProofEnvironment<'_>,
-        loop_index: usize,
-    ) -> Result<LoopEntryBranches, ClickError> {
-        if indices.len() < 2 {
-            return Ok(LoopEntryBranches::Leaf(indices));
-        }
-        for fact in &guards[indices[0]] {
-            crate::instrumentation::record_deterministic_work(1);
-            let Proposition::ConditionIs(condition, _) = fact else {
-                continue;
-            };
-            if decided.contains(condition) {
-                continue;
-            }
-            let positive = Proposition::condition_is(condition.clone(), true);
-            let negative = Proposition::condition_is(condition.clone(), false);
-            let (mut yes, mut no) = (Vec::new(), Vec::new());
-            for index in &indices {
-                crate::instrumentation::record_deterministic_work(1);
-                if guards[*index].contains(&positive) {
-                    yes.push(*index);
-                } else if guards[*index].contains(&negative) {
-                    no.push(*index);
-                }
-            }
-            if yes.len() + no.len() != indices.len() {
-                continue;
-            }
-            decided.insert(condition.clone());
-            if yes.is_empty() || no.is_empty() {
-                continue;
-            }
-            let surface = crate::surface::proof::surface_synthesis::synthesize_surface_proposition(
-                &positive,
-                environment.parameter_binding(),
-                entries[indices[0]].state(),
-            )
-            .ok_or_else(|| ClickError::new("loop entry guard has no source spelling"))?;
-            let condition = surface_at_program_point(
-                &surface,
-                &ProgramPointRef {
-                    region: CodeRegionRef::Region(
-                        environment
-                            .source_layout
-                            .loop_body_entry(loop_index)
-                            .expect("loop body"),
-                    ),
-                    kind: ProgramPointKind::Entry,
-                },
-            )?;
-            return Ok(LoopEntryBranches::Split {
-                condition,
-                yes: Box::new(build(
-                    entries,
-                    guards,
-                    yes,
-                    decided.clone(),
-                    environment,
-                    loop_index,
-                )?),
-                no: Box::new(build(
-                    entries,
-                    guards,
-                    no,
-                    decided,
-                    environment,
-                    loop_index,
-                )?),
-            });
-        }
-        Ok(LoopEntryBranches::Leaf(indices))
-    }
-    build(
-        entries,
-        &guards,
-        (0..entries.len()).collect(),
-        BTreeSet::new(),
-        environment,
-        loop_index,
-    )
 }

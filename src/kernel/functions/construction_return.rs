@@ -42,23 +42,7 @@ fn valid_layout(layout: &AggregateLayout) -> bool {
     for field in layout.fields() {
         crate::instrumentation::record_deterministic_work(1);
         let ty = field.program_type();
-        let scalar = ty.is_thin_pointer()
-            || matches!(
-                ty,
-                ProgramType::Bool
-                    | ProgramType::Int8
-                    | ProgramType::UInt8
-                    | ProgramType::Int16
-                    | ProgramType::UInt16
-                    | ProgramType::Int32
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-                    | ProgramType::Float32
-                    | ProgramType::Float64
-            );
+        let scalar = ty.is_thin_pointer() || ty.is_bool_or_numeric();
         if !scalar
             || field.offset_bytes() < end
             || !field.offset_bytes().is_multiple_of(ty.abi_alignment())
@@ -114,9 +98,9 @@ fn destination<'a>(
         .uninitialized_objects
         .get(&base)
         .is_some_and(|size| end <= *size);
-    let storage_matches = match state.memory().block_size(&selected.pointer.base) {
+    let storage_matches = match state.memory().block_allocation_size(&selected.pointer.base) {
         Some(size) => {
-            let size = size.as_const()?;
+            let size = size.constant_bytes()?;
             if !constructor && (offset != 0 || size != layout.size_bytes()) {
                 return None;
             }
@@ -216,11 +200,22 @@ pub(super) fn bind(
         // Whole-object writes use the raw owner's byte coordinates, since
         // an aggregate stride need not have a scalar Surface type.
         let range = if interface.construction_parameter().is_some() {
-            MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), 1u32.into(), bytes)
+            MemoryRange::from_bound_operands(
+                pointer.clone(),
+                0u32.into(),
+                1u32.into(),
+                bytes,
+                crate::kernel::RangeIndexKind::Int32,
+            )
         } else if i32::try_from(bytes).is_ok() {
-            MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), bytes.into(), 1)
+            MemoryRange::object(pointer.clone(), crate::kernel::LayoutSize::Bytes(bytes))
         } else {
-            MemoryRange::new_wide(pointer.clone(), 0u32.into(), bytes.into(), 1)
+            MemoryRange::new_wide(
+                pointer.clone(),
+                &crate::kernel::KernelTerm::int32_literal(0),
+                &crate::kernel::KernelTerm::int32_literal(bytes),
+                1,
+            )
         };
         let Some(requirement) = ledger.memory_access_requirement(&range) else {
             return true;

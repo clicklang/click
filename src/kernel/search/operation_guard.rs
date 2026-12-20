@@ -6,10 +6,10 @@ thread_local! {
     static OPERATION: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
-pub(crate) struct FastOperationScope(Option<&'static str>);
+pub struct FastOperationScope(Option<&'static str>);
 
 impl FastOperationScope {
-    pub(crate) fn enter(name: &'static str) -> Self {
+    pub fn enter(name: &'static str) -> Self {
         Self(OPERATION.with(|current| current.replace(Some(name))))
     }
 }
@@ -20,7 +20,7 @@ impl Drop for FastOperationScope {
     }
 }
 
-pub(crate) fn record_discovery(name: &'static str) {
+pub fn record_discovery(name: &'static str) {
     OPERATION.with(|current| {
         assert!(
             current.get().is_none(),

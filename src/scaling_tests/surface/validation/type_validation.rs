@@ -1,5 +1,6 @@
 // Scaling tests of src/surface/validation/type_validation.rs.
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_value};
 
 #[test]
 fn typed_lambda_validation_scales_with_body_and_ignores_unrelated_bindings() {
@@ -107,9 +108,9 @@ fn lambda_fold_typing_scales_with_captures_and_ignores_unrelated_bindings() {
                 )),
             };
             let literal = |value| {
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::uint32_constant(value),
-                )))
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(int32_literal(
+                    value,
+                ))))
             };
             let expression = lambdas::range_fold(
                 literal(0),
@@ -187,9 +188,9 @@ fn proposition_lambda_and_range_validation_ignore_unrelated_scopes() {
                 body: Box::new(SyntaxTerm::Proposition(Box::new(level.pop().unwrap()))),
             };
             let literal = |value| {
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::uint32_constant(value),
-                )))
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(int32_literal(
+                    value,
+                ))))
             };
             let all = lambdas::range_proposition(literal(0), literal(3), predicate, true);
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {

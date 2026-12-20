@@ -4,24 +4,25 @@ use crate::kernel::functions::bind_contract_exit_value;
 use crate::kernel::{BooleanOperandView, CompareRelation, KernelTermNode, MachineIntegerType};
 
 mod publication;
-pub(crate) use publication::PublishedFunctionOutcome;
+pub use publication::PublishedFunctionOutcome;
 
 mod completion;
-pub(crate) use completion::{
+pub(crate) use completion::ContractProofProgress;
+pub use completion::{
     CompletedContractExecution, ContractBodyProof, ContractCompletionGoal, ContractExecutionOwner,
-    ContractProofProgress, WholeContractRoot,
+    WholeContractRoot,
 };
 
 mod retained_context;
+pub use retained_context::RetainedClosingEntry;
+pub(crate) use retained_context::RetainedClosingFootprint;
 use retained_context::expand_certification_exit;
-pub(crate) use retained_context::{RetainedClosingEntry, RetainedClosingFootprint};
 
 mod closing;
-#[cfg(test)]
-pub(crate) use closing::check_empty_footprint as check_empty_contract_write_footprint;
-pub(crate) use closing::{
-    ClosedContractExit, ContractClosingContext, ContractClosingRefusal, ContractExitObligations,
-};
+#[cfg(any(test, feature = "test-support"))]
+pub use closing::check_empty_footprint as check_empty_contract_write_footprint;
+pub(crate) use closing::{ClosedContractExit, ContractExitObligations};
+pub use closing::{ContractClosingContext, ContractClosingRefusal};
 
 /// A specification made from this path's own entry premises. Generic
 /// specifications can add arbitrary premises and carry no such authority.
@@ -521,50 +522,23 @@ pub fn program_function_outcomes_definitionally_equal(
     }
 }
 
-/// The equality graph compares the bit pattern of a floating return value.
-fn float_bits_for_resolution(
-    view: crate::kernel::FloatOperandView<'_>,
-) -> std::borrow::Cow<'_, OldMachineTerm> {
-    use std::borrow::Cow;
-    if let Some(word) = view.written_input() {
-        return Cow::Borrowed(word);
-    }
-    if let Some((format, bits)) = view.literal() {
-        return Cow::Owned(OldMachineTerm::literal_word(format, bits));
-    }
-    if let Some(variable) = view.variable() {
-        return Cow::Owned(OldMachineTerm::var(variable));
-    }
-    if let crate::kernel::FloatOperandView::Shared(root) = view
-        && let KernelTermNode::FloatRead(read) = root.node()
-    {
-        return Cow::Owned(read.written_scalar(view.format().load_kind()));
-    }
-    Cow::Borrowed(
-        view.written_operand()
-            .expect("floating producer has a written bit pattern"),
-    )
-}
-
+/// Memory resolution compares like-format float results by their bits.
 fn retained_values_equal_for_memory_resolution(
     left: &crate::kernel::ExecutionValue,
     right: &crate::kernel::ExecutionValue,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::{ExecutionValue, FloatOperandView};
-    let floats = (left.float(), right.float());
-    if floats.0.map(FloatOperandView::format) != floats.1.map(FloatOperandView::format) {
-        return false;
-    }
-    if let (Some(a), Some(b)) = floats {
-        if matches!((a, b), (FloatOperandView::Shared(a), FloatOperandView::Shared(b)) if a == b) {
-            return true;
+    use crate::kernel::ExecutionValue;
+    match (left.float(), right.float()) {
+        (Some(a), Some(b)) => {
+            return crate::kernel::reasoning::float_values_equal_for_memory_resolution(
+                a,
+                b,
+                assumptions,
+            );
         }
-        return crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-            &float_bits_for_resolution(a),
-            &float_bits_for_resolution(b),
-            assumptions,
-        );
+        (None, None) => {}
+        _ => return false,
     }
     if left.same_written_value(right) {
         return true;
@@ -586,7 +560,7 @@ fn retained_values_equal_for_memory_resolution(
             .pointer_payload()
             .map(|pointer| pointer.export().expect("retained pointer result"))
             .or_else(|| match root.written_argument()? {
-                PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) => {
+                crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) => {
                     Some(pointer.clone())
                 }
                 _ => None,
@@ -750,7 +724,7 @@ fn matching_signed_store_values_borrow_the_read_across_carriers() {
             .expect("retained signed read");
     let retained = CertifiedStoreValue::RegisteredInt64Read(selected);
     let native = CertifiedStoreValue::Native(ProgramValue::Int64(
-        crate::kernel::RetainedInt64::from_test_word(indexed.clone().into_word()),
+        crate::kernel::RetainedInt64::from_read(indexed.clone()).unwrap(),
     ));
     let unsigned = CertifiedStoreValue::Native(ProgramValue::UInt64(
         crate::kernel::RetainedUInt64::from_read(indexed).unwrap(),
@@ -825,7 +799,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
         let Some((format, operand)) = value.written_machine() else {
             return false;
         };
-        if format.format().bits() > 64 {
+        if format.bits() > 64 {
             return false;
         }
         let Some((point, load_pointer, kind)) = operand.written_read_point() else {
@@ -978,22 +952,22 @@ fn memory_range_lists_definitionally_equal(
             // Wide endpoints currently require exact structural equality;
             // the residual equality oracle below has signed 32-bit semantics.
             left == right
-                || (left.int32_bounds().is_some()
-                    && right.int32_bounds().is_some()
+                || (!left.has_wide_bounds()
+                    && !right.has_wide_bounds()
                     && left.element_width() == right.element_width()
                     && pointers_proven_equal_for_memory_resolution(
                         left.base(),
                         right.base(),
                         assumptions,
                     )
-                    && int32_values_proven_equal_for_memory_resolution(
-                        left.start(),
-                        right.start(),
+                    && int32_operand_values_equal_for_memory_resolution(
+                        left.start_operand(),
+                        right.start_operand(),
                         assumptions,
                     )
-                    && int32_values_proven_equal_for_memory_resolution(
-                        left.end(),
-                        right.end(),
+                    && int32_operand_values_equal_for_memory_resolution(
+                        left.end_operand(),
+                        right.end_operand(),
                         assumptions,
                     ))
         })
@@ -1003,8 +977,10 @@ fn memory_range_lists_definitionally_equal(
 mod range_list_equality_graph_tests {
     use super::*;
 
-    fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    use crate::kernel::test_terms::{conditions, int32_literal, int32_sum, int32_var};
+
+    fn var(id: u64) -> KernelTerm {
+        int32_var(Variable(id))
     }
 
     #[test]
@@ -1012,10 +988,14 @@ mod range_list_equality_graph_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let before =
             crate::kernel::intern_memory(SymbolicMemory::new().with_block("range-list", 8));
-        let pointer =
-            |index| Address::new("range-list".into(), AddressOffset::scale_int32(index, 4));
+        let pointer = |index| {
+            Address::new(
+                "range-list".into(),
+                crate::kernel::test_terms::scale_int32(index, 4),
+            )
+        };
         let load = |memory: &SharedMemory, index| {
-            OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+            int32_var(crate::kernel::load_variable_for_cell_with_origin(
                 &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &pointer(index),
                 crate::kernel::LoadKind::Int32,
@@ -1029,12 +1009,12 @@ mod range_list_equality_graph_tests {
             crate::kernel::test_terms::int32_literal_value(9),
         ));
         let base = Address::symbolic(Variable(9100));
-        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
-        let range = |start| MemoryRange::new(base.clone(), start, OldMachineTerm::constant(16));
+        let sum = |value| int32_sum(value, int32_literal(1));
+        let range = |start| MemoryRange::new(base.clone(), &start, &int32_literal(16));
         let left = range(sum(load(&before, a.clone())));
         let right = range(sum(load(&before, b.clone())));
         let later = range(sum(load(&after, b.clone())));
-        let premise = StoredConditionTerm::int32_equal(a, b);
+        let premise = conditions::int32_equal(a, b);
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let matches = |context: &PureFactContext, right: &MemoryRange| {
@@ -1050,14 +1030,10 @@ mod range_list_equality_graph_tests {
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(!matches(&branch, &later));
         assert!(!matches(&parent, &right));
+        let [start, end] = right.int32_stored_bounds().unwrap();
         assert!(!matches(
             &branch,
-            &MemoryRange::new_with_element_width(
-                base,
-                right.start().clone(),
-                right.end().clone(),
-                1,
-            ),
+            &MemoryRange::new_with_element_width(base, start.operand_root(), end.operand_root(), 1),
         ));
     }
 
@@ -1376,10 +1352,10 @@ fn prepare_closing_path(
         None
     };
     let outcome = resolved_outcome.as_ref().unwrap_or(outcome);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let context_entries_before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
     let assumptions = entry.closing_assumptions(path);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::kernel::reasoning::path_facts::record_contract_path_context_entries(
         crate::kernel::reasoning::path_facts::context_rebuild_entries() - context_entries_before,
     );
@@ -1454,26 +1430,6 @@ fn prepare_closing_path(
         }
     };
     if !exceptional {
-        {
-            match crate::kernel::functions::check_acquired_control_member_effects(
-                &entry_state,
-                raw_exit_state,
-                function.contract_interface(),
-                &assumptions,
-                &mut budget,
-            ) {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    return Err(ContractPathPreparationFailure::runtime(
-                        error.to_string(),
-                        error,
-                    ));
-                }
-                Err(limit) => {
-                    return Err(ContractPathPreparationFailure::stopped(limit));
-                }
-            }
-        }
         match crate::kernel::functions::check_wildcard_consumption_at_return(
             &entry_state,
             raw_exit_state,
@@ -1552,6 +1508,26 @@ fn prepare_closing_path(
             value,
             function.return_type(),
         );
+    }
+    if !exceptional {
+        match crate::kernel::functions::check_acquired_control_member_effects(
+            &entry_state,
+            &post_state,
+            function.contract_interface(),
+            &assumptions,
+            &mut budget,
+        ) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                return Err(ContractPathPreparationFailure::runtime(
+                    error.to_string(),
+                    error,
+                ));
+            }
+            Err(limit) => {
+                return Err(ContractPathPreparationFailure::stopped(limit));
+            }
+        }
     }
     // A named predicate returned by a verified call is an opaque certified
     // execution fact. Reconstruct its registered body at the enclosing
@@ -2163,10 +2139,7 @@ pub struct ContractClaimGoal {
 }
 
 impl ContractClaimGoal {
-    pub(crate) fn unproved_requirements(
-        &self,
-        assumptions: &PureFactContext,
-    ) -> Vec<ProofObligation> {
+    pub fn unproved_requirements(&self, assumptions: &PureFactContext) -> Vec<ProofObligation> {
         self.obligations
             .iter()
             .filter(|obligation| {
@@ -2219,7 +2192,7 @@ fn contract_view_of_entry(
 
 /// Failure to prepare the goal for a declared postcondition at an outcome.
 #[derive(Debug)]
-pub(crate) enum EnsureGoalRefusal {
+pub enum EnsureGoalRefusal {
     MissingClause(usize),
     MissingExceptionalClause(usize),
     EntryUnavailable,
@@ -2256,7 +2229,7 @@ impl std::fmt::Display for EnsureGoalRefusal {
 /// frontier. The producer owns the states and facts; callers discard the
 /// context when the outcome, ambient facts, or resource representation changes.
 /// Predicate unfold choices affect individual goals, not these prepared views.
-pub(crate) struct FunctionEnsureGoalContext<'a> {
+pub struct FunctionEnsureGoalContext<'a> {
     function: &'a ProgramFunction,
     entry_state: ExecutionState,
     post_state: ExecutionState,
@@ -2264,7 +2237,7 @@ pub(crate) struct FunctionEnsureGoalContext<'a> {
 }
 
 impl<'a> FunctionEnsureGoalContext<'a> {
-    pub(crate) fn new(
+    pub fn new(
         function: &'a ProgramFunction,
         caller_state: &ExecutionState,
         arguments: &[ProgramExpression],
@@ -2294,7 +2267,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         )
     }
 
-    pub(crate) fn from_retained_entry(
+    pub fn from_retained_entry(
         function: &'a ProgramFunction,
         entry: &RetainedClosingEntry,
         outcome: &FunctionOutcome,
@@ -2368,7 +2341,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         })
     }
 
-    pub(crate) fn goals(
+    pub fn goals(
         &self,
         contract_index: usize,
     ) -> Result<Vec<ContractClaimGoal>, EnsureGoalRefusal> {
@@ -2434,7 +2407,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
 /// exceptional family observes the thrown `int32` through the kernel's
 /// reserved payload binding and observes the state at the throw boundary.
 /// Returning outcomes do not owe an exceptional postcondition.
-pub(crate) fn program_function_exceptional_ensure_goals(
+pub fn program_function_exceptional_ensure_goals(
     function: &ProgramFunction,
     contract_index: usize,
     caller_state: &ExecutionState,
@@ -2459,7 +2432,7 @@ pub(crate) fn program_function_exceptional_ensure_goals(
     exceptional_goals_at_entry(function, contract_index, entry_state, outcome, assumptions)
 }
 
-pub(crate) fn program_function_exceptional_ensure_goals_from_entry(
+pub fn program_function_exceptional_ensure_goals_from_entry(
     function: &ProgramFunction,
     contract_index: usize,
     entry: &RetainedClosingEntry,
@@ -2584,7 +2557,6 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
     {
         use crate::kernel::MachineOperandView;
         return match (left, right) {
-            (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
             (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => {
                 let plain_word = |root: &crate::kernel::KernelTerm| {
                     root.is_shared_machine_operand()
@@ -2606,7 +2578,6 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
                     left.scalar_storage_key() == right.scalar_storage_key()
                 }
             }
-            _ => unreachable!("a comparison has one operand representation"),
         };
     }
     condition
@@ -2746,34 +2717,19 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
         match root.node() {
             KernelTermNode::MachineLiteral(literal) => {
                 let carrier = MachineIntegerType::from_program_type(value.program_type())?;
-                let (format, bits) = literal.written_bits();
-                if format != carrier
-                    && matches!(
-                        format,
-                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                    )
-                {
-                    // Retagged words follow the execution carrier's existing
-                    // 32-bit and narrow constant conventions.
-                    let written = literal
-                        .old_term()
-                        .in_format32(carrier)
-                        .in_narrow_format(carrier);
-                    let (format, bits) = written.written_literal_bits()?;
-                    CompletionLiteral::Word(carrier.program_type(), format, bits)
-                } else {
-                    CompletionLiteral::Word(carrier.program_type(), format, bits)
-                }
+                let (format, bits) = literal.stored_value_bits(carrier);
+                CompletionLiteral::Word(carrier.program_type(), format, bits)
             }
             KernelTermNode::ImportedScalar(input) => {
-                let term @ OldMachineTerm::RetainedLiteral(_) = input.value() else {
+                let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) =
+                    crate::kernel::MachineOperandView::Shared(root).written_leaf()
+                else {
                     return None;
                 };
-                let (format, bits) = term.written_literal_bits()?;
                 CompletionLiteral::Word(input.carrier(), format, bits)
             }
             KernelTermNode::NativeDescriptor(_) | KernelTermNode::ObservedArgument(_) => {
-                native_literal_completion_key(root.program_value_native_compat()?)?
+                native_literal_completion_key(root.program_value_output()?.as_ref())?
             }
             _ => return None,
         }
@@ -2785,6 +2741,61 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
         native_literal_completion_key(value.native_payload()?)?
     };
     Some((exceptional, literal))
+}
+
+#[cfg(test)]
+#[test]
+fn completion_literals_keep_the_imported_carrier_and_written_bits_without_output() {
+    use crate::kernel::{ExecutionValue, KernelTermExport, WrittenWordSlot, test_terms};
+    let _session = crate::kernel::VerificationSession::enter();
+    let exports = KernelTermExport::machine_export_count();
+    // StoredExecutionValue keeps imported floating-point operands as shared roots.
+    // The same spelling can supply two carriers and must stay distinct in the index.
+    for carrier in [ProgramType::Float32, ProgramType::Float64] {
+        let root = |word| {
+            KernelTerm::owned_imported_scalar(
+                carrier,
+                WrittenWordSlot::rewritten_argument(word).unwrap(),
+            )
+        };
+        let literal = root(test_terms::uint32_literal(17));
+        let variable = root(test_terms::int32_variable(1_099_397));
+        for (selected, expected) in [
+            (
+                &literal,
+                Some(CompletionLiteral::Word(
+                    carrier,
+                    MachineIntegerType::UInt32,
+                    17,
+                )),
+            ),
+            (&variable, None),
+        ] {
+            for exceptional in [false, true] {
+                let value: crate::kernel::StoredExecutionValue =
+                    ExecutionValue::Shared(selected.clone()).into();
+                assert_eq!(value.shared(), Some(selected));
+                let state = Box::new(ExecutionState::new());
+                let outcome = if exceptional {
+                    FunctionOutcome::Throw { value, state }
+                } else {
+                    FunctionOutcome::Return { value, state }
+                };
+                assert_eq!(
+                    literal_completion_key(&outcome)
+                        .as_ref()
+                        .map(|(threw, key)| (*threw, key)),
+                    expected.as_ref().map(|key| (exceptional, key)),
+                );
+            }
+            assert!(matches!(
+                selected.node().written_word_slot(),
+                Some(WrittenWordSlot::Leaf(_,output)) if output.get().is_none()
+            ));
+            assert!(!selected.has_cached_native_argument());
+        }
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
@@ -2801,11 +2812,6 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_) => {
             let (_, word) = numeric.written_integer_operand()?;
-            if matches!(word, crate::kernel::MachineOperandView::Old(term)
-                if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
-            {
-                return None;
-            }
             word.written_literal_bits()?
         }
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
@@ -2879,7 +2885,7 @@ pub fn program_function_termination_plan(
 ///
 /// This is crate-private so an external caller cannot install an unverified
 /// recursive contract into a kernel execution environment.
-pub(crate) fn program_recursive_function_contract_hypothesis(
+pub fn program_recursive_function_contract_hypothesis(
     function: ProgramFunction,
 ) -> Option<VerifiedFunctionRule> {
     (!function.is_program_entry()
@@ -2907,7 +2913,7 @@ pub(crate) fn program_recursive_function_contract_hypothesis(
 /// remove this rule before publishing the selected result's environment.
 /// This is the kernel boundary for conditional partial verification; it never
 /// certifies the unselected body.
-pub(crate) fn program_unselected_function_contract_assumption(
+pub fn program_unselected_function_contract_assumption(
     function: ProgramFunction,
 ) -> Option<ExternalFunctionRule> {
     (!function.is_program_entry()
@@ -2952,12 +2958,12 @@ mod checked_proposition_index_tests {
 
     fn route(variable: u64, value: bool) -> Proposition {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(variable)),
-                    &OldMachineTerm::constant(1),
+                    &crate::kernel::test_terms::int32_variable(variable),
+                    &crate::kernel::test_terms::int32_literal(1),
                 ],
             ),
             value,
@@ -3122,9 +3128,9 @@ mod checked_proposition_index_tests {
         // must not make an entry-dependent resource term evaluable during
         // certification setup.
         let body_fact = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(
-                OldMachineTerm::var(Variable(93_001)),
-                OldMachineTerm::constant(8),
+            crate::kernel::test_terms::conditions::signed_less_than(
+                crate::kernel::test_terms::int32_variable(93_001),
+                crate::kernel::test_terms::int32_literal(8),
             ),
             true,
         );
@@ -3219,12 +3225,12 @@ mod unproved_path_obligation_message_tests {
     #[test]
     fn names_the_obligation_by_its_context_without_a_term_dump() {
         let condition = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 [
-                    &OldMachineTerm::var(Variable(7)),
-                    &OldMachineTerm::constant(3),
+                    &crate::kernel::test_terms::int32_variable(7),
+                    &crate::kernel::test_terms::int32_literal(3),
                 ],
             ),
             true,
@@ -3251,11 +3257,11 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_400));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            &crate::kernel::test_terms::uint64_literal(0),
+            &crate::kernel::test_terms::uint64_literal(1 << 33),
             1,
         );
-        let narrow = MemoryRange::new_with_element_width(base, 0u32.into(), 1u32.into(), 1);
+        let narrow = crate::kernel::test_terms::int32_width_range(base, 0, 1, 1);
         let facts = PureFactContext::new();
         assert!(memory_range_lists_definitionally_equal(
             std::slice::from_ref(&wide),
@@ -3294,10 +3300,11 @@ mod materialized_function_load_tests {
             let value = ExecutionValue::Shared(first.clone());
             assert!(retained_values_equal_for_memory_resolution(
                 &value,
-                &format
-                    .value_from_term(OldMachineTerm::literal_word(format, 3))
-                    .expect("written test value")
-                    .into(),
+                &crate::kernel::test_terms::machine_value(
+                    format,
+                    crate::kernel::test_terms::machine_literal(format, 3)
+                )
+                .into(),
                 &facts
             ));
             assert!(!retained_values_equal_for_memory_resolution(
@@ -3337,11 +3344,18 @@ mod materialized_function_load_tests {
                 .map(|cell| KernelTerm::float_read(format, at.clone(), cell.shared().clone()));
             let [a, b] = reads.clone().map(ExecutionValue::Shared);
             let exports = KernelTermExport::float_export_count();
+            let machine_exports = KernelTermExport::machine_export_count();
+            let native = ExecutionValue::Native(format.retain(reads[1].clone()));
             assert!(reads.iter().all(|read| !read.has_cached_native_argument()));
-            assert!(!retained_values_equal_for_memory_resolution(&a, &b, &empty));
-            assert!(retained_values_equal_for_memory_resolution(
-                &a, &b, &aliases
-            ));
+            for other in [&b, &native] {
+                assert!(!retained_values_equal_for_memory_resolution(
+                    &a, other, &empty
+                ));
+                assert!(retained_values_equal_for_memory_resolution(
+                    &a, other, &aliases
+                ));
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
             for read in &reads {
                 assert!(!read.has_cached_native_argument());
                 assert!(!read.has_cached_machine_leaf());
@@ -3428,9 +3442,9 @@ mod claim_requirement_tests {
     #[test]
     fn claim_identity_requires_its_evaluation_obligations_in_this_context() {
         let domain = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(991_001)),
-                OldMachineTerm::constant(1),
+            crate::kernel::test_terms::conditions::int32_equal(
+                crate::kernel::test_terms::int32_variable(991_001),
+                crate::kernel::test_terms::int32_literal(1),
             ),
             true,
         );
@@ -3766,10 +3780,10 @@ mod completion_operand_tests {
     fn completion_uses_retained_condition_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(100_295));
-        let variable = OldMachineTerm::var(Variable(100_296));
-        let other_variable = OldMachineTerm::var(Variable(100_297));
-        let compare = |format, right| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let variable = crate::kernel::test_terms::int32_variable(100_296);
+        let other_variable = crate::kernel::test_terms::int32_variable(100_297);
+        let compare = |format, right: KernelTerm| {
+            crate::kernel::test_terms::conditions::written_comparison(
                 format,
                 CompareRelation::Equal,
                 [&variable, &right],

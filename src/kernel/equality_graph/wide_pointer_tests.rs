@@ -3,14 +3,14 @@
 //! congruence operand of the pointer, and a pointer equality merges it.
 use super::*;
 
-pub(super) fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+pub(super) fn count(id: u64) -> KernelTerm {
+    crate::kernel::test_terms::uint64_var(Variable(id))
 }
 pub(super) fn thin(id: u64) -> Pointer {
     Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8.ptr())
 }
 pub(super) fn wide(pointer: u64, length: u64) -> Pointer {
-    thin(pointer).with_element_count(count(length))
+    thin(pointer).with_element_count_variable(Variable(length))
 }
 pub(super) fn complete_equal(a: &Pointer, b: &Pointer) -> StoredConditionTerm {
     StoredConditionTerm::written_pointer_equal(&a.clone(), &b.clone())

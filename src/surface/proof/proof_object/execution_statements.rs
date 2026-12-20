@@ -310,8 +310,8 @@ impl<'a> Proof<'a> {
     /// else the lowered member spelled over the back-edge locals.
     pub(super) fn bundle_member_spelling(&self) -> Option<String> {
         let presented = self.with_synthesized_bundle_member_surface();
-        if let Some(surface) = presented.surface_goal() {
-            let spelled = crate::surface::printing::source_click_proposition(surface);
+        if let Some(written) = presented.written_goal() {
+            let spelled = written.source_text();
             if !spelled.contains("__click_") {
                 return Some(spelled);
             }
@@ -359,7 +359,7 @@ impl<'a> Proof<'a> {
     }
 
     fn with_synthesized_bundle_member_surface(&self) -> Self {
-        if self.surface_goal().is_some() {
+        if self.written_goal().is_some() {
             return self.clone();
         }
         let Some(goal) = self.goal() else {
@@ -460,6 +460,16 @@ impl<'a> Proof<'a> {
                 });
             }
             members.extend(ranking_descent_surface(bundle));
+            // A step at the body entry can advance its recorded state.
+            // The head still names the pre-iteration measure. Each spelling
+            // must lower to the actual descent obligation before use.
+            members.extend(ranking_descent_at(
+                bundle,
+                &ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Loop(bundle.loop_index),
+                    kind: ProgramPointKind::Head,
+                }),
+            ));
         }
         Some(members)
     }
@@ -650,13 +660,11 @@ impl<'a> Proof<'a> {
             .and_then(|value| {
                 if crate::kernel::TypeParameterName::of(&value.algebraic_type) != expected {
                     let describe = |ty: &crate::kernel::AlgebraicType| {
-                        super::super::surface_synthesis::surface_algebraic_type(ty)
-                            .map(|application| {
-                                crate::surface::validation::describe_click_type(
-                                    &ClickType::Algebraic(application),
-                                )
-                            })
-                            .unwrap_or_else(|| ty.name.clone())
+                        let application =
+                            super::super::surface_synthesis::surface_algebraic_type(ty);
+                        crate::surface::validation::describe_click_type(&ClickType::Algebraic(
+                            application,
+                        ))
                     };
                     return Err(format!(
                         "expected {}, got {}",
@@ -1189,9 +1197,7 @@ impl<'a> Proof<'a> {
             .clone()
             .with_selected_call_binders(callee, parameters.len(), bindings);
         let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
-        let result = outcome
-            .filter(|goal| !goal.data.core.is_exceptional)
-            .map(|goal| FixedStateResult::Retained(&goal.data.core.result));
+        let result = outcome.and_then(normal_outcome_result);
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
         let values = parameter_values(context.parameter_binding())?;
         let array_refs = array_refs_for_parameters(
@@ -1676,28 +1682,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Every requirement's Surface spelling must lower back to that
-    /// requirement, so that the expanded `requires` entry matches it.
-    fn debug_assert_spelling_relowers(
-        &self,
-        requirement: &UnresolvedRequirement,
-        surface: &SyntaxProposition,
-    ) {
-        if !cfg!(debug_assertions) {
-            return;
-        }
-        let lowered = self.lower_surface_goal(surface, "requirement spelling");
-        debug_assert!(
-            lowered
-                .as_ref()
-                .is_ok_and(|lowered| self.written_states_requirement(lowered, requirement)),
-            "the spelling `{}` of requirement {:?} lowers to {:?}",
-            crate::surface::printing::source_click_proposition(surface),
-            requirement.proposition,
-            lowered.map_err(|error| error.to_string())
-        );
-    }
-
     /// This Proof advanced by `stepped`'s checked step, recorded as one
     /// `StepProved` node so the obligation proofs expand with the step.
     fn step_proved_successor(
@@ -1896,13 +1880,37 @@ impl<'a> Proof<'a> {
     /// case-assumption law, so lowered spellings, recorded surface
     /// propositions, and feasibility match the checked form exactly.
     /// Infeasible arms are omitted; the returned slots align `[then, else]`.
-    /// Sibling arms stay separate — a preservation path never rejoins across
-    /// the back edge — so no join consumes this split.
     pub(in crate::surface::proof) fn split_preservation_case(
         &self,
         condition: &SyntaxProposition,
         tactic_index: usize,
     ) -> Result<(Self, [Option<BranchId>; 2]), ClickError> {
+        let (proof, ids, _) = self.preservation_case_arms(condition, tactic_index, false)?;
+        Ok((proof, ids))
+    }
+
+    pub(in crate::surface::proof) fn split_maintenance_if(
+        &self,
+        condition: &SyntaxProposition,
+        tactic_index: usize,
+    ) -> Result<(Self, Option<ExecutionProofCaseSplit<'a>>, [bool; 2]), ClickError> {
+        let (proof, ids, record) = self.preservation_case_arms(condition, tactic_index, true)?;
+        Ok((proof, record, ids.map(|id| id.is_some())))
+    }
+
+    fn preservation_case_arms(
+        &self,
+        condition: &SyntaxProposition,
+        tactic_index: usize,
+        joining: bool,
+    ) -> Result<
+        (
+            Self,
+            [Option<BranchId>; 2],
+            Option<ExecutionProofCaseSplit<'a>>,
+        ),
+        ClickError,
+    > {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("a preservation `if` requires an execution proof"));
         };
@@ -1947,7 +1955,7 @@ impl<'a> Proof<'a> {
                         negate_click_proposition(branch_condition)
                     });
             }
-            let Some(added_fact) = introduce_proof_case_assumption(
+            let added = match introduce_proof_case_assumption(
                 &mut arm_execution,
                 &tactic_context,
                 self.facts(),
@@ -1955,9 +1963,10 @@ impl<'a> Proof<'a> {
                 condition,
                 &lowering_condition,
                 value,
-            )?
-            else {
-                continue;
+            )? {
+                CaseAssumptionResult::Infeasible => continue,
+                CaseAssumptionResult::Deferred => Vec::new(),
+                CaseAssumptionResult::Established(fact) => vec![fact],
             };
             // Record where this proof-level case split sits in the path's
             // surface record, exactly as the checked form recorded it.
@@ -1982,7 +1991,6 @@ impl<'a> Proof<'a> {
                         scope_end: None,
                     });
             }
-            let added = added_fact.into_iter().collect::<Vec<_>>();
             let mut facts = self.facts().clone();
             for fact in &added {
                 facts = facts.with_kernel_checked_fact(fact.clone());
@@ -1994,6 +2002,26 @@ impl<'a> Proof<'a> {
                 Some((then_facts, then_execution, then_added)),
                 Some((else_facts, else_execution, else_added)),
             ] => {
+                if joining {
+                    let ([yes], [no]) = (then_added.as_slice(), else_added.as_slice()) else {
+                        return Err(self.step_error("a live loop split needs a checked condition"));
+                    };
+                    let route = new_terminal_execution_route()?;
+                    let mut presentations =
+                        [then_execution.presentation, else_execution.presentation];
+                    for (presentation, value) in presentations.iter_mut().zip([true, false]) {
+                        presentation.branch_decisions.record_route(route, value);
+                    }
+                    let (proof, record) = self.split_presented_cases(
+                        condition.clone(),
+                        [yes.clone(), no.clone()],
+                        presentations,
+                        ProofCaseCondition::If(condition.clone()),
+                        "proof `if`",
+                        route,
+                    )?;
+                    return Ok((proof, record.arm_branches.map(Some), Some(record)));
+                }
                 let split = self
                     .state
                     .publish_checked_frontier_split(
@@ -2009,7 +2037,7 @@ impl<'a> Proof<'a> {
                     state,
                     node: ProofNode::marker(&self.node, self.focused_branch_id(), ids.to_vec()),
                 };
-                Ok((successor, [Some(ids[0]), Some(ids[1])]))
+                Ok((successor, ids.map(Some), None))
             }
             [then_arm, else_arm] => {
                 let (value, (facts, execution, added)) = if let Some(arm) = then_arm {
@@ -2033,7 +2061,7 @@ impl<'a> Proof<'a> {
                 };
                 let mut ids = [None, None];
                 ids[usize::from(!value)] = Some(successor.focused_branch_id());
-                Ok((successor, ids))
+                Ok((successor, ids, None))
             }
         }
     }
@@ -2212,7 +2240,6 @@ impl<'a> Proof<'a> {
         let capture_this_tactic = begin_tactic_expansion_capture(
             expansion_capture.as_deref_mut(),
             source_index,
-            &execution.presentation.expansion,
             context.constants.proof_site.as_ref(),
         );
         let _timing = TacticTiming::new(
@@ -2251,25 +2278,12 @@ impl<'a> Proof<'a> {
             // and state, so its report has a trace like any other step's.
             .map_err(|error| self.attach_step_diagnostic(error))?;
         let mut maintenance_arm = None;
-        if let Some(guard) = guard {
-            let source = crate::surface::proof::execution_planning::FrontierLoopProofSource::new(
-                loop_clause,
-                context.constants.proof_site.clone(),
-                context.claim_label,
-                tactic_index,
-                source_index,
-            );
+        if let Some((guard, transfer)) = guard {
             let otherwise = loop_clause
                 .otherwise_proof()
                 .and_then(SourceProof::tactics)
                 .ok_or_else(|| self.step_error("a finishing loop guard lost its source body"))?;
-            let (prefix, Some(suffix)) =
-                crate::surface::verification::split_loop_otherwise(otherwise)
-            else {
-                return Err(self.step_error("a finishing loop guard lost `finish()`"));
-            };
-            let finish = source.otherwise_source_index.expect("otherwise source")
-                + source_tactic_count(prefix);
+            let (suffix, finish) = transfer.resume(otherwise);
             let loop_index = match expanded_loop.region() {
                 CodeRegion::Loop(index) => *index,
                 _ => unreachable!("a checked loop has an index"),
@@ -2343,7 +2357,6 @@ impl<'a> Proof<'a> {
                     let mut owners = PersistentSequence::default();
                     owners.push((loop_index, source_index));
                     Arc::new(LoopReturnProof {
-                        call_exit: None,
                         source_occurrence: Some(source_index),
                         otherwise: Some(Arc::new(FinishingLoopOutcome {
                             evidence,
@@ -2353,7 +2366,7 @@ impl<'a> Proof<'a> {
                         })),
                         loop_index,
                         owners,
-                        case_path: Vec::new(),
+                        arm_route: Vec::new(),
                         tactics: finished_execution
                             .presentation
                             .post_execution_tactics
@@ -2372,7 +2385,8 @@ impl<'a> Proof<'a> {
                 };
                 if only {
                     execution = finished_execution.clone();
-                    execution.presentation.finished_by_loop_guard = true;
+                    execution.presentation.continuation =
+                        ExecutionContinuation::Finished(ExecutionExit::LoopGuard);
                     let evidence = (0..outcomes.path_count())
                         .map(|index| {
                             let mut path = finished_execution.evidence_for_outcome(index);
@@ -2564,11 +2578,11 @@ fn distinct_requirements(recorded: Vec<UnresolvedRequirement>) -> Vec<Unresolved
 fn requirement_deduplication_uses_replay_truth_and_polarity() {
     let requirement = |left: u32, right: u32| UnresolvedRequirement {
         proposition: Proposition::condition_is(
-            crate::surface::tests::raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &left.into(),
-                &right.into(),
+                &crate::kernel::test_terms::int32_literal(left),
+                &crate::kernel::test_terms::int32_literal(right),
             ),
             true,
         ),
@@ -2633,7 +2647,13 @@ struct FrontierCall {
 /// reads them through `old`, so it is spelled the way its author would write
 /// it, not reconstructed from the lowered goal.
 fn ranking_descent_surface(bundle: &InvariantBodyContext) -> Option<SyntaxProposition> {
-    let selector = bundle.iteration_entry_selector.as_ref()?;
+    ranking_descent_at(bundle, bundle.iteration_entry_selector.as_ref()?)
+}
+
+fn ranking_descent_at(
+    bundle: &InvariantBodyContext,
+    selector: &ProgramPointSelector,
+) -> Option<SyntaxProposition> {
     let components = &bundle.ranking_surfaces;
     if components.is_empty() || components.len() != bundle.ranking_measures.len() {
         return None;

@@ -31,7 +31,7 @@ uint64 probe(struct View& view, uint64 n) {
         deduce(at(region(6).entry, separate(memory(back), memory(view.data))));
     }
     have view.data == at(region(6).entry, view.data) by {
-        preserve(memory(view.data), region(6));
+        close();
     }
     step();
     have view.data == at(region(6).exit, view.data) by close();

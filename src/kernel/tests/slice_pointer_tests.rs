@@ -3,9 +3,10 @@
 //! its element count, and no thin-pointer operation reads one.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::*;
 
-fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn count(id: u64) -> KernelTerm {
+    uint64_var(Variable(id))
 }
 
 fn thin(id: u64) -> Pointer {
@@ -105,18 +106,19 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
         "Str"
     );
     // The kernel handle keeps the same invariant.
-    let handle = thin(960_001).shared().with_element_count(
-        crate::kernel::KernelTerm::retained_machine_operand(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineOperandView::Old(&count(960_002)),
-        ),
-    );
+    let handle = thin(960_001).shared().with_element_count(count(960_002));
     assert_eq!(handle.export().unwrap(), s);
     assert_eq!(handle.export().unwrap().program_type(), bytes());
     assert_eq!(
         handle.as_ptr().export().unwrap().program_type(),
         ProgramType::UInt8.ptr()
     );
+}
+
+#[test]
+#[should_panic(expected = "pointer values require a pointer type")]
+fn retyping_cannot_turn_a_pointer_into_its_target() {
+    let _ = thin(960_009).with_type(ProgramType::UInt8);
 }
 
 #[test]
@@ -186,7 +188,7 @@ fn casts_keep_a_count_or_refuse() {
             "a cast to a slice pointer type",
         ),
         (
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(count(
                 960_022,
             ))),
             bytes(),
@@ -210,7 +212,7 @@ fn thin_pointer_operations_refuse_a_slice() {
     let s = wide(960_030, 960_031);
     let p = s.as_ptr();
     let one = Box::new(ProgramExpression::value(ProgramValue::Int64(
-        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(1)),
+        crate::kernel::RetainedInt64::from_test_root(int64_literal(1)),
     )));
     for (expression, operation) in [
         (
@@ -299,7 +301,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert!(empty.pointer_provenance_match(&s.as_ptr(), &t.as_ptr()));
     let equal_counts = empty
         .clone()
-        .assume_condition_field(StoredConditionTerm::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(root_condition::uint64_equal(count(n), count(m)), true);
     assert!(equal_counts.pointer_provenance_match(&s, &t));
     assert!(!equal_counts.pointer_provenance_match(&s, &t.as_ptr()));
     let equality = StoredConditionTerm::written_pointer_equal(&s.clone(), &t.clone());
@@ -319,7 +321,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert_ne!(addresses.decide(&equality), Some(true));
     let both = addresses
         .clone()
-        .assume_condition_field(StoredConditionTerm::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(root_condition::uint64_equal(count(n), count(m)), true);
     assert_eq!(both.decide(&equality), Some(true));
 }
 
@@ -330,7 +332,12 @@ fn substitution_keeps_a_slice_type() {
     let text = wide(960_050, 960_051).with_type(ProgramType::Str.ptr());
     let mapped = text.map_pointers(Address::clone, |_| count(960_052));
     assert_eq!(
-        mapped.shared().element_count_operand().unwrap().variable(),
+        mapped
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&Variable(960_052))
     );
     assert_eq!(mapped.program_type(), text.program_type());
@@ -338,7 +345,12 @@ fn substitution_keeps_a_slice_type() {
         .try_map_pointers(|address| Some(address.clone()), |_| Some(count(960_053)))
         .unwrap();
     assert_eq!(
-        mapped.shared().element_count_operand().unwrap().variable(),
+        mapped
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&Variable(960_053))
     );
     assert_eq!(mapped.program_type(), text.program_type());

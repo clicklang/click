@@ -13,7 +13,9 @@
 use super::lifetime::{LifetimePlan, LifetimeState};
 use super::names::ResolvedNames;
 use super::scalar::{self, Scalar, ScalarKind};
+use crate::languages::PreparedExecution;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{
     CppBinaryOperator, CppCallArgument, CppCleanup, CppCondition, CppConstant,
@@ -31,17 +33,15 @@ use crate::kernel::{
     program_unwind_cleanup,
 };
 
-/// One kernel function together with the immutable semantic artifact that
-/// produced it. Keeping the source artifact attached retains Clang declaration
-/// identities and spans even though they are not part of kernel equality.
+/// Inspection view of a lowered C++ import. The source artifact retains
+/// Clang declaration identities and spans outside kernel equality.
 #[derive(Clone, Debug)]
 pub struct LoweredCppFunction {
     source: PreparedCppImport,
     names: ResolvedNames,
-    /// The selected functions, in selection order.
+    /// Selected functions followed by reachable functions, in export order.
     functions: Vec<ProgramFunction>,
-    reachable_functions: Vec<ProgramFunction>,
-    execution: std::sync::Arc<crate::languages::PreparedExecution>,
+    execution: Arc<PreparedExecution>,
 }
 
 impl LoweredCppFunction {
@@ -51,9 +51,6 @@ impl LoweredCppFunction {
         self.names.get(declaration_id)
     }
 
-    pub(crate) fn prepared_execution(&self) -> std::sync::Arc<crate::languages::PreparedExecution> {
-        self.execution.clone()
-    }
     pub fn contract_functions(&self) -> &[crate::languages::interface::ImportedFunction] {
         &self.execution.functions
     }
@@ -77,21 +74,39 @@ impl LoweredCppFunction {
     }
 
     pub fn reachable_kernel_functions(&self) -> &[ProgramFunction] {
-        &self.reachable_functions
+        &self.functions[self.source.export().functions.len()..]
     }
 }
 
 /// Normalize the pinned C++ artifact into checked execution and its prepared
 /// contract-facing metadata.
 pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, String> {
+    let mut functions = Vec::new();
+    let (names, execution) = lower(import, Some(&mut functions))?;
+    Ok(LoweredCppFunction {
+        source: import.clone(),
+        names,
+        functions,
+        execution,
+    })
+}
+
+pub(super) fn prepare_execution(
+    import: &PreparedCppImport,
+) -> Result<Arc<PreparedExecution>, String> {
+    lower(import, None).map(|(_, execution)| execution)
+}
+
+fn lower(
+    import: &PreparedCppImport,
+    inspection: Option<&mut Vec<ProgramFunction>>,
+) -> Result<(ResolvedNames, Arc<PreparedExecution>), String> {
     // Each function is named by its C++ path, which an artifact locked
     // before paths were exported does not carry.
     let lambda_paths = super::schema::lambda_paths(import.export())?;
     let paths = import
         .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
+        .all_functions()
         .map(|function| {
             if function.path.is_empty() {
                 return Err(format!(
@@ -135,8 +150,7 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
     let polymorphism = Polymorphism::new(import, &records);
     let functions = import
         .export()
-        .functions
-        .iter()
+        .all_functions()
         .map(|source| {
             lower_function(
                 import,
@@ -149,22 +163,11 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let reachable_functions = import
-        .export()
-        .reachable_functions
-        .iter()
-        .map(|source| {
-            lower_function(
-                import,
-                source,
-                &names,
-                &records,
-                &constants,
-                &layouts,
-                &polymorphism,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    // Inspection exposes every lowered body, even those deliberately omitted
+    // from execution (e.g. pure virtual methods). Only that API needs a copy.
+    if let Some(snapshot) = inspection {
+        snapshot.extend_from_slice(&functions);
+    }
     let (library_contracts, library_models) =
         super::standard_library::contracts(import.export(), &names)?;
     // An overload's head at its shared path selects it by signature.
@@ -178,8 +181,8 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
     }
     let mut execution = super::interface::prepare(
         import,
-        &functions,
-        &reachable_functions,
+        &names,
+        functions,
         layouts,
         library_contracts,
         polymorphism.coercions.into_inner(),
@@ -188,13 +191,7 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
         overload_paths,
     )?;
     execution.library_models = library_models;
-    Ok(LoweredCppFunction {
-        execution: std::sync::Arc::new(execution),
-        names,
-        source: import.clone(),
-        functions,
-        reachable_functions,
-    })
+    Ok((names, Arc::new(execution)))
 }
 
 fn lower_function(
@@ -250,6 +247,7 @@ fn lower_function(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let mut context = LoweringContext {
+        literals: Vec::new(),
         receiver,
         return_type: &source.return_type,
         reference_parameters,
@@ -302,7 +300,8 @@ fn lower_function(
     };
     let return_constant = scalar::returns_constant_element(&source.return_type);
     let mut function = program_function(return_type, function_name.to_owned(), parameters, body)
-        .with_return_pointee_constant(return_constant);
+        .with_return_pointee_constant(return_constant)
+        .with_string_literals(std::mem::take(&mut context.literals));
     if let CppFunctionKind::Constructor { record_name, .. } = &source.function_kind {
         function = function.with_construction_parameter(0, context.record_layout(record_name)?);
     }
@@ -467,6 +466,7 @@ struct ScalarEvaluation {
 }
 
 struct LoweringContext<'a> {
+    literals: Vec<crate::kernel::StringLiteral>,
     /// Declarations of the reference parameters, whose carrying pointers are
     /// represented by a typed reference-carrier binding.
     reference_parameters: std::collections::BTreeSet<&'a str>,
@@ -527,9 +527,7 @@ impl<'a> Polymorphism<'a> {
     fn new(import: &'a PreparedCppImport, records: &super::schema::RecordIndex<'a>) -> Self {
         let functions = import
             .export()
-            .functions
-            .iter()
-            .chain(&import.export().reachable_functions)
+            .all_functions()
             .map(|function| (function.declaration_id.as_str(), function))
             .collect();
         let mut open = BTreeSet::new();
@@ -1274,54 +1272,21 @@ impl LoweringContext<'_> {
                 callee,
                 arguments,
                 ..
-            } => {
-                let place = self.place(object)?;
-                let (target, offset) = self.records.resolve_path(
-                    &place.value_type,
-                    object
-                        .projections
-                        .iter()
-                        .map(super::schema::CppProjection::as_ref)
-                        .chain(std::iter::once(super::schema::ProjectionRef::Field(field))),
-                )?;
-                let destination = crate::kernel::program_expression::cast(
-                    crate::kernel::program_expression::pointer_offset_bytes(
-                        crate::kernel::program_expression::variable(self.variable_name(object)),
-                        offset,
-                    ),
-                    record_address_type(target)?,
-                );
-                let mut lowered = vec![destination];
-                lowered.extend(self.lower_call_arguments(callee, arguments)?);
-                Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
-            }
+            } => self.construct_subobject(
+                object,
+                super::schema::ProjectionRef::Field(field),
+                callee,
+                arguments,
+            ),
             CppStatement::BaseDestruct {
                 object,
                 base,
                 callee,
                 ..
             } => {
-                // The base subobject's address: the base destructor runs on
-                // it after the class's own destructor body.
-                let place = self.place(object)?;
-                let (target, offset) = self.records.resolve_path(
-                    &place.value_type,
-                    object
-                        .projections
-                        .iter()
-                        .map(super::schema::CppProjection::as_ref)
-                        .chain(std::iter::once(super::schema::ProjectionRef::Base(base))),
-                )?;
-                Ok(program_call(
-                    self.callee_name(callee)?,
-                    vec![crate::kernel::program_expression::cast(
-                        crate::kernel::program_expression::pointer_offset_bytes(
-                            crate::kernel::program_expression::variable(self.variable_name(object)),
-                            offset,
-                        ),
-                        record_address_type(target)?,
-                    )],
-                ))
+                let destination =
+                    self.subobject_address(object, super::schema::ProjectionRef::Base(base))?;
+                Ok(program_call(self.callee_name(callee)?, vec![destination]))
             }
             CppStatement::BaseConstruct {
                 object,
@@ -1329,29 +1294,12 @@ impl LoweringContext<'_> {
                 callee,
                 arguments,
                 ..
-            } => {
-                // The base subobject's address: the base constructor runs on
-                // it, before the class's own members.
-                let place = self.place(object)?;
-                let (target, offset) = self.records.resolve_path(
-                    &place.value_type,
-                    object
-                        .projections
-                        .iter()
-                        .map(super::schema::CppProjection::as_ref)
-                        .chain(std::iter::once(super::schema::ProjectionRef::Base(base))),
-                )?;
-                let destination = crate::kernel::program_expression::cast(
-                    crate::kernel::program_expression::pointer_offset_bytes(
-                        crate::kernel::program_expression::variable(self.variable_name(object)),
-                        offset,
-                    ),
-                    record_address_type(target)?,
-                );
-                let mut lowered = vec![destination];
-                lowered.extend(self.lower_call_arguments(callee, arguments)?);
-                Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
-            }
+            } => self.construct_subobject(
+                object,
+                super::schema::ProjectionRef::Base(base),
+                callee,
+                arguments,
+            ),
             CppStatement::MemberStore {
                 object,
                 field,
@@ -2657,6 +2605,23 @@ impl LoweringContext<'_> {
             CppExpression::ClosureInstance { .. } => {
                 Err("a C++ closure creation is evaluated only as a call argument".into())
             }
+            CppExpression::StringLiteral {
+                bytes, value_type, ..
+            } => {
+                let element = Scalar::literal_element(value_type)
+                    .ok_or("expected const char * for string literal")?;
+                let ordinal =
+                    u32::try_from(self.literals.len()).map_err(|_| "too many C++ literals")?;
+                let id = crate::kernel::StringLiteralId::new(self.function_name, ordinal)
+                    .with_source(self.source_unit);
+                let mut storage = bytes.clone();
+                storage.push(0);
+                self.literals.push(
+                    crate::kernel::StringLiteral::new(id.clone(), storage)
+                        .with_element_type(element.kernel_type()),
+                );
+                Ok(ProgramExpression::StringLiteral(id))
+            }
             CppExpression::NullPointer { value_type, .. } => {
                 Ok(crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::int32_literal(0),
@@ -3033,6 +2998,44 @@ impl LoweringContext<'_> {
                 }),
             ),
         )
+    }
+
+    fn subobject_address(
+        &self,
+        object: &CppPlaceReference,
+        projection: super::schema::ProjectionRef<'_>,
+    ) -> Result<ProgramExpression, String> {
+        let place = self.place(object)?;
+        let (CppType::Record { name, .. }, offset) = self.records.resolve_path(
+            &place.value_type,
+            object
+                .projections
+                .iter()
+                .map(super::schema::CppProjection::as_ref)
+                .chain(std::iter::once(projection)),
+        )?
+        else {
+            return Err("C++ construction or destruction requires a record subobject".into());
+        };
+        Ok(crate::kernel::program_expression::cast(
+            crate::kernel::program_expression::pointer_offset_bytes(
+                crate::kernel::program_expression::variable(self.variable_name(object)),
+                offset,
+            ),
+            ProgramType::struct_type(name).ptr(),
+        ))
+    }
+
+    fn construct_subobject(
+        &mut self,
+        object: &CppPlaceReference,
+        projection: super::schema::ProjectionRef<'_>,
+        callee: &super::CppFunctionReference,
+        arguments: &[CppCallArgument],
+    ) -> Result<ProgramStatement, String> {
+        let mut lowered = vec![self.subobject_address(object, projection)?];
+        lowered.extend(self.lower_call_arguments(callee, arguments)?);
+        Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
     }
 
     fn lower_member_pointer(

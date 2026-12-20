@@ -17,11 +17,9 @@ a proof clause has a proof to check in the declaring module. A verification
 sidecar selects program source with `verifying` and can import an interface
 with `import "name.interface.click";`.
 
-Consumers trust these published guarantees today. A future library
-verification step can check the implementation and proofs against the
-same interface. That check must establish the exports using the library's
-implementation and dependencies, with its own exports excluded from the
-available assumptions.
+Consumers trust these published guarantees today. A project can check
+individual local function bodies against imported contracts as described
+below. Proofless theorem exports remain assumptions.
 
 A C interface can also declare a read-only scalar or pointer object supplied
 by the library. For example, `int32 *const table;` matches the linked C
@@ -35,6 +33,45 @@ A standalone theorem can refer to a const library object declared in its
 module or an imported interface. The linked C declaration supplies the same
 symbolic value to the theorem and to C execution. The theorem can relate or
 compare that value without taking a snapshot of the program's memory.
+
+## Checking a local function incrementally
+
+C, C++ and Rust sidecars can explicitly import a contract for a function
+defined by the selected sources. For example, given C source
+`int g(int x) { return x; } int f(int x) { return g(x); }`, put
+`int32 g(int32 x) { ensures result == x; }` in `interfaces/local.interface.click`.
+The sidecar initially checks only the caller.
+
+<!-- verified-example: mdtests/local_interface_body.md -->
+```click
+import "interfaces/local.interface.click";
+verifying "test.c";
+int32 f(int32 x) { ensures result == x; }
+```
+
+Append `verify g;` to that same sidecar to check both functions. This
+makes the imported contract an ordinary proof obligation, including
+termination. A false postcondition can support a conditional proof of
+`f` but will fail when checking `g`. Each selection names one imported
+function. Use the name as written in the contract, including the path for
+a qualified function, for example `verify call_slice_methods::whole;`.
+The interface filename carries no program namespace. Conflicting imports
+and unknown selections are errors.
+
+Click checks the helper's signature and uses its contract without translating
+the body. For example, a caller can use a C helper with a computed goto
+(`mdtests/local_interface_unsupported_body.md`), a C++
+`noexcept` helper with a goto, or a Rust helper that uses `u128` internally.
+The signature and caller still have to fit Click's supported subset. C
+preprocessing and tokenization must succeed and the braces must balance.
+Clang and rustc still check the source, including the helper. A contract
+cannot supply a missing header or crate.
+
+Callers must establish the interface preconditions. The verification summary counts each reached
+project interface file once. Selecting one function leaves other contracts
+from the same file available as assumptions. See
+`local_interface_contracts_can_be_assumed_then_checked` in
+`tests/examples.rs` for all three languages.
 
 ## Principles
 
@@ -83,7 +120,13 @@ compare that value without taking a snapshot of the program's memory.
 1. Write the contract in a `*.interface.click` file under `library/c/`,
    `library/cpp/` or `library/rust/` and include the type's ownership
    resource if it owns memory. State observable effects only (principle 2).
-2. Map the call to it in the front end's name table:
+2. For concrete inherent methods of Rust integers and `str`, add one
+   `fn` per line to `integers.interface.click` or `str.interface.click`.
+   Write the receiver as the first named parameter. Click indexes these
+   signatures once and checks the resolved core implementation and call
+   types before applying a contract. Trait dispatch and generic methods
+   still need their own mappings. For other interfaces use the front end's
+   name table in
    `src/languages/cpp/standard_library.rs` or
    `src/languages/rust/standard_library.rs`, or
    `src/languages/c/syntax/standard_library.rs`. Add nothing else to the front end (principle 4).
@@ -110,7 +153,7 @@ noted, and a new interface must not copy one.
 | Rust | `Range`, `slice::Iter`, `ChunksExact` and `Enumerate` are importer statements (`RangeNext`, `ChunkNext`, ...) over the iterators' fields | `src/languages/rust/charon/`, `src/languages/rust/lowering/` | Contracts of each iterator's `next` |
 | C++ | `std::span` and `std::array` contracts read their objects' layout | `library/cpp/span.interface.click`, `library/cpp/array.interface.click` | Contracts over each object's logical state ([C++ standard library](../reference/language/cpp.md#c-standard-library)) |
 | C | The allocator family is built into the C front end and the kernel | `src/languages/c/` | Justified: allocation is part of C's memory model, not a library call |
-| C | The thread runtime is a selected specification in Rust code | `src/languages/c/thread_runtime.rs` | Justified: it models the runtime, not one function |
+| C | The thread runtime is a selected specification in Rust code: the kernel models thread create/join, shared mutexes and one-shot publication, and the C front end binds the `pthread_*` and C11 atomic names to those operations | `src/kernel/thread_runtime.rs` (model), `src/languages/c/thread_runtime.rs` (name table and binding identity) | Contracts over general thread, lock and publication features, with `pthread_*` as an ordinary interface. The mutex object size (40 bytes, 8-aligned) and the memory-order constants are still kernel constants |
 
 `snprintf` now uses one Click contract over the call's `List<VarArg>`
 ([variadic calls](../reference/language/c.md#variadic-calls)); the caller

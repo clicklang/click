@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::*;
 
 fn normal(state: ExecutionState, statement: ProgramStatement) -> ExecutionState {
     let theorem = prove_execution_statement_execution(state, statement).unwrap();
@@ -144,7 +145,11 @@ fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
             unreachable!()
         };
         assert_eq!(
-            state.memory().block_size(&base.base).unwrap().as_const(),
+            state
+                .memory()
+                .block_allocation_size(&base.base)
+                .unwrap()
+                .constant_bytes(),
             Some(48)
         );
         assert_eq!(array_ty.abi_alignment(), 16);
@@ -275,14 +280,14 @@ fn wide_address_pointer_slot_read_needs_eight_bytes_but_pointee_read_needs_sixte
             ),
         );
     for bytes in [8, 16] {
-        let range = |p| MemoryRange::new_with_element_width(p, 0u32.into(), 1u32.into(), bytes);
+        let range = |p| int32_width_range(p, int32_literal(0u32), int32_literal(1u32), bytes);
         let state = ExecutionState::new()
             .with_memory(memory.clone())
             .with_resource_context(ResourceContext::new().unchecked_with_facts([
-                ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                ResourceFact::view_memory(int32_width_range(
                     slot.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    int32_literal(0u32),
+                    int32_literal(1u32),
                     8,
                 )),
                 ResourceFact::view_memory(range(pointee.clone())),
@@ -323,10 +328,10 @@ fn wide_address_symbolic_pointer_slot_reads_keep_eight_byte_access_identity() {
             let state = ExecutionState::new()
                 .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 8))
                 .with_resource_context(ResourceContext::new().unchecked_with_facts([
-                    ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                    ResourceFact::view_memory(int32_width_range(
                         slot.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        int32_literal(0u32),
+                        int32_literal(bytes),
                         1,
                     )),
                 ]));
@@ -487,7 +492,7 @@ fn written_reference_retains_its_storage_obligation_under_an_exact_fact() {
         state.memory(),
         state.memory_point(),
         address,
-        OldMachineTerm::constant(4).into(),
+        stored(int32_literal(4)),
         false,
     );
     let before = PureFactContext::new().retaining_written_statement_domains();
@@ -588,6 +593,21 @@ fn wide_pointer_subtraction_preserves_unsigned_magnitude_and_bounds() {
         ProgramType::Int32.ptr(),
     ] {
         let stride = if ty == ProgramType::Int32.ptr() { 4 } else { 1 };
+        for zero in [
+            crate::kernel::program_expression::uint32_literal(0),
+            crate::kernel::program_expression::uint64_literal(0),
+            crate::kernel::program_expression::int64_literal(0),
+        ] {
+            let one_past = crate::kernel::program_expression::typed_pointer_value(at(16), ty);
+            let result = value(
+                &state,
+                crate::kernel::program_expression::subtract(
+                    crate::kernel::program_expression::cast(one_past, ty),
+                    zero,
+                ),
+            );
+            assert_eq!(result, ProgramValue::typed_pointer(at(16), ty));
+        }
         for offset in [
             crate::kernel::program_expression::uint32_literal(1),
             crate::kernel::program_expression::uint64_literal(1),

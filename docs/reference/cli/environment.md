@@ -12,7 +12,7 @@ These variables configure the `click` launcher and the
 ### `CLICK_HOME`
 
 Set `CLICK_HOME=DIR` to keep the launcher, installed versions, and the global
-default under `DIR`. When it is unset or empty, Click uses `.click` under
+default under `DIR`. Use an absolute installation directory outside the checkout. When it is unset or empty, Click uses `.click` under
 `HOME`, or under `USERPROFILE` when `HOME` is unset. The installers read the
 same variable.
 
@@ -39,15 +39,16 @@ releases, and resolve `latest`, from that GitHub repository instead of
 
 ### `CLICK_CHARON`
 
-`click capture` reads `CLICK_CHARON=PATH` when it prepares a Rust unit of a
-project ([Project units](capture.md#project-units)): the pinned `charon`
-executable, with `charon-driver` beside it. `click verify` also honors this
+`CLICK_CHARON=PATH` is a development override for the installed Rust frontend.
+Use an absolute path. The development toolchain also requires absolute search directories in `PATH` and absolute home directories. It selects a bundle directory or the pinned `charon` executable with
+`charon-driver` beside it. Without it, `click capture` uses the bundle installed
+by [`click add rust`](versions.md#languages). `click verify` also honors this
 override when refreshing Rust captures. `click verify --locked` skips extraction.
 
 ### `CLICK_CPP_EXPORTER`
 
 `CLICK_CPP_EXPORTER=PATH` overrides where `click capture` finds the pinned
-C++ exporter when it prepares a C++ unit of a project; it is for development,
+C++ exporter when it prepares a C++ unit of a project. Use an absolute path for development,
 with an exporter built by `scripts/build-cpp-exporter.sh`. Unset, Click uses
 the exporter installed for its own version,
 `$CLICK_HOME/versions/<version>/frontends/cpp/click-cpp-exporter`, which
@@ -108,11 +109,12 @@ fixture, into `DIR`. `scripts/measure-tactic-work.sh` sets it together with
 
 ### `CLICK_OMT_CENSUS`
 
-In a build with the `omt-census` cargo feature, set `CLICK_OMT_CENSUS=DIR` to
-have each process write its count of conversions to the old term format, one
-`count<TAB>kind<TAB>file:line` row per site, to `DIR/omt-<pid>.tsv` at exit.
-`scripts/omt-census.sh` sets it; see
-[Testing Click](../../internals/testing.md#counting-old-format-conversions).
+In a build with the `omt-census` Cargo feature, set `CLICK_OMT_CENSUS=DIR`
+to record the outermost conversions from kernel terms to native carriers.
+At exit a process with recorded conversions writes `DIR/omt-<pid>.tsv`
+with one `count<TAB>kind<TAB>file:line` row per site and kind.
+[Counting native carrier conversions](../../internals/testing.md#counting-native-carrier-conversions)
+explains how `scripts/omt-census.sh` sets this variable and combines the reports.
 
 `scripts/check.sh` and the fixture harnesses also read `CLICK_NIGHTLY`,
 `MDTEST_PARTITION`, `EXAMPLE_PARTITION`, `CLICK_REQUIRE_FRONTENDS`, and

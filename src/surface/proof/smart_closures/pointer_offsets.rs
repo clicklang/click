@@ -20,7 +20,7 @@ impl Index {
     }
     fn literal(self, value: i64) -> E {
         E::ProgramExpression(ProgramExpression::value(match self {
-            Self::Signed => int32(OldMachineTerm::constant(value as u32)),
+            Self::Signed => int32(value as u32),
             Self::Unsigned => crate::kernel::ProgramValue::uint64_literal(value as u64),
         }))
     }
@@ -39,15 +39,6 @@ fn equality(a: E, b: E) -> SyntaxProposition {
         left: a,
         operator: ComparisonOperator::Equal,
         right: b,
-    }
-}
-fn law(name: &str, arguments: Vec<E>, premises: Vec<SyntaxProposition>) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
     }
 }
 #[derive(Clone)]
@@ -137,7 +128,15 @@ fn chain(input: &Proof<'_>, expression: &E) -> Option<Chain> {
     }
     indices.reverse();
     Some(Chain {
-        original: expression.clone(),
+        // This addition produces a pointer. Spell it as a surface sum
+        // so the C arithmetic printer cannot cast it to the index type.
+        original: match expression {
+            E::ProgramExpression(ProgramExpression::Add(a, b)) => add(
+                E::ProgramExpression((**a).clone()),
+                E::ProgramExpression((**b).clone()),
+            ),
+            _ => expression.clone(),
+        },
         base,
         indices,
     })
@@ -186,10 +185,7 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
     fn known(&mut self, proposition: SyntaxProposition) -> Result<(), ClickError> {
-        self.apply(super::super::wide_arithmetic::have(
-            proposition.clone(),
-            vec![ProofStep::CloseByFact],
-        ))?;
+        self.apply(have(proposition.clone(), vec![ProofStep::CloseByFact]))?;
         self.sources.push(proposition);
         Ok(())
     }
@@ -234,7 +230,7 @@ impl<'a> Emitter<'a> {
             },
         };
         self.arithmetic(guard.clone())?;
-        self.apply(law(
+        self.apply(integer_application(
             &format!("{}_add_to_integer", kind.name()),
             vec![left.clone(), right.clone()],
             vec![guard.clone()],
@@ -251,11 +247,19 @@ impl<'a> Emitter<'a> {
                 .proof
                 .step_error("pointer index source depth bound reached"));
         }
-        if let E::Add(a, b) = index {
-            self.prepare_index(a, kind, depth + 1)?;
-            self.prepare_index(b, kind, depth + 1)?;
-            self.index_sum(a.as_ref().clone(), b.as_ref().clone(), kind)?;
-        }
+        // A written index can arrive as a program expression after the
+        // pointer operands are elaborated. Its sum needs the same bounds.
+        let (a, b) = match index {
+            E::Add(a, b) => (a.as_ref().clone(), b.as_ref().clone()),
+            E::ProgramExpression(ProgramExpression::Add(a, b)) => (
+                E::ProgramExpression((**a).clone()),
+                E::ProgramExpression((**b).clone()),
+            ),
+            _ => return Ok(()),
+        };
+        self.prepare_index(&a, kind, depth + 1)?;
+        self.prepare_index(&b, kind, depth + 1)?;
+        self.index_sum(a, b, kind)?;
         Ok(())
     }
     fn normalize(&mut self, chain: &Chain, kind: Index) -> Result<E, ClickError> {
@@ -287,7 +291,7 @@ impl<'a> Emitter<'a> {
         };
         for next in &indices[1..] {
             let (sum, guard) = self.index_sum(index.clone(), next.clone(), kind)?;
-            self.apply(law(
+            self.apply(integer_application(
                 &format!("{}_pointer_add_associate_{}", self.pointee, kind.name()),
                 vec![chain.base.clone(), index.clone(), next.clone()],
                 vec![guard],
@@ -315,7 +319,7 @@ fn is_pointer_equation(goal: &Proposition) -> bool {
         || view.pointer_offsets().is_some()
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Ambient discovery selects bounded connected premises; replay keeps the
     /// identical selected-source emitter used by deduce.
     pub(in crate::surface::proof) fn try_pointer_translation_closure(
@@ -329,11 +333,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !is_pointer_equation(goal) {
             return Ok(None);
         }
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
             right,
-        }) = input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
@@ -341,7 +346,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         if ![&a, &b].into_iter().any(|c| {
-            c.indices.len() > 1 || c.indices.iter().any(|index| matches!(index, E::Add(..)))
+            c.indices.len() > 1
+                || c.indices.iter().any(|index| {
+                    matches!(
+                        index,
+                        E::Add(..) | E::ProgramExpression(ProgramExpression::Add(..))
+                    )
+                })
         }) {
             return Ok(None);
         }
@@ -375,11 +386,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !input.goal().is_some_and(is_pointer_equation) {
             return Ok(None);
         }
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::Equal,
             right,
-        }) = input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
@@ -538,7 +550,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     emitter.arithmetic(delta.clone())?;
                     let mut premises = vec![relation, delta];
                     premises.extend(emitter.sources.clone());
-                    emitter.apply(law(
+                    emitter.apply(integer_application(
                         &format!("{}_pointer_translate_{}", emitter.pointee, kind.name()),
                         vec![
                             left.base.clone(),
@@ -580,6 +592,22 @@ mod tests {
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|e| panic!("{}\n{expanded}", e.message()));
     }
+    #[test]
+    fn pointer_offsets_close_rewritten_numeric_object_address_equality() {
+        let source = r#"
+theorem rewritten_pointer_add_associate(p: uint8*, q: uint8*, i: uint64, j: uint64) {
+    requires q == p + i;
+    requires i <= 100u64;
+    requires j <= 100u64;
+    ensures q + j == p + (i + j) by {
+        rewrite(q, p + i);
+        deduce(i <= 100u64, j <= 100u64);
+    }
+}
+"#;
+        replay(source);
+    }
+
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: scalar pointer offset laws and strict expansion replay"]

@@ -1,7 +1,7 @@
 # Checked transport composes with same-state load congruence
 
 The store writes `p[k]`. The element-separation law uses `i != k` to prove that
-the store misses `p[i]`, and `preserve` checks that the read keeps its entry
+the store misses `p[i]`, and `close()` checks that the read keeps its entry
 value. The next `have` rewrites the current index from `j` to `i` using
 `i == j`, then closes with the saved read equality. The implicit proof tail
 closes the postcondition and returns ownership of the array.
@@ -35,7 +35,7 @@ void write_other(int32 p[], int32 n, int32 i, int32 j, int32 k) {
         have separate(statement(0).footprint, memory(p[i])) by {
             deduce(separate(memory(p[k]), memory(p[i])));
         }
-        preserve(memory(p[i]), statement(0));
+        close();
     }
     have p[j] == at(statement(0).entry, p[i]) by {
         rewrite(j, i);

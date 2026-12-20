@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn int32_match_comparison_keeps_shared_constructor_payloads() {
@@ -18,13 +19,9 @@ fn int32_match_comparison_keeps_shared_constructor_payloads() {
                 [field.clone(), field],
             );
         }
-        let constructor = crate::kernel::KernelConstructor {
-            algebraic_type: ty,
-            variant: "Some".into(),
-            fields: vec![field],
-        }
-        .into_term();
-        let matched = KernelMatch::new(
+        let constructor =
+            crate::kernel::KernelConstructor::fixture(ty, "Some".into(), vec![field]).into_term();
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             constructor,
             vec![
@@ -32,15 +29,17 @@ fn int32_match_comparison_keeps_shared_constructor_payloads() {
                     &mut KernelTermImport::default(),
                     "None",
                     &[],
-                    KernelTermImport::default()
-                        .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(7)),
+                    roots::int32_literal(7),
                     &Default::default(),
                 ),
                 KernelMatchArm::import(
                     &mut KernelTermImport::default(),
                     "Some",
                     &[AlgebraicValue::Program(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(999764)),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(999764),
+                        ),
                     ))],
                     KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999764)),
                     &Default::default(),
@@ -148,19 +147,10 @@ fn algebraic_integer_match_scales_with_nested_depth() {
         fields: vec![AlgebraicValueType::Integer],
     }]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Box".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Box".into(),
-                arguments: vec![],
-            },
-            variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Box".into(), vec![]),
+        variants,
+    );
     let mut previous = None;
     for depth in [8, 16, 32, 64] {
         let mut expression = SpecAlgebraicExpression {
@@ -314,8 +304,11 @@ fn nested_algebraic_calls_retain_shared_arguments_with_linear_work() {
             expression = SpecAlgebraicExpression {
                 algebraic_type: ty.clone(),
                 node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-                    name: "nested_algebraic_call".into(),
-                    arguments: vec![SpecPureFunctionArgument::Algebraic(expression)],
+                    call: crate::kernel::SpecPureCall::fixture(
+                        "nested_algebraic_call".into(),
+                        crate::kernel::KernelType::Algebraic(ty.clone()),
+                        vec![SpecPureFunctionArgument::Algebraic(expression)],
+                    ),
                 },
             };
         }
@@ -400,7 +393,7 @@ fn nested_algebraic_conditionals_retain_branches_with_linear_work() {
             panic!("retained conditional")
         };
         for _ in 0..size {
-            let KernelTermNode::AlgebraicIf { arguments } = root.node() else {
+            let KernelTermNode::If { arguments } = root.node() else {
                 panic!("nested conditional")
             };
             root = arguments[1].clone();
@@ -426,12 +419,9 @@ fn algebraic_constructor_handoffs_do_not_export_growing_fields() {
                 [field.clone(), field],
             );
         }
-        let root = crate::kernel::KernelConstructor {
-            algebraic_type: inner.clone(),
-            variant: "Some".into(),
-            fields: vec![field],
-        }
-        .into_term();
+        let root =
+            crate::kernel::KernelConstructor::fixture(inner.clone(), "Some".into(), vec![field])
+                .into_term();
         let mut values = crate::persistent::PersistentMap::default();
         values.insert("seed".into(), root.clone());
         let expression = SpecAlgebraicExpression {
@@ -489,8 +479,8 @@ fn algebraic_proposition_handoffs_keep_growing_scrutinees_without_export() {
         let guard = KernelTerm::variable(KernelType::Bool, Variable(998_311));
         let mut shared = plain.clone();
         for _ in 0..size {
-            shared =
-                KernelTerm::algebraic_if_raw(ty.clone(), [guard.clone(), shared.clone(), shared]);
+            shared = KernelTerm::written_conditional([guard.clone(), shared.clone(), shared])
+                .expect("typed algebraic arms");
         }
         let state = ExecutionState::new();
         let mut values = crate::persistent::PersistentMap::default();
@@ -559,7 +549,7 @@ fn algebraic_proposition_handoffs_keep_growing_scrutinees_without_export() {
                 &mut SpecEvaluation::logical(&mut execution),
             )
             .unwrap();
-            assert_eq!(cases.len(), ty.variants.len());
+            assert_eq!(cases.len(), ty.variants().len());
             for case in cases {
                 assert_eq!(case.facts.len(), 1);
                 let fact = &case.facts[0];
@@ -577,5 +567,54 @@ fn algebraic_proposition_handoffs_keep_growing_scrutinees_without_export() {
         assert_eq!(KernelTermExport::algebraic_export_count(), exports);
         assert!(!shared.has_cached_native_argument());
         assert!(work <= 24 * size + 512, "size={size} work={work}");
+    }
+}
+
+#[test]
+fn a_single_constructor_path_consumes_each_field_once() {
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = AlgebraicType::single(
+            "Row".into(),
+            vec![],
+            vec![AlgebraicVariantType {
+                name: "Row".into(),
+                fields: vec![AlgebraicValueType::Integer; count],
+            }]
+            .into(),
+        )
+        .unwrap();
+        let field = SpecAlgebraicValue::Integer(SpecIntegerExpression::Term(
+            IntegerTerm::constant_i64(7).into(),
+        ));
+        let expression = SpecAlgebraicExpression {
+            algebraic_type: ty,
+            node: SpecAlgebraicExpressionNode::Constructor {
+                variant: "Row".into(),
+                fields: vec![field; count],
+            },
+        };
+        let state = ExecutionState::new();
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            evaluate_spec_algebraic_at_state_with_bindings_in(
+                SpecScope::unbound(&state, None),
+                &expression,
+                &PureFactContext::new(),
+                &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
+            )
+            .unwrap()
+        });
+        assert_eq!(paths.len(), 1);
+        let KernelTermNode::Constructor(value) = paths[0].value.root().node() else {
+            panic!("expected retained row");
+        };
+        assert_eq!(value.fields.len(), count);
+        assert!(value.fields.iter().all(|field| field == &value.fields[0]));
+        assert!(work >= count);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 5 * pair[0], "{samples:?}");
     }
 }

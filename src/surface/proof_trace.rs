@@ -132,6 +132,7 @@ pub(super) struct TraceBranch {
     pub arms: [(BranchId, Vec<TraceFact>); 2],
 }
 
+#[cfg_attr(test, derive(Default))]
 pub(super) struct TraceStep {
     pub header: String,
     pub source_tactic_path: Option<Vec<usize>>,
@@ -1317,7 +1318,8 @@ fn trace_text(text: &str, max_bytes: usize) -> String {
 mod tests {
     use super::*;
     use crate::kernel::StoredConditionTerm;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn a_recorded_node_keeps_its_address_after_the_candidate_is_dropped() {
@@ -1340,7 +1342,7 @@ mod tests {
         });
     }
 
-    use crate::kernel::{Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory};
+    use crate::kernel::{Address, AddressBase, AddressOffset, SymbolicMemory};
 
     #[test]
     fn pointer_trace_definitions_keep_equal_memory_reads_at_their_own_points() {
@@ -1582,15 +1584,16 @@ mod tests {
             .store(pointer.clone(), ProgramValue::uint64_literal(9));
         let fact = |memory| {
             Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    &crate::kernel::OldMachineTerm::read_named(
+                    &t::machine_read(
+                        MachineIntegerType::Int64,
                         crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         pointer.clone(),
                         LoadKind::Bits64,
                     ),
-                    &OldMachineTerm::uint64_constant(3),
+                    &t::int64_literal(3),
                 ),
                 true,
             )
@@ -1658,7 +1661,7 @@ mod tests {
             point: Default::default(),
             memory,
             base: Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         }
     }
@@ -1672,8 +1675,6 @@ mod tests {
                 1,
                 TraceStep {
                     header: "\n    source tactic 0: step".into(),
-                    source_tactic_path: None,
-                    call_source: None,
                     facts: vec![
                         TraceFact {
                             kernel: loadable_at(first.clone()),
@@ -1682,11 +1683,6 @@ mod tests {
                             kernel: loadable_at(second.clone()),
                         },
                     ],
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
                     transport: Some([
                         TraceFact {
                             kernel: loadable_at(first.clone()),
@@ -1695,11 +1691,7 @@ mod tests {
                             kernel: loadable_at(second.clone()),
                         },
                     ]),
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             let mut labels = MemoryStateLabels::default();
@@ -1741,7 +1733,10 @@ mod tests {
                 crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt32,
-                        OldMachineTerm::var(Variable(981_702)),
+                        crate::kernel::MachineOperandView::Shared(&t::machine_variable(
+                            MachineIntegerType::UInt32,
+                            Variable(981_702),
+                        )),
                     )
                     .unwrap(),
                     IntegerTerm::constant_i64(17),
@@ -1766,20 +1761,7 @@ mod tests {
         with_proof_trace("f", || {
             let step = |header| TraceStep {
                 header,
-                source_tactic_path: None,
-                call_source: None,
-                facts: Vec::new(),
-                more_facts: 0,
-                frontier: None,
-                load: None,
-                read_equalities: Vec::new(),
-                read_context_changed: false,
-                transport: None,
-                resources: Vec::new(),
-                more_resources: 0,
-                origin: None,
-                chosen: None,
-                forgotten_cells: Vec::new(),
+                ..Default::default()
             };
             record(1, step("\n    source tactic 0: step".into()));
             record(3, step("\n    have body tactic 0: normalize".into()));
@@ -1822,27 +1804,11 @@ mod tests {
     fn trace_omits_generated_load_binding_beside_surface_branch_fact() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let variable =
-            crate::kernel::load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                pointer.clone(),
-                crate::kernel::LoadKind::Int32,
-            ))
-            .unwrap()
-            .0;
-        let defining = Proposition::condition_is(
-            raw_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                &OldMachineTerm::var(variable),
-                &crate::kernel::OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&memory),
-                    pointer,
-                    crate::kernel::LoadKind::Int32,
-                ),
-            ),
-            true,
-        );
+        use crate::kernel::test_terms::{int32_read, int32_var, name_integer_read, root_condition};
+        let read = int32_read(crate::kernel::ProgramPoint::at(&memory), pointer);
+        let (variable, _) = name_integer_read(&read);
+        let defining =
+            Proposition::condition_is(root_condition::int32_equal(int32_var(variable), read), true);
         let mut output = String::new();
         append_added_facts(
             &mut output,
@@ -1866,20 +1832,7 @@ mod tests {
         with_proof_trace("f", || {
             let step = |name: &str| TraceStep {
                 header: format!("source tactic: {name}"),
-                source_tactic_path: None,
-                call_source: None,
-                facts: Vec::new(),
-                more_facts: 0,
-                frontier: None,
-                load: None,
-                read_equalities: Vec::new(),
-                read_context_changed: false,
-                transport: None,
-                resources: Vec::new(),
-                more_resources: 0,
-                origin: None,
-                chosen: None,
-                forgotten_cells: Vec::new(),
+                ..Default::default()
             };
             record(2, step("then step"));
             record(3, step("else step"));
@@ -1988,19 +1941,8 @@ mod tests {
                 TraceStep {
                     header: "source tactic 2: have x == x".into(),
                     source_tactic_path: Some(vec![2]),
-                    call_source: None,
                     facts: vec![TraceFact { kernel: fact }],
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
-                    transport: None,
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             record(
@@ -2008,19 +1950,7 @@ mod tests {
                 TraceStep {
                     header: "have body tactic 1: normalize()".into(),
                     source_tactic_path: Some(vec![2, 1]),
-                    call_source: None,
-                    facts: Vec::new(),
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
-                    transport: None,
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             record_body(
@@ -2080,20 +2010,7 @@ mod tests {
         with_proof_trace("f", || {
             let step = |header| TraceStep {
                 header,
-                source_tactic_path: None,
-                call_source: None,
-                facts: Vec::new(),
-                more_facts: 0,
-                frontier: None,
-                load: None,
-                read_equalities: Vec::new(),
-                read_context_changed: false,
-                transport: None,
-                resources: Vec::new(),
-                more_resources: 0,
-                origin: None,
-                chosen: None,
-                forgotten_cells: Vec::new(),
+                ..Default::default()
             };
             record(
                 1,

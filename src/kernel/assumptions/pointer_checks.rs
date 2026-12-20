@@ -14,7 +14,7 @@ pub(super) struct Origins<'a, A, W> {
     pub(super) bounds: Option<(&'a A, &'a W)>,
     pub(super) known: bool,
 }
-impl<'a> Origins<'a, Address, OldMachineTerm> {
+impl<'a> Origins<'a, Address, KernelTerm> {
     pub(super) fn native(value: &'a Pointer) -> Self {
         Self {
             provenance: value.provenance(),
@@ -43,7 +43,7 @@ pub(super) trait OriginChecks<A, W> {
     fn width(&self, a: &W, b: &W) -> bool;
     fn opaque_is_root(&self, a: &A) -> bool;
 }
-impl OriginChecks<Address, OldMachineTerm> for PureFactContext {
+impl OriginChecks<Address, KernelTerm> for PureFactContext {
     fn provenance(&self, a: &Address, b: &Address) -> bool {
         self.provenance_equal(a, b)
     }
@@ -53,7 +53,7 @@ impl OriginChecks<Address, OldMachineTerm> for PureFactContext {
     fn address(&self, a: &Address, b: &Address) -> bool {
         self.equality_graph.are_equal(a, b)
     }
-    fn width(&self, a: &OldMachineTerm, b: &OldMachineTerm) -> bool {
+    fn width(&self, a: &KernelTerm, b: &KernelTerm) -> bool {
         a == b
     }
     fn opaque_is_root(&self, a: &Address) -> bool {
@@ -216,7 +216,7 @@ mod tests {
     struct Selected<'a> {
         facts: &'a PureFactContext,
         addresses: HashMap<SharedAddress, Address>,
-        widths: HashMap<KernelTerm, OldMachineTerm>,
+        widths: HashMap<KernelTerm, KernelTerm>,
     }
     impl<'a> Selected<'a> {
         fn new(facts: &'a PureFactContext, values: &[(&Pointer, &SharedPointer)]) -> Self {
@@ -272,16 +272,11 @@ mod tests {
             cell.clone(),
             crate::kernel::test_terms::int32_literal_value(9),
         );
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let make = |memory| {
-                let value = SharedMachineIntegerTerm::index(
+                let value = SharedMachineIntegerTerm::from_shared(
                     format,
-                    OldMachineTerm::read_named(
+                    crate::kernel::WrittenMachineRead::named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         Box::new(cell.clone()),
                         if matches!(
@@ -292,8 +287,10 @@ mod tests {
                         } else {
                             LoadKind::Bits64
                         },
-                    ),
-                );
+                    )
+                    .producer(format),
+                )
+                .unwrap();
                 Address::new(
                     AddressBase::Concrete("shared-check-base".into()),
                     if matches!(
@@ -352,10 +349,7 @@ mod tests {
         let make = |start, width| {
             Pointer::new(a.clone(), ProgramType::Int32.ptr())
                 .with_provenance(provenance.clone())
-                .with_bounds(Some(SubobjectBounds::new(
-                    start,
-                    OldMachineTerm::constant(width),
-                )))
+                .with_bounds(Some(SubobjectBounds::constant(start, width)))
         };
         let left = make(a.clone(), 4);
         let right = make(b.clone(), 4);
@@ -397,11 +391,10 @@ mod tests {
         );
         let base = Address::new(AddressBase::Heap(1012101), AddressOffset::constant(0));
         let stored = Pointer::new(base.clone(), ProgramType::Int32.ptr());
-        let bounded = stored.clone().with_bounds(Some(SubobjectBounds::new(
-            base.clone(),
-            OldMachineTerm::constant(4),
-        )));
-        let held = MemoryRange::new(base.clone(), 0u32.into(), 8u32.into());
+        let bounded = stored
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(base.clone(), 4)));
+        let held = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 8);
         let before = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_equal(&read.address().clone(), &base),
             true,

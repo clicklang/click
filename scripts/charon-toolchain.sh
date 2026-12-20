@@ -12,6 +12,11 @@ print(profile["toolchain"])
 print(profile["compiler_commit"])
 PYPROFILE
 )
+# Charon runs natively, including when rustc checks a different target.
 CHARON_TARGET=x86_64-unknown-linux-gnu
-CHARON_SYSROOT="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$CHARON_TOOLCHAIN-$CHARON_TARGET"
-CHARON_UPDATE_HASH="${RUSTUP_HOME:-$HOME/.rustup}/update-hashes/$CHARON_TOOLCHAIN-$CHARON_TARGET"
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) CHARON_HOST=aarch64-apple-darwin ;;
+    *) CHARON_HOST=x86_64-unknown-linux-gnu ;;
+esac
+CHARON_SYSROOT="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$CHARON_TOOLCHAIN-$CHARON_HOST"
+CHARON_UPDATE_HASH="${RUSTUP_HOME:-$HOME/.rustup}/update-hashes/$CHARON_TOOLCHAIN-$CHARON_HOST"

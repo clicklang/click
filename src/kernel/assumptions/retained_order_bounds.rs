@@ -16,7 +16,7 @@ type BoundSources = PersistentMap<Proposition, [StoredMachineTerm; 2]>;
 pub(super) fn order_view<'a>(
     condition: impl Into<BooleanOperandView<'a>>,
     truth: bool,
-) -> Option<NativeComparisonView<'a>> {
+) -> Option<NativeComparisonView> {
     let condition = condition.into();
     let view = comparison_field_view(condition, truth)?;
     let view = if condition.is_integer_comparison() {
@@ -85,12 +85,41 @@ pub(in crate::kernel) struct OrderBoundIndex {
     endpoints: PersistentMap<Key, Bounds>,
 }
 impl OrderBoundIndex {
-    pub(in crate::kernel) fn get(&self, term: &OldMachineTerm) -> Option<&Bounds> {
-        self.get_operand(V::Old(term))
-    }
     pub(in crate::kernel) fn get_operand(&self, term: V<'_>) -> Option<&Bounds> {
         self.endpoints.get(&Key::for_format(self.format?, term))
     }
+    /// Unlike search_bounds, canonicalize shared arithmetic containing reads too.
+    pub(super) fn bound_views<'a>(
+        &'a self,
+        format: MachineIntegerType,
+        term: V<'_>,
+    ) -> impl Iterator<Item = (V<'a>, V<'a>, bool, bool)> + use<'a> {
+        let direct = self.get_operand(term);
+        let key = Key::for_format(format, term);
+        let canonical = Key::canonical(format, term);
+        let alias = (canonical != key)
+            .then(|| self.get_operand(canonical.operand_view()))
+            .flatten();
+        direct
+            .into_iter()
+            .chain(alias)
+            .flat_map(Bounds::operand_keys)
+    }
+
+    /// Search the cited spelling first. A written operand may also name a
+    /// selected read indexed by `adjust`. Visit each distinct bucket once.
+    pub(super) fn search_bounds(&self, term: V<'_>) -> impl Iterator<Item = &Bounds> {
+        self.format.into_iter().flat_map(move |format| {
+            let key = Key::for_format(format, term);
+            let alias = match term {
+                V::Shared(_) => None,
+            };
+            std::iter::once(key)
+                .chain(alias)
+                .filter_map(|key| self.endpoints.get(&key))
+        })
+    }
+
     /// The bounds filed under a key built for `format`, without rebuilding
     /// it from a view. `None` when this index holds another format.
     pub(in crate::kernel) fn get_key(
@@ -124,24 +153,17 @@ impl OrderBoundIndex {
     pub(in crate::kernel) fn shares_root_with(&self, other: &Self) -> bool {
         self.format == other.format && self.endpoints.shares_root_with(&other.endpoints)
     }
-    pub(super) fn adjust(&mut self, view: &NativeComparisonView<'_>, source: &Proposition) {
+    pub(super) fn adjust(&mut self, view: &NativeComparisonView, source: &Proposition) {
         self.format = Some(view.format);
         let [left, right] = view
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let [written_left, written_right] = view.operands.each_ref().map(|operand| {
-            if let ComparisonOperand::Observation(observation) = operand
-                && let Some(root) = observation.written_root()
-            {
-                return StoredMachineTerm::from_root(root.clone()).expect("order operand");
+        let [written_left, written_right] = view.operands.each_ref().map(|operand| match operand {
+            ComparisonOperand::Observation(observation) => {
+                StoredMachineTerm::from_root(observation.producer().clone()).expect("order operand")
             }
-            match operand.operand_view() {
-                V::Shared(root) => {
-                    StoredMachineTerm::from_root(root.clone()).expect("order operand")
-                }
-                V::Old(word) => StoredMachineTerm::new(view.format, word.clone()),
-            }
+            ComparisonOperand::Stored(producer) => producer.clone(),
         });
         let strict = view.relation == Relation::Less;
         let written_signed = matches!(source, Proposition::ConditionIs(condition, true)
@@ -246,36 +268,42 @@ fn equal_order_bound_keys_keep_each_branch_admitted_read() {
             .program_point();
         let address = Address::symbolic(Variable(9182));
         let format = MachineIntegerType::Int32;
-        let right = OldMachineTerm::var(Variable(9183));
+        let right = StoredMachineTerm::variable(format, Variable(9183));
         let read = |exact| {
             let selected = if exact {
                 point.clone().for_exact_read()
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            OldMachineTerm::read_named(selected, address.clone(), LoadKind::Int32)
+            StoredMachineTerm::from_root(crate::kernel::test_terms::read_root(
+                format,
+                selected,
+                address.clone(),
+                LoadKind::Int32,
+            ))
+            .unwrap()
         };
         let [first, second] = [exact_first, !exact_first].map(read);
-        assert_eq!(first, second);
-        let source = |left| {
+        assert_ne!(first.operand_root(), second.operand_root());
+        assert_eq!(
+            crate::kernel::machine_operand_syntax_cmp(first.operand_view(), second.operand_view()),
+            std::cmp::Ordering::Equal,
+        );
+        let source = |left: &StoredMachineTerm| {
             Proposition::condition_is(
-                StoredConditionTerm::written_machine_comparison(
-                    format,
-                    CompareRelation::LessThan,
-                    [V::Old(left), V::Old(&right)],
-                ),
+                left.compare(CompareRelation::LessThan, &right).unwrap(),
                 true,
             )
         };
         let [first_source, second_source] = [&first, &second].map(source);
-        let adjust = |index: &mut OrderBoundIndex, left, source| {
+        let adjust = |index: &mut OrderBoundIndex, left: &StoredMachineTerm, source| {
             index.adjust(
                 &NativeComparisonView {
                     format,
                     relation: Relation::Less,
                     operands: [
-                        ComparisonOperand::Written(left),
-                        ComparisonOperand::Written(&right),
+                        ComparisonOperand::Stored(left.clone()),
+                        ComparisonOperand::Stored(right.clone()),
                     ],
                 },
                 source,
@@ -286,7 +314,13 @@ fn equal_order_bound_keys_keep_each_branch_admitted_read() {
         let mut sibling = OrderBoundIndex::default();
         adjust(&mut sibling, &second, &second_source);
         for (index, expected) in [(&sibling, !exact_first), (&original, exact_first)] {
-            let bound = index.get(&second).expect("equal bound endpoint");
+            let bound = index
+                .get_operand(second.operand_view())
+                .expect("equal bound endpoint");
+            assert!(std::ptr::eq(
+                index.search_bounds(second.operand_view()).next().unwrap(),
+                bound
+            ));
             let (left, _, strict, forward, premise) =
                 bound.sourced_operands().next().expect("admitted bound");
             assert!(strict && forward);
@@ -297,7 +331,7 @@ fn equal_order_bound_keys_keep_each_branch_admitted_read() {
             assert!(std::ptr::eq(
                 premise,
                 index
-                    .exact_source(V::Old(&first), V::Old(&right), true)
+                    .exact_source(first.operand_view(), right.operand_view(), true)
                     .unwrap(),
             ));
         }

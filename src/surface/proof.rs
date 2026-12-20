@@ -4,12 +4,15 @@ use super::*;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::constant_u32;
 use crate::kernel::{ExecutionFactSource, ExecutionFacts, StoredExecutionValue};
 use crate::surface::proof::driver::DriveProof as _;
 use std::sync::Arc;
+
+/// Discovery over a borrowed Surface proof. Keep these adapters separate
+/// from explicit operations and from discovery over kernel facts. Both
+/// ProofSearch types are tracked by the same build-time search inventory.
+pub(super) struct ProofSearch<'a>(std::marker::PhantomData<&'a Proof<'a>>);
 
 mod attempt;
 #[path = "proof/driver/claims.rs"]
@@ -43,8 +46,8 @@ mod proof_object;
 pub use proof_object::without_implicit_solve;
 #[cfg(test)]
 pub(in crate::surface) use proof_object::{
-    count_checked_execution_interface_joins, count_checked_expanded_execution_ifs,
-    count_finalization_view_constructions, join_arm_effect_facts,
+    count_checked_execution_interface_joins, count_finalization_view_constructions,
+    join_arm_effect_facts,
 };
 mod checked_drivers;
 mod execution_state;
@@ -83,10 +86,9 @@ use crate::kernel::proof::{
 pub(in crate::surface) use crate::kernel::proof::{
     MemoryErasedPropositionKey, memory_erased_proposition_key,
 };
-use claim_proofs::finish_ordered_proof;
 pub(super) use claim_proofs::{
-    finish_contract_body_root, prove_claim_by_tactics, prove_claims_by_grouped_script,
-    prove_claims_by_implicit_tail,
+    TacticTarget, finish_contract_body_root, prove_claims_by_grouped_script,
+    prove_claims_by_implicit_tail, prove_claims_by_tactics,
 };
 pub(in crate::surface) use cursor_execution::surface_program_point_selector;
 #[cfg(test)]
@@ -138,12 +140,10 @@ use surface_certificates::*;
 pub(in crate::surface) use surface_synthesis::raise_program_slice_operation;
 #[cfg(test)]
 pub(super) use surface_synthesis::synthesize_surface_proposition_at_entry_and_post;
+use surface_synthesis::synthesize_surface_proposition_with_bound_variable_names;
 #[cfg(test)]
 use surface_synthesis::{SURFACE_SYNTHESIS_DEPTH_LIMIT, bitvector_term_is_load_free};
 pub(super) use surface_synthesis::{callback_source_name, synthesize_surface_proposition};
-use surface_synthesis::{
-    synthesize_surface_machine_expression, synthesize_surface_proposition_with_bound_variable_names,
-};
 use theorem_application::*;
 use timing::TacticTiming;
 pub(super) use timing::{SourceSiteKind, source_site_kind};
@@ -216,43 +216,33 @@ pub(in crate::surface) fn normalizes_context_free(goal: &Proposition) -> bool {
 #[cfg(test)]
 mod certificate_tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     #[test]
     fn local_index_surface_candidates_reject_nested_loads() {
         let pointer = Address::new("data".into(), AddressOffset::constant(0));
-        let load = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-            Box::new(pointer),
-            crate::kernel::LoadKind::Int32,
+        let load = t::int32_read(
+            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())),
+            pointer,
         );
-
-        assert!(bitvector_term_is_load_free(&binary_node!(
-            Int32,
-            Add,
-            OldMachineTerm::var(Variable(1)),
-            OldMachineTerm::constant(1),
-        )));
-        assert!(!bitvector_term_is_load_free(&binary_node!(
-            Int32,
-            Add,
-            load,
-            OldMachineTerm::constant(1),
-        )));
+        let index = |base| t::int32_add(base, t::int32_literal(1));
+        assert!(bitvector_term_is_load_free(&index(t::int32_variable(1))));
+        assert!(!bitvector_term_is_load_free(&index(load)));
     }
 
     #[test]
     fn surface_synthesis_rejects_too_deep_terms_with_a_bounded_reason() {
-        let mut term = OldMachineTerm::var(Variable(1));
+        let mut term = t::int32_variable(1);
         for _ in 0..=SURFACE_SYNTHESIS_DEPTH_LIMIT {
-            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
+            term = t::int32_add(term, t::int32_literal(1));
         }
         let proposition = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &term,
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
             ),
             true,
         );
@@ -272,9 +262,7 @@ mod certificate_tests {
         let mut surface = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramBinding("value".to_string()),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(0),
-            ))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
         };
         for _ in 0..=PROGRAM_POINT_ANNOTATION_DEPTH_LIMIT {
             surface = SyntaxProposition::Not(Box::new(surface));
@@ -293,70 +281,22 @@ mod certificate_tests {
     }
 
     fn linear_tactic_coordinates(node: &InternalProofNode) -> Vec<(usize, usize)> {
-        match node {
-            InternalProofNode::Match {
-                arms, continuation, ..
-            } => {
-                let mut coordinates = arms
-                    .iter()
-                    .flat_map(linear_tactic_coordinates)
-                    .collect::<Vec<_>>();
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
+        let mut coordinates = Vec::new();
+        let mut current = Some(node);
+        while let Some(node) = current {
+            if let InternalProofNode::Linear { tactics, .. } = node {
+                coordinates.extend(
+                    tactics
+                        .iter()
+                        .map(|tactic| (tactic.index, tactic.source_index)),
+                );
             }
-            // Switch arms are built only after resolving the C switch at the frontier.
-            InternalProofNode::SwitchBranch { continuation, .. } => {
-                linear_tactic_coordinates(continuation)
+            for child in node.nested_regions() {
+                coordinates.extend(linear_tactic_coordinates(child));
             }
-            InternalProofNode::Done => Vec::new(),
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                let mut coordinates = tactics
-                    .iter()
-                    .map(|tactic| (tactic.index, tactic.source_index))
-                    .collect::<Vec<_>>();
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
-            }
-            InternalProofNode::Open {
-                body, continuation, ..
-            } => {
-                let mut coordinates = linear_tactic_coordinates(body);
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
-            }
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                continuation,
-                ..
-            } => {
-                let mut coordinates = linear_tactic_coordinates(then_branch);
-                coordinates.extend(linear_tactic_coordinates(else_branch));
-                coordinates.extend(linear_tactic_coordinates(continuation));
-                coordinates
-            }
+            current = node.continuation().map(ProofContinuation::as_ref);
         }
+        coordinates
     }
 
     #[test]
@@ -368,6 +308,20 @@ mod certificate_tests {
 
         assert_eq!(linear_tactic_coordinates(&source), vec![(0, 0), (1, 1)]);
         assert_eq!(linear_tactic_coordinates(&generated), vec![(0, 7), (1, 7)]);
+    }
+
+    #[test]
+    fn source_lookup_counts_checked_headers_and_limits_only_nested_arms() {
+        let branch = ProofTactic::Branch(ProofBranch {
+            ensuring: None,
+            then_tactics: vec![ProofTactic::Step],
+            else_tactics: vec![ProofTactic::Step],
+        });
+        let proof = build_internal_proof(&[branch, ProofTactic::Step], "lookup").unwrap();
+        assert!(region_contains_source(&proof, 0, 1));
+        assert!(!region_contains_source(&proof, 1, 1));
+        assert!(region_contains_source(&proof, 2, 2));
+        assert!(region_contains_source(&proof, 3, 1));
     }
 
     #[test]
@@ -390,22 +344,13 @@ mod certificate_tests {
             .spawn(move || {
                 let mut proof =
                     build_internal_proof(&tactics, "deep").expect("the chain should build");
-                assert!(internal_proof_contains_source_index(
-                    &proof,
-                    last_source_index
-                ));
+                assert!(region_contains_source(&proof, last_source_index, 2));
                 let copy = proof.clone();
                 detach_generated_suffix_from_source_indices(&mut proof, 0);
-                assert!(!internal_proof_contains_source_index(
-                    &proof,
-                    last_source_index
-                ));
-                assert!(internal_proof_contains_source_index(
-                    &copy,
-                    last_source_index
-                ));
+                assert!(!region_contains_source(&proof, last_source_index, 2));
+                assert!(region_contains_source(&copy, last_source_index, 2));
                 set_generated_proof_source_index(&mut proof, 7);
-                assert!(internal_proof_contains_source_index(&proof, 7));
+                assert!(region_contains_source(&proof, 7, 2));
                 drop(copy);
                 drop(proof);
             })
@@ -438,6 +383,7 @@ mod certificate_tests {
     #[test]
     fn timing_classifies_a_have_with_only_simple_tactics_as_simple() {
         let have = ProofTactic::Have(ProofHave {
+            name: None,
             proposition: SyntaxProposition::Comparison {
                 left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,
@@ -457,10 +403,12 @@ mod certificate_tests {
             right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
         };
         let smart = ProofTactic::Have(ProofHave {
+            name: None,
             proposition: proposition.clone(),
             proof: SourceProof::Tactic(SmartTactic::Solve),
         });
         let structural = ProofTactic::Have(ProofHave {
+            name: None,
             proposition,
             proof: SourceProof::Script(Vec::new()),
         });
@@ -478,6 +426,7 @@ mod certificate_tests {
     #[test]
     fn post_execution_timing_charges_have_as_control() {
         let have = PostExecutionTactic::Have(ProofHave {
+            name: None,
             proposition: SyntaxProposition::Comparison {
                 left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,
@@ -780,6 +729,37 @@ struct IndexedTactic {
     tactic: ProofTactic,
 }
 
+struct ProofContinuation {
+    next: Box<InternalProofNode>,
+}
+impl ProofContinuation {
+    fn end() -> Self {
+        Self::new(InternalProofNode::Done)
+    }
+    fn new(next: InternalProofNode) -> Self {
+        Self {
+            next: Box::new(next),
+        }
+    }
+    fn as_ref(&self) -> &InternalProofNode {
+        &self.next
+    }
+    fn as_mut(&mut self) -> &mut InternalProofNode {
+        &mut self.next
+    }
+}
+impl std::ops::Deref for ProofContinuation {
+    type Target = InternalProofNode;
+    fn deref(&self) -> &Self::Target {
+        &self.next
+    }
+}
+impl std::ops::DerefMut for ProofContinuation {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.next
+    }
+}
+
 enum InternalProofNode {
     Done,
     Match {
@@ -787,18 +767,18 @@ enum InternalProofNode {
         source_index: usize,
         proof_match: Arc<ProofMatch>,
         arms: Vec<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     Linear {
         tactics: Vec<IndexedTactic>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     Open {
         index: usize,
         source_index: usize,
         resource: OpenTarget,
         body: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     If {
         index: usize,
@@ -807,7 +787,7 @@ enum InternalProofNode {
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     /// `cases` on two sides of an available disjunction. A wider `cases`
     /// nests on the left, as `A or B or C` parses: `then_branch` is then
@@ -820,7 +800,7 @@ enum InternalProofNode {
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     Branch {
         index: usize,
@@ -828,13 +808,13 @@ enum InternalProofNode {
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     SwitchBranch {
         index: usize,
         source_index: usize,
         branch: Arc<ProofSwitchBranch>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
     CallOutcomes {
         index: usize,
@@ -843,7 +823,7 @@ enum InternalProofNode {
         payload_bindings: [Option<String>; 2],
         returned_branch: Box<InternalProofNode>,
         threw_branch: Box<InternalProofNode>,
-        continuation: Box<InternalProofNode>,
+        continuation: ProofContinuation,
     },
 }
 
@@ -901,76 +881,21 @@ fn build_generated_certificate_proof(
 }
 
 fn set_generated_proof_source_index(node: &mut InternalProofNode, owning_source_index: usize) {
-    let mut node = node;
-    loop {
-        match node {
-            InternalProofNode::Done => return,
-            InternalProofNode::Match {
-                source_index, arms, ..
-            } => {
-                *source_index = owning_source_index;
-                for arm in arms {
-                    set_generated_proof_source_index(arm, owning_source_index);
-                }
-            }
-            InternalProofNode::SwitchBranch { source_index, .. } => {
-                *source_index = owning_source_index;
-            }
-            InternalProofNode::Linear { tactics, .. } => {
-                for tactic in tactics {
-                    tactic.source_index = owning_source_index;
-                }
-            }
-            InternalProofNode::Open {
-                source_index, body, ..
-            } => {
-                *source_index = owning_source_index;
-                set_generated_proof_source_index(body, owning_source_index);
-            }
-            InternalProofNode::If {
-                source_index,
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Cases {
-                source_index,
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::Branch {
-                source_index,
-                then_branch,
-                else_branch,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                source_index,
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                ..
-            } => {
-                *source_index = owning_source_index;
-                set_generated_proof_source_index(then_branch, owning_source_index);
-                set_generated_proof_source_index(else_branch, owning_source_index);
-            }
-        }
-        node = node
-            .continuation_mut()
-            .expect("only `Done` lacks a continuation");
-    }
+    visit_proof_source_indices(node, &|_, source_index| *source_index = owning_source_index);
 }
 
 fn detach_generated_suffix_from_source_indices(
     node: &mut InternalProofNode,
     first_generated_tactic_index: usize,
 ) {
-    let detach = |index: usize, source_index: &mut usize| {
+    visit_proof_source_indices(node, &|index, source_index| {
         if index >= first_generated_tactic_index {
             *source_index = usize::MAX;
         }
-    };
+    });
+}
+
+fn visit_proof_source_indices(node: &mut InternalProofNode, visit: &impl Fn(usize, &mut usize)) {
     let mut node = node;
     loop {
         match node {
@@ -981,9 +906,9 @@ fn detach_generated_suffix_from_source_indices(
                 arms,
                 ..
             } => {
-                detach(*index, source_index);
+                visit(*index, source_index);
                 for arm in arms {
-                    detach_generated_suffix_from_source_indices(arm, first_generated_tactic_index);
+                    visit_proof_source_indices(arm, visit);
                 }
             }
             InternalProofNode::SwitchBranch {
@@ -991,11 +916,11 @@ fn detach_generated_suffix_from_source_indices(
                 source_index,
                 ..
             } => {
-                detach(*index, source_index);
+                visit(*index, source_index);
             }
             InternalProofNode::Linear { tactics, .. } => {
                 for tactic in tactics {
-                    detach(tactic.index, &mut tactic.source_index);
+                    visit(tactic.index, &mut tactic.source_index);
                 }
             }
             InternalProofNode::Open {
@@ -1004,8 +929,8 @@ fn detach_generated_suffix_from_source_indices(
                 body,
                 ..
             } => {
-                detach(*index, source_index);
-                detach_generated_suffix_from_source_indices(body, first_generated_tactic_index);
+                visit(*index, source_index);
+                visit_proof_source_indices(body, visit);
             }
             InternalProofNode::If {
                 index,
@@ -1035,15 +960,9 @@ fn detach_generated_suffix_from_source_indices(
                 threw_branch: else_branch,
                 ..
             } => {
-                detach(*index, source_index);
-                detach_generated_suffix_from_source_indices(
-                    then_branch,
-                    first_generated_tactic_index,
-                );
-                detach_generated_suffix_from_source_indices(
-                    else_branch,
-                    first_generated_tactic_index,
-                );
+                visit(*index, source_index);
+                visit_proof_source_indices(then_branch, visit);
+                visit_proof_source_indices(else_branch, visit);
             }
         }
         node = node
@@ -1053,7 +972,38 @@ fn detach_generated_suffix_from_source_indices(
 }
 
 impl InternalProofNode {
-    fn continuation(&self) -> Option<&Self> {
+    /// Child regions in source order, excluding the same-depth continuation.
+    /// Switch arms are built later, at the C switch frontier.
+    fn nested_regions(&self) -> impl Iterator<Item = &Self> {
+        let (arms, pair): (&[Self], _) = match self {
+            Self::Match { arms, .. } => (arms, None),
+            Self::Open { body, .. } => (std::slice::from_ref(body.as_ref()), None),
+            Self::If {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | Self::Cases {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | Self::Branch {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | Self::CallOutcomes {
+                returned_branch: then_branch,
+                threw_branch: else_branch,
+                ..
+            } => (&[], Some([then_branch.as_ref(), else_branch.as_ref()])),
+            Self::Done | Self::Linear { .. } | Self::SwitchBranch { .. } => (&[], None),
+        };
+        arms.iter().chain(pair.into_iter().flatten())
+    }
+
+    fn continuation(&self) -> Option<&ProofContinuation> {
         match self {
             Self::Done => None,
             Self::Match { continuation, .. }
@@ -1068,7 +1018,7 @@ impl InternalProofNode {
     }
 
     /// The rest of the proof after this node, or `None` for `Done`.
-    fn continuation_mut(&mut self) -> Option<&mut Box<InternalProofNode>> {
+    fn continuation_mut(&mut self) -> Option<&mut ProofContinuation> {
         match self {
             InternalProofNode::Done => None,
             InternalProofNode::Match { continuation, .. }
@@ -1082,10 +1032,6 @@ impl InternalProofNode {
         }
     }
 }
-
-/// The empty proof, for a driver that holds a borrowed node after consuming
-/// the rest of a script.
-static DONE_PROOF: InternalProofNode = InternalProofNode::Done;
 
 impl Clone for InternalProofNode {
     /// Copies the continuation chain node by node in a loop, as `Drop` frees
@@ -1109,7 +1055,7 @@ impl Clone for InternalProofNode {
                         source_index: *source_index,
                         proof_match: proof_match.clone(),
                         arms: arms.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1119,7 +1065,7 @@ impl Clone for InternalProofNode {
                 } => (
                     InternalProofNode::Linear {
                         tactics: tactics.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1135,7 +1081,7 @@ impl Clone for InternalProofNode {
                         source_index: *source_index,
                         resource: resource.clone(),
                         body: body.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1155,7 +1101,7 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1175,7 +1121,7 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1193,7 +1139,7 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1207,7 +1153,7 @@ impl Clone for InternalProofNode {
                         index: *index,
                         source_index: *source_index,
                         branch: branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1227,7 +1173,7 @@ impl Clone for InternalProofNode {
                         payload_bindings: payload_bindings.clone(),
                         returned_branch: returned_branch.clone(),
                         threw_branch: threw_branch.clone(),
-                        continuation: Box::new(InternalProofNode::Done),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1244,9 +1190,10 @@ impl Clone for InternalProofNode {
 fn link_proof_segments(mut segments: Vec<InternalProofNode>) -> InternalProofNode {
     let mut proof = InternalProofNode::Done;
     while let Some(mut segment) = segments.pop() {
-        **segment
+        let tail = segment
             .continuation_mut()
-            .expect("every segment holds a continuation") = proof;
+            .expect("every segment holds a continuation");
+        *tail.next = proof;
         proof = segment;
     }
     proof
@@ -1297,10 +1244,11 @@ fn build_internal_proof_at(
             })
         else {
             if !tactics.is_empty() {
-                segments.push(InternalProofNode::Linear {
-                    tactics: indexed_linear_tactics(tactics, index_offset, source_index_offset),
-                    continuation: Box::new(InternalProofNode::Done),
-                });
+                segments.push(indexed_linear_tactics(
+                    tactics,
+                    index_offset,
+                    source_index_offset,
+                ));
             }
             break;
         };
@@ -1312,14 +1260,11 @@ fn build_internal_proof_at(
                 .map(source_tactic_width)
                 .sum::<usize>();
         if control_index > 0 {
-            segments.push(InternalProofNode::Linear {
-                tactics: indexed_linear_tactics(
-                    &tactics[..control_index],
-                    index_offset,
-                    source_index_offset,
-                ),
-                continuation: Box::new(InternalProofNode::Done),
-            });
+            segments.push(indexed_linear_tactics(
+                &tactics[..control_index],
+                index_offset,
+                source_index_offset,
+            ));
         }
         let control = match control_tactic {
             ProofTactic::Match(proof_match) => {
@@ -1338,7 +1283,7 @@ fn build_internal_proof_at(
                     source_index,
                     proof_match: proof_match.clone(),
                     arms,
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::If(proof_if) => {
@@ -1358,7 +1303,7 @@ fn build_internal_proof_at(
                         index + 1,
                         source_index + 1 + then_width,
                     )?),
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::Cases(proof_cases) => build_cases_node(
@@ -1385,14 +1330,14 @@ fn build_internal_proof_at(
                         index + 1,
                         source_index + 1 + then_width,
                     )?),
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::SwitchBranch(branch) => InternalProofNode::SwitchBranch {
                 index,
                 source_index,
                 branch: branch.clone(),
-                continuation: Box::new(InternalProofNode::Done),
+                continuation: ProofContinuation::end(),
             },
             ProofTactic::CallOutcomes(outcomes) => {
                 let returned_width = source_tactic_count(&outcomes.returned_tactics);
@@ -1411,7 +1356,7 @@ fn build_internal_proof_at(
                         index + 1,
                         source_index + 1 + returned_width,
                     )?),
-                    continuation: Box::new(InternalProofNode::Done),
+                    continuation: ProofContinuation::end(),
                 }
             }
             ProofTactic::Open(proof_open) => InternalProofNode::Open {
@@ -1423,7 +1368,7 @@ fn build_internal_proof_at(
                     index + 1,
                     source_index + 1,
                 )?),
-                continuation: Box::new(InternalProofNode::Done),
+                continuation: ProofContinuation::end(),
             },
             _ => unreachable!("control-tactic search only returns structured tactics"),
         };
@@ -1487,7 +1432,7 @@ fn build_cases_node(
             index + 1,
             arms_source_start + earlier_width,
         )?),
-        continuation: Box::new(InternalProofNode::Done),
+        continuation: ProofContinuation::end(),
     })
 }
 
@@ -1500,9 +1445,9 @@ fn indexed_linear_tactics(
     tactics: &[ProofTactic],
     index_offset: usize,
     source_index_offset: usize,
-) -> Vec<IndexedTactic> {
+) -> InternalProofNode {
     let mut source_index = source_index_offset;
-    tactics
+    let tactics = tactics
         .iter()
         .cloned()
         .enumerate()
@@ -1524,7 +1469,11 @@ fn indexed_linear_tactics(
             source_index += source_tactic_width(&indexed.tactic);
             indexed
         })
-        .collect()
+        .collect();
+    InternalProofNode::Linear {
+        tactics,
+        continuation: ProofContinuation::end(),
+    }
 }
 
 /// Where synthetic tactics are numbered: far past any source script.
@@ -1555,13 +1504,7 @@ fn source_tactic_width(tactic: &ProofTactic) -> usize {
                 .map(|arm| source_tactic_count(arm.tactics()))
                 .sum::<usize>()
         }
-        ProofTactic::SwitchBranch(branch) => {
-            1 + branch
-                .arms
-                .iter()
-                .map(|arm| source_tactic_count(&arm.tactics))
-                .sum::<usize>()
-        }
+        ProofTactic::SwitchBranch(branch) => switch_branch_width(branch),
         ProofTactic::Branch(proof_branch) => {
             1 + source_tactic_count(&proof_branch.then_tactics)
                 + source_tactic_count(&proof_branch.else_tactics)
@@ -1597,97 +1540,50 @@ fn indexed_tactic_contains_source_index(indexed: &IndexedTactic, wanted: usize) 
                 < source_tactic_count(std::slice::from_ref(&indexed.tactic)))
 }
 
-fn internal_proof_contains_source_index(node: &InternalProofNode, wanted: usize) -> bool {
-    let mut node = node;
-    loop {
-        node = match node {
+fn switch_branch_width(branch: &ProofSwitchBranch) -> usize {
+    1 + branch
+        .arms
+        .iter()
+        .map(|arm| source_tactic_count(&arm.tactics))
+        .sum::<usize>()
+}
+
+/// Expansion may need to locate a selected source in an omitted region.
+/// Only entering a nested body consumes a level of the depth bound.
+fn region_contains_source(mut node: &InternalProofNode, wanted: usize, depth: usize) -> bool {
+    let Some(nested) = depth.checked_sub(1) else {
+        return false;
+    };
+    while let Some(tail) = node.continuation() {
+        let found = match node {
             InternalProofNode::Done => return false,
+            InternalProofNode::Linear { tactics, .. } => tactics
+                .iter()
+                .any(|tactic| indexed_tactic_contains_source_index(tactic, wanted)),
             InternalProofNode::SwitchBranch {
                 source_index,
                 branch,
-                continuation,
                 ..
-            } => {
-                if wanted.checked_sub(*source_index).is_some_and(|offset| {
-                    offset
-                        < 1 + branch
-                            .arms
-                            .iter()
-                            .map(|arm| source_tactic_count(&arm.tactics))
-                            .sum::<usize>()
-                }) {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Match {
-                source_index,
-                arms,
-                continuation,
-                ..
-            } => {
-                if *source_index == wanted
-                    || arms
-                        .iter()
-                        .any(|arm| internal_proof_contains_source_index(arm, wanted))
-                {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                if tactics
-                    .iter()
-                    .any(|tactic| indexed_tactic_contains_source_index(tactic, wanted))
-                {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::Open {
-                body, continuation, ..
-            } => {
-                if internal_proof_contains_source_index(body, wanted) {
-                    return true;
-                }
-                continuation
-            }
-            InternalProofNode::If {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Branch {
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::CallOutcomes {
-                returned_branch: then_branch,
-                threw_branch: else_branch,
-                continuation,
-                ..
-            } => {
-                if internal_proof_contains_source_index(then_branch, wanted)
-                    || internal_proof_contains_source_index(else_branch, wanted)
-                {
-                    return true;
-                }
-                continuation
-            }
+            } => wanted
+                .checked_sub(*source_index)
+                .is_some_and(|offset| offset < switch_branch_width(branch)),
+            InternalProofNode::Match { source_index, .. }
+            | InternalProofNode::Open { source_index, .. }
+            | InternalProofNode::If { source_index, .. }
+            | InternalProofNode::Cases { source_index, .. }
+            | InternalProofNode::Branch { source_index, .. }
+            | InternalProofNode::CallOutcomes { source_index, .. } => *source_index == wanted,
         };
+        if found
+            || node
+                .nested_regions()
+                .any(|arm| region_contains_source(arm, wanted, nested))
+        {
+            return true;
+        }
+        node = tail;
     }
+    false
 }
 
 pub(super) fn proof_source_tactic_count(proof: &SourceProof) -> usize {
@@ -1981,9 +1877,9 @@ pub(super) fn initial_claim_context_with_caller_owner(
     caller_owner: Option<&CallerSourceOwnerId>,
 ) -> Result<InitialClaimContext, ClickError> {
     let (mut state, arguments, entry_assumptions) =
-        if let Some(startup) = &parsed_function.program_entry_state {
+        if let Some(startup) = parsed_function.program_entry_state() {
             let state = crate::kernel::initialize_program_function_globals(
-                &startup.as_ref().clone().with_population_creation_tracking(),
+                &startup.clone().with_population_creation_tracking(),
                 &parsed_function.to_kernel_function(),
             );
             // Program startup is where this proof's memory history begins.
@@ -2020,7 +1916,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
                         parsed_function.parameters(),
                         &parsed_function.global_declarations(),
                         &declared,
-                        &authority_definitions,
+                        authority_definitions,
                         spec_definitions,
                     )
                 },
@@ -2073,7 +1969,6 @@ pub(super) fn initial_claim_context_with_caller_owner(
     )?;
     state = materialize_folded_composite_resource_cells(
         resource_environment,
-        parameter_binding,
         state,
         claim_label,
         spec_definitions,
@@ -2491,7 +2386,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         )?;
     let publication = crate::kernel::publish_instance_arms(
         state.resources(),
-        &composite_definitions,
+        composite_definitions,
         &state,
         &requirement_pure_facts.context(),
     );
@@ -2860,100 +2755,77 @@ fn evaluate_entry_resource_context(
     )?;
     let mut assumptions = assumptions;
     let mut budget = ExecutionBudget::for_new_execution();
-    let quantity_assumptions = match crate::kernel::quantified_resource_requirement_assumptions(
+    let resource_error = |error: crate::kernel::RuntimeError| {
+        contract_entry_runtime_refusal(
+            ClickError::new(format!(
+                "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
+                crate::surface::diagnostics::describe_contract_entry_resource_error(
+                    &error,
+                    parameter_binding,
+                    resource_environment.struct_layouts()
+                )
+            )),
+            &error,
+        )
+    };
+    let resource_limit = |limit| {
+        contract_entry_refusal(crate::kernel::ContractEntryRefusal::from_limit(
+            &format!(
+                "`{claim_label}` setup failed: could not evaluate the contract entry resources"
+            ),
+            limit,
+        ))
+    };
+    let quantity_assumptions = crate::kernel::quantified_resource_requirement_assumptions(
         &evaluation_state,
         &resource_specs,
-        &definitions,
+        definitions,
         &assumptions,
         &mut budget,
-    ) {
-        Ok(Ok(propositions)) => propositions,
-        Ok(Err(error)) => {
-            return Err(contract_entry_runtime_refusal(
-                ClickError::new(format!(
-                    "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
-                    crate::surface::diagnostics::describe_contract_entry_resource_error(
-                        &error,
-                        parameter_binding,
-                        resource_environment.struct_layouts(),
-                    )
-                )),
-                &error,
-            ));
-        }
-        Err(limit) => {
-            return Err(contract_entry_refusal(
-                crate::kernel::ContractEntryRefusal::from_limit(
-                    &format!(
-                        "`{claim_label}` setup failed: could not evaluate the contract entry resources"
-                    ),
-                    limit,
-                ),
-            ));
-        }
-    };
+    )
+    .map_err(resource_limit)?
+    .map_err(resource_error)?;
     for proposition in &quantity_assumptions {
         assumptions = assumptions.assume_proposition(proposition.clone());
     }
     let (evaluated, entry_clauses) =
-        match crate::kernel::evaluate_function_resource_context_with_metadata(
+        crate::kernel::evaluate_function_resource_context_with_metadata(
             &evaluation_state,
             &resource_specs,
-            &definitions,
+            definitions,
             &assumptions.clone().assume_entry_clause_spans(),
             &mut budget,
-        ) {
-            Ok(Ok(evaluated)) => evaluated,
-            Ok(Err(error)) => {
-                // Keep the established source-rich spelling for a dependent
-                // memory segment.  This is a diagnostic projection of the
-                // kernel's already-final refusal, not a second acceptance path;
-                // declared/composite argument failures have no surface fallback
-                // and retain the kernel's clause-positioned error.
-                if let Err(surface_error) =
-                    crate::surface::lowering::check_resource_segment_base_loadability(
-                        function_block,
-                        parameter_binding,
-                        &state,
-                        &assumptions,
-                    )
-                {
-                    let diagnostic =
-                        surface_error.with_context(format!("`{claim_label}` setup failed"));
-                    return Err(if error.missing_contract_read().is_some() {
-                        diagnostic.with_proof_refusal(ProofRefusal::Contract)
-                    } else {
-                        diagnostic
-                    });
-                }
-                return Err(contract_entry_runtime_refusal(
-                    ClickError::new(format!(
-                        "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
-                        crate::surface::diagnostics::describe_contract_entry_resource_error(
-                            &error,
-                            parameter_binding,
-                            resource_environment.struct_layouts(),
-                        )
-                    )),
-                    &error,
-                ));
+        )
+        .map_err(resource_limit)?
+        .map_err(|error| {
+            // Keep the established source-rich spelling for a dependent
+            // memory segment.  This is a diagnostic projection of the
+            // kernel's already-final refusal, not a second acceptance path;
+            // declared/composite argument failures have no surface fallback
+            // and retain the kernel's clause-positioned error.
+            if let Err(surface_error) =
+                crate::surface::lowering::check_resource_segment_base_loadability(
+                    function_block,
+                    parameter_binding,
+                    &state,
+                    &assumptions,
+                )
+            {
+                let diagnostic =
+                    surface_error.with_context(format!("`{claim_label}` setup failed"));
+                return if error.missing_contract_read().is_some() {
+                    diagnostic.with_proof_refusal(ProofRefusal::Contract)
+                } else {
+                    diagnostic
+                };
             }
-            Err(limit) => {
-                return Err(contract_entry_refusal(
-                    crate::kernel::ContractEntryRefusal::from_limit(
-                        &format!(
-                            "`{claim_label}` setup failed: could not evaluate the contract entry resources"
-                        ),
-                        limit,
-                    ),
-                ));
-            }
-        };
+            resource_error(error)
+        })?;
     let evaluated = crate::kernel::admit_declared_entry_resources(
         evaluated,
         &entry_clauses,
         &evaluation_state,
-        &definitions,
+        definitions,
         &assumptions,
     )
     .map_err(|error| {
@@ -2977,10 +2849,8 @@ fn evaluate_entry_resource_context(
     // same facts from the same clause list, so the two entry contexts agree.
     separation_sources.facts = crate::kernel::contract_entry_partition_facts(&entry_clauses);
     for clause in &entry_clauses {
-        if let Resource::Memory(range) = clause.fact.resource()
-            && let Some(source) = clause
-                .section_index
-                .and_then(|index| range_sources.remove(&index))
+        if let Some((index, range)) = clause.memory_section()
+            && let Some(source) = range_sources.remove(&index)
         {
             separation_sources.ranges.insert(range.clone(), source);
         }
@@ -3175,13 +3045,12 @@ pub(super) fn prove_claim_by_implicit_tail(
 ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     // The implicit tail executes the remaining C, then solves each goal.
     let tactics = [ProofTactic::SmartExecute, ProofTactic::ImplicitSolve];
-    let mut theorems = prove_claim_by_tactics(
+    let mut theorems = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claim,
-        claim_label,
+        TacticTarget::Single(claim, claim_label),
         function_environment,
         spec_definitions,
         resource_environment,
@@ -3218,13 +3087,12 @@ pub(super) fn prove_claim_by_solve(
     }
 
     let tactics = [ProofTactic::Solve];
-    let mut theorems = prove_claim_by_tactics(
+    let mut theorems = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claim,
-        claim_label,
+        TacticTarget::Single(claim, claim_label),
         function_environment,
         spec_definitions,
         resource_environment,
@@ -3256,13 +3124,12 @@ pub(super) fn prove_claim_by_script(
     function_source_registry: Arc<FunctionSourceRegistry>,
     tactics: &[ProofTactic],
 ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
-    let theorems = prove_claim_by_tactics(
+    let theorems = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claim,
-        claim_label,
+        TacticTarget::Single(claim, claim_label),
         function_environment,
         spec_definitions,
         resource_environment,

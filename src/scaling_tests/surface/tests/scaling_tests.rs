@@ -1,6 +1,7 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 fn entry_cell_after_local_stores(
     store_count: usize,
@@ -445,9 +446,9 @@ int32 probe(int32* p) {{
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn refined_pure_arithmetic_does_not_rescan_unrelated_parameters() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/pure_arithmetic_retains_a_rewritten_fold_goal.md");
-    let fixture = crate::cli::parse_mdtest(
+    let path =
+        crate::workspace_root().join("mdtests/pure_arithmetic_retains_a_rewritten_fold_goal.md");
+    let fixture = crate::inputs::parse_mdtest(
         &path,
         include_str!("../../../../mdtests/pure_arithmetic_retains_a_rewritten_fold_goal.md"),
     )
@@ -467,7 +468,7 @@ theorem count_step(n: uint64{parameters}) {{
     requires full_width_count(n - 1u64) == to_integer(n - 1u64);
     requires to_integer(n - 1u64) == to_integer(n) - to_integer(1u64);
     ensures full_width_count(n) == to_integer(n) by {{
-        apply(integer_range_fold_append(full_width_count(n - 1u64)));
+        have full_width_count(n) == full_width_count(n - 1u64) + 1;
         rewrite(full_width_count(n), full_width_count(n - 1u64) + 1);
         rewrite(full_width_count(n - 1u64), to_integer(n - 1u64));
         rewrite(to_integer(n - 1u64), to_integer(n) - to_integer(1u64));
@@ -636,16 +637,11 @@ fn expanded_loop_claims_preserve_the_audit_work_bound() {
         ),
         ("nested_loop_preserve", "    ensures result == 1;\n} ‸by"),
     ] {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{fixture}.md"));
+        let path = crate::workspace_root().join(format!("mdtests/{fixture}.md"));
         let markdown = std::fs::read_to_string(&path).unwrap();
-        let input = crate::cli::parse_mdtest(&path, &markdown).unwrap();
+        let input = crate::inputs::parse_mdtest(&path, &markdown).unwrap();
         let source = input.click_source.as_deref().unwrap();
-        let sources = input
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&input.c_sources);
         let selected = crate::surface::claim_labels::claim(source, &sources, claim);
         let expanded =
             crate::surface::expand_c_claim_source_by_label(source, &sources, &selected).unwrap();
@@ -1760,10 +1756,7 @@ fn simple_unrelated_functions_have_a_deterministic_scaling_control() {
         .into_iter()
         .map(|size| {
             let (c_sources, click_source) = unrelated_identity_project(size);
-            let source_refs = c_sources
-                .iter()
-                .map(|(name, source)| (name.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
+            let source_refs = crate::source::source_refs(&c_sources);
             let (verified, sample) =
                 scaling_sample(size, || verify_c_sources(&click_source, &source_refs));
             let verified = verified.unwrap_or_else(|error| {
@@ -1871,7 +1864,7 @@ fn verification_copies_only_its_own_theorem_declarations() {
             .expect("the target and its theorems should verify");
         let copies = theorem_definition_copies() - before;
         assert!(
-            copies <= 4 * size,
+            copies <= 3 * size,
             "{size} file theorems made {copies} theorem copies; the library has {library}"
         );
     }
@@ -2371,15 +2364,15 @@ fn condition_premise_selection_walks_a_reversed_chain_once() {
     use crate::kernel::search::proposition_search::{
         condition_selection_visits, reset_condition_selection_visits,
     };
-    use crate::kernel::{OldMachineTerm, Proposition, Variable};
+    use crate::kernel::{Proposition, Variable};
 
     let less = |left: u64, right: u64| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::var(Variable(left)),
-                &OldMachineTerm::var(Variable(right)),
+                &t::int32_var(Variable(left)),
+                &t::int32_var(Variable(right)),
             ),
             true,
         )
@@ -2388,11 +2381,11 @@ fn condition_premise_selection_walks_a_reversed_chain_once() {
         let mut available = Vec::new();
         for index in 0..unrelated {
             available.push(Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::var(Variable(441_000 + index as u64)),
-                    &OldMachineTerm::constant(1_000 + index as u32),
+                    &t::int32_var(Variable(441_000 + index as u64)),
+                    &t::int32_literal(1_000 + index as u32),
                 ),
                 true,
             ));
@@ -2479,8 +2472,7 @@ fn loadable_candidate_selection_ignores_facts_about_other_objects() {
     use crate::kernel::OffsetTree;
     use crate::kernel::search::proposition_search::{candidate_visits, reset_candidate_visits};
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, SymbolicMemory,
-        Variable,
+        Address, AddressOffset, Proposition, PureFactContext, SymbolicMemory, Variable,
     };
 
     let memory = SymbolicMemory::new();
@@ -2492,7 +2484,7 @@ fn loadable_candidate_selection_ignores_facts_about_other_objects() {
         point: Default::default(),
         memory: memory.clone(),
         base,
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
     // (sources stated about the goal's object, goal, premises the
@@ -3068,7 +3060,10 @@ fn shadowed_values_are_kept_and_found_by_keyed_lookups() {
             vec![].into(),
             schema.clone(),
             vec![AlgebraicValue::Program(crate::kernel::int32(
-                crate::kernel::OldMachineTerm::var(crate::kernel::Variable(value)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::Variable(value),
+                ),
             ))]
             .into(),
         )
@@ -4153,7 +4148,7 @@ fn array_fact_across_local_stores(statement_count: usize, observe_each: bool) ->
     c_source.push_str("}\n");
 
     let mut click_source = String::from(
-        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    step();\n    step();\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(a, 0, 0)));\n        close();\n    }\n",
+        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    step();\n    step();\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        close();\n    }\n",
     );
     // One use of the fact after every step: the walk is asked from a fresh
     // state each time, which is the shape that goes quadratic when an
@@ -4181,7 +4176,7 @@ fn array_fact_across_declarations(statement_count: usize) -> (String, String) {
     c_source.push_str("}\n");
 
     let mut click_source = String::from(
-        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(a, 0, 0)));\n        close();\n    }\n",
+        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        close();\n    }\n",
     );
     for _ in 0..statement_count {
         click_source.push_str("    step();\n");
@@ -4203,7 +4198,7 @@ fn array_fact_across_calls(statement_count: usize) -> (String, String) {
     c_source.push_str("    return h[0];\n}\n");
 
     let mut click_source = String::from(
-        "verifying \"keep_h.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid touch_g() {\n    owns g[0..1];\n}\n\nint32 keep_h() {\n    requires h[0] == 5;\n    owns g[0..1];\n    views h[0..1];\n    ensures result == 5;\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(h, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(h, 0, 0)));\n        close();\n    }\n",
+        "verifying \"keep_h.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid touch_g() {\n    owns g[0..1];\n}\n\nint32 keep_h() {\n    requires h[0] == 5;\n    owns g[0..1];\n    views h[0..1];\n    ensures result == 5;\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(h, 0, 0) == 0 by {\n        close();\n    }\n",
     );
     for _ in 0..statement_count {
         click_source.push_str("    step();\n");
@@ -4353,7 +4348,7 @@ fn stores_beside_many_owned_ranges(size: usize) -> (String, String) {
     c_source.push_str("    }\n    return cell;\n}\n");
 
     let mut click_source = String::from(
-        "resource MaybeRaw(p: int32*) {\n    if p != 0 {\n        owns p[0..1];\n    }\n}\nresource Cell(p: int32*) {\n    owns p[0..1];\n}\nresource MaybeCell(p: int32*) {\n    if p != 0 { owns Cell(p); }\n}\ncontract int32* Raw() {\n    produces MaybeRaw(result);\n}\ncontract int32* Boxed() {\n    produces MaybeCell(result);\n}\ntheorem lift(acquire: int32* (*)()) executes acquire() {\n    requires Raw(acquire);\n    ensures Boxed(acquire) by {\n        step(Raw);\n        if result != 0 {\n            unfold(MaybeRaw(result));\n            fold(Cell(result));\n            fold(MaybeCell(result));\n            close();\n        } else {\n            unfold(MaybeRaw(result));\n            fold(MaybeCell(result));\n            close();\n        }\n    }\n}\nverifying \"acquire.c\";\nint32* read_acquired(int32* (*acquire)(), int32* value) {\n    requires Raw(acquire);\n",
+        "resource MaybeRaw(p: int32*) {\n    if p != 0 {\n        owns p[0..1];\n    }\n}\nresource Cell(p: int32*) {\n    owns p[0..1];\n}\nresource MaybeCell(p: int32*) {\n    if p != 0 { owns Cell(p); }\n}\ncontract int32* Raw() {\n    produces MaybeRaw(result);\n}\ncontract int32* Boxed() {\n    produces MaybeCell(result);\n}\ntheorem lift(acquire: int32* (*)()) executes acquire() {\n    requires Raw(acquire);\n    ensures Boxed(acquire) by {\n        step(Raw);\n        if result != 0 {\n            finish();\n            unfold(MaybeRaw(result));\n            fold(Cell(result));\n            fold(MaybeCell(result));\n            close();\n        } else {\n            finish();\n            unfold(MaybeRaw(result));\n            fold(MaybeCell(result));\n            close();\n        }\n    }\n}\nverifying \"acquire.c\";\nint32* read_acquired(int32* (*acquire)(), int32* value) {\n    requires Raw(acquire);\n",
     );
     click_source.push_str(&format!("    owns value[0..{size}];\n"));
     // One claim, not one per store: the fixture is here to measure the
@@ -5323,15 +5318,15 @@ fn solve_equality_chain_is_linear_and_unrelated_queries_are_flat() {
 /// the goal, so the failing derivation's work stays flat as they grow.
 #[test]
 fn failing_solve_derivation_ignores_unrelated_disjunctions() {
-    use crate::kernel::{OldMachineTerm, Proposition, PureFactContext, Variable};
+    use crate::kernel::{Proposition, PureFactContext, Variable};
 
     let equal = |variable: u64, value: u32| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(Variable(variable)),
-                &OldMachineTerm::constant(value),
+                &t::int32_var(Variable(variable)),
+                &t::int32_literal(value),
             ),
             true,
         )
@@ -5348,11 +5343,11 @@ fn failing_solve_derivation_ignores_unrelated_disjunctions() {
                 ));
             }
             let goal = Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::var(Variable(433_000)),
-                    &OldMachineTerm::constant(5),
+                    &t::int32_var(Variable(433_000)),
+                    &t::int32_literal(5),
                 ),
                 true,
             );
@@ -5377,8 +5372,8 @@ fn failing_solve_derivation_ignores_unrelated_disjunctions() {
 #[test]
 fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
-        AlgebraicVariantType, OldMachineTerm, Proposition, PureFactContext, Term, Variable,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
+        Proposition, PureFactContext, Term, Variable,
     };
 
     let variants: std::sync::Arc<[AlgebraicVariantType]> = ["Red", "Black"]
@@ -5389,19 +5384,10 @@ fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
         })
         .collect::<Vec<_>>()
         .into();
-    let color = AlgebraicType {
-        rigid: false,
-        name: "Color".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Color".into(),
-                arguments: vec![],
-            },
-            variants,
-        )]))),
-    };
+    let color = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Color".into(), vec![]),
+        variants,
+    );
     let term = |node| {
         Term::Algebraic(
             AlgebraicTerm {
@@ -5432,11 +5418,11 @@ fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
                 ));
             }
             let goal = Proposition::condition_is(
-                raw_machine_comparison(
+                raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::var(Variable(435_000)),
-                    &OldMachineTerm::constant(5),
+                    &t::int32_var(Variable(435_000)),
+                    &t::int32_literal(5),
                 ),
                 true,
             );
@@ -6206,7 +6192,7 @@ fn a_constant_view_costs_the_same_whatever_its_length() {
 #[ignore = "nightly: 4s in the parallel gate"]
 fn the_back_edge_without_the_explicit_transport_costs_a_small_multiple() {
     let markdown = include_str!("../../../../mdtests/search_terminates_by_unmarked_count.md");
-    let mdtest = crate::cli::parse_mdtest(
+    let mdtest = crate::inputs::parse_mdtest(
         std::path::Path::new("search_terminates_by_unmarked_count.md"),
         markdown,
     )
@@ -6215,11 +6201,7 @@ fn the_back_edge_without_the_explicit_transport_costs_a_small_multiple() {
         "import \"unmarked_count_lemmas.click\";",
         include_str!("../../../../mdtests/unmarked_count_lemmas.click"),
     );
-    let c_sources = mdtest
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let c_sources = crate::source::source_refs(&mdtest.c_sources);
     // The per-element proof of next[cur]'s bound uses the loop-entry fact
     // and preservation, so dropping this block changes only the back edge.
     let bound_restoration = concat!(
@@ -6813,7 +6795,7 @@ fn step_preserving_first_ordered_cell(
     have separate(statement({statement}).footprint, memory({array}[{first}])) by
         deduce(separate(memory({array}[{first}]), memory({array}[{written}])));
     have {array}[{first}] == at(before_{index}, {array}[{first}]) by {{
-        preserve(memory({array}[{first}]), statement({statement}));
+        close();
     }}
     have {array}[{first}] == {first_value} by {{
         rewrite({array}[{first}], at(before_{index}, {array}[{first}]));
@@ -6843,21 +6825,17 @@ fn signed_store_order_expansion_reuses_bounds() {
                 &selected_claim,
             )
             .unwrap_or_else(|error| panic!("{stores} stores: {}", error.report()));
-            let applications = expanded
-                .matches("apply(click::integer::int32_less_")
-                .count();
+            let applications = expanded.matches("apply(click::integer::int32_le_").count()
+                + expanded.matches("apply(click::integer::int32_lt_").count();
             assert!(
                 (stores..=5 * stores).contains(&applications),
                 "{stores} stores, descending = {descending}, generated {applications} applications:\n{expanded}"
             );
-            crate::surface::without_implicit_solve_for_claim(
-                &crate::surface::claim_labels::claim_after_expansion(
-                    &click_source,
-                    &expanded,
-                    &program,
-                    &selected_claim,
-                ),
-                || verify_c_sources(&expanded, &program).map_err(|error| error.report()),
+            crate::surface::claim_labels::replay_expanded_claim(
+                &click_source,
+                &expanded,
+                &program,
+                &selected_claim,
             )
             .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
         }
@@ -7006,7 +6984,7 @@ fn resource_reference_entry_setup_has_near_linear_work() {
 
 /// Each resource clause of a function's entry reads only the parameters it
 /// names, so entry setup over one clause per parameter grows with the
-/// parameters and not with their square (roadmap/scaling.md, cause 8).
+/// parameters and not with their square.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
@@ -7719,8 +7697,8 @@ fn sequential_proof_ifs_in_a_loop_body_rejoin_instead_of_doubling() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn atomic_memory_evidence_cites_only_connected_conditions() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, StoredConditionTerm,
-        SymbolicMemory, Variable,
+        Address, AddressOffset, Proposition, PureFactContext, StoredConditionTerm, SymbolicMemory,
+        Variable,
     };
 
     let memory = SymbolicMemory::new();
@@ -7728,23 +7706,23 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
     let at = |variable: u64| {
         Address::new(
             "goal".into(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
         )
     };
     let loadable = |base: Address, bytes: u32| Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
         base,
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
     let equal = |left: u64, right: u64| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(Variable(left)),
-                &OldMachineTerm::var(Variable(right)),
+                &t::int32_var(Variable(left)),
+                &t::int32_var(Variable(right)),
             ),
             true,
         )
@@ -7807,7 +7785,7 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
                                 format!("other{index}").as_str().into(),
                                 AddressOffset::constant(0),
                             ),
-                            bytes: (OldMachineTerm::constant(16)).into(),
+                            bytes: crate::kernel::StoredMachineTerm::from(16),
                             wide: false,
                         });
                 }
@@ -7880,67 +7858,63 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
 #[test]
 fn atomic_load_dependencies_ignore_other_state_cells() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, SymbolicMemory,
-        Variable,
+        Address, AddressOffset, Proposition, PureFactContext, SymbolicMemory, Variable,
+        test_terms as t,
     };
 
     let index_cell = Address::new("selected-index".into(), AddressOffset::constant(0));
-    let index = OldMachineTerm::var(Variable(490_000));
+    let index = t::int32_var(Variable(490_000));
     let equality = Proposition::condition_is(
-        raw_machine_comparison(
+        crate::surface::tests::raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &index,
-            &OldMachineTerm::constant(2),
+            &t::int32_literal(2),
         ),
         true,
     );
     let mut samples = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let mut memory =
-            SymbolicMemory::new().store(index_cell.clone(), crate::kernel::int32(index.clone()));
+            SymbolicMemory::new().store(index_cell.clone(), t::int32_value(index.clone()));
         let mut context = PureFactContext::new();
         for i in 0..size {
-            let value = OldMachineTerm::var(Variable(491_000 + i as u64));
+            let value = t::int32_var(Variable(491_000 + i as u64));
             memory = memory.store(
                 Address::new(
                     format!("other-cell-{i}").as_str().into(),
                     AddressOffset::constant(0),
                 ),
-                crate::kernel::int32(value.clone()),
+                t::int32_value(value.clone()),
             );
             context = context.assume_proposition(Proposition::condition_is(
-                raw_machine_comparison(
+                crate::surface::tests::raw_root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     &value,
-                    &OldMachineTerm::constant(7),
+                    &t::int32_literal(7),
                 ),
                 true,
             ));
         }
-        let at = |value| {
-            Address::new(
-                "selected-array".into(),
-                AddressOffset::scaled_int32_node(value, 4),
-            )
-        };
+        let at = |value| Address::new("selected-array".into(), t::scaled_int32_root(value, 4));
         let source = Proposition::MemoryLoadable {
             point: Default::default(),
             memory: memory.clone(),
-            base: at(OldMachineTerm::constant(2)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            base: at(t::int32_literal(2)),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let goal = Proposition::MemoryLoadable {
             point: Default::default(),
             memory: memory.clone(),
-            base: at(OldMachineTerm::read_named(
+            base: at(t::read_root(
+                crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::ProgramPoint::of_memory(&memory),
                 Box::new(index_cell.clone()),
                 crate::kernel::LoadKind::Int32,
             )),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         context = context
@@ -7979,21 +7953,22 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn atomic_evidence_without_one_source_cites_connected_facts() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, Sort, SymbolicMemory,
-        Variable,
+        Address, AddressOffset, Proposition, PureFactContext, Sort, SymbolicMemory, Variable,
+        test_terms as t,
     };
 
     let memory = SymbolicMemory::new();
     let load = |offset: AddressOffset| {
-        OldMachineTerm::read_named(
+        t::read_root(
+            crate::kernel::MachineIntegerType::Int32,
             crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
             Box::new(Address::new("data".into(), offset)),
             crate::kernel::LoadKind::Int32,
         )
     };
-    let equal = |left: OldMachineTerm, right: OldMachineTerm| {
+    let equal = |left: crate::kernel::KernelTerm, right: crate::kernel::KernelTerm| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &left,
@@ -8002,9 +7977,9 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
             true,
         )
     };
-    let less = |left: OldMachineTerm, right: OldMachineTerm, holds: bool| {
+    let less = |left: crate::kernel::KernelTerm, right: crate::kernel::KernelTerm, holds: bool| {
         Proposition::condition_is(
-            raw_machine_comparison(
+            crate::surface::tests::raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 &left,
@@ -8013,27 +7988,25 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
             holds,
         )
     };
-    let variable = |id: u64| OldMachineTerm::var(Variable(id));
+    let variable = |id: u64| t::int32_var(Variable(id));
     let index = Variable(480_000);
     // forall index. index < exit ==> data[index] == index
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         index,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(less(variable(480_000), variable(480_001), true)),
             Box::new(equal(
-                load(AddressOffset::scaled_int32_node(variable(480_000), 4)),
+                load(t::scaled_int32_root(variable(480_000), 4)),
                 variable(480_000),
             )),
         ),
     );
-    // not (exit < 3), so index 2 is below exit.
-    let bound = less(variable(480_001), OldMachineTerm::constant(3), false);
-    let goal = equal(
-        load(AddressOffset::constant(8)),
-        OldMachineTerm::constant(2),
-    );
+    // The instantiation certificate must cite the guard itself. An
+    // equivalent bound would require a separate arithmetic derivation.
+    let bound = less(t::int32_literal(2), variable(480_001), true);
+    let goal = equal(load(AddressOffset::constant(8)), t::int32_literal(2));
     let context = |unrelated: u64, with_bound: bool| {
         let mut context = PureFactContext::new();
         for index in 0..unrelated {
@@ -8048,9 +8021,9 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
                     memory: memory.clone(),
                     base: Address::new(
                         format!("other{index}").as_str().into(),
-                        AddressOffset::scaled_int32_node(variable(482_000 + index), 4),
+                        t::scaled_int32_root(variable(482_000 + index), 4),
                     ),
-                    bytes: (OldMachineTerm::constant(16)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(16),
                     wide: false,
                 });
         }
@@ -8130,7 +8103,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
                             format!("extension{step}").as_str().into(),
                             AddressOffset::constant(0),
                         ),
-                        bytes: (OldMachineTerm::constant(16)).into(),
+                        bytes: crate::kernel::StoredMachineTerm::from(16),
                         wide: false,
                     });
                 let proof = crate::kernel::search::ProofSearch::derive_atomic_proposition(
@@ -8308,35 +8281,18 @@ fn failing_solve_work_is_flat_along_a_variable_chain() {
     );
 }
 
-/// The `step_until(function.exit); close();` proof of [`early_return_fan_out`] written with
-/// simple tactics only, as `click expand` writes it. Each C test is a proof
-/// `if` written after the previous one: its `then` arm steps into the return
-/// and closes that path, and its `else` arm takes the C `if`'s two entry
-/// steps and stops at the join. Written this way the proof does not nest, so
-/// it stays within the checked region depth at every size; nesting each test
-/// in the previous `else` is refused past eleven
-/// (`mdtests/early_return_fan_out_nested_proof_if_bound_named.md`).
+/// Sequential C tests keep the next statement outside the branch.
 fn early_return_fan_out_explicit_proof(returns: usize) -> String {
-    let closer = "        have result == a or result == -1 by {\n            close();\n        }\n        close();\n";
-    let case = |statement: usize, variable: &str, value: usize, last: bool| {
-        format!(
-            "    if at(region({statement}).entry, {variable}) == at(region({statement}).entry, {value}) {{\n        step();\n        step();\n{closer}    }} else {{\n        step();\n        step();\n{}    }}\n",
-            if last {
-                format!("        step();\n{closer}")
-            } else {
-                String::new()
-            }
-        )
-    };
     let mut proof = String::from(
         "verifying \"fan_out.c\";\n\nint g(int a) {\n    ensures result == a or result == -1;\n} by {\n    step();\n    step();\n",
     );
-    proof.push_str(&case(2, "p", 0, false));
+    let case = "    branch { true => { step(); have result == a or result == -1 by { close(); } close(); } false => {} }\n";
+    proof.push_str(case);
     proof.push_str("    step();\n    step();\n");
-    for index in 0..returns {
-        proof.push_str(&case(7 + 3 * index, "a", index, index + 1 == returns));
+    for _ in 0..returns {
+        proof.push_str(case);
     }
-    proof.push_str("}\n");
+    proof.push_str("    step(); have result == a or result == -1 by { close(); } close();\n}\n");
     proof
 }
 
@@ -8771,12 +8727,12 @@ fn a_linear_goal_costs_a_constant_per_equality_connected_to_its_atoms() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn recorded_value_names_index_only_the_locals_each_point_changes() {
-    use crate::kernel::{OldMachineTerm, Variable};
+    use crate::kernel::Variable;
     let point = |index| ProgramPointRef {
         region: CodeRegionRef::Region(index),
         kind: ProgramPointKind::Exit,
     };
-    let value = |index: usize| OldMachineTerm::var(Variable(700_000 + index as u64));
+    let value = |index: usize| t::int32_var(Variable(700_000 + index as u64));
     let schema = crate::kernel::ResourceFieldSchema::new(vec![(
         "size".into(),
         crate::kernel::ResourceFieldType::Program(ProgramType::Int32),
@@ -8797,12 +8753,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
             // Each point binds one new local, and from the second on also
             // gives local `x0` a new value: with `p` below, three changed
             // locals, one new instance and one stored cell per point.
-            state = state.with_local(
-                format!("x{}", index + 1),
-                crate::kernel::int32(value(2 * index)),
-            );
+            state = state.with_local(format!("x{}", index + 1), t::int32_value(value(2 * index)));
             if index > 0 {
-                state = state.with_local("x0", crate::kernel::int32(value(2 * index + 1)));
+                state = state.with_local("x0", t::int32_value(value(2 * index + 1)));
             }
             // And local `p` a pointer into a block of its own, and a new
             // resource instance with one field.
@@ -8821,9 +8774,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                                 "object".into(),
                                 vec![].into(),
                                 schema.clone(),
-                                vec![crate::kernel::AlgebraicValue::Program(
-                                    crate::kernel::int32(value(4 * size + index)),
-                                )]
+                                vec![crate::kernel::AlgebraicValue::Program(t::int32_value(
+                                    value(4 * size + index),
+                                ))]
                                 .into(),
                             )
                             .unwrap(),
@@ -8836,7 +8789,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                     crate::kernel::AddressBase::Concrete("cells".into()),
                     AddressOffset::constant(4 * index as i64),
                 ),
-                crate::kernel::int32(value(6 * size + index)),
+                t::int32_value(value(6 * size + index)),
             );
             state = state.with_memory(memory);
             let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
@@ -8857,7 +8810,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         for (term, expected) in [(value(3), point(1)), (value(2 * size - 1), point(size - 1))] {
             let (named, work) = crate::instrumentation::measure_deterministic_work(|| {
                 retained_states
-                    .point_naming_integer(crate::kernel::MachineOperandView::Old(&term))
+                    .point_naming_integer(crate::kernel::MachineOperandView::Shared(&term))
                     .map(|(selector, name, _)| (selector.clone(), name.to_string()))
             });
             assert_eq!(
@@ -8869,7 +8822,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         // A value no recorded local held has no name.
         assert!(
             retained_states
-                .point_naming_integer(crate::kernel::MachineOperandView::Old(&value(10 * size)))
+                .point_naming_integer(crate::kernel::MachineOperandView::Shared(&value(10 * size)))
                 .is_none()
         );
         // The first pointer `p` held is found by its block at its point.
@@ -8885,9 +8838,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         // The value the first point stored is found by its fingerprint.
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
             retained_states
-                .newest_point_holding_cell_integer(crate::kernel::MachineOperandView::Old(&value(
-                    6 * size,
-                )))
+                .newest_point_holding_cell_integer(crate::kernel::MachineOperandView::Shared(
+                    &value(6 * size),
+                ))
                 .map(|(selector, _)| selector.clone())
         });
         assert_eq!(cell, Some(ProgramPointSelector::from(point(0))));
@@ -8902,15 +8855,10 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 10.1s in the parallel gate"]
 fn callback_parsing_and_explicit_steps_scale_with_written_calls() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/rb_augment_callbacks_helper_owns.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/rb_augment_callbacks_helper_owns.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let click = fixture.click_source.unwrap();
-    let baseline_sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, source)| (name.as_str(), source.as_str()))
-        .collect::<Vec<_>>();
+    let baseline_sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(&click, &baseline_sources).unwrap();
     let samples = [1, 2, 4, 8].map(|count| {
         let statements = "    augment->propagate(parent, 0);\n".repeat(count);
@@ -8924,10 +8872,7 @@ fn callback_parsing_and_explicit_steps_scale_with_written_calls() {
                 )
             })
             .collect::<Vec<_>>();
-        let sources = sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&sources);
         let source = click.replace(
             "step_until(function.exit);",
             &"step(); ".repeat(3 * (count + 2) + 1),
@@ -9045,7 +8990,7 @@ fn explicit_byte_view_narrowing_rejects_missing_authority_and_bounds() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s for four explicit frame refusals"]
 fn explicit_frame_refusal_scales_with_unrelated_facts() {
-    let mdtest = crate::cli::parse_mdtest(
+    let mdtest = crate::inputs::parse_mdtest(
         std::path::Path::new("explicit_preserve_failure_is_prompt.md"),
         include_str!("../../../../mdtests/explicit_preserve_failure_is_prompt.md"),
     )
@@ -9089,12 +9034,7 @@ fn explicit_frame_refusal_scales_with_unrelated_facts() {
             )
         });
         let error = result.expect_err("a missing frame is still refused");
-        assert!(
-            error
-                .message()
-                .contains("preserve separation is not exactly available"),
-            "{size}: {error:?}"
-        );
+        assert!(error.message().contains("close()"), "{size}: {error:?}");
         samples.push(sample);
     }
     assert_near_linear_scaling_with_increment_bound(
@@ -9120,9 +9060,8 @@ fn explicit_frame_refusal_scales_with_unrelated_facts() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s across four complete named-resource callers"]
 fn consecutive_resource_closers_attempt_one_transition() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/call_frames_pointer_after_named_unfolds.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/call_frames_pointer_after_named_unfolds.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let original = fixture.click_source.unwrap();
     let (c_name, original_c) = &fixture.c_sources[0];
     let mut previous = None;
@@ -9528,7 +9467,7 @@ with(callbacks0(cb)) {
         deduce(separate(memory(cb->invoke), memory(p->value)));
     }
     have cb->invoke == at(before, cb->invoke) by {
-        preserve(memory(cb->invoke), statement(0));
+        close();
     }
     step_until(function.exit);
 }
@@ -9576,10 +9515,9 @@ fold(node0(p));
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7.2s in the parallel gate"]
 fn guarded_unfold_cell_preparation_scales_linearly_with_surrounding_owners() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/c_guarded_resource_disjoint_store.md");
+    let path = crate::workspace_root().join("mdtests/c_guarded_resource_disjoint_store.md");
     let markdown = std::fs::read_to_string(&path).unwrap();
-    let input = crate::cli::parse_mdtest(&path, &markdown).unwrap();
+    let input = crate::inputs::parse_mdtest(&path, &markdown).unwrap();
     let mut work = Vec::new();
     for size in [4usize, 8, 16, 32, 64] {
         let parameters = (0..size)
@@ -10030,10 +9968,10 @@ fn exact_fact_lookup_does_not_reconstruct_unrelated_integer_facts() {
 #[ignore = "nightly: four modular pointer-field branch joins"]
 fn pointer_field_call_branch_join_scales_with_unrelated_caller_facts() {
     let path = std::path::Path::new("c_pointer_field_preserving_calls_join_branches.md");
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         path,
         include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
             "/mdtests/c_pointer_field_preserving_calls_join_branches.md"
         )),
     )
@@ -10834,30 +10772,133 @@ fn one_hundred_twenty_eight_early_returns_expand_and_reverify() {
         .unwrap();
 }
 
-/// The proof `click expand` writes for [`early_return_project`]'s implicit
-/// proof: each return in its own proof `if`. A case's `else` arm takes the
-/// C `if`'s two entry steps and stops at its shared continuation; the next
-/// case's store follows the proof `if`, and the last `else` arm returns.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies early returns between linked pointer stores"]
+fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
+    let measure = |returns: usize, owners: usize, call: bool| {
+        let params = (0..owners)
+            .map(|i| format!("struct node* n{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let extra = if call { "int32* p, " } else { "" };
+        let signature = format!("int32 mark(int32 x, {extra}{params})");
+        let mut c = format!("struct node {{ struct node* next; int32 v; }};\n{signature} {{\n");
+        let midpoint = returns / 2;
+        if call {
+            c.insert_str(0, "void touch(int32* p) { return; }\n");
+        }
+        for i in 0..returns {
+            let touch = if call && i == midpoint {
+                "    touch(p);\n"
+            } else {
+                ""
+            };
+            c.push_str(&format!(
+                "    n{i}->next = n{};\n{touch}    if (x == {i}) {{ return 1; }}\n",
+                i + 1
+            ));
+        }
+        c.push_str("    return 0;\n}\n");
+        let owns = (0..owners)
+            .map(|i| format!("    owns *n{i};\n"))
+            .collect::<String>();
+        let (signature, owns) = if call {
+            (
+                format!(
+                    "void touch(int32* p) {{ owns *p; }} by {{ step(); close(); }}\n{signature}"
+                ),
+                format!("    owns *p;\n{owns}"),
+            )
+        } else {
+            (signature, owns)
+        };
+        let proof = return_closers_with_call(returns, call.then_some(midpoint))
+            .replace("int32 mark(int32 *a, int32 x)", &signature)
+            .replace(&format!("    owns a[0..{returns}];\n"), &owns);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&proof, &[("mark.c", &c)])
+            })
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        // The split may consume branch-entry steps. Select the C return
+        // statements directly, including the final fallthrough return.
+        // Each block is store, optional call, test, return, skip.
+        let mut statements = (0..returns)
+            .map(|i| 4 * i + 2 + usize::from(call && i >= midpoint))
+            .chain(std::iter::once(4 * returns + usize::from(call)));
+        let mut next = statements.next();
+        let mut costs = Vec::with_capacity(returns + 1);
+        for sample in &samples {
+            if sample.tactic.tactic_name == "step" && Some(sample.tactic.statement_index) == next {
+                costs.push(sample.work);
+                next = statements.next();
+            }
+        }
+        assert_eq!(costs.len(), returns + 1);
+        eprintln!("returns={returns}, owners={owners}, call={call}: {costs:?}");
+        *costs.iter().max().unwrap()
+    };
+    let sizes = [4, 8, 16, 32];
+    let histories = sizes.map(|n| measure(n, 33, false));
+    let owners = sizes.map(|n| measure(4, n + 1, false));
+    let after_call = sizes.map(|n| measure(n, 33, true));
+    for costs in [histories, owners, after_call] {
+        assert!(costs.iter().all(|work| *work <= costs[0] + 8), "{costs:?}");
+    }
+}
+
+/// Each true arm checks a return. Only the false arm reaches the next store.
 fn early_return_expanded_closers(returns: usize) -> String {
+    return_closers_with_call(returns, None)
+}
+
+fn return_closers_with_call(returns: usize, call: Option<usize>) -> String {
     let mut proof = format!(
         "verifying \"mark.c\";\nint32 mark(int32 *a, int32 x) {{\n    owns a[0..{returns}];\n    ensures result >= 0;\n}} by {{\n    step();\n"
     );
     for index in 0..returns {
-        let statement = 1 + 4 * index;
-        let (last, next) = if index + 1 == returns {
-            (
-                "        step();\n        close();\n        close();\n        close();\n        close();\n        close();\n",
-                "",
-            )
-        } else {
-            ("", "    step();\n")
-        };
-        proof.push_str(&format!(
-            "    if at(region({statement}).entry, x) == at(region({statement}).entry, {index}) {{\n        step();\n        step();\n        close();\n        close();\n        close();\n        close();\n        close();\n    }} else {{\n        step();\n        step();\n{last}    }}\n{next}"
-        ));
+        if call == Some(index) {
+            proof.push_str("    step();\n");
+        }
+        proof.push_str("    branch { true => { step(); close(); close(); close(); close(); close(); } false => {} }\n    step();\n");
     }
-    proof.push_str("}\n");
+    proof.push_str("    close(); close(); close(); close(); close();\n}\n");
     proof
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies four expanded early-return proofs"]
+fn closing_framed_returns_ignores_the_nonstatic_store_prefix() {
+    let costs = [4, 8, 16, 32].map(|returns| {
+        let (_, c) = early_return_project(returns);
+        let proof = early_return_expanded_closers(returns);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&proof, &[("mark.c", c.as_str())])
+            })
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        let closes = samples
+            .iter()
+            .filter(|s| s.tactic.tactic_name == "close")
+            .map(|s| s.work)
+            .collect::<Vec<_>>();
+        assert_eq!(closes.len(), 5 * (returns + 1));
+        // The fifth close checks the write footprint. Summing all five
+        // hides a small linear scan behind the cost of returning ownership.
+        closes
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .map(|path| path[4])
+            .max()
+            .unwrap()
+    });
+    eprintln!("framed return footprint work: {costs:?}");
+    assert!(costs.iter().all(|work| *work <= costs[0] + 4), "{costs:?}");
 }
 
 /// Finishes and certifies the expanded proofs of [`early_return_project`]
@@ -11060,34 +11101,27 @@ fn early_return_finishing_shares_path_prefixes_through_64_returns() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: four post-return unfold sizes take 0.94s in the parallel gate"]
 fn post_return_function_equations_scale_with_explicit_unfolds() {
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         std::path::Path::new("return_fold_retains_post_return_function_unfold.md"),
         include_str!("../../../../mdtests/return_fold_retains_post_return_function_unfold.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = fixture
-        .c_sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&fixture.c_sources);
+    // Pay the one-time standard-library setup before sampling the proof.
+    verify_c_sources(source, &sources).unwrap();
     let samples = [4, 8, 16, 32].map(|size| {
         let unfolds = (0..size)
             .map(|index| format!("reveal(first(Shape::Pair(x, {index})));"))
             .collect::<Vec<_>>()
             .join("\n");
-        let source = source.replace("reveal(first(Shape::Pair(x, 3)));", &unfolds);
-        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            verify_c_sources(&source, &sources)
-        });
+        let expanded = source.replace("reveal(first(Shape::Pair(x, 3)));", &unfolds);
+        assert_ne!(expanded, source);
+        let (result, sample) = scaling_sample(size, || verify_c_sources(&expanded, &sources));
         result.unwrap();
-        work
+        sample
     });
-    assert!(samples[0] > 0);
-    assert!(
-        samples.windows(2).all(|pair| pair[1] <= 2 * pair[0] + 64),
-        "retained unfold equations rescanned the growing return proof: {samples:?}"
-    );
+    assert_near_linear_scaling_with_increment_bound("retained unfold equations", &samples);
 }
 
 /// A pointer a call returned is spelled `<region>.result` from one index
@@ -11152,9 +11186,7 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
             unreachable!()
         };
         let (region, work) = crate::instrumentation::measure_deterministic_work(|| {
-            retained_states.call_result_naming_integer(crate::kernel::MachineOperandView::Old(
-                first.old_form(),
-            ))
+            retained_states.call_result_naming_integer(first.operand_view())
         });
         assert_eq!(region, Some(CodeRegionRef::Region(0)));
         assert!(work <= 2, "{size}: lookup {work}");
@@ -11162,9 +11194,7 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
         retained_states.record_call_result(0, Some(value(10000)));
         assert!(
             retained_states
-                .call_result_naming_integer(crate::kernel::MachineOperandView::Old(
-                    first.old_form()
-                ))
+                .call_result_naming_integer(first.operand_view())
                 .is_none()
         );
         assert_eq!(
@@ -11218,7 +11248,7 @@ fn explicit_claim_closers_have_near_linear_finishing_work() {
 fn written_preservation_links(stores: usize, read: &str) -> String {
     (0..stores)
         .map(|i| format!(
-            "have at(statement({i}).exit, {read}) == at(statement({i}).entry, {read}) by {{ preserve(memory({read}), statement({i})); }}\n"
+            "have at(statement({i}).exit, {read}) == at(statement({i}).entry, {read}) by {{ close(); }}\n"
         ))
         .collect()
 }
@@ -11256,13 +11286,8 @@ fn multi_statement_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11312,13 +11337,8 @@ fn inequality_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11368,13 +11388,8 @@ fn known_value_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11424,13 +11439,8 @@ fn state_comparison_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11502,13 +11512,8 @@ fn two_read_transport_replay_cost(indexed: bool) {
             source
         };
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
-        )
-        .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), 2 * size);
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11564,13 +11569,8 @@ fn conjunction_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
-        )
-        .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), 2 * size);
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11663,7 +11663,7 @@ fn nested_conjunction_transport_scaling(balanced: bool) {
         let expanded = expanded.unwrap();
         planning.push(work);
         assert_eq!(expanded.matches("have *q0 == 0 and").count(), 1);
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11735,7 +11735,7 @@ fn conjunction_projection_transport_scales_with_written_source() {
         });
         let expanded = expanded.unwrap();
         expansion.push(work);
-        assert_eq!(expanded.matches("preserve(").count(), 1);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 1);
         assert!(!expanded.contains("all {"));
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11816,7 +11816,7 @@ fn conjunction_selection_transport_scales_with_sources_targets_and_premises() {
         });
         let expanded = expanded.unwrap();
         expansion.push(work);
-        assert_eq!(expanded.matches("preserve(").count(), size / 2);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size / 2);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11871,13 +11871,8 @@ fn implication_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
-        )
-        .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), 2 * size);
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11980,7 +11975,7 @@ fn compound_implication_transport_scales_with_reads_and_logical_depth() {
             });
             let expanded = expanded.unwrap();
             expansion.push(work);
-            assert_eq!(expanded.matches("preserve(").count(), read_count);
+            assert_eq!(expanded.matches(".footprint, memory(").count(), read_count);
             assert!(!expanded.contains("rewrite("));
             assert!(!expanded.contains("transport("));
             assert!(!expanded.contains("transport_certificate"));
@@ -12401,44 +12396,47 @@ fn nested_call_results_scale_with_the_statements_that_read_them() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5.6s selected-guard context scaling audit"]
-fn ordinary_fold_unfold_checks_only_selected_guards() {
-    let mut samples = Vec::new();
-    for size in [4, 16, 64, 256] {
-        let facts = (0..size)
-            .map(|index| format!("requires unrelated({index});\n"))
-            .collect::<String>();
-        let source = format!(
-            r#"
-predicate unrelated(n: int32) {{ n >= 0 }}
+fn fold_last_checks_only_selected_guards() {
+    for subject in ["unrelated", "hi"] {
+        let mut samples = Vec::new();
+        for size in [4, 16, 64, 256] {
+            let facts = (1..=size)
+                .map(|index| format!("requires {subject} != -{index};\n"))
+                .collect::<String>();
+            let source = format!(
+                r#"
 function tally(lo: int32, hi: int32) -> Integer {{
     (lo..hi).fold(0, |acc, k| {{ acc + 1 }})
 }}
-theorem append_tally(lo: int32, hi: int32) {{
+theorem append_tally(lo: int32, hi: int32, unrelated: int32) {{
     {facts}
     requires 0 <= lo;
     requires lo < hi;
     ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {{
-        apply(integer_range_fold_append(tally(lo, hi - 1)));
+        reveal(tally(lo, hi - 1));
+        reveal(tally(lo, hi));
+        apply(click::fold::int32_last(lo, hi, 0, |a: Integer, i: int32| -> Integer {{ a + 1 }}));
         close();
     }}
 }}
 "#
+            );
+            let (result, work) =
+                crate::instrumentation::collect_tactic_work(|| verify_click_theorems(&source));
+            result.unwrap();
+            let apply = work
+                .iter()
+                .find(|sample| sample.tactic.tactic_name == "apply")
+                .expect("the selected law ran")
+                .work;
+            samples.push((size, apply));
+        }
+        let baseline = samples[0].1;
+        assert!(
+            samples.iter().all(|(_, work)| *work <= baseline * 2 + 64),
+            "facts about {subject} grew selected fold checking: {samples:?}"
         );
-        let (result, work) =
-            crate::instrumentation::collect_tactic_work(|| verify_click_theorems(&source));
-        result.unwrap();
-        let unfold = work
-            .iter()
-            .find(|sample| sample.tactic.tactic_name == "apply")
-            .expect("the selected unfolding ran")
-            .work;
-        samples.push((size, unfold));
     }
-    let baseline = samples[0].1;
-    assert!(
-        samples.iter().all(|(_, work)| *work <= baseline * 2 + 64),
-        "unrelated facts grew selected fold checking: {samples:?}"
-    );
 }
 
 /// A throwing call returns its selected memory input without walking the
@@ -12540,7 +12538,7 @@ int32 probe() {{
         close();
     }}
     have at(after, g[0]) == at(before, g[0]) by {{
-        preserve(memory(g[0]), statement({calls}));
+        close();
     }}
     step();
     step();
@@ -12746,14 +12744,11 @@ fn struct_copy_field_equalities_expand_and_replay() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "‸ensures");
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
-        crate::surface::without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &sources,
-                &selected_claim,
-            ),
-            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        crate::surface::claim_labels::replay_expanded_claim(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
         )
         .unwrap_or_else(|error| panic!("{claim}: {error}"));
     }

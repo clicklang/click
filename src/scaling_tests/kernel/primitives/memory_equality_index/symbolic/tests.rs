@@ -11,7 +11,7 @@ use super::*;
 fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
     let base = Address::symbolic(Variable(920_000));
     let alias = Address::symbolic(Variable(920_001));
-    let n = OldMachineTerm::var(Variable(920_002));
+    let n = int32_var(Variable(920_002));
     let empty = PureFactContext::new();
     let facts = empty.clone().assume_condition_field(
         StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
@@ -19,20 +19,20 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
     );
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
-        let held = ResourceFact::view_memory(range(&base, 0u32.into(), n.clone()));
+        let held = ResourceFact::view_memory(range(&base, int32_literal(0), n.clone()));
         let mut resources =
             ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held.clone());
         for i in 0..size {
-            let end = OldMachineTerm::var(Variable(921_000 + i));
+            let end = int32_var(Variable(921_000 + i));
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(range(
                 &base,
-                0u32.into(),
+                int32_literal(0),
                 end,
             )));
         }
         // Apply the explicit equality delta before measuring steady queries.
         resources.synchronize_memory_equalities(&facts);
-        let required = range(&alias, 0u32.into(), n.clone());
+        let required = range(&alias, int32_literal(0), n.clone());
         let supplier = resources.occurrences_for_fact(&held)[0];
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -40,7 +40,7 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
                     resources.symbolic_range_read_supported(&required, &facts, None),
                     Some(true)
                 );
-                let uncertain = range(&alias, 0u32.into(), OldMachineTerm::var(Variable(950_000)));
+                let uncertain = range(&alias, int32_literal(0), int32_var(Variable(950_000)));
                 assert_eq!(
                     resources.symbolic_range_read_supported(&uncertain, &facts, None),
                     None
@@ -73,8 +73,8 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
 fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
     let base = Address::symbolic(Variable(960_000));
     let alias = Address::symbolic(Variable(960_001));
-    let n = OldMachineTerm::var(Variable(960_002));
-    let m = OldMachineTerm::var(Variable(960_003));
+    let n = int32_var(Variable(960_002));
+    let m = int32_var(Variable(960_003));
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
@@ -82,41 +82,29 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
         )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(0u32.into(), m.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(m.clone(), n.clone()),
-            true,
-        );
+        .assume_condition_field(signed_less_equal(int32_literal(0), m.clone()), true)
+        .assume_condition_field(signed_less_equal(m.clone(), n.clone()), true);
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
-        let held = ResourceFact::view_memory(range(&base, 0u32.into(), n.clone()));
+        let held = ResourceFact::view_memory(range(&base, int32_literal(0), n.clone()));
         let mut resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held);
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(range(
                 &base,
-                0u32.into(),
-                OldMachineTerm::var(Variable(961_000 + i)),
+                int32_literal(0),
+                int32_var(Variable(961_000 + i)),
             )));
         }
         resources.synchronize_memory_equalities(&facts);
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(crate::kernel::resource_context_has_symbolic_range_read(
-                    &resources,
-                    &alias,
-                    (&n).into(),
-                    &facts,
+                    &resources, &alias, &n, &facts,
                 ));
                 // m <= n can validate a selected supplier, but cannot choose
                 // one by testing every range in an ambiguous start bucket.
                 assert!(!crate::kernel::resource_context_has_symbolic_range_read(
-                    &resources,
-                    &alias,
-                    (&m).into(),
-                    &facts,
+                    &resources, &alias, &m, &facts,
                 ));
             })
         });

@@ -695,7 +695,7 @@ mod tests {
     fn generated_binders_expand_and_cold_replay_without_search() {
         for source in [
             "theorem check() { ensures answer: forall (value: Integer) { value == value } by { intro() { close(); } } }",
-            "function every(p: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop { (lo..hi).all(p) } theorem check(lo: int32, hi: int32) { requires lo < hi; ensures answer: every(|i: int32| -> Prop { i < hi }, lo, hi) by { intro() { intro() { close(); } } } }",
+            "function every(p: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop { (lo..hi).all(p) } theorem check(lo: int32, hi: int32) { requires lo < hi; ensures answer: every(|i: int32| -> Prop { i < hi }, lo, hi) by { intro() { close(); } } }",
             "theorem check(lo: int32, hi: int32, limit: int32) { let p = |x: int32| -> Prop { x < limit }; requires hi <= limit; ensures answer: (lo..hi).all(p) by { intro(value) { close(); } } }",
         ] {
             let expanded = crate::surface::expand_c_claim_source_by_label(

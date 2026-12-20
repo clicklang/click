@@ -211,6 +211,7 @@ impl<'a, R: PointerRewrite> Rewrite<'a, R> {
             program_type: source.program_type,
             qualifiers: source.qualifiers.clone(),
             metadata,
+            evidence_derivations: Default::default(),
         }))
     }
 }
@@ -292,15 +293,15 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let free = Variable(1004010);
         let item = Variable(1004011);
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::var(free)),
-            initial: Box::new(OldMachineTerm::constant(0)),
-            accumulator: Variable(1004012),
+        use crate::kernel::test_terms::{int32_fold_node, int32_literal, int32_var};
+        let index = int32_fold_node(
+            int32_literal(0),
+            int32_var(free),
+            int32_literal(0),
+            Variable(1004012),
             item,
-            body: Box::new(OldMachineTerm::var(item)),
-        };
-        let index = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+            int32_var(item),
+        );
         let offset = KernelAddressOffset::Int32Scaled {
             value: index,
             byte_width: -4,
@@ -320,9 +321,9 @@ mod tests {
                 result.ok_or("unsupported shared child")
             }
         }
-        let from = OldMachineTerm::var(free);
-        let to = OldMachineTerm::var(item);
-        let mut scoped = TermRewrite::for_bits_checked(&from, &to);
+        let from_root = crate::kernel::proof::term_rewrite::machine_variable_root(free);
+        let to_replacement = crate::kernel::proof::term_rewrite::machine_variable_root(item);
+        let mut scoped = TermRewrite::for_bits_checked(&from_root, &to_replacement);
         let exports = KernelTermExport::machine_export_count();
         let output = address.try_rewrite(&mut Scoped(&mut scoped)).unwrap();
         assert_eq!(KernelTermExport::machine_export_count(), exports);

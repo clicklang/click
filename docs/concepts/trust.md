@@ -18,6 +18,17 @@ such projects, both measured in practice on real code rather than in theory. Bot
 are longer-term work, after those priorities (maintainer, 2026-10-14 and
 2026-10-17).
 
+For the separate question of executing project code, see
+[Running Click on untrusted projects](security.md).
+
+Rust manifest captures also trust Cargo, its configuration and cache, the
+pinned frontend and the code run during the build. The capture manifest
+lists the packages whose build scripts ran and the procedural macro crates
+Cargo built, including those used by dependencies. Verification reports
+counts. A macro crate can be built even if a particular macro is never
+invoked. The list records build assumptions and cannot authenticate the
+builder or establish that all external inputs were tracked.
+
 ## Summary
 
 | Component | Trusted | Approximate size | Where |
@@ -97,7 +108,7 @@ Click verifies C as it models it. The following are trusted:
   through either character type as the same eight bits. See
   [Supported C](../reference/language/c.md#c-implementation-target).
 - Modeled system headers: `src/languages/c/modeled_*.h` declare `memcpy`,
-  `memcmp`, `memset`, `strlen`, the allocation functions, and the selected
+  `memcmp`, `memset`, `strcmp`, `strlen`, the allocation functions, and the selected
   pthread and atomic interfaces. They carry no executable semantics; their
   behavior comes from the [library interfaces](#library-interfaces).
 
@@ -334,7 +345,7 @@ proved. Each family is an assumption in the same sense:
 | --- | --- | --- | --- |
 | Your `extern` contracts | `extern` | Each `extern` block a sidecar declares | Your sidecars |
 | Interface theorem exports | `loaded interface theorems` | The conclusions of each proofless pure theorem whenever its premises hold | A loaded `*.interface.click` file |
-| C library | `C library` | `memcpy`, `memcmp`, `memset` and `strlen` meet their contracts | `library/c/string.interface.click` |
+| C library | `C library` | `memcpy`, `memcmp`, `memset`, `strcmp` and `strlen` meet their contracts | `library/c/string.interface.click` |
 | C library | `C library` | `__errno_location` returns a nonnull pointer. `fabs`, `fabsf`, and `__builtin_isinf_sign` meet their floating-point contracts. | `library/c/errno.interface.click`, `library/c/math.interface.click` |
 | C library | `C library` | `__builtin_abort` requires an unreachable call path. | `library/c/assert.interface.click` |
 | C library objects | `C library` | A linked library-provided scalar or pointer object has a stable value of its declared type | The C object's declaration in an imported `*.interface.click` |
@@ -343,10 +354,10 @@ proved. Each family is an assumption in the same sense:
 | Hosted standard output | `stdout`, `stdout_non_null` | The const stream handle and its non-null guarantee | `library/c/stdio.interface.click` |
 | Formatted stream output | `printf` | The `fprintf` transition on the hosted `stdout` stream | `library/c/printf.interface.click` |
 | Formatted stream output | `fprintf` | The same transition on the stream identified by the `FILE *` argument, for a format of ordinary characters, `%%`, and `%d`, `%i` and `%u` conversions with `0`, a width and `l`/`ll`, stated with `click::c::stdio`'s format functions | `library/c/fprintf.interface.click` |
-| C++ standard library | `C++ std` | The catalog contract of each `std::span`, `std::array`, `std::as_writable_bytes` and selected `std::vector` function an import calls, plus the C++ `memcpy` interface, and the explicitly pinned opaque exception constructor in the `ios_failure` profile | `library/cpp/span.interface.click` (`std::span<T>` and static-extent `std::span<T, N>`), `library/cpp/span_state.click` (logical descriptor state), `library/cpp/span_state_contracts.interface.click` (logical copy construction and `empty()` for dynamic `std::span<int>`), `library/cpp/array.interface.click` (`std::array<T, N>`, its `const` and mutable overloads), and `library/cpp/as_writable_bytes.interface.click` (`std::as_writable_bytes<T, N>`), `library/cpp/vector.interface.click` and `library/cpp/vector_state.click` (logical descriptor, read-only queries, and const subscript of an existing byte vector), `library/cpp/memcpy.interface.click` (byte copy through native `void*` parameters), and Click templates written out at each called element type and extent; `src/languages/cpp/standard_library.rs` keeps the standard-library name table |
-| Rust core library | `Rust core` | The contract of each core method an import calls: integer methods (`u32::min`), `Vec`, slice, `str`, and `Option`/`Result` unwrapping ([core library methods](../reference/rust.md#core-library-methods)), with the 7 `axiom`s above | `library/rust/core.interface.click` (`Vec`, `slice::swap<T>`, `slice::split_at<T>`, `slice::split_at_mut<T>`, `Option`/`Result` unwrapping contracts, `Box::new<T>`, `Box::drop<T>` and the abstract drop `mem::drop<T>`, generic contracts written out at each called type, with only a name table in `src/languages/rust/standard_library.rs`) and `library/rust/integers.interface.click` (one contract per integer method and type, stating its result with the specification function of the same path in `library/rust/<type>.click`; only the called methods' lines are appended), and `library/rust/str.interface.click` (one contract per `str` method, `str::len`, stated over the string slice's byte length; only the called methods' lines are appended) |
+| C++ standard library | `C++ std` | The catalog contract of each `std::span`, `std::array`, `std::as_writable_bytes` and selected `std::vector` function an import calls, plus the C++ `memcpy` and `memcmp` interfaces, and the explicitly pinned opaque exception constructor in the `ios_failure` profile | `library/cpp/span.interface.click` (`std::span<T>` and static-extent `std::span<T, N>`), `library/cpp/span_state.click` (logical descriptor state), `library/cpp/span_state_contracts.interface.click` (logical copy construction and `empty()` for dynamic `std::span<int>`), `library/cpp/array.interface.click` (`std::array<T, N>`, its `const` and mutable overloads), and `library/cpp/as_writable_bytes.interface.click` (`std::as_writable_bytes<T, N>`), `library/cpp/vector.interface.click` and `library/cpp/vector_state.click` (logical descriptor, read-only queries, and const subscript of an existing byte vector), `library/cpp/memcmp.interface.click` (bounded byte comparison), `library/cpp/memcpy.interface.click` (byte copy through native `void*` parameters), and Click templates written out at each called element type and extent; `src/languages/cpp/standard_library.rs` keeps the standard-library name table |
+| Rust core library | `Rust core` | The contract of each core method an import calls: integer methods (including `u32::min`, `u8::is_ascii_digit` and `u8::is_ascii_whitespace`), `Vec`, slice, `str` (including UTF-8 validity of string inputs, ASCII tests and trimming, decimal parsing for `u32` with the error type modeled in `library/rust/num.interface.click`, suffix matching, prefix matching and removal, character boundaries, splitting, range indexing and standard content equality), and `Option`/`Result` unwrapping ([core library methods](../reference/rust.md#core-library-methods)), with the 7 `axiom`s above | `library/rust/core.interface.click` (`Vec`, `slice::swap<T>`, `slice::split_at<T>`, `slice::split_at_mut<T>`, `Option`/`Result` unwrapping contracts, `Box::new<T>`, `Box::drop<T>` and the abstract drop `mem::drop<T>`, generic contracts written out at each called type) and `library/rust/integers.interface.click` (one contract per integer method and type, using `bytes::ascii_whitespace` and `bytes::ascii_digit` for byte classification and `library/rust/<type>.click` for arithmetic; only the called methods' lines are appended), and `library/rust/str.interface.click` (one contract per `str` method over the string slice's bytes; only the called methods' lines are appended) |
 | Verifier primitive | `primitive` | The compiler decides the value of [`__builtin_constant_p`](../reference/language/index.md#__builtin_constant_p), which is 0 or 1 | The C frontend and the kernel |
-| Thread runtime | `runtime` | The selected `modeled-pthread` specification: create/join, shared mutex calls and one-shot atomic publication obey it | `src/languages/c/thread_runtime.rs` |
+| Thread runtime | `runtime` | The selected `modeled-pthread` specification: create/join, shared mutex calls and one-shot atomic publication obey it | `src/kernel/thread_runtime.rs` (operations and their contracts), `src/languages/c/thread_runtime.rs` (the names bound to them) |
 
 The hosted C target supplies a stable, nonnull standard output handle when
 the program uses Click's projected `<stdio.h>`. Startup can hand one
@@ -372,7 +383,10 @@ each at the edge of its type. The `Vec` contracts also assume that pushing
 past `u64::MAX` elements, the model's bound, cannot happen before Rust's own
 allocation limit aborts.
 
-`click verify` reports every model a verification relied on in one place: an
+For imported project function contracts, `click verify` reports the number
+of distinct interface files trusted by the selected proofs. The project
+summary retains each function name and its interface file. Other models
+appear on an
 `assumptions:` line for each verified function, its models grouped by the
 tags above, after one `assumptions: every function -> runtime: ...` line when
 the sidecar selects a thread runtime

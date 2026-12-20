@@ -11,7 +11,9 @@
 //! accesses at one base through two fields of one layout, each reaching no
 //! further than its field, are apart. No pairwise fact is stated.
 
-use super::{OffsetTree, OffsetView, OldMachineTerm, TypeParameterName};
+use super::{
+    KernelTerm, MachineIntegerType, MachineOperandView, OffsetTree, OffsetView, TypeParameterName,
+};
 use std::sync::{Arc, Mutex};
 
 /// The bytes an access reaches: a fixed count from its address, or, for a
@@ -54,9 +56,7 @@ impl AccessExtent {
     /// `sizeof(T)`, for a type Click knows only by name, and the model's
     /// width for an algebraic value it lays out itself.
     pub fn of_algebraic(algebraic_type: &super::AlgebraicType) -> Self {
-        if algebraic_type.rigid
-            && algebraic_type.arguments.is_empty()
-            && algebraic_type.variants.is_empty()
+        if algebraic_type.is_rigid()
             && let parameter = TypeParameterName::of(algebraic_type)
             && parameter.has_abstract_size()
         {
@@ -74,7 +74,7 @@ impl AccessExtent {
         }
     }
 
-    pub(crate) fn matches_written_operand(self, operand: super::MachineOperandView<'_>) -> bool {
+    pub(crate) fn matches_written_operand(self, operand: MachineOperandView<'_>) -> bool {
         match self {
             Self::Bytes(bytes) => {
                 operand.written_literal_bits()
@@ -85,9 +85,11 @@ impl AccessExtent {
     }
 
     /// The extent as a 64-bit term: its count, or `sizeof(T)`.
-    pub fn term(self) -> OldMachineTerm {
+    pub fn term(self) -> KernelTerm {
         match self {
-            Self::Bytes(bytes) => OldMachineTerm::uint64_constant(u64::from(bytes)),
+            Self::Bytes(bytes) => {
+                KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(bytes))
+            }
             Self::Object(parameter) => parameter.size_term(),
         }
     }
@@ -145,9 +147,11 @@ impl LayoutOffset {
     }
 
     /// The offset as a 64-bit term.
-    pub fn term(self) -> OldMachineTerm {
+    pub fn term(self) -> KernelTerm {
         match self {
-            Self::Bytes(bytes) => OldMachineTerm::uint64_constant(u64::from(bytes)),
+            Self::Bytes(bytes) => {
+                KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(bytes))
+            }
             Self::Field(layout, field) => layout.offset_term(field),
         }
     }
@@ -179,9 +183,11 @@ impl LayoutSize {
             .expect("the size of a concrete layout; symbolic layouts use their terms")
     }
 
-    pub fn term(self) -> OldMachineTerm {
+    pub fn term(self) -> KernelTerm {
         match self {
-            Self::Bytes(bytes) => OldMachineTerm::uint64_constant(u64::from(bytes)),
+            Self::Bytes(bytes) => {
+                KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(bytes))
+            }
             Self::Of(layout) => layout.size_term(),
         }
     }
@@ -406,48 +412,41 @@ impl SymbolicLayoutName {
                 .any(|(_, extent)| matches!(extent, AccessExtent::Bytes(bytes) if *bytes > 0))
     }
 
-    pub(crate) fn size_expression(self) -> super::ProgramExpression {
-        crate::kernel::ProgramExpression::value(
-            crate::kernel::program_expression::layout_query_value(
-                self.entry().size_term.to_string(),
-            ),
-        )
+    pub fn size_expression(self) -> super::ProgramExpression {
+        super::ProgramExpression::value(self.size_value())
     }
 
-    /// `sizeof(name)`.
-    pub fn size_term(self) -> OldMachineTerm {
-        OldMachineTerm::PureFunctionApplication {
-            name: self.entry().size_term.to_string(),
-            arguments: Vec::new(),
-        }
+    pub fn size_term(self) -> KernelTerm {
+        crate::kernel::program_expression::layout_query_root(self.entry().size_term.to_string())
+    }
+
+    pub(crate) fn size_value(self) -> crate::kernel::ExecutionValue {
+        crate::kernel::ExecutionValue::Shared(self.size_term())
     }
 
     fn offset_value(self, field: u32) -> crate::kernel::ExecutionValue {
-        crate::kernel::program_expression::layout_query_value(
-            self.entry().offset_terms[field as usize].to_string(),
-        )
+        crate::kernel::ExecutionValue::Shared(self.offset_term(field))
     }
 
-    pub(crate) fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
+    pub fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
         super::SpecExpression::value(self.offset_value(field))
     }
 
-    pub(crate) fn offset_program_expression(self, field: u32) -> super::ProgramExpression {
+    pub fn offset_program_expression(self, field: u32) -> super::ProgramExpression {
         super::ProgramExpression::value(self.offset_value(field))
     }
 
     /// `offsetof(name, field)`.
-    pub fn offset_term(self, field: u32) -> OldMachineTerm {
-        OldMachineTerm::PureFunctionApplication {
-            name: self.entry().offset_terms[field as usize].to_string(),
-            arguments: Vec::new(),
-        }
+    pub fn offset_term(self, field: u32) -> KernelTerm {
+        crate::kernel::program_expression::layout_query_root(
+            self.entry().offset_terms[field as usize].to_string(),
+        )
     }
 
     /// The last displacement of an address offset when it is a field's,
     /// `rest + offsetof(L, f)`: the offset before it, if any, the layout,
     /// and the field.
-    pub(crate) fn field_displacement(
+    pub fn field_displacement(
         offset: &super::AddressOffset,
     ) -> Option<(Option<&super::AddressOffset>, Self, u32)> {
         let (rest, last) = match offset.view() {
@@ -522,7 +521,7 @@ impl SymbolicLayoutName {
 
     /// Whether an access of `access` bytes at the start of field `field`
     /// stays inside the field.
-    pub(crate) fn within_field(self, field: u32, access: AccessExtent) -> bool {
+    pub fn within_field(self, field: u32, access: AccessExtent) -> bool {
         let extent = self.field_extent(field);
         // No bytes are inside any field.
         access == AccessExtent::Bytes(0)
@@ -530,17 +529,10 @@ impl SymbolicLayoutName {
             || matches!((access, extent), (AccessExtent::Bytes(a), AccessExtent::Bytes(f)) if a <= f)
     }
 
-    /// The layout and field a term names: `offsetof(L, f)` is `(L, Some(f))`
-    /// and `sizeof(L)` is `(L, None)`.
-    pub fn of_term(term: &OldMachineTerm) -> Option<(Self, Option<u32>)> {
-        Self::of_operand(term.into())
-    }
-
-    pub(crate) fn of_operand(
-        operand: super::MachineOperandView<'_>,
-    ) -> Option<(Self, Option<u32>)> {
+    /// A size query identifies its layout. An offset query also identifies a field.
+    pub fn of_operand(operand: MachineOperandView<'_>) -> Option<(Self, Option<u32>)> {
         let (name, words) = operand.word_call()?;
-        if words.len() != 0 || !(name.starts_with("offsetof<") || name.starts_with("sizeof<")) {
+        if !words.is_empty() || !(name.starts_with("offsetof<") || name.starts_with("sizeof<")) {
             return None;
         }
         with_registry(|registry| registry.terms.get(name).copied())
@@ -589,7 +581,6 @@ fn content_key(
     prefix_end: u32,
 ) -> String {
     let content = format!("{name}|{fields:?}|{field_types:?}|{fixed_offsets:?}|{prefix_end}");
-    let content = with_type_term_names(&content);
     // FNV-1a: fixed, so the key does not depend on the build or the process.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in content.bytes() {
@@ -597,32 +588,6 @@ fn content_key(
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{hash:016x}")
-}
-
-/// `text` with each `TypeParameterName(N)` a type's derived `Debug` writes
-/// replaced by that type's term name.
-fn with_type_term_names(text: &str) -> String {
-    const MARK: &str = "TypeParameterName(";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(MARK) {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + MARK.len()..];
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        match after[..digits].parse::<u32>() {
-            Ok(id) if after[digits..].starts_with(')') => {
-                out.push_str("type ");
-                out.push_str(TypeParameterName::from_id(id).term_name());
-                rest = &after[digits + 1..];
-            }
-            _ => {
-                out.push_str(MARK);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]
@@ -635,6 +600,7 @@ mod tests {
     /// interned last, and spell as the name the program wrote.
     #[test]
     fn layouts_of_one_name_keep_their_own_terms() {
+        let _session = crate::kernel::VerificationSession::enter();
         let parameter = ProgramType::Parameter(TypeParameterName::intern("T"));
         let counted = || {
             SymbolicLayoutName::intern(
@@ -654,6 +620,7 @@ mod tests {
                 ],
             )
         };
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let first = counted();
         let first_size = first.size_term();
         let second = plain();
@@ -662,36 +629,52 @@ mod tests {
         assert_eq!(first.value_type().name(), "CollidingCell<T>");
         assert_ne!(first_size, second.size_term());
         for layout in [first, second] {
+            for (value, expected) in [
+                (layout.size_value(), layout.size_term()),
+                (layout.offset_value(1), layout.offset_term(1)),
+            ] {
+                let crate::kernel::ExecutionValue::Shared(root) = value else {
+                    panic!("layout query must retain its call")
+                };
+                assert_eq!(root, expected);
+            }
             assert_eq!(
-                SymbolicLayoutName::of_term(&layout.size_term()),
+                SymbolicLayoutName::of_operand(MachineOperandView::Shared(&layout.size_term())),
                 Some((layout, None))
             );
             assert_eq!(
-                SymbolicLayoutName::of_term(&layout.offset_term(1)),
+                SymbolicLayoutName::of_operand(MachineOperandView::Shared(&layout.offset_term(1))),
                 Some((layout, Some(1)))
             );
             assert_eq!(
-                TypeParameterName::of_size_term(&layout.size_term()),
+                TypeParameterName::of_size_operand(
+                    layout.size_value().written_machine().unwrap().1
+                ),
                 Some(layout.value_type())
             );
-            let OldMachineTerm::PureFunctionApplication { name, arguments } = layout.size_term()
-            else {
-                panic!("a layout's size is a term");
-            };
+            let size = layout.size_term();
+            let (name, arguments) = MachineOperandView::Shared(&size)
+                .word_call()
+                .expect("size query");
             assert_eq!(
-                layout_term_spelling(&name, arguments.len()).as_deref(),
+                layout_term_spelling(name, arguments.len()).as_deref(),
                 Some("sizeof(CollidingCell<T>)")
             );
         }
         // Interning again, after the other layout, names the same terms.
         assert_eq!(counted(), first);
         assert_eq!(counted().size_term(), first_size);
-        let OldMachineTerm::PureFunctionApplication { name, .. } = second.offset_term(1) else {
-            panic!("a field's offset is a term");
-        };
+        let offset = second.offset_term(1);
+        let (name, arguments) = MachineOperandView::Shared(&offset)
+            .word_call()
+            .expect("field offset query");
         assert_eq!(
-            layout_term_spelling(&name, 0).as_deref(),
+            layout_term_spelling(name, arguments.len()).as_deref(),
             Some("offsetof(CollidingCell<T>, flag)")
+        );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
         );
     }
 }

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::source::{SourceOrigin, SourcePosition};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CSourceErrorKind {
+pub enum CSourceErrorKind {
     Syntax,
     Unsupported,
 }
@@ -24,7 +24,7 @@ pub struct CSourceError {
     path: String,
     line: usize,
     message: String,
-    pub(crate) kind: CSourceErrorKind,
+    pub kind: CSourceErrorKind,
 }
 
 impl CSourceError {
@@ -115,7 +115,7 @@ impl ExpandedLineMap {
     /// The same map with each origin in a source extracted from a larger
     /// file, such as a ```c block of an mdtest, moved to its line in that
     /// file. Other origins are unchanged.
-    pub(crate) fn in_containers(
+    pub fn in_containers(
         &self,
         containers: &BTreeMap<String, crate::source::SourceContainer>,
     ) -> std::borrow::Cow<'_, Self> {
@@ -170,11 +170,13 @@ enum SourceDirective {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum MacroDefinition {
+    /// Defined for conditionals, with no replacement in ordinary text.
+    HeaderGuard,
     ObjectLike(String),
     FunctionLike {
         parameters: Vec<String>,
         replacement: String,
-        primitive: Option<KernelPrimitive>,
+        primitive: Option<KernelMacro>,
     },
 }
 
@@ -183,22 +185,22 @@ enum MacroDefinition {
 /// GNU replacement text commonly contains statement expressions and helper
 /// macros that are outside the source expander's supported subset. Only a
 /// definition whose body is one of the recognized forms in
-/// [`kernel_primitive_for_macro`] becomes a primitive; the body is the
-/// evidence that the modeled meaning is the macro's meaning.
+/// [`classify_kernel_macro`] can enable a primitive. A helper alone
+/// still expands as an ordinary function-like macro.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum KernelPrimitive {
-    ReadOnce,
-    WriteOnce,
-    Likely,
-    Unlikely,
-    RcuAssignPointer,
+enum KernelMacro {
+    Helper,
+    Direct,
+    ViaReadHelper,
+    ViaWriteHelper,
+    ViaWriteOnce,
 }
 
 impl MacroDefinition {
     fn object_value(&self) -> Option<&str> {
         match self {
             Self::ObjectLike(value) => Some(value),
-            Self::FunctionLike { .. } => None,
+            Self::HeaderGuard | Self::FunctionLike { .. } => None,
         }
     }
 }
@@ -247,12 +249,6 @@ struct SourceAnalysis {
     header_guard_define_line: Option<usize>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum SignificantLine {
-    Code,
-    Directive(SourceDirective),
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ConditionalTruth {
     True,
@@ -264,7 +260,6 @@ enum ConditionalTruth {
 struct ConditionalFrame {
     parent_active: ConditionalTruth,
     branch_taken: ConditionalTruth,
-    else_seen: bool,
 }
 
 /// Returns the normalized project-local headers directly included by a source.
@@ -310,7 +305,6 @@ pub fn expand_includes_for_target<'a>(
     let mut stack = Vec::new();
     let mut expanded_once = BTreeSet::new();
     let mut macros = target_macros(target);
-    let mut defined_macros = macros.keys().cloned().collect();
     let mut expanded = String::new();
     let mut line_map = ExpandedLineMap::empty();
     let mut origin_names = BTreeMap::new();
@@ -323,7 +317,6 @@ pub fn expand_includes_for_target<'a>(
         &mut dependencies,
         &mut expanded_once,
         &mut macros,
-        &mut defined_macros,
         None,
         false,
         &mut expanded,
@@ -403,14 +396,16 @@ fn define_limits_macros(
     line_number: usize,
     target: super::target::CTarget,
     macros: &mut BTreeMap<String, MacroDefinition>,
-    defined_macros: &mut BTreeSet<String>,
 ) -> Result<(), CSourceError> {
     for &(name, value) in LIMITS_MACROS
         .iter()
         .chain(char_limits_macros(target).iter())
     {
         let definition = MacroDefinition::ObjectLike(value.to_string());
-        if defined_macros.contains(name) && macros.get(name) != Some(&definition) {
+        if macros
+            .get(name)
+            .is_some_and(|existing| existing != &definition)
+        {
             return Err(CSourceError::new(
                 source_path,
                 line_number,
@@ -418,7 +413,6 @@ fn define_limits_macros(
             ));
         }
         macros.insert(name.to_string(), definition);
-        defined_macros.insert(name.to_string());
     }
     Ok(())
 }
@@ -466,7 +460,6 @@ fn expand_source<'a>(
     dependencies: &mut BTreeSet<String>,
     expanded_once: &mut BTreeSet<String>,
     macros: &mut BTreeMap<String, MacroDefinition>,
-    defined_macros: &mut BTreeSet<String>,
     include_site: Option<(&str, usize)>,
     builtin_pthread: bool,
     expanded: &mut String,
@@ -522,71 +515,21 @@ fn expand_source<'a>(
             continue;
         };
         match directive {
-            SourceDirective::ConditionalStart(condition) => {
-                if active != ConditionalTruth::False
-                    && let Conditional::Unsupported(expression) = condition
-                {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                }
-                let condition_active = if active == ConditionalTruth::False {
-                    ConditionalTruth::False
-                } else {
-                    evaluate_condition(condition, "if", macros, defined_macros)
-                        .map_err(|message| CSourceError::new(source_path, line_number, message))?
-                };
-                conditional_stack.push(ConditionalFrame {
-                    parent_active: active,
-                    branch_taken: condition_active,
-                    else_seen: false,
-                });
-                active = and_truth(active, condition_active);
-                push_blank_line(expanded, line_map);
+            SourceDirective::ConditionalStart(_)
+            | SourceDirective::ConditionalElif(_)
+            | SourceDirective::ConditionalElse
+            | SourceDirective::ConditionalEnd => {
+                active = advance_conditional(
+                    directive,
+                    &mut conditional_stack,
+                    active,
+                    source_path,
+                    line_number,
+                    |condition, name| evaluate_condition(condition, name, macros),
+                )?;
             }
-            SourceDirective::ConditionalElif(condition) => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                let previous_branch_taken = frame.branch_taken;
-                let condition_active = if frame.parent_active == ConditionalTruth::False
-                    || previous_branch_taken == ConditionalTruth::True
-                {
-                    ConditionalTruth::False
-                } else if let Conditional::Unsupported(expression) = condition {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                } else {
-                    evaluate_condition(condition, "elif", macros, defined_macros)
-                        .map_err(|message| CSourceError::new(source_path, line_number, message))?
-                };
-                let branch_active =
-                    and_truth(negate_truth(previous_branch_taken), condition_active);
-                frame.branch_taken = or_truth(previous_branch_taken, condition_active);
-                active = and_truth(frame.parent_active, branch_active);
-                push_blank_line(expanded, line_map);
-            }
-            SourceDirective::ConditionalElse => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                frame.else_seen = true;
-                active = and_truth(frame.parent_active, negate_truth(frame.branch_taken));
-                push_blank_line(expanded, line_map);
-            }
-            SourceDirective::ConditionalEnd => {
-                let Some(frame) = conditional_stack.pop() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                active = frame.parent_active;
-                push_blank_line(expanded, line_map);
-            }
-            SourceDirective::Include(include) if active != ConditionalTruth::False => {
+            _ if active == ConditionalTruth::False => {}
+            SourceDirective::Include(include) => {
                 let included_path = resolve_include_path(source_path, line_number, include)?;
                 let included_source = lookup_source(sources, &included_path).ok_or_else(|| {
                     CSourceError::new(
@@ -608,91 +551,38 @@ fn expand_source<'a>(
                     dependencies,
                     expanded_once,
                     macros,
-                    defined_macros,
                     Some((source_path, line_number)),
                     false,
                     expanded,
                     line_map,
                     origin_names,
                 )?;
+                continue;
             }
-            SourceDirective::Include(_) => push_blank_line(expanded, line_map),
-            SourceDirective::SystemInclude(header) if active != ConditionalTruth::False => {
-                match (target, header.as_str()) {
-                    (_, "stdint.h" | "inttypes.h" | "stdbool.h") => {}
+            SourceDirective::SystemInclude(header) => {
+                let modeled = match (target, header.as_str()) {
+                    (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
                     (super::target::CTarget::X86_64LinuxUserspace, "stddef.h") => {
                         macros.insert(
                             "NULL".into(),
                             MacroDefinition::ObjectLike("((void*)0)".into()),
                         );
-                        defined_macros.insert("NULL".into());
+                        None
                     }
                     (_, "limits.h") => {
-                        define_limits_macros(
-                            source_path,
-                            line_number,
-                            target,
-                            macros,
-                            defined_macros,
-                        )?;
+                        define_limits_macros(source_path, line_number, target, macros)?;
+                        None
                     }
                     (
                         super::target::CTarget::X86_64LinuxUserspace,
                         "assert.h" | "errno.h" | "math.h" | "string.h" | "stdlib.h" | "stdio.h"
                         | "stdarg.h" | "sys/types.h" | "unistd.h",
-                    ) => {
-                        expand_source(
-                            &format!("<{header}>"),
-                            super::system_headers::declaration_header(header),
-                            sources,
-                            target,
-                            stack,
-                            dependencies,
-                            expanded_once,
-                            macros,
-                            defined_macros,
-                            Some((source_path, line_number)),
-                            false,
-                            expanded,
-                            line_map,
-                            origin_names,
-                        )?;
-                    }
+                    ) => Some((super::system_headers::declaration_header(header), false)),
                     (super::target::CTarget::X86_64LinuxUserspace, "stdatomic.h") => {
-                        expand_source(
-                            "<stdatomic.h>",
-                            include_str!("modeled_stdatomic.h"),
-                            sources,
-                            target,
-                            stack,
-                            dependencies,
-                            expanded_once,
-                            macros,
-                            defined_macros,
-                            Some((source_path, line_number)),
-                            true,
-                            expanded,
-                            line_map,
-                            origin_names,
-                        )?;
+                        Some((include_str!("modeled_stdatomic.h"), true))
                     }
                     (super::target::CTarget::X86_64LinuxUserspace, "pthread.h") => {
-                        expand_source(
-                            "<pthread.h>",
-                            include_str!("modeled_pthread.h"),
-                            sources,
-                            target,
-                            stack,
-                            dependencies,
-                            expanded_once,
-                            macros,
-                            defined_macros,
-                            Some((source_path, line_number)),
-                            true,
-                            expanded,
-                            line_map,
-                            origin_names,
-                        )?;
+                        Some((include_str!("modeled_pthread.h"), true))
                     }
                     _ => {
                         return Err(unsupported_system_header(
@@ -702,33 +592,38 @@ fn expand_source<'a>(
                             target,
                         ));
                     }
+                };
+                if let Some((text, builtin_pthread)) = modeled {
+                    expand_source(
+                        &format!("<{header}>"),
+                        text,
+                        sources,
+                        target,
+                        stack,
+                        dependencies,
+                        expanded_once,
+                        macros,
+                        Some((source_path, line_number)),
+                        builtin_pthread,
+                        expanded,
+                        line_map,
+                        origin_names,
+                    )?;
                 }
-                push_blank_line(expanded, line_map);
             }
-            SourceDirective::SystemInclude(_) => push_blank_line(expanded, line_map),
-            SourceDirective::MacroDefinition { name, definition }
-                if active != ConditionalTruth::False =>
-            {
-                if !defined_macros.insert(name.clone()) {
+            SourceDirective::MacroDefinition { name, definition } => {
+                if macros.insert(name.clone(), definition.clone()).is_some() {
                     return Err(CSourceError::new(
                         source_path,
                         line_number,
                         format!("macro `{name}` is redefined"),
                     ));
                 }
-                macros.insert(name.clone(), definition.clone());
-                // Keep a line for the removed directive so source positions in
-                // the following C code remain aligned with the original file.
-                push_blank_line(expanded, line_map);
             }
-            SourceDirective::MacroDefinition { .. } => push_blank_line(expanded, line_map),
-            SourceDirective::MacroUndefine(name) if active != ConditionalTruth::False => {
-                defined_macros.remove(name);
+            SourceDirective::MacroUndefine(name) => {
                 macros.remove(name);
-                push_blank_line(expanded, line_map);
             }
-            SourceDirective::MacroUndefine(_) => push_blank_line(expanded, line_map),
-            SourceDirective::HeaderGuardDefine(name) if active != ConditionalTruth::False => {
+            SourceDirective::HeaderGuardDefine(name) => {
                 if analysis.header_guard_define_line != Some(line_number) {
                     return Err(CSourceError::unsupported(
                         source_path,
@@ -736,26 +631,26 @@ fn expand_source<'a>(
                         "only whole-header guards are supported; valueless `#define` is not supported here",
                     ));
                 }
-                if !defined_macros.insert(name.clone()) {
+                if macros
+                    .insert(name.clone(), MacroDefinition::HeaderGuard)
+                    .is_some()
+                {
                     return Err(CSourceError::new(
                         source_path,
                         line_number,
                         format!("macro `{name}` is redefined"),
                     ));
                 }
-                push_blank_line(expanded, line_map);
             }
-            SourceDirective::HeaderGuardDefine(_) => push_blank_line(expanded, line_map),
-            SourceDirective::PragmaOnce if active != ConditionalTruth::False => {
+            SourceDirective::PragmaOnce => {
                 expanded_once.insert(source_path.to_string());
-                push_blank_line(expanded, line_map);
             }
-            SourceDirective::PragmaOnce => push_blank_line(expanded, line_map),
-            SourceDirective::Unsupported(message) if active != ConditionalTruth::False => {
+            SourceDirective::Unsupported(message) => {
                 return Err(CSourceError::unsupported(source_path, line_number, message));
             }
-            SourceDirective::Unsupported(_) => push_blank_line(expanded, line_map),
         }
+        // Local includes replace their line. Other directives leave a blank line.
+        push_blank_line(expanded, line_map);
     }
     debug_assert!(conditional_stack.is_empty());
     stack.pop();
@@ -769,79 +664,29 @@ fn collect_local_include_paths(
 ) -> Result<Vec<String>, CSourceError> {
     let mut includes = Vec::new();
     let mut macros = target_macros(target);
-    let mut defined_macros = macros.keys().cloned().collect();
     let mut conditional_stack = Vec::new();
     let mut active = ConditionalTruth::True;
     let mut may_have_external_macros = false;
     for (&line_number, directive) in &analysis.directives {
         match directive {
-            SourceDirective::ConditionalStart(condition) => {
-                if active != ConditionalTruth::False
-                    && let Conditional::Unsupported(expression) = condition
-                {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                }
-                let condition_active = if active == ConditionalTruth::False {
-                    ConditionalTruth::False
-                } else {
-                    evaluate_condition_for_discovery(
-                        condition,
-                        &macros,
-                        &defined_macros,
-                        may_have_external_macros,
-                    )
-                };
-                conditional_stack.push(ConditionalFrame {
-                    parent_active: active,
-                    branch_taken: condition_active,
-                    else_seen: false,
-                });
-                active = and_truth(active, condition_active);
-            }
-            SourceDirective::ConditionalElif(condition) => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                let previous_branch_taken = frame.branch_taken;
-                let condition_active = if frame.parent_active == ConditionalTruth::False
-                    || previous_branch_taken == ConditionalTruth::True
-                {
-                    ConditionalTruth::False
-                } else if let Conditional::Unsupported(expression) = condition {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                } else {
-                    evaluate_condition_for_discovery(
-                        condition,
-                        &macros,
-                        &defined_macros,
-                        may_have_external_macros,
-                    )
-                };
-                let branch_active =
-                    and_truth(negate_truth(previous_branch_taken), condition_active);
-                frame.branch_taken = or_truth(previous_branch_taken, condition_active);
-                active = and_truth(frame.parent_active, branch_active);
-            }
-            SourceDirective::ConditionalElse => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                frame.else_seen = true;
-                active = and_truth(frame.parent_active, negate_truth(frame.branch_taken));
-            }
-            SourceDirective::ConditionalEnd => {
-                let Some(frame) = conditional_stack.pop() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                active = frame.parent_active;
+            SourceDirective::ConditionalStart(_)
+            | SourceDirective::ConditionalElif(_)
+            | SourceDirective::ConditionalElse
+            | SourceDirective::ConditionalEnd => {
+                active = advance_conditional(
+                    directive,
+                    &mut conditional_stack,
+                    active,
+                    source_path,
+                    line_number,
+                    |condition, _| {
+                        Ok(evaluate_condition_for_discovery(
+                            condition,
+                            &macros,
+                            may_have_external_macros,
+                        ))
+                    },
+                )?;
             }
             SourceDirective::Include(include) if active != ConditionalTruth::False => {
                 if active == ConditionalTruth::True {
@@ -858,24 +703,16 @@ fn collect_local_include_paths(
                             "NULL".into(),
                             MacroDefinition::ObjectLike("((void*)0)".into()),
                         );
-                        defined_macros.insert("NULL".into());
                     }
                     (_, "limits.h") => {
-                        define_limits_macros(
-                            source_path,
-                            line_number,
-                            target,
-                            &mut macros,
-                            &mut defined_macros,
-                        )?;
+                        define_limits_macros(source_path, line_number, target, &mut macros)?;
                     }
                     (super::target::CTarget::X86_64LinuxUserspace, "string.h" | "stdlib.h") => {
-                        if !defined_macros.contains("NULL") {
+                        if !macros.contains_key("NULL") {
                             macros.insert(
                                 "NULL".into(),
                                 MacroDefinition::ObjectLike("((void*)0)".into()),
                             );
-                            defined_macros.insert("NULL".into());
                         }
                     }
                     (
@@ -893,7 +730,6 @@ fn collect_local_include_paths(
                                 &mut BTreeSet::new(),
                                 &mut BTreeSet::new(),
                                 &mut macros,
-                                &mut defined_macros,
                                 Some((source_path, line_number)),
                                 false,
                                 &mut String::new(),
@@ -922,9 +758,7 @@ fn collect_local_include_paths(
             SourceDirective::MacroDefinition { name, definition }
                 if active == ConditionalTruth::True =>
             {
-                if defined_macros.insert(name.clone()) {
-                    macros.insert(name.clone(), definition.clone());
-                } else {
+                if macros.insert(name.clone(), definition.clone()).is_some() {
                     return Err(CSourceError::new(
                         source_path,
                         line_number,
@@ -934,7 +768,6 @@ fn collect_local_include_paths(
             }
             SourceDirective::MacroDefinition { .. } => {}
             SourceDirective::MacroUndefine(name) if active != ConditionalTruth::False => {
-                defined_macros.remove(name);
                 macros.remove(name);
             }
             SourceDirective::MacroUndefine(_) => {}
@@ -946,7 +779,9 @@ fn collect_local_include_paths(
                         "only whole-header guards are supported; valueless `#define` is not supported here",
                     ));
                 }
-                defined_macros.insert(name.clone());
+                macros
+                    .entry(name.clone())
+                    .or_insert(MacroDefinition::HeaderGuard);
             }
             SourceDirective::HeaderGuardDefine(_) => {}
             SourceDirective::PragmaOnce => {}
@@ -960,11 +795,72 @@ fn collect_local_include_paths(
     Ok(includes)
 }
 
+// Structure is validated before either pass. Only evaluate reachable branches,
+// including branches whose activity is still unknown during include discovery.
+fn advance_conditional(
+    directive: &SourceDirective,
+    stack: &mut Vec<ConditionalFrame>,
+    active: ConditionalTruth,
+    path: &str,
+    line: usize,
+    evaluate: impl FnOnce(&Conditional, &str) -> Result<ConditionalTruth, String>,
+) -> Result<ConditionalTruth, CSourceError> {
+    let test = |condition: &Conditional, name: &str| {
+        if let Conditional::Unsupported(expression) = condition {
+            return Err(CSourceError::unsupported(
+                path,
+                line,
+                unsupported_condition_message(expression),
+            ));
+        }
+        evaluate(condition, name).map_err(|message| CSourceError::new(path, line, message))
+    };
+    Ok(match directive {
+        SourceDirective::ConditionalStart(condition) => {
+            let taken = if active == ConditionalTruth::False {
+                ConditionalTruth::False
+            } else {
+                test(condition, "if")?
+            };
+            stack.push(ConditionalFrame {
+                parent_active: active,
+                branch_taken: taken,
+            });
+            and_truth(active, taken)
+        }
+        SourceDirective::ConditionalElif(condition) => {
+            let frame = stack.last_mut().expect("validated #elif");
+            let available = and_truth(frame.parent_active, negate_truth(frame.branch_taken));
+            if available == ConditionalTruth::False {
+                return Ok(ConditionalTruth::False);
+            }
+            let taken = test(condition, "elif")?;
+            frame.branch_taken = or_truth(frame.branch_taken, taken);
+            and_truth(available, taken)
+        }
+        SourceDirective::ConditionalElse => {
+            let frame = stack.last().expect("validated #else");
+            and_truth(frame.parent_active, negate_truth(frame.branch_taken))
+        }
+        SourceDirective::ConditionalEnd => stack.pop().expect("validated #endif").parent_active,
+        _ => unreachable!("expected a conditional directive"),
+    })
+}
+
+fn defined_truth(defined: bool, may_have_external_macros: bool) -> ConditionalTruth {
+    if defined {
+        ConditionalTruth::True
+    } else if may_have_external_macros {
+        ConditionalTruth::Unknown
+    } else {
+        ConditionalTruth::False
+    }
+}
+
 fn evaluate_condition(
     condition: &Conditional,
     directive_name: &str,
     macros: &BTreeMap<String, MacroDefinition>,
-    defined_macros: &BTreeSet<String>,
 ) -> Result<ConditionalTruth, String> {
     match condition {
         Conditional::Literal(value) => Ok(if *value {
@@ -976,7 +872,7 @@ fn evaluate_condition(
             "unsupported conditional expression `#{directive_name} {value}`; expected `0` or `1`, or a supported comparison"
         )),
         Conditional::Macro(name) => {
-            if !defined_macros.contains(name) {
+            if !macros.contains_key(name) {
                 return Ok(ConditionalTruth::False);
             }
             let Some(value) = macros.get(name).and_then(MacroDefinition::object_value) else {
@@ -990,39 +886,31 @@ fn evaluate_condition(
                 )
             })
         }
-        Conditional::Ifdef(name) => Ok(if defined_macros.contains(name) {
-            ConditionalTruth::True
-        } else {
-            ConditionalTruth::False
-        }),
-        Conditional::Ifndef(name) => Ok(if defined_macros.contains(name) {
-            ConditionalTruth::False
-        } else {
-            ConditionalTruth::True
-        }),
-        Conditional::Defined(name) => Ok(if defined_macros.contains(name) {
-            ConditionalTruth::True
-        } else {
-            ConditionalTruth::False
-        }),
+        Conditional::Ifdef(name) | Conditional::Defined(name) => {
+            Ok(defined_truth(macros.contains_key(name), false))
+        }
+        Conditional::Ifndef(name) => Ok(negate_truth(defined_truth(
+            macros.contains_key(name),
+            false,
+        ))),
         Conditional::Not(condition) => {
-            evaluate_condition(condition, directive_name, macros, defined_macros).map(negate_truth)
+            evaluate_condition(condition, directive_name, macros).map(negate_truth)
         }
         Conditional::And(left, right) => {
-            let left = evaluate_condition(left, directive_name, macros, defined_macros)?;
+            let left = evaluate_condition(left, directive_name, macros)?;
             if left == ConditionalTruth::False {
                 Ok(ConditionalTruth::False)
             } else {
-                let right = evaluate_condition(right, directive_name, macros, defined_macros)?;
+                let right = evaluate_condition(right, directive_name, macros)?;
                 Ok(and_truth(left, right))
             }
         }
         Conditional::Or(left, right) => {
-            let left = evaluate_condition(left, directive_name, macros, defined_macros)?;
+            let left = evaluate_condition(left, directive_name, macros)?;
             if left == ConditionalTruth::True {
                 Ok(ConditionalTruth::True)
             } else {
-                let right = evaluate_condition(right, directive_name, macros, defined_macros)?;
+                let right = evaluate_condition(right, directive_name, macros)?;
                 Ok(or_truth(left, right))
             }
         }
@@ -1031,8 +919,8 @@ fn evaluate_condition(
             operator,
             right,
         } => {
-            let left = evaluate_comparison_operand(left, directive_name, macros, defined_macros)?;
-            let right = evaluate_comparison_operand(right, directive_name, macros, defined_macros)?;
+            let left = evaluate_comparison_operand(left, directive_name, macros)?;
+            let right = evaluate_comparison_operand(right, directive_name, macros)?;
             Ok(compare_values(left, *operator, right))
         }
         Conditional::Unsupported(expression) => Err(unsupported_condition_message(expression)),
@@ -1048,9 +936,15 @@ fn unsupported_condition_message(expression: &str) -> String {
 fn evaluate_condition_for_discovery(
     condition: &Conditional,
     macros: &BTreeMap<String, MacroDefinition>,
-    defined_macros: &BTreeSet<String>,
     may_have_external_macros: bool,
 ) -> ConditionalTruth {
+    let eval = |term: &Conditional| {
+        evaluate_condition_for_discovery(term, macros, may_have_external_macros)
+    };
+    let operand = |term: &Conditional| {
+        comparison_operand_for_discovery(term, macros, may_have_external_macros)
+    };
+    let defined = |name: &str| defined_truth(macros.contains_key(name), may_have_external_macros);
     match condition {
         Conditional::Literal(value) => {
             if *value {
@@ -1061,7 +955,7 @@ fn evaluate_condition_for_discovery(
         }
         Conditional::ValueLiteral(_) => ConditionalTruth::Unknown,
         Conditional::Macro(name) => {
-            if !may_have_external_macros && !defined_macros.contains(name) {
+            if !may_have_external_macros && !macros.contains_key(name) {
                 ConditionalTruth::False
             } else {
                 macros
@@ -1071,100 +965,24 @@ fn evaluate_condition_for_discovery(
                     .unwrap_or(ConditionalTruth::Unknown)
             }
         }
-        Conditional::Ifdef(name) => {
-            if defined_macros.contains(name) {
-                ConditionalTruth::True
-            } else if may_have_external_macros {
-                ConditionalTruth::Unknown
-            } else {
-                ConditionalTruth::False
-            }
-        }
-        Conditional::Ifndef(name) => {
-            if defined_macros.contains(name) {
-                ConditionalTruth::False
-            } else if may_have_external_macros {
-                ConditionalTruth::Unknown
-            } else {
-                ConditionalTruth::True
-            }
-        }
-        Conditional::Defined(name) => {
-            if defined_macros.contains(name) {
-                ConditionalTruth::True
-            } else if may_have_external_macros {
-                ConditionalTruth::Unknown
-            } else {
-                ConditionalTruth::False
-            }
-        }
-        Conditional::Not(condition) => negate_truth(evaluate_condition_for_discovery(
-            condition,
-            macros,
-            defined_macros,
-            may_have_external_macros,
-        )),
-        Conditional::And(left, right) => {
-            let left = evaluate_condition_for_discovery(
-                left,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            );
-            if left == ConditionalTruth::False {
-                ConditionalTruth::False
-            } else {
-                let right = evaluate_condition_for_discovery(
-                    right,
-                    macros,
-                    defined_macros,
-                    may_have_external_macros,
-                );
-                and_truth(left, right)
-            }
-        }
-        Conditional::Or(left, right) => {
-            let left = evaluate_condition_for_discovery(
-                left,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            );
-            if left == ConditionalTruth::True {
-                ConditionalTruth::True
-            } else {
-                let right = evaluate_condition_for_discovery(
-                    right,
-                    macros,
-                    defined_macros,
-                    may_have_external_macros,
-                );
-                or_truth(left, right)
-            }
-        }
+        Conditional::Ifdef(name) | Conditional::Defined(name) => defined(name),
+        Conditional::Ifndef(name) => negate_truth(defined(name)),
+        Conditional::Not(condition) => negate_truth(eval(condition)),
+        Conditional::And(left, right) => match eval(left) {
+            ConditionalTruth::False => ConditionalTruth::False,
+            left => and_truth(left, eval(right)),
+        },
+        Conditional::Or(left, right) => match eval(left) {
+            ConditionalTruth::True => ConditionalTruth::True,
+            left => or_truth(left, eval(right)),
+        },
         Conditional::Comparison {
             left,
             operator,
             right,
-        } => {
-            let Some(left) = comparison_operand_for_discovery(
-                left,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            ) else {
-                return ConditionalTruth::Unknown;
-            };
-            let Some(right) = comparison_operand_for_discovery(
-                right,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            ) else {
-                return ConditionalTruth::Unknown;
-            };
-            compare_values(left, *operator, right)
-        }
+        } => operand(left)
+            .and_then(|left| operand(right).map(|right| compare_values(left, *operator, right)))
+            .unwrap_or(ConditionalTruth::Unknown),
         Conditional::Unsupported(_) => ConditionalTruth::Unknown,
     }
 }
@@ -1173,7 +991,6 @@ fn evaluate_comparison_operand(
     condition: &Conditional,
     directive_name: &str,
     macros: &BTreeMap<String, MacroDefinition>,
-    defined_macros: &BTreeSet<String>,
 ) -> Result<u64, String> {
     match condition {
         Conditional::Literal(value) => Ok(u64::from(*value)),
@@ -1183,7 +1000,7 @@ fn evaluate_comparison_operand(
             )
         }),
         Conditional::Macro(name) => {
-            if !defined_macros.contains(name) {
+            if !macros.contains_key(name) {
                 return Ok(0);
             }
             let Some(value) = macros.get(name).and_then(MacroDefinition::object_value) else {
@@ -1197,7 +1014,7 @@ fn evaluate_comparison_operand(
                 )
             })
         }
-        Conditional::Defined(name) => Ok(u64::from(defined_macros.contains(name))),
+        Conditional::Defined(name) => Ok(u64::from(macros.contains_key(name))),
         _ => Err(format!(
             "unsupported conditional expression `#{directive_name}`; comparison operands must be literal values or macro names"
         )),
@@ -1207,14 +1024,13 @@ fn evaluate_comparison_operand(
 fn comparison_operand_for_discovery(
     condition: &Conditional,
     macros: &BTreeMap<String, MacroDefinition>,
-    defined_macros: &BTreeSet<String>,
     may_have_external_macros: bool,
 ) -> Option<u64> {
     match condition {
         Conditional::Literal(value) => Some(u64::from(*value)),
         Conditional::ValueLiteral(value) => preprocessor_literal_value(value),
         Conditional::Macro(name) => {
-            if !may_have_external_macros && !defined_macros.contains(name) {
+            if !may_have_external_macros && !macros.contains_key(name) {
                 Some(0)
             } else {
                 macros
@@ -1224,12 +1040,10 @@ fn comparison_operand_for_discovery(
             }
         }
         Conditional::Defined(name) => {
-            if defined_macros.contains(name) {
-                Some(1)
-            } else if may_have_external_macros {
-                None
-            } else {
-                Some(0)
+            match defined_truth(macros.contains_key(name), may_have_external_macros) {
+                ConditionalTruth::True => Some(1),
+                ConditionalTruth::False => Some(0),
+                ConditionalTruth::Unknown => None,
             }
         }
         _ => None,
@@ -1280,33 +1094,40 @@ fn negate_truth(value: ConditionalTruth) -> ConditionalTruth {
 
 fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSourceError> {
     let mut directives = BTreeMap::new();
-    let mut significant = Vec::new();
-    let mut directive_comments = false;
-    let mut content_comments = false;
-
+    // Only the first two and final significant lines determine the guard.
+    let (mut first, mut second, mut last) = (None, None, None);
+    let mut in_comment = false;
     for (index, line) in source.lines().enumerate() {
-        let line_number = index + 1;
-        let has_code = line_has_non_comment_content(line, &mut content_comments);
-        let directive = parse_directive(source_path, line_number, line, &mut directive_comments)?;
-        if let Some(directive) = directive {
-            significant.push(SignificantLine::Directive(directive.clone()));
-            directives.insert(line_number, directive);
-        } else if has_code {
-            significant.push(SignificantLine::Code);
+        let Some(content) = leading_content(line, &mut in_comment) else {
+            continue;
+        };
+        let number = index + 1;
+        if let Some(text) = content.strip_prefix('#') {
+            let directive = parse_directive(source_path, number, text.trim_start())?;
+            let pragma = matches!(directive, SourceDirective::PragmaOnce);
+            directives.insert(number, directive);
+            if pragma {
+                continue;
+            }
+        }
+        if first.is_none() {
+            first = Some(number);
+        } else if second.is_none() {
+            second = Some(number);
+        } else {
+            last = Some(number);
         }
     }
     validate_conditional_structure(source_path, &directives)?;
-
-    let framing: Vec<&SignificantLine> = significant
-        .iter()
-        .filter(|line| {
-            !matches!(
-                line,
-                SignificantLine::Directive(SourceDirective::PragmaOnce)
-            )
-        })
-        .collect();
-    let header_guard_define_line = header_guard_shape(&framing, &directives);
+    let at = |line: Option<usize>| line.and_then(|n| directives.get(&n));
+    let header_guard_define_line = match (at(first), at(second), at(last)) {
+        (
+            Some(SourceDirective::ConditionalStart(Conditional::Ifndef(start))),
+            Some(SourceDirective::HeaderGuardDefine(define)),
+            Some(SourceDirective::ConditionalEnd),
+        ) if start == define => second,
+        _ => None,
+    };
 
     Ok(SourceAnalysis {
         directives,
@@ -1375,57 +1196,19 @@ fn validate_conditional_structure(
     Ok(())
 }
 
-fn header_guard_shape(
-    framing: &[&SignificantLine],
-    directives: &BTreeMap<usize, SourceDirective>,
-) -> Option<usize> {
-    let valid = framing.len() >= 3
-        && matches!(
-            framing[0],
-            SignificantLine::Directive(SourceDirective::ConditionalStart(Conditional::Ifndef(_)))
-        )
-        && matches!(
-            framing[1],
-            SignificantLine::Directive(SourceDirective::HeaderGuardDefine(_))
-        )
-        && matches!(
-            framing.last(),
-            Some(SignificantLine::Directive(SourceDirective::ConditionalEnd))
-        )
-        && match (framing[0], framing[1]) {
-            (
-                SignificantLine::Directive(SourceDirective::ConditionalStart(Conditional::Ifndef(
-                    start,
-                ))),
-                SignificantLine::Directive(SourceDirective::HeaderGuardDefine(define)),
-            ) => start == define,
-            _ => false,
-        };
-    if !valid {
-        return None;
-    }
-
-    directives.iter().find_map(|(line, directive)| {
-        matches!(directive, SourceDirective::HeaderGuardDefine(_)).then_some(*line)
-    })
-}
-
 fn parse_directive(
     source_path: &str,
     line_number: usize,
-    line: &str,
-    in_block_comment: &mut bool,
-) -> Result<Option<SourceDirective>, CSourceError> {
-    let Some(directive) = directive_text(line, in_block_comment) else {
-        return Ok(None);
+    directive: &str,
+) -> Result<SourceDirective, CSourceError> {
+    let keyword = |word: &str| {
+        directive.strip_prefix(word).filter(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|ch| !is_identifier_continue(ch))
+        })
     };
-    let directive = directive.trim_start();
-    if let Some(rest) = directive.strip_prefix("include")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("include") {
         let rest = rest.trim_start();
         let Some(rest) = rest.strip_prefix('"') else {
             if rest.starts_with('<') {
@@ -1446,7 +1229,7 @@ fn parse_directive(
                 }
                 // Whether the target models the header is decided where the
                 // include is expanded, so the refusal can name the target.
-                return Ok(Some(SourceDirective::SystemInclude(header.to_string())));
+                return Ok(SourceDirective::SystemInclude(header.to_string()));
             }
             return Err(CSourceError::new(
                 source_path,
@@ -1469,19 +1252,12 @@ fn parse_directive(
                 "malformed include; expected only a quoted header path",
             ));
         }
-        return Ok(Some(SourceDirective::Include(include.to_string())));
+        return Ok(SourceDirective::Include(include.to_string()));
     }
-    if let Some(rest) = directive.strip_prefix("ifndef")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("ifndef") {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
-            return Ok(Some(SourceDirective::ConditionalStart(
-                Conditional::Ifndef(name),
-            )));
+            return Ok(SourceDirective::ConditionalStart(Conditional::Ifndef(name)));
         }
         return Err(CSourceError::new(
             source_path,
@@ -1489,17 +1265,10 @@ fn parse_directive(
             "malformed header guard; expected `#ifndef NAME`",
         ));
     }
-    if let Some(rest) = directive.strip_prefix("ifdef")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("ifdef") {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
-            return Ok(Some(SourceDirective::ConditionalStart(Conditional::Ifdef(
-                name,
-            ))));
+            return Ok(SourceDirective::ConditionalStart(Conditional::Ifdef(name)));
         }
         return Err(CSourceError::new(
             source_path,
@@ -1507,84 +1276,60 @@ fn parse_directive(
             "malformed conditional; expected `#ifdef NAME`",
         ));
     }
-    if let Some(rest) = directive.strip_prefix("if")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
-        return Ok(Some(SourceDirective::ConditionalStart(parse_condition(
+    if let Some(rest) = keyword("if") {
+        return Ok(SourceDirective::ConditionalStart(parse_condition(
             "if", rest,
-        ))));
+        )));
     }
-    if let Some(rest) = directive.strip_prefix("elif")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
-        return Ok(Some(SourceDirective::ConditionalElif(parse_condition(
+    if let Some(rest) = keyword("elif") {
+        return Ok(SourceDirective::ConditionalElif(parse_condition(
             "elif", rest,
-        ))));
+        )));
     }
-    if let Some(rest) = directive.strip_prefix("define")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("define") {
         let (name, trailing) = split_identifier(rest.trim_start());
         let Some(name) = name else {
-            return Ok(Some(SourceDirective::Unsupported(
+            return Ok(SourceDirective::Unsupported(
                 "malformed macro definition; expected `#define NAME VALUE`".to_string(),
-            )));
+            ));
         };
         if trailing.starts_with('(') {
-            return Ok(Some(match parse_function_macro_definition(trailing) {
-                Ok(definition) => SourceDirective::MacroDefinition {
-                    name: name.clone(),
-                    definition: definition.with_kernel_primitive(&name),
-                },
+            return Ok(match parse_function_macro_definition(&name, trailing) {
+                Ok(definition) => SourceDirective::MacroDefinition { name, definition },
                 Err(message) => SourceDirective::Unsupported(message.to_string()),
-            }));
+            });
         }
         if trailing_comments_only(trailing) {
-            return Ok(Some(SourceDirective::HeaderGuardDefine(name)));
+            return Ok(SourceDirective::HeaderGuardDefine(name));
         }
-        return Ok(Some(match parse_macro_replacement(trailing.trim_start()) {
+        return Ok(match parse_macro_replacement(trailing.trim_start()) {
             Ok(value) => SourceDirective::MacroDefinition {
                 name,
                 definition: MacroDefinition::ObjectLike(value),
             },
             Err(message) => SourceDirective::Unsupported(message.to_string()),
-        }));
+        });
     }
-    if let Some(rest) = directive.strip_prefix("undef")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("undef") {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
-            return Ok(Some(SourceDirective::MacroUndefine(name)));
+            return Ok(SourceDirective::MacroUndefine(name));
         }
-        return Ok(Some(SourceDirective::Unsupported(
+        return Ok(SourceDirective::Unsupported(
             "malformed macro undefinition; expected `#undef NAME`".to_string(),
-        )));
+        ));
     }
     if directive
         .strip_prefix("else")
         .is_some_and(trailing_comments_only)
     {
-        return Ok(Some(SourceDirective::ConditionalElse));
+        return Ok(SourceDirective::ConditionalElse);
     }
-    if directive == "endif"
-        || directive
-            .strip_prefix("endif")
-            .is_some_and(trailing_comments_only)
+    if directive
+        .strip_prefix("endif")
+        .is_some_and(trailing_comments_only)
     {
-        return Ok(Some(SourceDirective::ConditionalEnd));
+        return Ok(SourceDirective::ConditionalEnd);
     }
     if let Some(rest) = directive.strip_prefix("pragma")
         && rest.chars().next().is_some_and(char::is_whitespace)
@@ -1593,11 +1338,11 @@ fn parse_directive(
             .strip_prefix("once")
             .is_some_and(trailing_comments_only)
     {
-        return Ok(Some(SourceDirective::PragmaOnce));
+        return Ok(SourceDirective::PragmaOnce);
     }
-    Ok(Some(SourceDirective::Unsupported(format!(
+    Ok(SourceDirective::Unsupported(format!(
         "unsupported preprocessor directive `#{directive}`"
-    ))))
+    )))
 }
 
 fn parse_condition(directive_name: &str, input: &str) -> Conditional {
@@ -1838,29 +1583,14 @@ fn parse_macro_replacement(input: &str) -> Result<String, &'static str> {
         let ch = chars[index];
         if ch == '\'' || ch == '"' {
             let start = index;
-            index += 1;
-            while index < chars.len() && chars[index] != ch {
-                if chars[index] == '\\' {
-                    index += 1;
-                }
-                index += 1;
-            }
-            if index >= chars.len() {
-                return Err("unterminated literal in macro replacement");
-            }
-            index += 1;
+            index = quoted_literal_end(&chars, index, ch)
+                .ok_or("unterminated literal in macro replacement")?;
             result.extend(chars[start..index].iter());
         } else if ch == '/' && chars.get(index + 1) == Some(&'/') {
             break;
         } else if ch == '/' && chars.get(index + 1) == Some(&'*') {
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            if index + 1 >= chars.len() {
-                return Err("unterminated comment in macro replacement");
-            }
-            index += 2;
+            index = block_comment_end(&chars, index + 2)
+                .ok_or("unterminated comment in macro replacement")?;
             result.push(' ');
         } else if ch == '#' {
             return Err("macro stringification and token pasting are not supported");
@@ -1872,7 +1602,10 @@ fn parse_macro_replacement(input: &str) -> Result<String, &'static str> {
     Ok(result.trim_end().to_string())
 }
 
-fn parse_function_macro_definition(input: &str) -> Result<MacroDefinition, &'static str> {
+fn parse_function_macro_definition(
+    name: &str,
+    input: &str,
+) -> Result<MacroDefinition, &'static str> {
     let Some(close) = input.find(')') else {
         return Err(
             "malformed function-like macro; expected one to three identifier parameters and a replacement",
@@ -1899,30 +1632,12 @@ fn parse_function_macro_definition(input: &str) -> Result<MacroDefinition, &'sta
         parameter_names.push(parameter);
     }
     let replacement = parse_macro_replacement(input[close + 1..].trim_start())?;
+    let primitive = classify_kernel_macro(name, &parameter_names, &replacement);
     Ok(MacroDefinition::FunctionLike {
         parameters: parameter_names,
         replacement,
-        primitive: None,
+        primitive,
     })
-}
-
-impl MacroDefinition {
-    fn with_kernel_primitive(self, name: &str) -> Self {
-        let Self::FunctionLike {
-            parameters,
-            replacement,
-            primitive: _,
-        } = self
-        else {
-            return self;
-        };
-        let primitive = kernel_primitive_for_macro(name, &parameters, &replacement);
-        Self::FunctionLike {
-            parameters,
-            replacement,
-            primitive,
-        }
-    }
 }
 
 /// The macro bodies Click accepts as the sequential kernel access
@@ -1981,36 +1696,26 @@ fn normalized_macro_body(replacement: &str) -> String {
     normalized
 }
 
-fn kernel_primitive_for_macro(
+fn classify_kernel_macro(
     name: &str,
     parameters: &[String],
     replacement: &str,
-) -> Option<KernelPrimitive> {
-    let parameters_are = |expected: &[&str]| {
-        parameters
-            .iter()
-            .map(String::as_str)
-            .eq(expected.iter().copied())
-    };
+) -> Option<KernelMacro> {
     let is = |form: &str| macro_body_is(replacement, form);
+    use KernelMacro::*;
     match name {
-        "READ_ONCE"
-            if parameters_are(&["x"]) && (is(READ_ONCE_BODY) || is(READ_ONCE_HELPER_CALL)) =>
-        {
-            Some(KernelPrimitive::ReadOnce)
+        "__READ_ONCE" if parameters == ["x"] && is(READ_ONCE_BODY) => Some(Helper),
+        "__WRITE_ONCE" if parameters == ["x", "value"] && is(WRITE_ONCE_BODY) => Some(Helper),
+        "READ_ONCE" if parameters == ["x"] && is(READ_ONCE_HELPER_CALL) => Some(ViaReadHelper),
+        "WRITE_ONCE" if parameters == ["x", "value"] && is(WRITE_ONCE_HELPER_CALL) => {
+            Some(ViaWriteHelper)
         }
-        "WRITE_ONCE"
-            if parameters_are(&["x", "value"])
-                && (is(WRITE_ONCE_BODY) || is(WRITE_ONCE_HELPER_CALL)) =>
-        {
-            Some(KernelPrimitive::WriteOnce)
-        }
-        "likely" if parameters_are(&["x"]) && is(LIKELY_BODY) => Some(KernelPrimitive::Likely),
-        "unlikely" if parameters_are(&["x"]) && is(UNLIKELY_BODY) => {
-            Some(KernelPrimitive::Unlikely)
-        }
-        "rcu_assign_pointer" if parameters_are(&["p", "v"]) && is(RCU_ASSIGN_POINTER_BODY) => {
-            Some(KernelPrimitive::RcuAssignPointer)
+        "READ_ONCE" if parameters == ["x"] && is(READ_ONCE_BODY) => Some(Direct),
+        "WRITE_ONCE" if parameters == ["x", "value"] && is(WRITE_ONCE_BODY) => Some(Direct),
+        "likely" if parameters == ["x"] && is(LIKELY_BODY) => Some(Direct),
+        "unlikely" if parameters == ["x"] && is(UNLIKELY_BODY) => Some(Direct),
+        "rcu_assign_pointer" if parameters == ["p", "v"] && is(RCU_ASSIGN_POINTER_BODY) => {
+            Some(ViaWriteOnce)
         }
         _ => None,
     }
@@ -2022,34 +1727,23 @@ fn kernel_primitive_for_macro(
 /// `rcu_assign_pointer` needs a recognized `WRITE_ONCE`. Otherwise the macro
 /// is expanded as written.
 fn kernel_primitive_is_grounded(
-    replacement: &str,
+    primitive: KernelMacro,
     macros: &BTreeMap<String, MacroDefinition>,
 ) -> bool {
-    let helper_has_body = |helper: &str, expected_parameters: &[&str], expected_body: &str| {
-        matches!(
-            macros.get(helper),
-            Some(MacroDefinition::FunctionLike { parameters, replacement, .. })
-                if parameters.iter().map(String::as_str).eq(expected_parameters.iter().copied())
-                    && macro_body_is(replacement, expected_body)
-        )
+    use KernelMacro::*;
+    let current = |name: &str| match macros.get(name) {
+        Some(MacroDefinition::FunctionLike { primitive, .. }) => *primitive,
+        _ => None,
     };
-    if macro_body_is(replacement, READ_ONCE_HELPER_CALL) {
-        return helper_has_body("__READ_ONCE", &["x"], READ_ONCE_BODY);
+    match primitive {
+        Helper => false,
+        Direct => true,
+        ViaReadHelper => current("__READ_ONCE") == Some(Helper),
+        ViaWriteHelper => current("__WRITE_ONCE") == Some(Helper),
+        ViaWriteOnce => {
+            current("WRITE_ONCE").is_some_and(|write| kernel_primitive_is_grounded(write, macros))
+        }
     }
-    if macro_body_is(replacement, WRITE_ONCE_HELPER_CALL) {
-        return helper_has_body("__WRITE_ONCE", &["x", "value"], WRITE_ONCE_BODY);
-    }
-    if macro_body_is(replacement, RCU_ASSIGN_POINTER_BODY) {
-        return matches!(
-            macros.get("WRITE_ONCE"),
-            Some(MacroDefinition::FunctionLike {
-                primitive: Some(KernelPrimitive::WriteOnce),
-                replacement,
-                ..
-            }) if kernel_primitive_is_grounded(replacement, macros)
-        );
-    }
-    true
 }
 
 fn preprocessor_literal_value(literal: &str) -> Option<u64> {
@@ -2217,14 +1911,11 @@ fn expand_macro_text(
         }
         if *in_block_comment {
             let start = index;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            if index + 1 == chars.len() {
+            let Some(end) = block_comment_end(&chars, index) else {
                 expanded.extend(chars[start..].iter().copied());
                 return Ok(expanded);
-            }
-            index += 2;
+            };
+            index = end;
             expanded.extend(chars[start..index].iter().copied());
             *in_block_comment = false;
             continue;
@@ -2240,121 +1931,80 @@ fn expand_macro_text(
             expanded.extend(chars[start..index].iter().copied());
             continue;
         }
-        if chars[index] == '\'' || chars[index] == '"' {
-            let start = index;
-            index = quoted_literal_end(&chars, index, chars[index]);
-            expanded.extend(chars[start..index].iter().copied());
+        let start = index;
+        let (end, identifier) = macro_token(&chars, start);
+        index = end;
+        let Some(name) = identifier else {
+            expanded.extend(&chars[start..index]);
             continue;
-        }
-        if let Some(end) = preprocessing_number_end(&chars, index) {
-            expanded.extend(chars[index..end].iter());
-            index = end;
-            continue;
-        }
-        if is_identifier_start(chars[index]) {
-            let start = index;
-            index += 1;
-            while index < chars.len() && is_identifier_continue(chars[index]) {
-                index += 1;
-            }
-            let name = chars[start..index].iter().collect::<String>();
-            if matches!(name.as_str(), "L" | "u" | "u8" | "U")
-                && matches!(chars.get(index), Some('\'' | '"'))
-            {
-                expanded.push_str(&name);
-                continue;
-            }
-            let Some(definition) = macros.get(&name).cloned() else {
+        };
+        match macros.get(&name) {
+            None | Some(MacroDefinition::HeaderGuard) => {
                 if KERNEL_PRIMITIVE_NAMES.contains(&name.as_str())
                     && macro_invocation_open(&chars, index).is_some()
                 {
                     return Err(format!(
                         "`{name}` is called here without a recognized `#define {name}`; \
-                         Click reads `{name}` as a sequential access primitive only through \
-                         one of the definitions in the C reference"
+                        Click reads `{name}` as a sequential access primitive only through \
+                        one of the definitions in the C reference"
                     ));
                 }
-                expanded.extend(chars[start..index].iter().copied());
-                continue;
-            };
-            match definition {
-                MacroDefinition::ObjectLike(_) if state.active.last() == Some(&name) => {
-                    // An object-like replacement can refer to the C name it
-                    // exposes. C11 6.10.3.4 suppresses that recursive expansion.
-                    expanded.push_str(&name);
-                }
-                MacroDefinition::ObjectLike(value) => {
-                    let replacement = expand_macro_replacement(&name, &value, macros, state)?;
-                    append_macro_tokens(&mut expanded, &replacement, chars.get(index).copied());
-                }
-                MacroDefinition::FunctionLike {
-                    parameters: _,
-                    primitive: Some(primitive),
-                    ref replacement,
-                } if let Some(open) = macro_invocation_open(&chars, index)
-                    && kernel_primitive_is_grounded(replacement, macros) =>
-                {
-                    let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
-                    let arguments = arguments
-                        .iter()
-                        .map(|argument| {
-                            let mut argument_comments = false;
-                            expand_macro_text(
-                                argument.trim(),
-                                macros,
-                                &mut argument_comments,
-                                state,
-                            )
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let replacement = format!(
-                        "{}({})",
-                        kernel_primitive_spelling(primitive),
-                        arguments.join(", ")
-                    );
-                    append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
-                    index = end;
-                }
-                MacroDefinition::FunctionLike {
-                    parameters,
-                    replacement,
-                    ..
-                } if let Some(open) = macro_invocation_open(&chars, index) => {
-                    let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
-                    let replacement = expand_function_macro(
-                        &name,
-                        &parameters,
-                        &replacement,
-                        &arguments,
-                        macros,
-                        state,
-                    )?;
-                    append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
-                    index = end;
-                }
-                MacroDefinition::FunctionLike { .. } => {
-                    expanded.extend(chars[start..index].iter().copied());
-                }
+                expanded.push_str(&name);
             }
-            continue;
+            Some(MacroDefinition::ObjectLike(_)) if state.active.last() == Some(&name) => {
+                // Suppress direct self-reference in object-like replacements (C11 6.10.3.4).
+                expanded.push_str(&name);
+            }
+            Some(MacroDefinition::ObjectLike(value)) => {
+                let replacement = expand_macro_replacement(&name, value, macros, state)?;
+                append_macro_tokens(&mut expanded, &replacement, chars.get(index).copied());
+            }
+            Some(MacroDefinition::FunctionLike {
+                parameters,
+                replacement,
+                primitive,
+            }) => {
+                let Some(open) = macro_invocation_open(&chars, index) else {
+                    expanded.push_str(&name);
+                    continue;
+                };
+                let (arguments, end) = parse_macro_arguments(&chars, open, &name)?;
+                let modeled =
+                    primitive.is_some_and(|kind| kernel_primitive_is_grounded(kind, macros));
+                if !modeled
+                    && (arguments.len() != parameters.len()
+                        || arguments.iter().any(|a| a.trim().is_empty()))
+                {
+                    if parameters.len() == 1 {
+                        return Err(format!(
+                            "macro `{name}` expects exactly one non-empty argument"
+                        ));
+                    }
+                    return Err(format!(
+                        "macro `{name}` expects exactly {} non-empty arguments",
+                        parameters.len()
+                    ));
+                }
+                let arguments = arguments
+                    .iter()
+                    .map(|a| expand_macro_text(a.trim(), macros, &mut false, state))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let replacement = if modeled {
+                    format!("{name}({})", arguments.join(", "))
+                } else {
+                    let substituted =
+                        substitute_macro_parameters(replacement, parameters, &arguments);
+                    expand_macro_replacement(&name, &substituted, macros, state)?
+                };
+                append_macro_tokens(&mut expanded, &replacement, chars.get(end).copied());
+                index = end;
+            }
         }
-        expanded.push(chars[index]);
-        index += 1;
     }
     if expanded.len() > MAX_MACRO_EXPANSION_BYTES {
         return Err("macro expansion exceeds the one-megabyte output limit".to_string());
     }
     Ok(expanded)
-}
-
-fn kernel_primitive_spelling(primitive: KernelPrimitive) -> &'static str {
-    match primitive {
-        KernelPrimitive::ReadOnce => "READ_ONCE",
-        KernelPrimitive::WriteOnce => "WRITE_ONCE",
-        KernelPrimitive::Likely => "likely",
-        KernelPrimitive::Unlikely => "unlikely",
-        KernelPrimitive::RcuAssignPointer => "rcu_assign_pointer",
-    }
 }
 
 /// Substitution retains preprocessing-token boundaries: `PLUS+` with a
@@ -2387,38 +2037,6 @@ fn expand_macro_replacement(
     result
 }
 
-fn expand_function_macro(
-    name: &str,
-    parameters: &[String],
-    replacement: &str,
-    arguments: &[String],
-    macros: &BTreeMap<String, MacroDefinition>,
-    state: &mut MacroExpansionState,
-) -> Result<String, String> {
-    if arguments.len() != parameters.len()
-        || arguments.iter().any(|argument| argument.trim().is_empty())
-    {
-        if parameters.len() == 1 {
-            return Err(format!(
-                "macro `{name}` expects exactly one non-empty argument"
-            ));
-        }
-        return Err(format!(
-            "macro `{name}` expects exactly {} non-empty arguments",
-            parameters.len()
-        ));
-    }
-    let arguments = arguments
-        .iter()
-        .map(|argument| {
-            let mut argument_comments = false;
-            expand_macro_text(argument.trim(), macros, &mut argument_comments, state)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let substituted = substitute_macro_parameters(replacement, parameters, &arguments);
-    expand_macro_replacement(name, &substituted, macros, state)
-}
-
 fn enter_macro(name: &str, state: &mut MacroExpansionState) -> Result<(), String> {
     if state.active.iter().any(|active| active == name) {
         return Err(format!(
@@ -2434,20 +2052,21 @@ fn enter_macro(name: &str, state: &mut MacroExpansionState) -> Result<(), String
     Ok(())
 }
 
+/// Scan from just after the opener, or the start of a continuation line.
+fn block_comment_end(chars: &[char], start: usize) -> Option<usize> {
+    chars[start..]
+        .windows(2)
+        .position(|pair| pair == ['*', '/'])
+        .map(|offset| start + offset + 2)
+}
+
 fn macro_invocation_open(chars: &[char], mut index: usize) -> Option<usize> {
     loop {
         while chars.get(index).is_some_and(char::is_ascii_whitespace) {
             index += 1;
         }
         if chars.get(index) == Some(&'/') && chars.get(index + 1) == Some(&'*') {
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            if index + 1 >= chars.len() {
-                return None;
-            }
-            index += 2;
+            index = block_comment_end(chars, index + 2)?;
             continue;
         }
         return (chars.get(index) == Some(&'(')).then_some(index);
@@ -2465,7 +2084,7 @@ fn parse_macro_arguments(
     let mut index = open + 1;
     while index < chars.len() {
         if chars[index] == '\'' || chars[index] == '"' {
-            index = quoted_literal_end(chars, index, chars[index]);
+            index = quoted_literal_end(chars, index, chars[index]).unwrap_or(chars.len());
             continue;
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'/') {
@@ -2474,16 +2093,13 @@ fn parse_macro_arguments(
             ));
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'*') {
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
+            // A bare opener at end of line leaves the invocation unterminated.
+            if index + 2 == chars.len() {
+                break;
             }
-            if index + 1 == chars.len() {
-                return Err(format!(
-                    "unterminated comment in invocation of function-like macro `{name}`"
-                ));
-            }
-            index += 2;
+            index = block_comment_end(chars, index + 2).ok_or_else(|| {
+                format!("unterminated comment in invocation of function-like macro `{name}`")
+            })?;
             continue;
         }
         match chars[index] {
@@ -2521,59 +2137,53 @@ fn substitute_macro_parameters(
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'*') {
             let start = index;
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            if index + 1 < chars.len() {
-                index += 2;
-            } else {
-                index = chars.len();
-            }
+            index = block_comment_end(&chars, index + 2).unwrap_or(chars.len());
             expanded.extend(chars[start..index].iter().copied());
             continue;
         }
-        if chars[index] == '\'' || chars[index] == '"' {
-            let start = index;
-            index = quoted_literal_end(&chars, index, chars[index]);
-            expanded.extend(chars[start..index].iter().copied());
+        let start = index;
+        let (end, identifier) = macro_token(&chars, start);
+        index = end;
+        let Some(name) = identifier else {
+            expanded.extend(&chars[start..index]);
             continue;
+        };
+        if let Some(parameter_index) = parameters.iter().position(|parameter| parameter == &name) {
+            append_macro_tokens(
+                &mut expanded,
+                &arguments[parameter_index],
+                chars.get(index).copied(),
+            );
+        } else {
+            expanded.push_str(&name);
         }
-        if let Some(end) = preprocessing_number_end(&chars, index) {
-            expanded.extend(chars[index..end].iter());
-            index = end;
-            continue;
-        }
-        if is_identifier_start(chars[index]) {
-            let start = index;
-            index += 1;
-            while index < chars.len() && is_identifier_continue(chars[index]) {
-                index += 1;
-            }
-            let name = chars[start..index].iter().collect::<String>();
-            if matches!(name.as_str(), "L" | "u" | "u8" | "U")
-                && matches!(chars.get(index), Some('\'' | '"'))
-            {
-                expanded.push_str(&name);
-                continue;
-            }
-            if let Some(parameter_index) =
-                parameters.iter().position(|parameter| parameter == &name)
-            {
-                append_macro_tokens(
-                    &mut expanded,
-                    &arguments[parameter_index],
-                    chars.get(index).copied(),
-                );
-            } else {
-                expanded.extend(chars[start..index].iter().copied());
-            }
-            continue;
-        }
-        expanded.push(chars[index]);
-        index += 1;
     }
     expanded
+}
+
+/// Return the next token boundary and its name if substitution is possible.
+/// Callers handle comments because only expansion tracks them across lines.
+fn macro_token(chars: &[char], start: usize) -> (usize, Option<String>) {
+    if matches!(chars[start], '\'' | '"') {
+        return (
+            quoted_literal_end(chars, start, chars[start]).unwrap_or(chars.len()),
+            None,
+        );
+    }
+    if let Some(end) = preprocessing_number_end(chars, start) {
+        return (end, None);
+    }
+    let mut end = start + 1;
+    if !is_identifier_start(chars[start]) {
+        return (end, None);
+    }
+    while end < chars.len() && is_identifier_continue(chars[end]) {
+        end += 1;
+    }
+    let name = chars[start..end].iter().collect::<String>();
+    let prefix = matches!(name.as_str(), "L" | "u" | "u8" | "U")
+        && matches!(chars.get(end), Some('\'' | '"'));
+    (end, (!prefix).then_some(name))
 }
 
 // Preprocessing numbers are single tokens even when letters match macro names
@@ -2596,18 +2206,18 @@ fn preprocessing_number_end(chars: &[char], start: usize) -> Option<usize> {
     Some(index)
 }
 
-fn quoted_literal_end(chars: &[char], start: usize, quote: char) -> usize {
+fn quoted_literal_end(chars: &[char], start: usize, quote: char) -> Option<usize> {
     let mut index = start + 1;
     while index < chars.len() {
         if chars[index] == '\\' {
             index += 2;
         } else if chars[index] == quote {
-            return index + 1;
+            return Some(index + 1);
         } else {
             index += 1;
         }
     }
-    chars.len()
+    None
 }
 
 fn is_identifier_start(character: char) -> bool {
@@ -2619,23 +2229,11 @@ fn is_identifier_continue(character: char) -> bool {
 }
 
 fn split_identifier(input: &str) -> (Option<String>, &str) {
-    let mut end = 0;
-    for (index, character) in input.char_indices() {
-        let valid = if index == 0 {
-            character == '_' || character.is_ascii_alphabetic()
-        } else {
-            character == '_' || character.is_ascii_alphanumeric()
-        };
-        if !valid {
-            break;
-        }
-        end = index + character.len_utf8();
+    if !input.starts_with(is_identifier_start) {
+        return (None, input);
     }
-    if end == 0 {
-        (None, input)
-    } else {
-        (Some(input[..end].to_string()), &input[end..])
-    }
+    let rest = input.trim_start_matches(is_identifier_continue);
+    (Some(input[..input.len() - rest.len()].to_owned()), rest)
 }
 
 fn trailing_comments_only(mut input: &str) -> bool {
@@ -2655,53 +2253,20 @@ fn trailing_comments_only(mut input: &str) -> bool {
     }
 }
 
-fn line_has_non_comment_content(line: &str, in_block_comment: &mut bool) -> bool {
-    let bytes = line.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if *in_block_comment {
-            if let Some(end) = line[index..].find("*/") {
-                index += end + 2;
-                *in_block_comment = false;
-            } else {
-                return false;
-            }
-        } else if line[index..].starts_with("//") {
-            return false;
-        } else if line[index..].starts_with("/*") {
-            *in_block_comment = true;
-            index += 2;
-        } else if bytes[index].is_ascii_whitespace() {
-            index += 1;
-        } else {
-            return true;
-        }
-    }
-    false
-}
-
-fn directive_text<'a>(line: &'a str, in_block_comment: &mut bool) -> Option<&'a str> {
-    let bytes = line.as_bytes();
-    let mut index = 0;
+fn leading_content<'a>(mut line: &'a str, in_block_comment: &mut bool) -> Option<&'a str> {
     loop {
-        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-            index += 1;
-        }
         if *in_block_comment {
-            let closing = line[index..].find("*/")?;
-            index += closing + 2;
+            let (_, rest) = line.split_once("*/")?;
             *in_block_comment = false;
-            continue;
+            line = rest;
         }
-        if line[index..].starts_with("//") {
-            return None;
-        }
-        if line[index..].starts_with("/*") {
+        line = line.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        if let Some(rest) = line.strip_prefix("/*") {
             *in_block_comment = true;
-            index += 2;
+            line = rest;
             continue;
         }
-        return line[index..].strip_prefix('#').map(str::trim_start);
+        return (!line.is_empty() && !line.starts_with("//")).then_some(line);
     }
 }
 
@@ -3023,6 +2588,23 @@ int32 run(int32 value) {
         assert!(expanded.source().contains("READ_ONCE(value)"));
         assert!(expanded.source().contains("rcu_assign_pointer"));
         assert!(!expanded.source().contains("typeof(x)"));
+    }
+
+    #[test]
+    fn kernel_macros_follow_the_current_helper_definition() {
+        let source = format!(
+            "#define READ_ONCE(x) __READ_ONCE(x)\n#define __READ_ONCE(x) {READ_ONCE_BODY}\nREAD_ONCE(a)\n#undef __READ_ONCE\n#define __READ_ONCE(x) fallback(x)\nREAD_ONCE(b)\n"
+        );
+        let expanded =
+            expand_includes("main.c", &BTreeMap::from([("main.c", source.as_str())])).unwrap();
+        assert_eq!(
+            expanded
+                .source()
+                .lines()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>(),
+            ["READ_ONCE(a)", "fallback(b)"]
+        );
     }
 
     #[test]

@@ -1,6 +1,9 @@
 //! Contextual Surface Click lowering for checked proof operations.
 
-use super::fixed_state_proofs::lower_fixed_state_proposition_with_proof_locals;
+use super::fixed_state_proofs::{
+    lower_fixed_state_proposition_with_proof_locals,
+    lower_fixed_state_proposition_with_proof_locals_recording_introductions,
+};
 use super::pure_theorems::{
     lower_pure_theorem_proposition_for_proof,
     lower_pure_theorem_proposition_recording_introductions,
@@ -182,7 +185,6 @@ fn integer_values_for_surface_proposition(
     proposition: &SyntaxProposition,
     theorem_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     local_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    retained_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
 ) -> PersistentBinderMap<crate::kernel::SpecIntegerExpression> {
     let mut referenced = BinderSet::new();
     collect_click_proposition_referenced_binders(proposition, &mut referenced);
@@ -190,7 +192,6 @@ fn integer_values_for_surface_proposition(
     for name in referenced {
         if let Some(value) = local_values
             .get(&name)
-            .or_else(|| retained_values.get(&name))
             .or_else(|| theorem_values.get(&name))
         {
             values = values.with_inserted(name, value.clone());
@@ -203,7 +204,6 @@ fn algebraic_values_for_surface_proposition(
     proposition: &SyntaxProposition,
     theorem_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
     local_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
-    retained_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
 ) -> PersistentBinderMap<crate::kernel::SpecAlgebraicExpression> {
     // Generated binders are selected with written ones: an `intro` of a
     // raised quantifier binds its typed generated name as a proof local.
@@ -214,12 +214,17 @@ fn algebraic_values_for_surface_proposition(
         .filter_map(|name| {
             local_values
                 .get(&name)
-                .or_else(|| retained_values.get(&name))
                 .or_else(|| theorem_values.get(&name))
                 .cloned()
                 .map(|value| (name, value))
         })
         .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PropositionLoweringMode {
+    Ordinary,
+    ConjunctLabel,
 }
 
 impl<'a> Proof<'a> {
@@ -375,16 +380,131 @@ impl<'a> Proof<'a> {
         surface: &SyntaxProposition,
         description: &str,
     ) -> Result<Proposition, ClickError> {
+        self.lower_proposition_in_mode(surface, description, PropositionLoweringMode::Ordinary)
+    }
+
+    /// Whether `spelling` lowers here to the focused kernel goal. Routes
+    /// compare goals as kernel terms: two spellings of one term are one goal.
+    pub(in crate::surface::proof) fn goal_lowers_from(
+        &self,
+        spelling: &SyntaxProposition,
+    ) -> Result<bool, ClickError> {
+        let Some(goal) = self.goal() else {
+            return Ok(false);
+        };
+        Ok(self
+            .lower_surface_proposition(spelling, "goal spelling")
+            .is_ok_and(|lowered| &lowered == goal))
+    }
+
+    pub(in crate::surface::proof) fn lower_conjunct_label(
+        &self,
+        surface: &SyntaxProposition,
+    ) -> Result<Proposition, ClickError> {
+        self.lower_proposition_in_mode(
+            surface,
+            "`all` arm label",
+            PropositionLoweringMode::ConjunctLabel,
+        )
+    }
+
+    /// Compose checked proposition values with new clauses. Leave every
+    /// subtree without a citation intact for ordinary state-aware lowering.
+    /// Use an explicit stack as for logical substitution in the parser.
+    fn lower_named_formula(
+        &self,
+        surface: &SyntaxProposition,
+        description: &str,
+        mode: PropositionLoweringMode,
+    ) -> Result<Option<Proposition>, ClickError> {
+        use SyntaxProposition as S;
+        if !self.has_named_facts() {
+            return Ok(None);
+        }
+        // A state selector changes where expressions read the program.
+        // A bound proposition contains no reads left to evaluate.
+        if let S::At {
+            selector,
+            proposition,
+        } = surface
+            && let Some(fact) = self.named_fact(proposition)
+        {
+            let point = S::At {
+                selector: selector.clone(),
+                proposition: Box::new(crate::surface::bool_truth(crate::surface::bool_literal(
+                    true,
+                ))),
+            };
+            self.lower_proposition_in_mode(&point, description, mode)?;
+            return Ok(Some(fact.clone()));
+        }
+        if !matches!(surface, S::Not(_) | S::And(..) | S::Or(..) | S::Implies(..)) {
+            return Ok(self.named_fact(surface).cloned());
+        }
+        let mut pending = vec![(surface, false)];
+        let mut values: Vec<Option<Proposition>> = Vec::new();
+        while let Some((node, finish)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match node {
+                S::Not(body) if !finish => {
+                    pending.push((node, true));
+                    pending.push((body, false));
+                }
+                S::Not(_) => {
+                    let child = values.pop().expect("negation operand");
+                    values.push(child.map(|fact| match fact {
+                        Proposition::ConditionIs(condition, value) => {
+                            Proposition::condition_is(condition, !value)
+                        }
+                        other => Proposition::Not(Box::new(other)),
+                    }));
+                }
+                S::And(a, b) | S::Or(a, b) | S::Implies(a, b) => {
+                    if !finish {
+                        pending.push((node, true));
+                        pending.push((b, false));
+                        pending.push((a, false));
+                        continue;
+                    }
+                    let right = values.pop().expect("right operand");
+                    let left = values.pop().expect("left operand");
+                    if left.is_none() && right.is_none() {
+                        values.push(None);
+                        continue;
+                    }
+                    let operand = |value: Option<Proposition>, written: &SyntaxProposition| {
+                        value
+                            .map_or_else(
+                                || self.lower_proposition_in_mode(written, description, mode),
+                                Ok,
+                            )
+                            .map(Box::new)
+                    };
+                    let (left, right) = (operand(left, a)?, operand(right, b)?);
+                    values.push(Some(match node {
+                        S::And(..) => Proposition::And(left, right),
+                        S::Or(..) => Proposition::Or(left, right),
+                        _ => Proposition::Implies(left, right),
+                    }));
+                }
+                _ => values.push(self.named_fact(node).cloned()),
+            }
+        }
+        Ok(values.pop().expect("one formula"))
+    }
+
+    fn lower_proposition_in_mode(
+        &self,
+        surface: &SyntaxProposition,
+        description: &str,
+        mode: PropositionLoweringMode,
+    ) -> Result<Proposition, ClickError> {
+        if let Some(fact) = self.lower_named_formula(surface, description, mode)? {
+            return Ok(fact);
+        }
+        let is_conjunct_label = mode == PropositionLoweringMode::ConjunctLabel;
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
-                if let Some(recorded) = context
-                    .theorem_context
-                    .surface_requirements
-                    .available_kernel_matching(surface, |kernel| self.facts().contains(kernel))
-                    && !self.rebinds_a_referenced_name(surface)
-                {
-                    return Ok(recorded.clone());
-                }
                 // A pure goal's universal binders are named only by this
                 // goal's retained bindings, and an `obtain`ed machine value
                 // only by this proof's locals; the theorem's parameter
@@ -399,13 +519,11 @@ impl<'a> Proof<'a> {
                         .map(|setup| &setup.algebraic_values)
                         .unwrap_or(&empty_algebraic_values),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let integer_values = integer_values_for_surface_proposition(
                     surface,
                     &context.theorem_context.integer_values,
                     &self.local_integer_values(),
-                    self.retained_match_integer_values(),
                 );
                 // The premises in scope at this point of the proof: the
                 // theorem's `requires` and every fact already proved, exactly
@@ -413,7 +531,7 @@ impl<'a> Proof<'a> {
                 // proposition's evaluation conditions would be discharged
                 // against nothing, so `have` could not establish a fact for a
                 // later step to use.
-                lower_pure_theorem_proposition_recording_introductions(
+                lower_pure_theorem_proposition_for_proof(
                     context.claim_label.printed(),
                     surface,
                     self.facts().assumptions(),
@@ -423,6 +541,7 @@ impl<'a> Proof<'a> {
                     &local_values,
                     &context.theorem_context.point,
                     context.spec_definitions,
+                    is_conjunct_label,
                 )
                 .map(|(proposition, _)| proposition)
                 .map_err(|message| {
@@ -436,24 +555,14 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
-                if !proposition_contains_old_expression(&surface)
-                    && let Some(recorded) = context
-                        .surface_propositions
-                        .available_kernel_matching(&surface, |kernel| {
-                            context.lowering_context.contains_top_level(kernel)
-                        })
-                {
-                    return Ok(recorded.clone());
-                }
                 let elaborated = self.elaborate_fixed_state_clause(
                     context,
                     &surface,
                     &algebraic_values,
                     &local_values,
                 );
-                lower_fixed_state_proposition_with_algebraic_values(
+                lower_fixed_state_proposition_with_proof_locals(
                     &surface,
                     self.facts().assumptions(),
                     context.parameter_binding,
@@ -462,6 +571,7 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     &local_values,
                     context.spec_definitions,
+                    is_conjunct_label,
                     elaborated.as_ref(),
                 )
                 .map_err(|message| {
@@ -481,7 +591,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let elaborated = self.elaborate_outcome_clause(
                     context,
@@ -490,32 +599,7 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     &local_values,
                 );
-                // An available historical fact is not the meaning of a
-                // current-state expression with the same spelling: an entry
-                // resource fact such as `cell[0] == 8` survives the store of 7,
-                // and reusing it for a proof `if` condition would make the
-                // condition and its negation lower against different states.
-                // Resolve current-state expressions against the outcome's own
-                // state. Fully anchored spellings are different: their
-                // recorded identity deliberately names that historical fact.
-                let explicitly_anchored = match &surface {
-                    SyntaxProposition::At { .. } => true,
-                    SyntaxProposition::PredicateCall { arguments, .. } => {
-                        matches!(arguments.first(), Some(SyntaxTerm::At { selector, .. })
-                            if arguments.iter().all(|argument| matches!(argument,
-                                SyntaxTerm::At { selector: other, .. } if other == selector)))
-                    }
-                    _ => false,
-                };
-                if explicitly_anchored
-                    && !proposition_contains_old_expression(&surface)
-                    && let Some(recorded) = view
-                        .surface_propositions
-                        .available_kernel_matching(&surface, |kernel| self.facts().contains(kernel))
-                {
-                    return Ok(recorded.clone());
-                }
-                lower_fixed_state_proposition_with_algebraic_values(
+                lower_fixed_state_proposition_with_proof_locals(
                     &surface,
                     self.facts().assumptions(),
                     view.parameter_binding,
@@ -524,291 +608,93 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     &local_values,
                     view.spec_definitions,
+                    is_conjunct_label,
                     Some(&elaborated),
                 )
                 .map_err(|message| {
                     self.step_error(format!("could not lower {description}: {message}"))
                 })
             }
-            ProofContext::Execution(context) => {
-                let execution = self.execution().ok_or_else(|| {
-                    self.step_error("execution proposition proof lost its semantic frontier")
-                })?;
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
-                );
-                let pre_state =
-                    context.old_reference_state(&execution.core.frontier, &execution.core.state);
-                let returned =
-                    super::proof_object::frontier_returned_value(&execution.core.frontier);
-                let elaborated = self.elaborate_clause_at_frontier(
-                    context,
-                    execution.core.frontier.next_statement_index,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                    returned.is_some(),
-                    &execution.presentation.recorded_states,
-                    &execution.core.state,
-                    context.spec_definitions,
-                );
-                lower_fixed_state_proposition_with_algebraic_values(
-                    &surface,
-                    self.facts().assumptions(),
-                    context.parameter_binding(),
-                    {
-                        let frame = FixedStateFrame::new(
-                            pre_state,
-                            &execution.core.state,
-                            None,
-                            &execution.presentation.recorded_states,
-                        );
-                        match returned {
-                            Some(value) => frame.with_retained_result(value),
-                            None => frame,
-                        }
-                    },
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    context.spec_definitions,
-                    Some(&elaborated),
-                )
-                .map_err(|message| {
-                    if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
-                        return self.step_error(format!(
-                            "could not lower {description}: local `{local}` has no value at this \
-                             frontier; the execution has not run its assignment yet"
-                        ));
-                    }
-                    if let Some(refusal) =
-                        crate::surface::diagnostics::describe_consumed_instance_field_read(
-                            &surface,
-                            &execution.core.state,
-                            false,
-                            execution.presentation.recorded_states.scope_names(),
-                        )
-                    {
-                        return self
-                            .step_error(format!("could not lower {description}: {refusal}"));
-                    }
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
+            ProofContext::Execution(context) => self
+                .lower_at_execution_frontier(context, surface, description, is_conjunct_label)
+                .map(|(proposition, _)| proposition),
         }
     }
 
-    /// Lowers a surface proposition against this Proof's actual symbolic state,
-    /// without accepting a historical Surface-to-kernel index entry as a
-    /// substitute for an in-scope form.
-    ///
-    /// The independent certificate validator may use that index to recognize an
-    /// exact fact.
-    /// Smart theorem selection additionally needs arguments that can be
-    /// lowered when the retained `apply` step runs. In particular, a local
-    /// that has left scope must be written through `at(...)` rather than
-    /// merely associated with an indexed historical fact.
-    pub(in crate::surface::proof) fn lower_surface_proposition_direct(
+    /// Lowers a proposition at this execution proof's frontier, also
+    /// returning the head chain the kernel recorded for it.
+    fn lower_at_execution_frontier(
         &self,
-        surface: &SyntaxProposition,
-        description: &str,
-    ) -> Result<crate::kernel::KernelProposition, ClickError> {
-        self.lower_direct_proposition(surface, description, false)
-    }
-
-    pub(in crate::surface::proof) fn lower_conjunct_label(
-        &self,
-        surface: &SyntaxProposition,
-    ) -> Result<Proposition, ClickError> {
-        self.lower_direct_proposition(surface, "`all` arm label", true)
-    }
-
-    fn lower_direct_proposition(
-        &self,
+        context: &ExecutionProofContext<'a>,
         surface: &SyntaxProposition,
         description: &str,
         is_conjunct_label: bool,
-    ) -> Result<Proposition, ClickError> {
-        match self.context.as_ref() {
-            ProofContext::Pure(context) => {
-                let (surface, local_values) =
-                    self.bind_pure_proof_locals_in_proposition(surface)?;
-                let surface = &surface;
-                let empty_algebraic_values = PersistentBinderMap::default();
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    surface,
-                    self.structural_induction_setup()
-                        .map(|setup| &setup.algebraic_values)
-                        .unwrap_or(&empty_algebraic_values),
-                    self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
-                );
-                let integer_values = integer_values_for_surface_proposition(
-                    surface,
-                    &context.theorem_context.integer_values,
-                    &self.local_integer_values(),
-                    self.retained_match_integer_values(),
-                );
-                lower_pure_theorem_proposition_for_proof(
-                    context.claim_label.printed(),
-                    surface,
-                    self.facts().assumptions(),
-                    context.theorem_context.contract_environment(),
-                    &algebraic_values,
-                    &integer_values,
-                    &local_values,
-                    &context.theorem_context.point,
-                    context.spec_definitions,
-                    is_conjunct_label,
-                )
-                .map(|(proposition, _)| proposition)
-            }
-            .map_err(|message| {
-                self.step_error(format!("could not lower {description}: {message}"))
-            }),
-            ProofContext::FixedState(context) => {
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
-                );
-                let elaborated = self.elaborate_fixed_state_clause(
-                    context,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                );
-                lower_fixed_state_proposition_with_proof_locals(
-                    &surface,
-                    self.facts().assumptions(),
-                    context.parameter_binding,
-                    self.fixed_state_frame(context),
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    context.spec_definitions,
-                    is_conjunct_label,
-                    elaborated.as_ref(),
-                )
-                .map_err(|message| {
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
-            ProofContext::Execution(context) if self.focused_outcome_data().is_some() => {
-                let view = self
-                    .outcome_fixed_state_view()
-                    .expect("a focused outcome judgment resolves its fixed-state view");
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
-                );
-                let elaborated = self.elaborate_outcome_clause(
-                    context,
-                    &view,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                );
-                lower_fixed_state_proposition_with_proof_locals(
-                    &surface,
-                    self.facts().assumptions(),
-                    view.parameter_binding,
-                    view.fixed_state,
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    view.spec_definitions,
-                    is_conjunct_label,
-                    Some(&elaborated),
-                )
-                .map_err(|message| {
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
-            ProofContext::Execution(context) => {
-                let execution = self.execution().ok_or_else(|| {
-                    self.step_error("execution proposition proof lost its semantic frontier")
-                })?;
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
-                );
-                let pre_state =
-                    context.old_reference_state(&execution.core.frontier, &execution.core.state);
-                let returned =
-                    super::proof_object::frontier_returned_value(&execution.core.frontier);
-                let elaborated = self.elaborate_clause_at_frontier(
-                    context,
-                    execution.core.frontier.next_statement_index,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                    returned.is_some(),
-                    &execution.presentation.recorded_states,
+    ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
+        let execution = self.execution().ok_or_else(|| {
+            self.step_error("execution proposition proof lost its semantic frontier")
+        })?;
+        let (surface, local_values) = self.bind_fixed_state_locals_in_proposition(surface)?;
+        let algebraic_values = algebraic_values_for_surface_proposition(
+            &surface,
+            &Default::default(),
+            self.local_algebraic_values(),
+        );
+        let pre_state =
+            context.old_reference_state(&execution.core.frontier, &execution.core.state);
+        let returned = super::proof_object::frontier_returned_value(&execution.core.frontier);
+        let elaborated = self.elaborate_clause_at_frontier(
+            context,
+            execution.core.frontier.next_statement_index,
+            &surface,
+            &algebraic_values,
+            &local_values,
+            returned.is_some(),
+            &execution.presentation.recorded_states,
+            &execution.core.state,
+            context.spec_definitions,
+        );
+        lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+            &surface,
+            self.facts().assumptions(),
+            context.parameter_binding(),
+            {
+                let frame = FixedStateFrame::new(
+                    pre_state,
                     &execution.core.state,
-                    context.spec_definitions,
+                    None,
+                    &execution.presentation.recorded_states,
                 );
-                lower_fixed_state_proposition_with_proof_locals(
-                    &surface,
-                    self.facts().assumptions(),
-                    context.parameter_binding(),
-                    {
-                        let frame = FixedStateFrame::new(
-                            pre_state,
-                            &execution.core.state,
-                            None,
-                            &execution.presentation.recorded_states,
-                        );
-                        match returned {
-                            Some(value) => frame.with_retained_result(value),
-                            None => frame,
-                        }
-                    },
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    context.spec_definitions,
-                    is_conjunct_label,
-                    Some(&elaborated),
-                )
-                .map_err(|message| {
-                    if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
-                        return self.step_error(format!(
-                            "could not lower {description}: local `{local}` has no value at this \
-                             frontier; the execution has not run its assignment yet"
-                        ));
-                    }
-                    if let Some(refusal) =
-                        crate::surface::diagnostics::describe_consumed_instance_field_read(
-                            &surface,
-                            &execution.core.state,
-                            false,
-                            execution.presentation.recorded_states.scope_names(),
-                        )
-                    {
-                        return self
-                            .step_error(format!("could not lower {description}: {refusal}"));
-                    }
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
+                match returned {
+                    Some(value) => frame.with_retained_result(value),
+                    None => frame,
+                }
+            },
+            &algebraic_values,
+            &self.local_integer_values(),
+            &local_values,
+            context.spec_definitions,
+            is_conjunct_label,
+            Some(&elaborated),
+        )
+        .map_err(|message| {
+            if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
+                return self.step_error(format!(
+                    "could not lower {description}: local `{local}` has no value at this \
+                     frontier; the execution has not run its assignment yet"
+                ));
             }
-        }
+            if let Some(refusal) =
+                crate::surface::diagnostics::describe_consumed_instance_field_read(
+                    &surface,
+                    &execution.core.state,
+                    false,
+                    execution.presentation.recorded_states.scope_names(),
+                )
+            {
+                return self.step_error(format!("could not lower {description}: {refusal}"));
+            }
+            self.step_error(format!("could not lower {description}: {message}"))
+        })
     }
 
     /// Lowers a newly stated proof goal against the current symbolic state.
@@ -837,23 +723,13 @@ impl<'a> Proof<'a> {
         surface: &SyntaxProposition,
         description: &str,
     ) -> Result<(Proposition, Option<crate::kernel::LoweringIntroductions>), ClickError> {
+        if let Some(fact) =
+            self.lower_named_formula(surface, description, PropositionLoweringMode::Ordinary)?
+        {
+            return Ok((fact, None));
+        }
         match self.context.as_ref() {
-            // A pure goal may resolve through a recorded requirement
-            // correspondence, which carries no lowering of its own; only a
-            // lowering performed here records a head chain.
             ProofContext::Pure(context) => {
-                // A requirement matches by its written spelling, which names
-                // what the requirement's names meant. A name the proof bound
-                // again since, such as an `intro()` variable that hides a
-                // parameter, means the newer binding here.
-                if !self.rebinds_a_referenced_name(surface)
-                    && let Some(recorded) = context
-                        .theorem_context
-                        .surface_requirements
-                        .available_kernel_matching(surface, |kernel| self.facts().contains(kernel))
-                {
-                    return Ok((recorded.clone(), None));
-                }
                 let (surface, local_values) =
                     self.bind_pure_proof_locals_in_proposition(surface)?;
                 let empty_algebraic_values = PersistentBinderMap::default();
@@ -877,7 +753,6 @@ impl<'a> Proof<'a> {
                         .map(|setup| &setup.algebraic_values)
                         .unwrap_or(&empty_algebraic_values),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 // A newly stated pure goal's evaluation conditions are
                 // discharged against the premises in scope where it is
@@ -907,7 +782,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let elaborated = self.elaborate_fixed_state_clause(
                     context,
@@ -945,7 +819,6 @@ impl<'a> Proof<'a> {
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
-                    self.retained_match_algebraic_values(),
                 );
                 let elaborated = self.elaborate_outcome_clause(
                     context,
@@ -970,37 +843,26 @@ impl<'a> Proof<'a> {
                     self.step_error(format!("could not lower {description}: {message}"))
                 })
             }
-            // A goal stated at an execution frontier resolves through the
-            // shared proposition lowering, which may answer from a recorded
-            // correspondence; that route records no head chain of its own.
-            ProofContext::Execution(_) => self
-                .lower_surface_proposition(surface, description)
-                .map(|proposition| (proposition, None)),
+            ProofContext::Execution(context) => self
+                .lower_at_execution_frontier(context, surface, description, false)
+                .map(|(proposition, introductions)| (proposition, Some(introductions))),
         }
     }
 
     /// Lowers a Surface proposition a proof step cites as a fact of the
     /// focused goal.
     ///
-    /// Two things separate a citation from a newly stated goal. First, an
-    /// antecedent that one of this goal's own introductions added is
-    /// retained with the exact kernel fact the kernel added; re-lowering it
-    /// here would run under the fact context that introduction changed,
-    /// which produces no path at all for an antecedent no state satisfies.
-    /// Second, a citation may name a universal binder this goal introduced,
-    /// which resolves through the retained binding rather than through an
+    /// A citation is lowered like any proposition and then matched by its
+    /// kernel term, including one that names an antecedent this goal's own
+    /// introductions added. What separates it from a newly stated goal is
+    /// that it may name a universal binder this goal introduced, which
+    /// resolves through the retained binding rather than through an
     /// independently chosen value.
     pub(in crate::surface::proof) fn lower_cited_surface_proposition(
         &self,
         surface: &SyntaxProposition,
         description: &str,
     ) -> Result<Proposition, ClickError> {
-        if let Some(goal) = self.proposition_obligation()
-            && let Some(retained) =
-                retained_introduced_antecedent(&goal.introduced_antecedents, surface)
-        {
-            return Ok(retained.clone());
-        }
         // A pure proof has one immutable program state. Reuse a checked
         // local citation in that state, rather than capturing its native
         // expression again at every ordinary arithmetic step. Shadowed
@@ -1131,6 +993,35 @@ impl<'a> Proof<'a> {
         ),
         ClickError,
     > {
+        // Under a quantifier the normal binder-aware lowerer needs a
+        // proposition value. Use a spelling of the saved kernel value that
+        // round-trips here, never the old expression in the current state.
+        if self.has_named_facts()
+            && matches!(
+                proposition,
+                SyntaxProposition::ForAll { .. }
+                    | SyntaxProposition::Exists { .. }
+                    | SyntaxProposition::RangeAll { .. }
+                    | SyntaxProposition::RangeAny { .. }
+            )
+        {
+            let mut names = BinderSet::new();
+            collect_click_proposition_referenced_binders(proposition, &mut names);
+            for name in names {
+                if substitutions.contains_key(&name) {
+                    continue;
+                }
+                let reference = SyntaxProposition::Value(name.reference());
+                if let Some(fact) = self.named_fact(&reference) {
+                    let written = self.structural_goal_spelling(fact).ok_or_else(|| {
+                        self.step_error(format!(
+                            "cannot express the captured fact `{name}` under this quantifier"
+                        ))
+                    })?;
+                    substitutions.insert(name, SyntaxTerm::Proposition(Box::new(written)));
+                }
+            }
+        }
         let mut values = PersistentBinderMap::default();
         substitutions.retain(|name, value| match value {
             SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
@@ -1150,21 +1041,6 @@ impl<'a> Proof<'a> {
                 self.step_error(format!("could not substitute proof locals: {message}"))
             })?;
         Ok((proposition, values))
-    }
-
-    /// Whether a name `proposition` reads is bound by this goal's retained
-    /// binders or the scoped proof's locals, and so means something other
-    /// than what the theorem's own requirements wrote.
-    fn rebinds_a_referenced_name(&self, proposition: &SyntaxProposition) -> bool {
-        let mut names = BinderSet::new();
-        collect_click_proposition_referenced_binders(proposition, &mut names);
-        let surface_bindings = self
-            .proposition_obligation()
-            .map(|goal| &goal.surface_bindings);
-        names.into_iter().any(|name| {
-            surface_bindings.is_some_and(|bindings| bindings.get(&name).is_some())
-                || self.has_proof_local_binding(&name)
-        })
     }
 
     /// The pure proof locals `proposition` names, resolved for lowering:

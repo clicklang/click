@@ -25,10 +25,10 @@ void update(struct node *g, struct node *p) {
             deduce(separate(memory(p->left), memory(g->word)));
         }
         have g->word == at(statement(0).entry, g->word) by {
-            preserve(memory(g->word), statement(0));
+            close();
         }
         have load<Pointer>(&g->word) == at(statement(0).entry, load<Pointer>(&g->word)) by {
-            preserve(memory(g->word), statement(0));
+            close();
         }
         have ((g->word & ~3) as (struct node *)) == at(statement(0).entry, ((g->word & ~3) as (struct node *))) by {
             rewrite(g->word, at(statement(0).entry, g->word));

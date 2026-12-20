@@ -9,27 +9,14 @@ use super::*;
 impl Adapter<'_> {
     /// The element of an `Enumerate<Iter<'_, T>>` over a slice of integers.
     pub(super) fn enumerate_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        if decl.item_meta.is_local
-            || !path(
-                &decl.item_meta.name,
-                &["core", "iter", "adapters", "enumerate", "Enumerate"],
-            )
-            || !matches!(decl.src, a::TypeSource::Normal)
-            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
-            || !decl.generics.regions.is_empty()
-            || !r.generics.regions.is_empty()
-            || decl.generics.types.len() != 1
-            || r.generics.types.len() != 1
-            || !decl.generics.const_generics.is_empty()
-            || !r.generics.const_generics.is_empty()
-        {
+        let (decl, argument) = self.opaque_argument(ty, 0)?;
+        if !path(
+            &decl.item_meta.name,
+            &["core", "iter", "adapters", "enumerate", "Enumerate"],
+        ) {
             return None;
         }
-        self.shared_iterator_element(&r.generics.types[0], false)
+        self.shared_iterator_element(argument, false)
     }
 
     /// Whether `ty` is an `Enumerate` instance, at a type parameter with
@@ -46,17 +33,8 @@ impl Adapter<'_> {
     /// The element of the `Option<(usize, &T)>` an enumerated slice
     /// iterator yields.
     pub(super) fn enumerate_option_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [payload] = r.generics.types.as_raw_slice() else {
-            return None;
-        };
-        if decl.item_meta.is_local
-            || decl.item_meta.lang_item != Some(LangItem::Option)
-            || !path(&decl.item_meta.name, &["core", "option", "Option"])
-        {
+        let (decl, payload) = self.option_argument(ty)?;
+        if !path(&decl.item_meta.name, &["core", "option", "Option"]) {
             return None;
         }
         let a::TyKind::Adt(tuple) = payload.kind() else {
@@ -111,12 +89,7 @@ impl BodyAdapter<'_, '_> {
         let [argument] = call.args.as_slice() else {
             return Err(unsupported("enumerate method arity"));
         };
-        if callee.item_meta.is_local
-            || callee.signature.is_unsafe
-            || callee.signature.is_variadic
-            || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe
-        {
+        if callee.item_meta.is_local || !protocol::safe_rust_call(callee, call) {
             return Err(unsupported("enumerate method declaration"));
         }
         let destination = self.local(local(&call.dest)?)?;
@@ -138,10 +111,11 @@ impl BodyAdapter<'_, '_> {
                         .is_none_or(|m| m.skip_binder.name.0 != method)
                     || ptr.generics.types.len() != 1
                     || !matches!(argument, a::Operand::Move(_))
-                    || element(self.adapter.shared_iterator_element(argument.ty(), false))?
-                        .is_none()
-                    || element(self.adapter.shared_iterator_element(argument.ty(), false))?
-                        != element(made)?
+                    || {
+                        let input =
+                            element(self.adapter.shared_iterator_element(argument.ty(), false))?;
+                        input.is_none() || input != element(made)?
+                    }
                 {
                     return Err(unsupported("enumerate identity/signature"));
                 }
@@ -158,21 +132,7 @@ impl BodyAdapter<'_, '_> {
             } => {
                 let tr = &self.adapter.krate.trait_decls[trait_ref.id];
                 let imp = &self.adapter.krate.trait_impls[impl_ref.id];
-                if tr.item_meta.is_local
-                    || imp.item_meta.is_local
-                    || imp.is_unsafe
-                    || imp.is_negative
-                    || !matches!(imp.src, a::TraitImplSource::Normal)
-                    || imp.impl_trait.id != trait_ref.id
-                    || tr
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|m| m.skip_binder.name.0 != method)
-                    || imp
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|m| m.skip_binder.id != callee.def_id)
-                {
+                if !protocol::iterator_method(tr, trait_ref.id, imp, *item_id, method, callee) {
                     return Err(unsupported("enumerate trait/implementation identity"));
                 }
                 let receiver = imp
@@ -185,11 +145,7 @@ impl BodyAdapter<'_, '_> {
                 if made.is_some() {
                     // The standard `impl<I: Iterator> IntoIterator for I`.
                     if method != "into_iter"
-                        || !path(
-                            &tr.item_meta.name,
-                            &["core", "iter", "traits", "collect", "IntoIterator"],
-                        )
-                        || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
+                        || !protocol::is_into_iterator(tr)
                         || !variable(receiver)
                         || !matches!(argument, a::Operand::Move(_))
                         || self.adapter.ty(argument.ty())? != self.adapter.ty(&call.dest.ty)?

@@ -1,6 +1,7 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn pure_proofs_can_rewrite_from_a_known_equality() {
@@ -42,7 +43,7 @@ fn proof_step_supports_explicit_preservation() {
                 reveal(first_is_seven(p));
                 step();
                 have separate(statement(0).footprint, memory(p[0])) by { close(); }
-                have p[0] == old(p[0]) by { preserve(memory(p[0]), statement(0)); }
+                have p[0] == old(p[0]) by { close(); }
                 have p[0] == 7 by {
                     rewrite(p[0], old(p[0]));
                     close();
@@ -58,15 +59,17 @@ fn proof_step_supports_explicit_preservation() {
         "have separate(statement(0).footprint, memory(p[0])) by { close(); }",
         "",
     );
-    let error = verify_c_sources(&missing_separation, &[("transport.c", c_source)])
-        .expect_err("preserve requires its exact footprint separation");
-    assert!(
-        error
-            .message()
-            .contains("preserve separation is not exactly available"),
-        "{}",
-        error.message()
-    );
+    // Concrete indexes let checked replay establish disjointness directly.
+    crate::surface::proof::without_implicit_solve(|| {
+        verify_c_sources(&missing_separation, &[("transport.c", c_source)])
+    })
+    .expect("the two cells are disjoint");
+    let overlapping = missing_separation.replace("p[0] == old(p[0])", "p[1] == old(p[1])");
+    assert_ne!(overlapping, missing_separation);
+    crate::surface::proof::without_implicit_solve(|| {
+        verify_c_sources(&overlapping, &[("transport.c", c_source)])
+    })
+    .expect_err("a write cannot preserve the overwritten cell");
 }
 
 #[test]
@@ -96,7 +99,7 @@ fn explicit_preservation_can_use_a_derived_source() {
                     deduce(0 <= old(p[0]), old(p[0]) <= old(p[1]));
                 }
                 have separate(statement(0).footprint, memory(p[1])) by { close(); }
-                have p[1] == old(p[1]) by { preserve(memory(p[1]), statement(0)); }
+                have p[1] == old(p[1]) by { close(); }
                 have 0 <= p[1] by {
                     rewrite(p[1], old(p[1]));
                     close();
@@ -252,7 +255,7 @@ fn clone_field_stores_with_observed_source_resource_verify() {
                 deduce(separate(memory(target->pos), memory(source->pos)));
             }
             have source->pos == old(source->pos) by {
-                preserve(memory(source->pos), statement(0));
+                close();
             }
             let before_len = statement(1).entry;
             step();
@@ -260,7 +263,7 @@ fn clone_field_stores_with_observed_source_resource_verify() {
                 deduce(separate(memory(target->len), memory(source->pos)));
             }
             have source->pos == at(before_len, source->pos) by {
-                preserve(memory(source->pos), statement(1));
+                close();
             }
             let before_data = statement(2).entry;
             step();
@@ -268,7 +271,7 @@ fn clone_field_stores_with_observed_source_resource_verify() {
                 deduce(separate(memory(target->data), memory(source->pos)));
             }
             have source->pos == at(before_data, source->pos) by {
-                preserve(memory(source->pos), statement(2));
+                close();
             }
             step();
             close();
@@ -293,39 +296,27 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
     let base_memory = SymbolicMemory::new();
     let first = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let second = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    let first_value = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(base_memory.clone()))),
-        Box::new(first.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
+    let point = crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(base_memory.clone()));
+    let first_value = t::int32_read(point.clone(), first.clone());
     let before_memory = base_memory
         .clone()
-        .store(first.clone(), int32(first_value.clone()))
-        .store(
-            second.clone(),
-            int32(OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(
-                    &(crate::kernel::intern_memory(base_memory.clone())),
-                ),
-                Box::new(second.clone()),
-                crate::kernel::LoadKind::Int32,
-            )),
-        );
+        .store(first.clone(), t::int32_value(first_value.clone()))
+        .store(second.clone(), t::int32_read_value(point, second.clone()));
     let state = ExecutionState::new()
         .with_memory(before_memory)
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 first.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(2),
+                0,
+                2,
             )),
         ));
     let fact = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &first_value,
-            &OldMachineTerm::constant(7),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -362,17 +353,16 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
         panic!("expected a normal transition")
     };
     let transported = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
+            &t::int32_read(
                 crate::kernel::ProgramPoint::at(
                     &(crate::kernel::intern_memory(post_state.memory().clone())),
                 ),
-                Box::new(first),
-                crate::kernel::LoadKind::Int32,
+                first,
             ),
-            &OldMachineTerm::constant(7),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -526,17 +516,7 @@ fn execute_step_records_a_state_checked_surface_expansion() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let rewritten =
         expand_c_tactic_source_at(click_source, &[("increment.c", c_source)], line, column)
             .expect("the overflow-safe step should expand");
@@ -922,17 +902,7 @@ fn execute_step_omits_materialization_only_transport() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let expanded_source =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the statement expansion should print as surface Click");
@@ -982,17 +952,7 @@ fn execute_step_omits_materialized_mixed_state_transport() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let expanded_source =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the mixed-state statement should expand");
@@ -1046,17 +1006,7 @@ fn execute_step_omits_materialization_transport_across_statements() {
     let execute_offset = click_source
         .find("step()")
         .expect("proof should contain execute_step");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let expanded_source =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
             .expect("the first multi-statement step should expand");
@@ -1112,17 +1062,7 @@ fn execute_step_expands_call_assign_fact_from_internal_state() {
         + click_source[caller_offset..]
             .find("step()")
             .expect("caller should execute its call");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -1142,11 +1082,11 @@ fn execute_step_expands_call_assign_fact_from_internal_state() {
 fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
     let owner = Address::new(
         "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(41), 4),
     );
     let data = Address::new(
         "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(42), 4),
     );
     let state = ExecutionState::new();
     let read = Address::loaded_value_at(&state.program_point(), &owner);
@@ -1209,7 +1149,7 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
 fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
     let passed = Address::new(
         "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(43)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(43), 4),
     );
     let current = Address::symbolic(Variable(44));
     let proposition = Proposition::condition_is(
@@ -1247,14 +1187,14 @@ fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by statement_steps_batch_05")]
 fn synthesizes_dynamically_indexed_pointer_offset_equality() {
     use crate::kernel::OffsetTree;
-    let owner_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4);
-    let data_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4);
-    let index = OldMachineTerm::var(Variable(43));
+    let owner_offset = crate::kernel::test_terms::int32_var_offset(Variable(41), 4);
+    let data_offset = crate::kernel::test_terms::int32_var_offset(Variable(42), 4);
+    let index = crate::kernel::test_terms::int32_variable(43);
     let proposition = Proposition::condition_is(
         StoredConditionTerm::written_offset_equal(
             &AddressOffset::raw_add(
                 data_offset.clone(),
-                AddressOffset::scaled_int32_node(index.clone(), 4),
+                crate::kernel::test_terms::scaled_int32_root(index.clone(), 4),
             ),
             &AddressOffset::raw_add(owner_offset.clone(), AddressOffset::constant(4)),
         ),
@@ -1283,7 +1223,7 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
             "arg-memory".into(),
             data_offset,
         ))),
-        ProgramExpression::value(crate::kernel::int32(index)),
+        ProgramExpression::value(crate::kernel::test_terms::int32_value(index)),
     ];
 
     let surface = super::proof::synthesize_surface_proposition(
@@ -1389,7 +1329,7 @@ void change(struct node *g, struct node *source, struct node *t) {
         deduce(separate(memory(g->right), memory(p->tag)));
     }
     have g->right == at(before_tag, g->right) by {
-        preserve(memory(g->right), statement(2));
+        close();
     }
     have g->right == p by {
         rewrite(g->right, at(before_tag, g->right));

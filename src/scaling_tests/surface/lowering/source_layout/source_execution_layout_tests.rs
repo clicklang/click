@@ -17,7 +17,7 @@ fn read_frontiers_have_linear_expression_work_and_indexed_lookups() {
         let function = syntax::parse_function(&source).unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let (layout, work) = crate::instrumentation::measure_deterministic_work(|| {
                 SourceExecutionLayout::for_function(function).unwrap()
@@ -46,7 +46,7 @@ fn assignment_frontiers_build_and_resolve_without_scanning_unrelated_stores() {
         source.push_str("return marker;}");
         let function = syntax::parse_function(&source).unwrap();
         let kernel = function.to_kernel_function();
-        let typed = function.clone().with_prelowered_kernel_function(kernel);
+        let typed = function.clone().with_test_body(kernel);
         for function in [&function, &typed] {
             let (layout, work) = crate::instrumentation::measure_deterministic_work(|| {
                 SourceExecutionLayout::for_function(function).unwrap()
@@ -138,12 +138,7 @@ fn call_capture_selectors_use_the_index_at_multiple_sizes() {
             body = program_seq(related, program_seq(unrelated, body));
         }
         let function = ImportedFunction::external(InterfaceType::Int32, "f".into(), Vec::new())
-            .with_prelowered_kernel_function(program_function(
-                ProgramType::Int32,
-                "f",
-                Vec::new(),
-                body,
-            ));
+            .with_test_body(program_function(ProgramType::Int32, "f", Vec::new(), body));
         let layout = SourceExecutionLayout::for_function(&function).unwrap();
         let expected = layout.step_region(2 * count).unwrap();
 
@@ -187,12 +182,7 @@ fn typed_conditional_value_layout_preserves_join_identity_and_scales() {
         body = program_seq(body, program_return(e::int32_literal(0)));
         let function = syntax::parse_function("int32 f() { return 0; }")
             .unwrap()
-            .with_prelowered_kernel_function(program_function(
-                ProgramType::Int32,
-                "f",
-                vec![],
-                body,
-            ));
+            .with_test_body(program_function(ProgramType::Int32, "f", vec![], body));
         let (layout, work) = crate::instrumentation::measure_deterministic_work(|| {
             SourceExecutionLayout::for_function(&function).unwrap()
         });
@@ -273,12 +263,7 @@ fn cpp_reference_binding_lookup_uses_the_call_and_argument_indexes() {
         }
         let function = syntax::parse_function("int32 f() { return 0; }")
             .unwrap()
-            .with_prelowered_kernel_function(program_function(
-                ProgramType::Int32,
-                "f",
-                vec![],
-                body,
-            ));
+            .with_test_body(program_function(ProgramType::Int32, "f", vec![], body));
         let layout = SourceExecutionLayout::for_function(&function).unwrap();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             (
@@ -359,12 +344,7 @@ fn cpp_reference_parameters_resolve_through_the_call_and_binding_indexes() {
         }
         let function = syntax::parse_function("int32 f() { return 0; }")
             .unwrap()
-            .with_prelowered_kernel_function(program_function(
-                ProgramType::Int32,
-                "f",
-                vec![],
-                body,
-            ));
+            .with_test_body(program_function(ProgramType::Int32, "f", vec![], body));
         let layout = SourceExecutionLayout::for_function(&function).unwrap();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             let call = layout.source_path_region(&steps, ProgramPointKind::Entry);
@@ -434,12 +414,7 @@ fn call_parameter_objects_resolve_through_the_region_and_object_indexes() {
             );
         }
         let function = ImportedFunction::external(InterfaceType::Int32, "f".into(), Vec::new())
-            .with_prelowered_kernel_function(program_function(
-                ProgramType::Int32,
-                "f",
-                Vec::new(),
-                body,
-            ));
+            .with_test_body(program_function(ProgramType::Int32, "f", Vec::new(), body));
         let layout = SourceExecutionLayout::for_function(&function).unwrap();
         let selected = count as usize / 2;
         let steps = [SourcePathStep::Call("first".into(), selected)];

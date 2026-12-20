@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::VerifiedFunctionTerminationRule;
 use crate::kernel::termination::program_verified_function_termination_rules;
+use crate::kernel::test_terms::*;
 use crate::kernel::threads::{
     JoinRuntimeAssumption, PendingThreadCreate, ThreadContext, ThreadHandle,
 };
@@ -70,8 +71,7 @@ fn mapped_create_status_retains_its_root_and_selects_only_its_own_branch() {
 #[test]
 fn state_substitution_keeps_the_pending_create_status_producer() {
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
-        StoredMachineTerm,
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, StoredMachineTerm,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
@@ -96,7 +96,7 @@ fn state_substitution_keeps_the_pending_create_status_producer() {
         crate::kernel::reasoning::substitute_bitvector_variable_in_term(
             &Term::ExecutionState(Box::new(state)),
             from,
-            MachineOperandView::Shared(&replacement),
+            &replacement,
         )
     else {
         panic!("expected an execution state");
@@ -124,7 +124,7 @@ fn parent(size: usize) -> ExecutionState {
     for index in 0..size {
         memory = memory
             .with_block(pointer(index).base.clone(), 8)
-            .store(pointer(index), int32(0));
+            .store(pointer(index), int32_value(0));
         resources = resources.unchecked_with_fact(ResourceFact::own_memory(range(index, 0, 2)));
     }
     ExecutionState::new()
@@ -142,10 +142,10 @@ fn byte_parent() -> ExecutionState {
                 .store(pointer(0), crate::kernel::uint8(0)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(int32_width_range(
                 pointer(0),
-                0.into(),
-                4.into(),
+                int32_literal(0),
+                int32_literal(4),
                 1,
             )),
         ))
@@ -187,7 +187,7 @@ fn worker() -> (VerifiedFunctionRule, VerifiedFunctionTerminationRule) {
                 exact: false,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(int32(77)),
+            right: SpecExpression::value(int32_value(77)),
         }],
         vec![],
         vec![
@@ -199,6 +199,32 @@ fn worker() -> (VerifiedFunctionRule, VerifiedFunctionTerminationRule) {
     )
     .with_resource_derived_mutable_frame();
     certify_worker(function)
+}
+
+fn thread_reader_function() -> ProgramFunction {
+    program_function(
+        ProgramType::Int32,
+        "thread_reader",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
+    )
+    .with_resource_summary(
+        vec![ResourceSpec::viewed_memory(MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
+        ))],
+        vec![],
+    )
+    .with_contract(
+        vec![],
+        vec![],
+        vec![],
+        vec![FunctionContractClaim::body_safety()],
+        true,
+    )
 }
 
 fn certify_worker(
@@ -227,9 +253,7 @@ fn certify_worker(
 #[test]
 fn modeled_pthread_calls_cannot_fall_back_to_ordinary_function_rules() {
     let environment = ExecutionEnvironment::new()
-        .with_modeled_pthread_binding(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-        ))
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()))
         .with_function(program_function(
             ProgramType::Int32,
             "pthread_create",
@@ -372,9 +396,8 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
         &termination,
         &mut ExecutionBudget::new(),
     );
-    let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-    ));
+    let environment = ExecutionEnvironment::new()
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
     let join = |handle: ThreadHandle| {
         program_call_then_assign(
             1,
@@ -391,7 +414,7 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
     let state = second
         .parent()
         .clone()
-        .with_local("status", int32(9))
+        .with_local("status", int32_value(9))
         .with_local(
             "copied_handle",
             crate::kernel::ExecutionValue::Shared(first_handle.machine_root()).into_native(),
@@ -435,7 +458,7 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
     };
     assert_eq!(
         after_first.locals.get_native("status").as_deref(),
-        Some(&int32(0))
+        Some(&int32_value(0))
     );
     let (checked, _) =
         prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget(
@@ -530,9 +553,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     .with_resource_derived_mutable_frame();
     let (worker, termination) = certify_worker(function.clone());
     let environment = ExecutionEnvironment::new()
-        .with_modeled_pthread_binding(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-        ))
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()))
         .with_function(function)
         .with_verified_function_rule(worker)
         .with_verified_function_termination_rules([termination]);
@@ -547,7 +568,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
             .memory()
             .clone()
             .with_block(pointer(1).base.clone(), 4)
-            .store(pointer(1), int32(0)),
+            .store(pointer(1), int32_value(0)),
     );
     for declaration in [
         program_declare("thread", ProgramType::UInt64),
@@ -652,7 +673,12 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     }
     let stored = execute_execution_statement_paths(
         pending,
-        &external_store(1, int32(7), ProgramType::Int32, ProgramType::Int32.ptr()),
+        &external_store(
+            1,
+            int32_value(7),
+            ProgramType::Int32,
+            ProgramType::Int32.ptr(),
+        ),
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&environment),
         &mut ExecutionBudget::new(),
@@ -770,16 +796,16 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
         assert!(state.pending_thread_create.is_none());
         assert_eq!(
             state.locals.get_native("unrelated").as_deref(),
-            Some(&int32(7))
+            Some(&int32_value(7))
         );
         assert_eq!(
             state.memory().load(state.locals.slot("unrelated").unwrap()),
-            ExpressionOutcome::Value(int32(7)),
+            ExpressionOutcome::Value(int32_value(7)),
             "a permitted local assignment must remain in C memory after either status"
         );
         assert_eq!(
             state.memory().load(&pointer(1)),
-            ExpressionOutcome::Value(int32(7))
+            ExpressionOutcome::Value(int32_value(7))
         );
         if state
             .thread_ledger
@@ -849,22 +875,22 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     // thread argument and byte owners; no worker token or borrow escapes join.
     assert_eq!(after_join.resources().facts().len(), 4);
     for fact in [
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(int32_width_range(
             SymbolicMemory::local_pointer("thread"),
-            0.into(),
-            8.into(),
+            int32_literal(0),
+            int32_literal(8),
             1,
         )),
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(int32_width_range(
             SymbolicMemory::local_pointer("rc"),
-            0.into(),
-            4.into(),
+            int32_literal(0),
+            int32_literal(4),
             1,
         )),
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(int32_width_range(
             pointer(0),
-            0.into(),
-            4.into(),
+            int32_literal(0),
+            int32_literal(4),
             1,
         )),
         ResourceFact::own_memory(range(1, 0, 1)),
@@ -894,9 +920,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
 fn modeled_pthread_create_refuses_a_wrong_worker_abi() {
     let (worker, termination) = worker();
     let environment = ExecutionEnvironment::new()
-        .with_modeled_pthread_binding(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
-        ))
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()))
         .with_function(worker.function.clone())
         .with_verified_function_rule(worker)
         .with_verified_function_termination_rules([termination]);
@@ -1226,13 +1250,12 @@ fn thread_guarantees_are_withheld_until_join() {
         )
         .unwrap();
     let postcondition = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::read_named(
+        root_condition::int32_equal(
+            int32_read(
                 ProgramPoint::at(&(intern_memory_ref(spawned.parent().memory()))),
-                Box::new(pointer(0)),
-                crate::kernel::LoadKind::Int32,
+                pointer(0),
             ),
-            OldMachineTerm::constant(77),
+            int32_literal(77),
         ),
         true,
     );
@@ -1251,29 +1274,7 @@ fn thread_guarantees_are_withheld_until_join() {
 
 #[test]
 fn thread_reborrowed_view_stays_pinned_until_child_joins() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32.ptr())],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function.clone());
     let view = ResourceFact::view_memory(range(0, 0, 1));
     let state =
@@ -1350,29 +1351,7 @@ fn thread_reborrowed_view_stays_pinned_until_child_joins() {
 
 #[test]
 fn two_workers_share_one_implicit_local_root_until_both_join() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32.ptr())],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function);
     let local = Address::new("local:shared-reader".into(), AddressOffset::constant(0));
     let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
@@ -1385,7 +1364,7 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
         .with_memory(
             SymbolicMemory::new()
                 .with_block(local.base.clone(), 4)
-                .store(local.clone(), int32(7)),
+                .store(local.clone(), int32_value(7)),
         );
     let original = ThreadContext::new(state).unwrap();
     for reverse in [false, true] {
@@ -1482,29 +1461,7 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
 
 #[test]
 fn two_workers_recover_one_escrowed_owner_only_after_both_join() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32.ptr())],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function);
     let owned = ResourceFact::own_memory(range(0, 0, 1));
     let viewed = ResourceFact::view_memory(range(0, 0, 1));
@@ -1606,29 +1563,7 @@ fn two_workers_recover_one_escrowed_owner_only_after_both_join() {
 
 #[test]
 fn shared_reader_completion_right_is_consumed_once_on_its_own_path() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32.ptr())],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function.clone());
     let view = ResourceFact::view_memory(range(0, 0, 1));
     let state = execution_state_with_borrowed_contract_inputs(
@@ -1830,9 +1765,12 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
         panic!("local declaration");
     };
     let local = declared.locals().slot("job").unwrap().clone();
-    let declared = declared
-        .clone()
-        .with_memory(declared.memory().clone().store(local.clone(), int32(7)));
+    let declared = declared.clone().with_memory(
+        declared
+            .memory()
+            .clone()
+            .store(local.clone(), int32_value(7)),
+    );
     let declared_resources = declared.resources().facts().to_vec();
     let original = ThreadContext::new(declared).unwrap();
     let (active, handle) = original
@@ -1889,11 +1827,11 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
         StatementOutcome::LoopTestFalse(Box::new(state.clone())),
         StatementOutcome::Continue(Box::new(state.clone())),
         StatementOutcome::Return {
-            value: int32(0).into(),
+            value: int32_value(0).into(),
             state: Box::new(state.clone()),
         },
         StatementOutcome::Throw {
-            value: int32(0).into(),
+            value: int32_value(0).into(),
             state: Box::new(state.clone()),
         },
         StatementOutcome::Jump {

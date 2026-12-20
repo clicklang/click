@@ -52,7 +52,7 @@ void consume(parse_buffer * const b) {
     have separate(memory(out[0..1]), memory(b->content)) by { close(); }
     have separate(statement(2).footprint, memory(b->content)) by { close(); }
     have b->content == at(statement(2).entry, b->content) by {
-        preserve(memory(b->content), statement(2));
+        close();
     }
     step();
     have b->offset == ((old(b->content) + old(b->offset)) as uint64 - at(statement(2).exit, b->content) as uint64) as int64 as uint64 by {

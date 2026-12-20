@@ -126,14 +126,14 @@ void clear_data(struct region* region) {
                 deduce(at(opened, separate(memory(arena->data[i]), memory(region->arena->occupied))));
             }
             have arena->data == at(opened, arena->data) by {
-                preserve(at(opened, memory(arena->data)), loop(0).statement(0));
+                close();
             }
             have region->arena == at(opened, region->arena) by {
-                preserve(at(opened, memory(region->arena)), loop(0).statement(0));
+                close();
             }
             // First preserve the pointer at a fixed address, then substitute the outer hop.
             have at(opened, region->arena)->occupied == at(opened, region->arena->occupied) by {
-                preserve(at(opened, memory(region->arena->occupied)), loop(0).statement(0));
+                close();
             }
             have region->arena->occupied == at(opened, region->arena->occupied) by {
                 rewrite(region->arena, at(opened, region->arena));
@@ -144,7 +144,7 @@ void clear_data(struct region* region) {
                 deduce(at(opened, separate(memory(arena->data[i]), memory((&arena->capacity)[0..1]))));
             }
             have arena->capacity == at(opened, arena->capacity) by {
-                preserve(at(opened, memory((&arena->capacity)[0..1])), loop(0).statement(0));
+                close();
             }
             have forall (k: int32) { 0 <= k and k < arena->capacity implies region->arena->occupied[k] == old(region->arena->occupied[k]) } by {
                 intro() {
@@ -167,7 +167,7 @@ void clear_data(struct region* region) {
                         }
                         have at(loop(0).statement(0).exit, load<int32>(at(opened, &region->arena->occupied[k])))
                                 == at(loop(0).statement(0).entry, load<int32>(at(opened, &region->arena->occupied[k]))) by {
-                            preserve(at(opened, memory((&region->arena->occupied[k])[0..1])), loop(0).statement(0));
+                            close();
                         }
                         have region->arena->occupied[k] == at(opened, region->arena->occupied[k]) by {
                             rewrite(region->arena->occupied, at(opened, region->arena->occupied));

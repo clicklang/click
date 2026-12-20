@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as t;
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -8,23 +9,24 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
         let mut costs = Vec::new();
         for size in [0, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
-            let left = OldMachineTerm::var(Variable(970_001 + size * 4));
-            let right = OldMachineTerm::var(Variable(970_002 + size * 4));
+            let left = int32_variable(970_001 + size * 4);
+            let right = int32_variable(970_002 + size * 4);
             let mut facts = PureFactContext::new();
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(971_000 + index)),
-                        OldMachineTerm::constant(index as u32),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(971_000 + index)),
+                        crate::kernel::test_terms::int32_literal(index as u32),
                     ),
                     true,
                 );
             }
             if established {
-                facts = facts.assume_proposition(Proposition::signed_division_exclusion(
+                let [l, r] = views(&left, &right);
+                facts = facts.assume_proposition(Proposition::signed_division_exclusion_views(
                     MachineIntegerType::Int32,
-                    &left,
-                    &right,
+                    l,
+                    r,
                 ));
             }
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -43,32 +45,34 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
 #[test]
 fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
     let format = MachineIntegerType::Int32;
-    let word = OldMachineTerm::var(Variable(972_001));
-    let divisor = OldMachineTerm::machine_binary(
+    let word = t::int32_var(Variable(972_001));
+    let divisor = t::machine_binary(
         format,
         MachineBinaryOp::BitwiseOr,
         word.clone(),
-        OldMachineTerm::constant(1),
+        t::int32_literal(1),
     );
-    let zero = StoredConditionTerm::int32_equal(divisor.clone(), OldMachineTerm::constant(0));
+    let zero = t::root_condition::int32_equal(divisor.clone(), t::int32_literal(0));
     for related in [false, true] {
         let samples = [4u32, 16, 64, 256].map(|size| {
             let facts = (0..size).fold(PureFactContext::new(), |facts, index| {
                 let value = if related {
                     word.clone()
                 } else {
-                    OldMachineTerm::var(Variable(972_100 + u64::from(index)))
+                    t::int32_var(Variable(972_100 + u64::from(index)))
                 };
                 facts.assume_condition_field(
-                    StoredConditionTerm::signed_greater_equal(
-                        value,
-                        OldMachineTerm::constant(!index),
-                    ),
+                    t::root_condition::signed_greater_equal(value, t::int32_literal(!index)),
                     true,
                 )
             });
             let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
-                decide_zero((&divisor).into(), &zero, &facts, &ExecutionFacts::new())
+                decide_zero(
+                    MachineOperandView::Shared(&divisor),
+                    &zero,
+                    &facts,
+                    &ExecutionFacts::new(),
+                )
             });
             assert_eq!(decision, Some(false));
             work
@@ -80,65 +84,62 @@ fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
 #[test]
 fn computed_divisor_queries_use_indexed_operand_facts() {
     let format = MachineIntegerType::Int32;
-    let word = OldMachineTerm::var(Variable(973_001));
-    let literal = OldMachineTerm::constant(1);
-    let positive = OldMachineTerm::var(Variable(973_002));
-    let xor = OldMachineTerm::machine_binary(
+    let word = t::int32_var(Variable(973_001));
+    let literal = t::int32_literal(1);
+    let positive = t::int32_var(Variable(973_002));
+    let xor = t::machine_binary(
         format,
         MachineBinaryOp::BitwiseXor,
         word.clone(),
         literal.clone(),
     );
-    let or = OldMachineTerm::machine_binary(
+    let or = t::machine_binary(
         format,
         MachineBinaryOp::BitwiseOr,
         word.clone(),
         positive.clone(),
     );
-    let zero = StoredConditionTerm::int32_equal(xor.clone(), OldMachineTerm::constant(0));
-    let or_zero = StoredConditionTerm::int32_equal(or.clone(), OldMachineTerm::constant(0));
+    let zero = t::root_condition::int32_equal(xor.clone(), t::int32_literal(0));
+    let or_zero = t::root_condition::int32_equal(or.clone(), t::int32_literal(0));
     let path = ExecutionFacts::new();
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    StoredConditionTerm::int32_equal(word.clone(), literal.clone()),
+                    t::root_condition::int32_equal(word.clone(), literal.clone()),
                     false,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_greater_than(
-                        positive.clone(),
-                        OldMachineTerm::constant(0),
-                    ),
+                    t::root_condition::signed_greater_than(positive.clone(), t::int32_literal(0)),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_greater_equal(
-                        word.clone(),
-                        OldMachineTerm::constant(0),
-                    ),
+                    t::root_condition::signed_greater_equal(word.clone(), t::int32_literal(0)),
                     true,
                 );
             for index in 0..size {
                 let value = if related {
                     word.clone()
                 } else {
-                    OldMachineTerm::var(Variable(973_100 + u64::from(index)))
+                    t::int32_var(Variable(973_100 + u64::from(index)))
                 };
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        value,
-                        OldMachineTerm::constant(100 + index),
-                    ),
+                    t::root_condition::signed_less_equal(value, t::int32_literal(100 + index)),
                     true,
                 );
             }
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 (
-                    decide_zero((&xor).into(), &zero, &facts, &path),
-                    decide_zero((&or).into(), &or_zero, &facts, &path),
-                    bitwise_excludes(format, (&or).into(), true, &facts, &path),
-                    bitwise_excludes(format, (&xor).into(), true, &facts, &path),
+                    decide_zero(MachineOperandView::Shared(&xor), &zero, &facts, &path),
+                    decide_zero(MachineOperandView::Shared(&or), &or_zero, &facts, &path),
+                    bitwise_excludes(format, MachineOperandView::Shared(&or), true, &facts, &path),
+                    bitwise_excludes(
+                        format,
+                        MachineOperandView::Shared(&xor),
+                        true,
+                        &facts,
+                        &path,
+                    ),
                 )
             });
             assert_eq!(result, (Some(false), Some(false), true, true));

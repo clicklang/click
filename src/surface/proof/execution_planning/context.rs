@@ -52,10 +52,15 @@ impl<'a> ExecutionProofEnvironment<'a> {
 
 #[derive(Clone, Default)]
 pub(in crate::surface::proof) struct LoopProofCertificates {
+    /// First free identity after checking the rule and its exit transitions.
+    pub(in crate::surface::proof) next_kernel_variable: u64,
     pub(in crate::surface::proof) returns: Vec<Arc<LoopReturnProof>>,
     pub(in crate::surface::proof) initialize: Option<ProofCertificate>,
     pub(in crate::surface::proof) preserve: Option<ProofCertificate>,
-    pub(in crate::surface::proof) otherwise: Option<ProofCertificate>,
+    pub(in crate::surface::proof) otherwise: Option<(
+        ProofCertificate,
+        Option<crate::surface::proof::driver::branching::GuardTransfer>,
+    )>,
     /// For each loop planned here, the points each path that left it
     /// recorded during its pass.
     pub(in crate::surface::proof) exit_points: BTreeMap<usize, Vec<RecordedRegionPoints>>,
@@ -227,25 +232,6 @@ pub(in crate::surface::proof) fn merge_path_aligned_certificates(
     claim_label: &str,
     paths: Vec<PathCertificate>,
 ) -> Result<ProofCertificate, ClickError> {
-    merge_path_aligned_certificates_with_match_policy(claim_label, paths, false)
-}
-
-/// Merges paths produced wholly inside one proof phase. Unlike callers that
-/// carry an already-selected outer path into the phase, a constructor case
-/// introduced here must remain in the certificate even when every other
-/// constructor was proved impossible: its arm binders still scope the leaf.
-pub(in crate::surface::proof) fn merge_phase_path_aligned_certificates(
-    claim_label: &str,
-    paths: Vec<PathCertificate>,
-) -> Result<ProofCertificate, ClickError> {
-    merge_path_aligned_certificates_with_match_policy(claim_label, paths, true)
-}
-
-fn merge_path_aligned_certificates_with_match_policy(
-    claim_label: &str,
-    paths: Vec<PathCertificate>,
-    retain_common_match_cases: bool,
-) -> Result<ProofCertificate, ClickError> {
     // Each cursor borrows the checked certificate and advances through its
     // cases and steps. No recursive level converts or copies its suffix.
     struct Cursor<'a> {
@@ -272,7 +258,6 @@ fn merge_path_aligned_certificates_with_match_policy(
     fn merge(
         claim_label: &str,
         mut paths: Vec<Cursor<'_>>,
-        retain_common_match_cases: bool,
     ) -> Result<ProofCertificate, ClickError> {
         if paths.is_empty() {
             return Err(ClickError::new(format!(
@@ -280,8 +265,7 @@ fn merge_path_aligned_certificates_with_match_policy(
             )));
         }
         while let Some(first) = paths[0].choices().first() {
-            if first.loop_guard.is_some() || retain_common_match_cases && first.match_arm.is_some()
-            {
+            if first.loop_guard.is_some() {
                 break;
             }
             crate::instrumentation::record_deterministic_work(paths.len());
@@ -433,12 +417,10 @@ fn merge_path_aligned_certificates_with_match_policy(
             otherwise.steps_mut().push(ProofStep::Finish);
             otherwise
                 .steps_mut()
-                .extend(merge(claim_label, finishing, retain_common_match_cases)?.into_steps());
+                .extend(merge(claim_label, finishing)?.into_steps());
             prefix.push(ProofStep::Loop(clause));
             if !continuing.is_empty() {
-                prefix.extend(
-                    merge(claim_label, continuing, retain_common_match_cases)?.into_steps(),
-                );
+                prefix.extend(merge(claim_label, continuing)?.into_steps());
             }
         } else if let Some(header) = match_header {
             let mut arm_paths: Vec<Vec<Cursor<'_>>> =
@@ -495,7 +477,7 @@ fn merge_path_aligned_certificates_with_match_policy(
                         ))
                     })?
                 } else {
-                    let checked = merge(claim_label, paths, retain_common_match_cases)?;
+                    let checked = merge(claim_label, paths)?;
                     if continuing_prefixes.is_some() {
                         let mut steps = vec![ProofStep::Finish];
                         steps.extend(checked.into_steps());
@@ -515,11 +497,7 @@ fn merge_path_aligned_certificates_with_match_policy(
             let continuation = if continuation_paths.is_empty() {
                 None
             } else {
-                Some(Box::new(merge(
-                    claim_label,
-                    continuation_paths,
-                    retain_common_match_cases,
-                )?))
+                Some(Box::new(merge(claim_label, continuation_paths)?))
             };
             prefix.push(ProofStep::Match {
                 scrutinee: header.scrutinee.clone(),
@@ -551,8 +529,8 @@ fn merge_path_aligned_certificates_with_match_policy(
             };
             prefix.push(split.step(
                 None,
-                merge(claim_label, then_paths, retain_common_match_cases)?,
-                merge(claim_label, else_paths, retain_common_match_cases)?,
+                merge(claim_label, then_paths)?,
+                merge(claim_label, else_paths)?,
             ));
         }
         // Every prefix came from a checked certificate and every new control
@@ -570,19 +548,10 @@ fn merge_path_aligned_certificates_with_match_policy(
             step: 0,
         })
         .collect();
-    merge(claim_label, cursors, retain_common_match_cases)
+    merge(claim_label, cursors)
 }
 
-/// The certificate offsets at which a path took its proof-level cases, as the
-/// split recorded them on the checked derivation, when every case has one.
-pub(in crate::surface::proof) fn recorded_case_offsets(
-    presentation: &ExecutionProofPresentation,
-    cases: usize,
-) -> Option<Vec<usize>> {
-    let choices = &presentation.surface_record.path_choices;
-    (choices.len() == cases).then(|| choices.iter().map(|choice| choice.tactic_offset).collect())
-}
-
+#[cfg(all(test, not(feature = "fast-gate")))]
 /// Selects the leaf's own arm of every proof `if` along `case_path`, splicing
 /// the arm's tactics in place. Also returns the offset of each case in the
 /// selected tactics, when every case corresponds to a proof `if` (cases taken
@@ -906,7 +875,7 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
     let Proposition::ForAll { sort, .. } = proposition else {
         let Proposition::Exists {
             var,
-            sort: Sort::ProgramInt32,
+            sort: Sort::INT32,
             body,
             ..
         } = proposition
@@ -931,7 +900,7 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
                 field.producer_view().overflow(),
                 Some((MachineIntegerType::Int32, OverflowOperation::Add, [left, right]))
                     if left.variable() == Some(&**var)
-                        && right.literal() == Some(OldMachineTerm::constant(1))
+                        && right.direct_literal().is_some_and(|literal| literal.written_bits() == (MachineIntegerType::Int32, 1))
             )
         };
         let range = if guard(left) {
@@ -943,8 +912,7 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
         };
         return source_range_universal_is_supported(range).then_some(true);
     };
-    (*sort == Sort::ProgramInt32 && source_range_universal_is_supported(proposition))
-        .then_some(false)
+    (*sort == Sort::INT32 && source_range_universal_is_supported(proposition)).then_some(false)
 }
 
 fn source_range_universal_is_supported(proposition: &Proposition) -> bool {
@@ -957,7 +925,7 @@ fn source_range_universal_is_supported(proposition: &Proposition) -> bool {
     let Proposition::MemoryLoadable { base, bytes, .. } = consequent.as_ref() else {
         return false;
     };
-    *sort == Sort::ProgramInt32
+    *sort == Sort::INT32
         && matches!(base.base, crate::kernel::AddressBase::ExternalArgument)
         && is_one_byte_external_range(bytes.operand_view())
 }
@@ -973,14 +941,17 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
     };
     let Proposition::Exists {
         var,
-        sort: Sort::ProgramInt32,
+        sort: Sort::INT32,
         body,
         ..
     } = proposition
     else {
         return false;
     };
-    let index = OldMachineTerm::var(**var);
+    let index = crate::kernel::KernelTerm::variable(
+        crate::kernel::KernelType::Program(ProgramType::Int32),
+        **var,
+    );
     let mut work = vec![body.as_ref()];
     let mut visited = 0;
     while let Some(part) = work.pop() {
@@ -999,7 +970,7 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
                     && bytes
                         .operand_view()
                         .written_input_view()
-                        .is_int32_successor_of(MachineOperandView::Old(&index)) =>
+                        .is_int32_successor_of(MachineOperandView::Shared(&index)) =>
             {
                 return true;
             }
@@ -1350,7 +1321,8 @@ pub(in crate::surface::proof) enum LoopPreservationSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms as t;
+    use crate::surface::tests::raw_root_comparison;
 
     fn balanced_path_certificates(leaves: usize, tail: usize) -> Vec<PathCertificate> {
         (0..leaves)
@@ -1454,11 +1426,11 @@ mod tests {
         assert!(error.message().contains("structural limit"));
 
         let load_variable = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(Variable(1 << 40)),
-                &OldMachineTerm::constant(0),
+                &t::int32_var(Variable(1 << 40)),
+                &t::int32_literal(0),
             ),
             true,
         );
@@ -1501,52 +1473,53 @@ mod tests {
             KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
             PureFunctionArgument, SharedPureApplication, StoredConditionTerm,
         };
-        let application = SharedPureApplication::intern(
-            "static_load_argument".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(variable),
-            ))],
-        );
-        let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
-        let KernelTermNode::Call { arguments, .. } = call.node() else {
-            unreachable!()
-        };
-        let format = MachineIntegerType::Int32;
-        let sum = KernelTerm::machine_binary_shared(
-            format,
-            MachineBinaryOp::Add,
-            [arguments[0].clone(), KernelTerm::int32_literal(1)],
-        );
-        let root = KernelTerm::boolean_comparison_raw(
-            format,
-            CompareRelation::Equal,
-            [sum, KernelTerm::int32_literal(0)],
-        );
-        let proposition =
-            Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
+        let name = "static_load_argument";
+        let word = crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            variable,
+        ));
+        let applications = [
+            t::retained_scalar_application(name, [word.clone()]),
+            SharedPureApplication::intern(name.into(), vec![PureFunctionArgument::from(word)]),
+        ];
         let exports = KernelTermExport::machine_export_count();
+        let propositions = applications.each_ref().map(|application| {
+            let call = KernelTermImport::for_exact_field_inputs().boolean_call(application);
+            let KernelTermNode::Call { arguments, .. } = call.node() else {
+                unreachable!()
+            };
+            let format = MachineIntegerType::Int32;
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [arguments[0].clone(), KernelTerm::int32_literal(1)],
+            );
+            let root = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [sum, KernelTerm::int32_literal(0)],
+            );
+            Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true)
+        });
         let source_memory_state = crate::kernel::MemoryStateIdentity::of(memory.memory());
-        assert!(
-            source_backed_requirement_is_supported(
-                &proposition,
-                Some(0),
-                false,
-                Some(source_memory_state),
-            )
-            .unwrap()
-        );
-
+        for proposition in &propositions {
+            assert!(
+                source_backed_requirement_is_supported(
+                    proposition,
+                    Some(0),
+                    false,
+                    Some(source_memory_state),
+                )
+                .unwrap()
+            );
+        }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let memory_load = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::at(&memory),
-                    Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
-                &OldMachineTerm::constant(0),
+                &t::int32_read(crate::kernel::ProgramPoint::at(&memory), pointer.clone()),
+                &t::int32_literal(0),
             ),
             true,
         );
@@ -1576,11 +1549,11 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let dynamic_load = Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::var(dynamic_variable),
-                &OldMachineTerm::constant(0),
+                &t::int32_var(dynamic_variable),
+                &t::int32_literal(0),
             ),
             true,
         );
@@ -1601,16 +1574,19 @@ mod tests {
         let other = memory.memory().with_fresh_storage_roots();
         let other_memory_state = crate::kernel::MemoryStateIdentity::of(&other);
         assert_ne!(source_memory_state, other_memory_state);
-        assert!(
-            !source_backed_requirement_is_supported(
-                &proposition,
-                Some(0),
-                false,
-                Some(other_memory_state),
-            )
-            .unwrap(),
-            "a load registered in the old epoch must not cross an equal-content state"
-        );
+        for proposition in &propositions {
+            assert!(
+                !source_backed_requirement_is_supported(
+                    proposition,
+                    Some(0),
+                    false,
+                    Some(other_memory_state),
+                )
+                .unwrap(),
+                "a load registered in the old epoch must not cross an equal-content state"
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -1624,13 +1600,13 @@ mod tests {
             point: Default::default(),
             memory: crate::kernel::SymbolicMemory::new(),
             base: pointer,
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         };
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(3_100_000),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(true),
@@ -1646,14 +1622,14 @@ mod tests {
 
         let successor_overflows = |variable| {
             crate::kernel::StoredConditionTerm::signed_add_overflows(
-                OldMachineTerm::var(variable),
-                OldMachineTerm::constant(1),
+                &t::int32_var(variable),
+                &t::int32_literal(1),
             )
         };
         let guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1670,7 +1646,7 @@ mod tests {
         let existential_range = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             quantified.clone(),
         );
         assert!(
@@ -1682,7 +1658,7 @@ mod tests {
         let unsupported_polarity = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1700,7 +1676,7 @@ mod tests {
         let load_variable_guard = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             *Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(1 << 40)),
@@ -1722,7 +1698,7 @@ mod tests {
         let wrong_width = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt64,
+            Sort::INT64,
             *guarded_body.clone(),
         );
         assert!(
@@ -1734,12 +1710,12 @@ mod tests {
             && let Proposition::Implies(_, consequent) = body.as_mut()
             && let Proposition::MemoryLoadable { bytes, .. } = consequent.as_mut()
         {
-            *bytes = OldMachineTerm::constant(2).into();
+            *bytes = crate::kernel::StoredMachineTerm::from(2);
         }
         let wide_guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1757,15 +1733,15 @@ mod tests {
             && let Proposition::Implies(_, consequent) = body.as_mut()
             && let Proposition::MemoryLoadable { base, .. } = consequent.as_mut()
         {
-            base.set_offset(AddressOffset::scaled_int32_node(
-                OldMachineTerm::var(Variable(1 << 40)),
+            base.set_offset(crate::kernel::test_terms::int32_var_offset(
+                Variable(1 << 40),
                 1,
             ));
         }
         let unregistered_guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1782,7 +1758,7 @@ mod tests {
         let nested_guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),

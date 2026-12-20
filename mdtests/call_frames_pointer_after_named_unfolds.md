@@ -47,7 +47,7 @@ void call(struct node* p, struct node* q, int32* anchor) {
     apply(separation::separate_restrict(at(statement(2).entry, c) * memory(p->tag) * memory(q->tag),
         memory(p->left), statement(2).footprint, memory(p->left)));
     have p->left == at(statement(2).entry, p->left) by {
-        preserve(memory(p->left), statement(2));
+        close();
     }
     have p->left == 0 by {
         rewrite(p->left, at(statement(2).entry, p->left));

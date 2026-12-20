@@ -31,5 +31,5 @@ int32 settle(int32 state) {
 ```
 
 ```expect
-fail: `state < state` remained open
+fail: `state < at(statement(0).statement(0).entry, state)` remained open
 ```

@@ -778,7 +778,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_detaching_successor, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(5));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             let before_linking_successor = statement(4).statement(5).statement(7).statement(6).entry;
@@ -790,7 +790,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_linking_successor, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(6));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             unfold(saved_color);
@@ -803,7 +803,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(node->__rb_parent_color)));
                                                             apply(click::separation::separate_restrict(memory(child->__rb_parent_color), memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(7).footprint, memory(node->__rb_parent_color)));
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_reparent, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             apply(packed_parent_word(successor, at(before_reparent, child->__rb_parent_color)));
@@ -829,7 +829,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                     close();
                                                                 }
                                                                 have load<Pointer>(&node->__rb_parent_color) == at(statement(4).statement(5).statement(7).statement(8).entry, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                    preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(8));
+                                                                    close();
                                                                 }
                                                                 have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                                 step();
@@ -837,7 +837,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                     close();
                                                                 }
                                                                 have load<Pointer>(&node->__rb_parent_color) == at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                    preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(9));
+                                                                    close();
                                                                 }
                                                                 have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             }
@@ -850,7 +850,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_reading_left_child, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             let before_linking_left_child = statement(4).statement(5).statement(9).entry;
@@ -862,7 +862,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_linking_left_child, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             unfold(left_color);
@@ -879,7 +879,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_left_reparent, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             have contains(at(before_left_reparent, memory(tmp->__rb_parent_color)), statement(4).statement(5).statement(10).footprint) by close();
@@ -889,7 +889,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have at(after_linking_left_child, successor->rb_left) == lid by close();
                                                             have at(before_left_reparent, successor->rb_left) == at(after_linking_left_child, successor->rb_left) by close();
                                                             have successor->rb_left == at(before_left_reparent, successor->rb_left) by {
-                                                                preserve(memory(successor->rb_left), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have successor->rb_left == lid by close();
                                                             have separate(memory(successor->rb_left), memory(child->__rb_parent_color)) by close();
@@ -900,7 +900,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_detaching_successor, child->rb_right) == at(before_detaching_successor, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(5));
+                                                                close();
                                                             }
                                                             have at(after_detaching_successor, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(before_linking_successor, child->rb_right) == at(after_detaching_successor, child->rb_right) by close();
@@ -909,7 +909,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_successor, child->rb_right) == at(before_linking_successor, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(6));
+                                                                close();
                                                             }
                                                             have at(after_linking_successor, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(before_reparent, child->rb_right) == at(after_linking_successor, child->rb_right) by close();
@@ -918,7 +918,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_child_reparent, child->rb_right) == at(before_reparent, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have at(after_child_reparent, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(statement(4).statement(5).statement(7).statement(8).entry, child->rb_right) == at(after_child_reparent, child->rb_right) by close();
@@ -926,21 +926,21 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(8).entry, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have separate(statement(4).statement(5).statement(7).statement(9).footprint, memory(child->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, child->rb_right) == at(statement(4).statement(5).statement(7).statement(9).entry, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have separate(statement(4).statement(5).statement(8).footprint, memory(child->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, child->rb_right) == at(before_reading_left_child, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have separate(memory(successor->rb_left), memory(child->rb_right)) by close();
@@ -948,7 +948,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, child->rb_right) == at(before_linking_left_child, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(before_left_reparent, child->rb_right) == at(after_linking_left_child, child->rb_right) by close();
@@ -956,7 +956,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(child->rb_right)));
                                                             apply(click::separation::separate_restrict(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(child->rb_right), statement(4).statement(5).statement(10).footprint, memory(child->rb_right)));
                                                             have at(after_left_reparent, child->rb_right) == at(before_left_reparent, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have at(after_left_reparent, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have aligned(successor, 8) by close();
@@ -972,7 +972,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&child->__rb_parent_color)) == at(statement(4).statement(5).statement(7).statement(8).entry, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
@@ -980,7 +980,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, load<Pointer>(&child->__rb_parent_color)) == at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(before_reading_left_child, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
@@ -988,7 +988,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(before_reading_left_child, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(before_linking_left_child, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
@@ -997,11 +997,11 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(before_linking_left_child, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(after_linking_left_child, child->__rb_parent_color) == at(before_linking_left_child, child->__rb_parent_color) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by {
                                                                 rewrite(at(after_linking_left_child, child->__rb_parent_color), at(before_linking_left_child, child->__rb_parent_color));
@@ -1012,13 +1012,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(child->__rb_parent_color)));
                                                             apply(click::separation::separate_restrict(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(child->__rb_parent_color), statement(4).statement(5).statement(10).footprint, memory(child->__rb_parent_color)));
                                                             have load<Pointer>(&child->__rb_parent_color) == at(before_left_reparent, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have load<Pointer>(&child->__rb_parent_color) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(before_left_reparent, child->__rb_parent_color) == at(after_linking_left_child, child->__rb_parent_color) by close();
                                                             have at(before_left_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
                                                             have child->__rb_parent_color == at(before_left_reparent, child->__rb_parent_color) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have ((child->__rb_parent_color & ~3) as (struct rb_node *)) == successor by {
                                                                 rewrite(child->__rb_parent_color, at(before_left_reparent, child->__rb_parent_color));
@@ -1032,7 +1032,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_child_reparent, successor->rb_right) == at(before_reparent, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have at(after_child_reparent, successor->rb_right) == child by close();
                                                             have at(statement(4).statement(5).statement(7).statement(8).entry, successor->rb_right) == at(after_child_reparent, successor->rb_right) by close();
@@ -1040,21 +1040,21 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, successor->rb_right) == at(statement(4).statement(5).statement(7).statement(8).entry, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, successor->rb_right) == child by close();
                                                             have separate(statement(4).statement(5).statement(7).statement(9).footprint, memory(successor->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, successor->rb_right) == at(statement(4).statement(5).statement(7).statement(9).entry, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, successor->rb_right) == child by close();
                                                             have separate(statement(4).statement(5).statement(8).footprint, memory(successor->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, successor->rb_right) == at(before_reading_left_child, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, successor->rb_right) == child by close();
                                                             have separate(memory(successor->rb_left), memory(successor->rb_right)) by { close(); }
@@ -1062,7 +1062,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, successor->rb_right) == at(before_linking_left_child, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, successor->rb_right) == child by close();
                                                             have at(before_left_reparent, successor->rb_right) == at(after_linking_left_child, successor->rb_right) by close();
@@ -1070,7 +1070,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(successor->rb_right)));
                                                             apply(click::separation::separate_restrict(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(successor->rb_right), statement(4).statement(5).statement(10).footprint, memory(successor->rb_right)));
                                                             have successor->rb_right == at(before_left_reparent, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have successor->rb_right == child by close();
                                                             have separate(memory(successor->rb_right), memory(parent->rb_left)) by close();
@@ -1119,7 +1119,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(statement(4).statement(5).statement(11).entry, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(11));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             have ((pc & ~3) as (struct rb_node *)) == parent_model by close();
@@ -1173,7 +1173,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_successor, parent->rb_left) == at(before_linking_successor, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(6));
+                                                                close();
                                                             }
                                                             have at(after_linking_successor, parent->rb_left) == child2 by close();
                                                             have at(before_reparent, parent->rb_left) == at(after_linking_successor, parent->rb_left) by close();
@@ -1182,7 +1182,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_child_reparent, parent->rb_left) == at(before_reparent, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have at(after_child_reparent, parent->rb_left) == child2 by close();
                                                             have at(statement(4).statement(5).statement(7).statement(8).entry, parent->rb_left) == at(after_child_reparent, parent->rb_left) by close();
@@ -1190,21 +1190,21 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, parent->rb_left) == at(statement(4).statement(5).statement(7).statement(8).entry, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, parent->rb_left) == child2 by close();
                                                             have separate(statement(4).statement(5).statement(7).statement(9).footprint, memory(parent->rb_left)) by {
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, parent->rb_left) == at(statement(4).statement(5).statement(7).statement(9).entry, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, parent->rb_left) == child2 by close();
                                                             have separate(statement(4).statement(5).statement(8).footprint, memory(parent->rb_left)) by {
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, parent->rb_left) == at(before_reading_left_child, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, parent->rb_left) == child2 by close();
                                                             have at(before_linking_left_child, parent->rb_left) == 0 by close();
@@ -1213,7 +1213,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, parent->rb_left) == at(before_linking_left_child, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have parent->rb_left == at(after_linking_left_child, parent->rb_left) by close();
                                                             have parent->rb_left == 0 by close();
@@ -1236,7 +1236,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             step();
                                                             have separate(statement(4).statement(5).statement(15).footprint, memory(parent->rb_left)) by close();
                                                             have parent->rb_left == at(before_copying_tag, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(15));
+                                                                close();
                                                             }
                                                             have parent->rb_left == 0 by close();
                                                             have successor->__rb_parent_color == pc by close();
@@ -1700,7 +1700,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_detaching_successor, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(5));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             let before_linking_successor = statement(4).statement(5).statement(7).statement(6).entry;
@@ -1712,7 +1712,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_linking_successor, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(6));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             unfold(saved_color);
@@ -1725,7 +1725,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(node->__rb_parent_color)));
                                                             apply(click::separation::separate_restrict(memory(child->__rb_parent_color), memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(7).footprint, memory(node->__rb_parent_color)));
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_reparent, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             apply(packed_parent_word(successor, at(before_reparent, child->__rb_parent_color)));
@@ -1748,7 +1748,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                     close();
                                                                 }
                                                                 have load<Pointer>(&node->__rb_parent_color) == at(statement(4).statement(5).statement(7).statement(8).entry, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                    preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(8));
+                                                                    close();
                                                                 }
                                                                 have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                                 step();
@@ -1756,7 +1756,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                     close();
                                                                 }
                                                                 have load<Pointer>(&node->__rb_parent_color) == at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                    preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(7).statement(9));
+                                                                    close();
                                                                 }
                                                                 have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             }
@@ -1769,7 +1769,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_reading_left_child, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             let before_linking_left_child = statement(4).statement(5).statement(9).entry;
@@ -1781,7 +1781,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_linking_left_child, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             unfold(left_color);
@@ -1798,7 +1798,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(before_left_reparent, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             have contains(at(before_left_reparent, memory(tmp->__rb_parent_color)), statement(4).statement(5).statement(10).footprint) by close();
@@ -1808,7 +1808,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have at(after_linking_left_child, successor->rb_left) == lid by close();
                                                             have at(before_left_reparent, successor->rb_left) == at(after_linking_left_child, successor->rb_left) by close();
                                                             have successor->rb_left == at(before_left_reparent, successor->rb_left) by {
-                                                                preserve(memory(successor->rb_left), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have successor->rb_left == lid by close();
                                                             have separate(memory(successor->rb_left), memory(child->__rb_parent_color)) by close();
@@ -1820,7 +1820,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_detaching_successor, child->rb_right) == at(before_detaching_successor, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(5));
+                                                                close();
                                                             }
                                                             have at(after_detaching_successor, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(before_linking_successor, child->rb_right) == at(after_detaching_successor, child->rb_right) by close();
@@ -1829,7 +1829,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_successor, child->rb_right) == at(before_linking_successor, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(6));
+                                                                close();
                                                             }
                                                             have at(after_linking_successor, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(before_reparent, child->rb_right) == at(after_linking_successor, child->rb_right) by close();
@@ -1838,7 +1838,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_child_reparent, child->rb_right) == at(before_reparent, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have at(after_child_reparent, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(statement(4).statement(5).statement(7).statement(8).entry, child->rb_right) == at(after_child_reparent, child->rb_right) by close();
@@ -1846,21 +1846,21 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, child->rb_right) == at(statement(4).statement(5).statement(7).statement(8).entry, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have separate(statement(4).statement(5).statement(7).statement(9).footprint, memory(child->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, child->rb_right) == at(statement(4).statement(5).statement(7).statement(9).entry, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have separate(statement(4).statement(5).statement(8).footprint, memory(child->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, child->rb_right) == at(before_reading_left_child, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have separate(memory(successor->rb_left), memory(child->rb_right)) by close();
@@ -1868,7 +1868,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, child->rb_right) == at(before_linking_left_child, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have at(before_left_reparent, child->rb_right) == at(after_linking_left_child, child->rb_right) by close();
@@ -1876,7 +1876,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(child->rb_right)));
                                                             apply(click::separation::separate_restrict(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(child->rb_right), statement(4).statement(5).statement(10).footprint, memory(child->rb_right)));
                                                             have at(after_left_reparent, child->rb_right) == at(before_left_reparent, child->rb_right) by {
-                                                                preserve(memory(child->rb_right), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have at(after_left_reparent, child->rb_right) == at(statement(0).entry, node->rb_right->rb_right) by close();
                                                             have aligned(successor, 8) by close();
@@ -1892,7 +1892,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&child->__rb_parent_color)) == at(statement(4).statement(5).statement(7).statement(8).entry, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
@@ -1900,7 +1900,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, load<Pointer>(&child->__rb_parent_color)) == at(statement(4).statement(5).statement(7).statement(9).entry, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(before_reading_left_child, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
@@ -1908,7 +1908,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(before_reading_left_child, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(before_linking_left_child, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
@@ -1917,11 +1917,11 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(before_linking_left_child, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, load<Pointer>(&child->__rb_parent_color)) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(after_linking_left_child, child->__rb_parent_color) == at(before_linking_left_child, child->__rb_parent_color) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by {
                                                                 rewrite(at(after_linking_left_child, child->__rb_parent_color), at(before_linking_left_child, child->__rb_parent_color));
@@ -1932,13 +1932,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(child->__rb_parent_color)));
                                                             apply(click::separation::separate_restrict(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(child->__rb_parent_color), statement(4).statement(5).statement(10).footprint, memory(child->__rb_parent_color)));
                                                             have load<Pointer>(&child->__rb_parent_color) == at(before_left_reparent, load<Pointer>(&child->__rb_parent_color)) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have load<Pointer>(&child->__rb_parent_color) == at(after_child_reparent, load<Pointer>(&child->__rb_parent_color)) by close();
                                                             have at(before_left_reparent, child->__rb_parent_color) == at(after_linking_left_child, child->__rb_parent_color) by close();
                                                             have at(before_left_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
                                                             have child->__rb_parent_color == at(before_left_reparent, child->__rb_parent_color) by {
-                                                                preserve(memory(child->__rb_parent_color), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have ((child->__rb_parent_color & ~3) as (struct rb_node *)) == successor by {
                                                                 rewrite(child->__rb_parent_color, at(before_left_reparent, child->__rb_parent_color));
@@ -1952,7 +1952,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_child_reparent, successor->rb_right) == at(before_reparent, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have at(after_child_reparent, successor->rb_right) == child by close();
                                                             have at(statement(4).statement(5).statement(7).statement(8).entry, successor->rb_right) == at(after_child_reparent, successor->rb_right) by close();
@@ -1960,21 +1960,21 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, successor->rb_right) == at(statement(4).statement(5).statement(7).statement(8).entry, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, successor->rb_right) == child by close();
                                                             have separate(statement(4).statement(5).statement(7).statement(9).footprint, memory(successor->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, successor->rb_right) == at(statement(4).statement(5).statement(7).statement(9).entry, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, successor->rb_right) == child by close();
                                                             have separate(statement(4).statement(5).statement(8).footprint, memory(successor->rb_right)) by {
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, successor->rb_right) == at(before_reading_left_child, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, successor->rb_right) == child by close();
                                                             have separate(memory(successor->rb_left), memory(successor->rb_right)) by { close(); }
@@ -1982,7 +1982,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, successor->rb_right) == at(before_linking_left_child, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have at(after_linking_left_child, successor->rb_right) == child by close();
                                                             have at(before_left_reparent, successor->rb_right) == at(after_linking_left_child, successor->rb_right) by close();
@@ -1990,7 +1990,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             apply(click::separation::contains_refl(memory(successor->rb_right)));
                                                             apply(click::separation::separate_restrict(at(before_left_reparent, memory(tmp->__rb_parent_color)), memory(successor->rb_right), statement(4).statement(5).statement(10).footprint, memory(successor->rb_right)));
                                                             have successor->rb_right == at(before_left_reparent, successor->rb_right) by {
-                                                                preserve(memory(successor->rb_right), statement(4).statement(5).statement(10));
+                                                                close();
                                                             }
                                                             have successor->rb_right == child by close();
                                                             have separate(memory(successor->rb_right), memory(parent->rb_left)) by close();
@@ -2040,7 +2040,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have load<Pointer>(&node->__rb_parent_color) == at(statement(4).statement(5).statement(11).entry, load<Pointer>(&node->__rb_parent_color)) by {
-                                                                preserve(memory(node->__rb_parent_color), statement(4).statement(5).statement(11));
+                                                                close();
                                                             }
                                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             have ((pc & ~3) as (struct rb_node *)) == parent_model by close();
@@ -2089,7 +2089,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_successor, parent->rb_left) == at(before_linking_successor, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(6));
+                                                                close();
                                                             }
                                                             have at(after_linking_successor, parent->rb_left) == child2 by close();
                                                             have at(before_reparent, parent->rb_left) == at(after_linking_successor, parent->rb_left) by close();
@@ -2098,7 +2098,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_child_reparent, parent->rb_left) == at(before_reparent, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(7));
+                                                                close();
                                                             }
                                                             have at(after_child_reparent, parent->rb_left) == child2 by close();
                                                             have at(statement(4).statement(5).statement(7).statement(8).entry, parent->rb_left) == at(after_child_reparent, parent->rb_left) by close();
@@ -2106,21 +2106,21 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, parent->rb_left) == at(statement(4).statement(5).statement(7).statement(8).entry, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(8));
+                                                                close();
                                                             }
                                                             have at(statement(4).statement(5).statement(7).statement(9).entry, parent->rb_left) == child2 by close();
                                                             have separate(statement(4).statement(5).statement(7).statement(9).footprint, memory(parent->rb_left)) by {
                                                                 close();
                                                             }
                                                             have at(before_reading_left_child, parent->rb_left) == at(statement(4).statement(5).statement(7).statement(9).entry, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(7).statement(9));
+                                                                close();
                                                             }
                                                             have at(before_reading_left_child, parent->rb_left) == child2 by close();
                                                             have separate(statement(4).statement(5).statement(8).footprint, memory(parent->rb_left)) by {
                                                                 close();
                                                             }
                                                             have at(before_linking_left_child, parent->rb_left) == at(before_reading_left_child, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(8));
+                                                                close();
                                                             }
                                                             have at(before_linking_left_child, parent->rb_left) == child2 by close();
                                                             have separate(memory(successor->rb_left), memory(parent->rb_left)) by close();
@@ -2128,7 +2128,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 close();
                                                             }
                                                             have at(after_linking_left_child, parent->rb_left) == at(before_linking_left_child, parent->rb_left) by {
-                                                                preserve(memory(parent->rb_left), statement(4).statement(5).statement(9));
+                                                                close();
                                                             }
                                                             have parent->rb_left == at(after_linking_left_child, parent->rb_left) by close();
                                                             have parent->rb_left == child2 by close();
@@ -2876,7 +2876,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                     close();
                                 }
                                 have augment->propagate == at(statement(4).statement(3).statement(0).entry, augment->propagate) by {
-                                    preserve(memory(augment->propagate), statement(4).statement(3).statement(0));
+                                    close();
                                 }
                                 have ErasePropagate(at(statement(4).statement(3).statement(0).entry, augment->propagate)) by close();
                                 have ErasePropagate(augment->propagate) by close();
@@ -3245,7 +3245,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     apply(click::separation::contains_refl(memory(successor->rb_left)));
                                                     apply(click::separation::separate_restrict(memory(el_id->__rb_parent_color), memory(successor->rb_left), statement(4).statement(5).statement(10).footprint, memory(successor->rb_left)));
                                                     have successor->rb_left == at(before_left_reparent, successor->rb_left) by {
-                                                        preserve(memory(successor->rb_left), statement(4).statement(5).statement(10));
+                                                        close();
                                                     }
                                                     have successor->rb_left == el_id by close();
                                                     have successor->rb_right == 0 by close();
@@ -3540,7 +3540,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     apply(click::separation::contains_refl(memory(successor->rb_left)));
                                                     apply(click::separation::separate_restrict(memory(el_id->__rb_parent_color), memory(successor->rb_left), statement(4).statement(5).statement(10).footprint, memory(successor->rb_left)));
                                                     have successor->rb_left == at(before_left_reparent, successor->rb_left) by {
-                                                        preserve(memory(successor->rb_left), statement(4).statement(5).statement(10));
+                                                        close();
                                                     }
                                                     have successor->rb_left == el_id by close();
                                                     have successor->rb_right == 0 by close();
@@ -3837,7 +3837,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             apply(click::separation::contains_refl(memory(successor->rb_left)));
                                             apply(click::separation::separate_restrict(memory(el_id->__rb_parent_color), memory(successor->rb_left), statement(4).statement(5).statement(10).footprint, memory(successor->rb_left)));
                                             have successor->rb_left == at(before_left_reparent, successor->rb_left) by {
-                                                preserve(memory(successor->rb_left), statement(4).statement(5).statement(10));
+                                                close();
                                             }
                                             have successor->rb_left == el_id by close();
                                             let successor_links = fold(erase_saved_children(successor), { left: el_id, right: successor->rb_right });

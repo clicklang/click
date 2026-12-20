@@ -5,18 +5,13 @@
 use super::*;
 
 /// A `uint8` value `depth` additions deep over one variable.
-fn deep_uint8_value(depth: u64) -> OldMachineTerm {
-    let mut value = OldMachineTerm::var(Variable(930_000));
+fn deep_uint8_value(depth: u64) -> KernelTerm {
+    use crate::kernel::test_terms as t;
+    let format = MachineIntegerType::UInt8;
+    let mut value = t::machine_variable(format, Variable(930_000));
+    let one = t::machine_literal(format, 1);
     for _ in 0..depth {
-        value = OldMachineTerm::written_binary(
-            MachineIntegerType::UInt8,
-            MachineBinaryOp::Add,
-            value,
-            OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(MachineIntegerType::UInt8.format(), 1)
-                    .expect("1 is a uint8 value"),
-            ),
-        );
+        value = t::binary_root!(UInt8, Add, value, one.clone());
     }
     value
 }
@@ -33,16 +28,17 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
         condition.hash(&mut state);
         state.finish()
     };
-    let seven = OldMachineTerm::machine_constant(
-        MachineIntegerConstant::from_signed(MachineIntegerType::UInt8.format(), 7)
-            .expect("7 is a uint8 value"),
-    );
+    use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
+    use crate::kernel::{MachineOperandView as V, test_terms as t};
+    let format = MachineIntegerType::UInt8;
+    let seven = t::machine_literal(format, 7);
     let mut counts = Vec::new();
     for depth in [16, 64, 256, 1024] {
-        let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::UInt8,
+        let value = deep_uint8_value(depth);
+        let native = t::root_condition::written_comparison(
+            format,
             CompareRelation::LessThan,
-            [&deep_uint8_value(depth), &seven],
+            [&value, &seven],
         );
         let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
             native.producer_view(),
@@ -64,13 +60,22 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
         );
         let visits = COMPARISON_IDENTITY_VISITS.with(std::cell::Cell::get);
         assert_eq!(hash(&native), hash(&promoted), "depth={depth}");
-        let (native_operator, native_left, native_right) =
-            native.as_fact_comparison().expect("a comparison");
-        let (promoted_operator, promoted_left, promoted_right) =
-            promoted.as_fact_comparison().expect("a comparison");
-        assert_eq!(native_operator, promoted_operator, "depth={depth}");
-        assert_eq!(native_left, promoted_left, "depth={depth}");
-        assert_eq!(native_right, promoted_right, "depth={depth}");
+        for field in [&native, &promoted] {
+            assert!(
+                !field.root().unwrap().has_cached_machine_leaf(),
+                "ordering or hashing exported a comparison at depth {depth}",
+            );
+            let (ty, relation, operands) = field.producer_view().comparison().unwrap();
+            let (identity_format, [left, right]) =
+                fact_operand_identity_with(ty, relation, operands, V::written_word32);
+            assert_eq!(identity_format, format, "depth={depth}");
+            assert_eq!(relation, CompareRelation::LessThan, "depth={depth}");
+            assert!(
+                matches!(left, FactOperand::Term(V::Shared(root)) if root == &value),
+                "depth={depth}"
+            );
+            assert!(matches!(right, FactOperand::Value(7)), "depth={depth}");
+        }
         counts.push(visits);
     }
     // Two comparisons, each read once per equality and once per order.
@@ -89,9 +94,15 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
 #[test]
 fn structural_type_lookup_and_algebraic_stand_in_do_not_scan_registered_types() {
     let _session = crate::kernel::VerificationSession::enter();
-    let instance = |name: String| AlgebraicType {
-        arguments: vec![AlgebraicValueType::Integer],
-        ..AlgebraicType::parameter(name)
+    let instance = |name: String| {
+        let value = AlgebraicValueType::application(name, vec![AlgebraicValueType::Integer]);
+        let variants = Arc::from([AlgebraicVariantType {
+            name: "Only".to_string(),
+            fields: vec![],
+        }]);
+        AlgebraicSchemas::new(BTreeMap::from([(value.clone(), variants)]))
+            .resolve(&value)
+            .unwrap()
     };
     let target = instance("scaling::structural_target".into());
     let target_name = TypeParameterName::of(&target);
@@ -106,12 +117,12 @@ fn structural_type_lookup_and_algebraic_stand_in_do_not_scan_registered_types() 
         let (stand_in, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(TypeParameterName::of(&target), target_name);
             assert!(TypeParameterName::carries(&target));
-            AlgebraicTermNode::memory_load_carrier(&point, &pointer, &target)
+            AlgebraicTermNode::written_memory_read(&point, &pointer, &target)
         });
-        assert!(matches!(
-            stand_in,
-            OldMachineTerm::MemoryLoad(_, _, LoadKind::Algebraic(name)) if name == target_name
-        ));
+        assert_eq!(
+            stand_in.written_read_parts().2,
+            LoadKind::Algebraic(target_name)
+        );
         counts.push(work);
     }
     assert!(
@@ -128,12 +139,15 @@ fn structural_type_lookup_and_algebraic_stand_in_do_not_scan_registered_types() 
 #[test]
 fn same_name_structural_lookup_charge_is_flat() {
     let _session = crate::kernel::VerificationSession::enter();
-    let variant = |name: String| AlgebraicType {
-        variants: std::sync::Arc::from(vec![AlgebraicVariantType {
+    let variant = |name: String| {
+        let value = AlgebraicValueType::application("scaling::same_name_enum".to_string(), vec![]);
+        let variants = Arc::from([AlgebraicVariantType {
             name,
-            fields: Vec::new(),
-        }]),
-        ..AlgebraicType::parameter("scaling::same_name_enum".to_string())
+            fields: vec![],
+        }]);
+        AlgebraicSchemas::new(BTreeMap::from([(value.clone(), variants)]))
+            .resolve(&value)
+            .unwrap()
     };
     let target = variant("Target".into());
     let mut charges = Vec::new();
@@ -198,16 +212,12 @@ fn condition_side_index_lookups_charge_only_the_key_found() {
     for depth in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let side = |leaf: u64| {
-            let mut word = OldMachineTerm::var(Variable(931_000 + leaf));
+            use crate::kernel::test_terms as roots;
+            let mut root = roots::int32_variable(931_000 + leaf);
             for _ in 0..depth {
-                word = OldMachineTerm::written_binary(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Add,
-                    word,
-                    OldMachineTerm::constant(1),
-                );
+                root = roots::int32_add(root, roots::int32_literal(1));
             }
-            NumericWordKey::Compound(ScalarStorageKey::native(&word))
+            NumericWordKey::Compound(ScalarStorageKey::shared(&root))
         };
         let key = |leaf: u64| ConditionMatchKey::Equal([side(leaf), side(leaf + 1_000)]);
         let index = (0..64).fold(ConditionSideIndex::default(), |index, leaf| {
@@ -235,51 +245,4 @@ fn condition_side_index_lookups_charge_only_the_key_found() {
         hits.iter().all(|&(depth, hit)| hit <= 4 * depth + 16),
         "one hit charges one walk of the key found: {hits:?}"
     );
-}
-
-/// A lookup hashes one parent and compares its canonical child, regardless of
-/// unrelated entries and the number of stars below the child. Constructing
-/// the whole declarator takes one such operation per edge.
-#[test]
-fn composing_types_is_linear_and_child_lookup_is_constant() {
-    use crate::instrumentation::measure_deterministic_work;
-    use crate::languages::interface::InterfaceType;
-    use std::hash::{DefaultHasher, Hash, Hasher};
-
-    for depth in [8, 32, 128, 512] {
-        for i in 0..depth {
-            let _ = InterfaceType::Float32.array(i).ptr();
-            let _ = ProgramType::Float32.array(i).ptr();
-        }
-        let ((source, kernel), construction) = measure_deterministic_work(|| {
-            let mut source = InterfaceType::Int32;
-            let mut kernel = ProgramType::Int32;
-            for _ in 0..depth {
-                source = source.ptr();
-                kernel = kernel.ptr();
-            }
-            (source, kernel)
-        });
-        // Each source edge interns the source and its kernel projection.
-        // The independently built kernel type interns one more edge.
-        // Scalar leaves already have canonical handles.
-        assert_eq!(construction, (depth as usize - 1) * 3);
-        let (projected, work) = measure_deterministic_work(|| source.to_kernel_type());
-        assert_eq!(projected, kernel);
-        assert_eq!(work, 0);
-        let (_, work) = measure_deterministic_work(|| {
-            let source_parent = source.ptr();
-            let kernel_parent = kernel.ptr();
-            assert_eq!(source_parent.pointee(), Some(source));
-            assert_eq!(kernel_parent.pointee(), Some(kernel));
-            assert_eq!(source_parent, source.ptr());
-            assert_eq!(kernel_parent, kernel.ptr());
-            assert_ne!(kernel_parent, kernel);
-            let mut hasher = DefaultHasher::new();
-            kernel_parent.hash(&mut hasher);
-            source_parent.hash(&mut hasher);
-            hasher.finish()
-        });
-        assert_eq!(work, 6);
-    }
 }

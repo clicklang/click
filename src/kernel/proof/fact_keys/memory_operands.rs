@@ -19,7 +19,7 @@ enum Node {
         MemoryErasedBitvectorKey,
     ),
     Leaf(crate::kernel::WrittenMachineLeaf),
-    Exact(OldMachineTerm),
+    Exact(crate::kernel::execution_value::storage_keys::ScalarStorageKey),
     ExactOperand(crate::kernel::SharedMachineIntegerTerm),
 }
 
@@ -119,6 +119,15 @@ fn intern(node: Node) -> MemoryErasedBitvectorKey {
     MemoryErasedBitvectorKey(record)
 }
 
+/// The fact identity holds the signed value of a 32-bit equality, even
+/// for an unsigned spelling. The index stores just the bits at that width.
+pub(super) fn fact_literal(format: MachineIntegerType, value: i128) -> MemoryErasedBitvectorKey {
+    let bits = value as u128 & format.mask();
+    intern(Node::Leaf(crate::kernel::WrittenMachineLeaf::Literal(
+        format, bits,
+    )))
+}
+
 fn leaf_key(leaf: crate::kernel::WrittenMachineLeaf) -> MemoryErasedBitvectorKey {
     if let crate::kernel::WrittenMachineLeaf::Variable(variable) = leaf
         && crate::kernel::is_load_variable(&variable)
@@ -133,70 +142,6 @@ fn leaf_key(leaf: crate::kernel::WrittenMachineLeaf) -> MemoryErasedBitvectorKey
     intern(Node::Leaf(leaf))
 }
 
-pub(super) fn written(term: &OldMachineTerm) -> MemoryErasedBitvectorKey {
-    if let Some(leaf) = crate::kernel::MachineOperandView::from(term).written_leaf() {
-        return leaf_key(leaf);
-    }
-    // Conversions remain exact opaque keys, with the same identity on both
-    // sides of the native/shared boundary. Import without evaluating the call.
-    if let Some(root) =
-        crate::kernel::KernelTermImport::default().float_to_machine(MachineIntegerType::Int32, term)
-    {
-        return operand(crate::kernel::MachineOperandView::Shared(&root));
-    }
-    if matches!(term, OldMachineTerm::PureFunctionApplication { .. })
-        && let Some(root) = crate::kernel::KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, term)
-    {
-        return operand(crate::kernel::MachineOperandView::Shared(&root));
-    }
-    let node = match term {
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            Node::Address(Box::new(memory_erased_address_key(pointer)))
-        }
-        OldMachineTerm::MemoryLoad(_, pointer, kind) => {
-            Node::Load(Box::new(memory_erased_address_key(pointer)), *kind)
-        }
-        // Keep the existing opaque If boundary for Integer and Bool
-        // predicates; only top-level machine observations have a key view.
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } if !condition.producer_view().is_integer_comparison()
-            && !condition.producer_view().is_bool_value_form() =>
-        {
-            Node::If(
-                Box::new(memory_erased_boolean_operand_key(condition.producer_view())),
-                memory_erased_bitvector_key(then_term),
-                memory_erased_bitvector_key(else_term),
-            )
-        }
-        OldMachineTerm::If { .. }
-        | OldMachineTerm::RangeFold { .. }
-        | OldMachineTerm::AlgebraicMatch { .. } => {
-            Node::ExactOperand(crate::kernel::SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                term.clone(),
-            ))
-        }
-        term => {
-            if let Some((operator, left, right)) = term.as_binary() {
-                Node::Binary(
-                    operator,
-                    memory_erased_bitvector_key(left),
-                    memory_erased_bitvector_key(right),
-                )
-            } else if let Some((operator, value)) = term.as_unary() {
-                Node::Unary(operator, memory_erased_bitvector_key(value))
-            } else {
-                Node::Exact(term.clone())
-            }
-        }
-    };
-    intern(node)
-}
-
 thread_local! {
     static SHARED_KEYS: std::cell::RefCell<HashMap<u64, MemoryErasedBitvectorKey>> = Default::default();
 }
@@ -205,167 +150,453 @@ pub(super) fn clear() {
     SHARED_KEYS.with(|memo| memo.borrow_mut().clear());
 }
 
-pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryErasedBitvectorKey {
-    use crate::kernel::{KernelTermNode, MachineOperandView as V};
-    let V::Shared(root) = view else {
-        let V::Old(term) = view else { unreachable!() };
-        return written(term);
+fn get(root: &KernelTerm) -> Option<MemoryErasedBitvectorKey> {
+    SHARED_KEYS.with(|memo| memo.borrow().get(&root.id()).cloned())
+}
+
+fn exact_guard(guard: crate::kernel::BooleanOperandView<'_>) -> bool {
+    guard.is_integer_comparison()
+        || guard.is_bool_value_form()
+        || guard.pointer_term_operands().is_some()
+}
+
+/// A floating read loses its memory only at a load key. Keep calls,
+/// conversions, matches and conditionals with opaque guards exact.
+pub(super) fn float(input: crate::kernel::FloatOperandView<'_>) -> MemoryErasedBitvectorKey {
+    use crate::kernel::{
+        BooleanOperandView, FloatOperandView, KernelFloatType, KernelTermNode as K,
+        WrittenMachineLeaf,
     };
-    let get = |root: &crate::kernel::KernelTerm| {
-        SHARED_KEYS.with(|memo| memo.borrow().get(&root.id()).cloned())
-    };
-    let mut pending = vec![(root.clone(), false)];
-    while let Some((root, finish)) = pending.pop() {
-        if get(&root).is_some() {
+    let root = input.retained_operand();
+    let mut pending = vec![(&root, false)];
+    while let Some((term, finish)) = pending.pop() {
+        if get(term).is_some() {
             continue;
         }
         crate::instrumentation::record_deterministic_work(1);
-        let view = V::Shared(&root);
-        let held_read = if matches!(root.node(), KernelTermNode::WrittenMachine(_)) {
-            root.held_written_machine_read()
-        } else {
-            None
-        };
-        // Retained inputs are keyed by written() below. Their children belong
-        // to the native expression and have no shared IDs to schedule here.
-        let children = if held_read.is_some() || root.retained_machine_input().is_some() {
-            Vec::new()
-        } else if let Some((_, _, children)) = view.binary() {
-            children.into_iter().collect::<Vec<_>>()
-        } else if let Some((_, _, _, child)) = view.cast() {
-            vec![child]
-        } else if let Some((_, _, child)) = view.unary() {
-            vec![child]
-        } else if let Some((_, children)) = view.conditional_view() {
-            children.into_iter().collect()
-        } else {
-            Vec::new()
+        let view = FloatOperandView::from_shared(term).expect("floating operand");
+        let children: &[KernelTerm] = match term.node() {
+            K::FloatBinary { arguments, .. } => arguments,
+            K::FloatNegate { operand } => std::slice::from_ref(operand),
+            K::If { arguments } if !exact_guard(BooleanOperandView::Shared(&arguments[0])) => {
+                &arguments[1..]
+            }
+            K::ObservedArgument(_) | K::CallArgument(_) => std::slice::from_ref(
+                FloatOperandView::argument_root(term).expect("floating argument"),
+            ),
+            _ => &[],
         };
         if !finish && !children.is_empty() {
-            pending.push((root.clone(), true));
-            for child in children.into_iter().rev() {
-                let V::Shared(child) = child else {
-                    unreachable!()
-                };
-                if get(child).is_none() {
-                    pending.push((child.clone(), false));
-                }
-            }
+            pending.push((term, true));
+            pending.extend(children.iter().rev().map(|child| (child, false)));
             continue;
         }
-        let child_key = |child| {
-            let V::Shared(child) = child else {
-                unreachable!()
-            };
-            get(child).expect("keyed child")
-        };
-        let key = if let Some(read) = held_read {
-            let (_, address, kind) = read.written_read_parts();
-            intern(Node::Load(
-                Box::new(memory_erased_address_key(address)),
-                kind,
-            ))
-        } else if let KernelTermNode::IntegerAddress { address, .. } = root.node()
-            && let Some(written) = address.borrow_written_address()
-        {
-            intern(Node::Address(Box::new(memory_erased_address_key(written))))
-        } else if let KernelTermNode::MemoryLoad { address, kind, .. } = root.node() {
-            // This is a candidate key. It forgets the read state and keeps
-            // the exact address policy and load kind used by native keys.
-            intern(Node::Load(
-                Box::new(memory_erased_address_key(
-                    address.written().expect("retained read address"),
-                )),
-                *kind,
-            ))
-        } else if matches!(
-            root.node(),
-            crate::kernel::KernelTermNode::MachineWordCall { .. }
-                | crate::kernel::KernelTermNode::Fold(_)
-                | crate::kernel::KernelTermNode::Match(_)
-                | crate::kernel::KernelTermNode::FloatConvert { .. }
-        ) {
-            intern(Node::ExactOperand(
-                crate::kernel::SharedMachineIntegerTerm::observe_shared(
-                    MachineIntegerType::Int32,
-                    root.with_machine_observation_type(MachineIntegerType::Int32),
-                )
-                .expect("machine fold"),
-            ))
-        } else if let Some(value) = root
-            .machine_conversion_leaf()
-            .or_else(|| root.written_machine_input())
-        {
-            written(value)
-        } else if let Some(leaf) = view.written_leaf() {
-            leaf_key(leaf)
-        } else if let Some((format, op, [a, b])) = view.binary() {
-            intern(Node::Binary(
-                BitvectorBinaryOp::Machine(format, op),
-                child_key(a),
-                child_key(b),
-            ))
-        } else if let Some((encoding, source, destination, child)) = view.cast() {
-            intern(Node::Unary(
-                encoding.unary(source, destination),
-                child_key(child),
-            ))
-        } else if let Some((format, op, child)) = view.unary() {
-            intern(Node::Unary(
-                BitvectorUnaryOp::Machine(format, op),
-                child_key(child),
-            ))
-        } else if let Some((condition, [left, right])) = view.conditional_view() {
-            if condition.is_integer_comparison() || condition.is_bool_value_form() {
-                intern(Node::ExactOperand(
-                    crate::kernel::SharedMachineIntegerTerm::observe_shared(
-                        MachineIntegerType::Int32,
-                        root.with_machine_observation_type(MachineIntegerType::Int32),
-                    )
-                    .expect("conditional observation"),
-                ))
-            } else {
-                intern(Node::If(
-                    Box::new(memory_erased_boolean_operand_key(condition)),
-                    child_key(left),
-                    child_key(right),
+        let child = |i: usize| get(&children[i]).expect("keyed floating child");
+        let key = match term.node() {
+            K::Variable(variable) => leaf_key(WrittenMachineLeaf::Variable(*variable)),
+            K::FloatLiteral { carrier, bits } => {
+                leaf_key(WrittenMachineLeaf::Literal(*carrier, *bits))
+            }
+            K::FloatRead(read) => {
+                let (_, address) = read.parts();
+                intern(Node::Load(
+                    Box::new(pointer_keys::state_address(address)),
+                    view.format().load_kind(),
                 ))
             }
-        } else {
-            unreachable!("shared machine operand fragment")
+            K::FloatNegate { .. } => {
+                let op = match view.format() {
+                    KernelFloatType::Float32 => BitvectorUnaryOp::Float32Negate,
+                    KernelFloatType::Float64 => BitvectorUnaryOp::Float64Negate,
+                };
+                intern(Node::Unary(op, child(0)))
+            }
+            K::FloatBinary { operator, .. } => {
+                let op = match view.format() {
+                    KernelFloatType::Float32 => BitvectorBinaryOp::Float32(*operator),
+                    KernelFloatType::Float64 => BitvectorBinaryOp::Float64(*operator),
+                };
+                intern(Node::Binary(op, child(0), child(1)))
+            }
+            K::If { arguments } if !children.is_empty() => intern(Node::If(
+                Box::new(memory_erased_boolean_operand_key(
+                    BooleanOperandView::Shared(&arguments[0]),
+                )),
+                child(0),
+                child(1),
+            )),
+            K::ObservedArgument(_) | K::CallArgument(_) => child(0),
+            K::ImportedScalar(_) => operand(crate::kernel::MachineOperandView::Shared(term)),
+            K::FloatConvert { .. } | K::FloatCall(_) | K::If { .. } | K::Match(_) => {
+                intern(Node::Exact(term.scalar_storage_key()))
+            }
+            _ => unreachable!("floating operand"),
         };
-        SHARED_KEYS.with(|memo| memo.borrow_mut().insert(root.id(), key));
+        SHARED_KEYS.with(|memo| memo.borrow_mut().insert(term.id(), key));
     }
-    get(root).expect("keyed root")
+    get(&root).expect("keyed floating root")
+}
+
+fn exact_control(view: crate::kernel::MachineOperandView<'_>) -> MemoryErasedBitvectorKey {
+    use crate::kernel::{MachineOperandView as V, SharedMachineIntegerTerm};
+    let format = MachineIntegerType::Int32;
+    intern(Node::ExactOperand(match view {
+        V::Shared(root) => SharedMachineIntegerTerm::observe_shared(
+            format,
+            root.with_machine_observation_type(format),
+        )
+        .expect("control observation"),
+    }))
+}
+
+/// Walk only the operators that expose reads to a checked state bridge.
+/// Calls and conversions retain the full written identity of their inputs.
+pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryErasedBitvectorKey {
+    use crate::kernel::{
+        FloatOperandView as F, KernelTermNode as K, MachineOperandView as V,
+        WrittenWordSlot as Slot,
+    };
+    enum Task<'a> {
+        Enter(V<'a>),
+        Remember(u64),
+        Unary(BitvectorUnaryOp),
+        Binary(BitvectorBinaryOp),
+        If(Box<MemoryErasedConditionKey>),
+    }
+    let mut pending = vec![Task::Enter(view)];
+    let mut values: Vec<MemoryErasedBitvectorKey> = Vec::new();
+    while let Some(task) = pending.pop() {
+        let view = match task {
+            Task::Enter(view) => view,
+            Task::Remember(id) => {
+                let value = values.last().expect("keyed root").clone();
+                SHARED_KEYS.with(|memo| memo.borrow_mut().insert(id, value));
+                continue;
+            }
+            Task::Unary(op) => {
+                let input = values.pop().expect("unary input");
+                values.push(intern(Node::Unary(op, input)));
+                continue;
+            }
+            Task::Binary(op) => {
+                let right = values.pop().expect("right operand");
+                let left = values.pop().expect("left operand");
+                values.push(intern(Node::Binary(op, left, right)));
+                continue;
+            }
+            Task::If(guard) => {
+                let no = values.pop().expect("else arm");
+                let yes = values.pop().expect("then arm");
+                values.push(intern(Node::If(guard, yes, no)));
+                continue;
+            }
+        };
+        {
+            let V::Shared(root) = view;
+            if let Some(key) = get(root) {
+                values.push(key);
+                continue;
+            }
+            pending.push(Task::Remember(root.id()));
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        {
+            let V::Shared(root) = view;
+            let producer = root.retained_observation_producer();
+            if root != producer {
+                pending.push(Task::Enter(V::Shared(producer)));
+                continue;
+            }
+            let slot = match root.node() {
+                K::MachineObservationInput { observation, .. } => observation.written_slot(),
+                node => node.written_word_slot(),
+            };
+            if let Some(slot) = slot {
+                values.push(match slot {
+                    Slot::Read(read, _) => {
+                        let (_, address, kind) = read.written_read_parts();
+                        intern(Node::Load(
+                            Box::new(memory_erased_address_key(address)),
+                            kind,
+                        ))
+                    }
+                    Slot::Address(address, ..) => {
+                        intern(Node::Address(Box::new(memory_erased_address_key(address))))
+                    }
+                    Slot::Float(root) => float(F::Shared(root)),
+                    Slot::Leaf(..) | Slot::Produced(_) => {
+                        pending.push(Task::Enter(slot.argument().1));
+                        continue;
+                    }
+                    Slot::Call(_)
+                    | Slot::MixedCall(_)
+                    | Slot::IntegerConversion(..)
+                    | Slot::BoolCast(..) => intern(Node::Exact(
+                        crate::kernel::ScalarStorageKey::for_written_slot(slot),
+                    )),
+                });
+                continue;
+            }
+            match root.node() {
+                K::MemoryLoad { address, kind, .. } => {
+                    values.push(intern(Node::Load(
+                        Box::new(memory_erased_address_key(
+                            address.written().expect("retained read address"),
+                        )),
+                        *kind,
+                    )));
+                    continue;
+                }
+                K::IntegerAddress { address, .. } => {
+                    values.push(intern(Node::Address(Box::new(memory_erased_address_key(
+                        address.written().expect("retained integer address"),
+                    )))));
+                    continue;
+                }
+                K::CallArgument(_) | K::ObservedArgument(_) | K::NativeDescriptor(_) => {
+                    let selected = if let Some(producer) = root.written_scalar_slot() {
+                        retained_scalar(producer).expect("scalar argument").1
+                    } else {
+                        match root.written_argument().expect("written scalar argument") {
+                            crate::kernel::program_argument!(value) => {
+                                program_scalar(value).expect("scalar value").1
+                            }
+                            PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(value),
+                            ) => value.operand_view(),
+                            _ => unreachable!("scalar argument"),
+                        }
+                    };
+                    pending.push(Task::Enter(selected));
+                    continue;
+                }
+                K::WrittenMachine(_) | K::ImportedScalar(_) | K::MachineObservationInput { .. } => {
+                    values.push(intern(Node::Exact(root.scalar_storage_key())));
+                    continue;
+                }
+                _ if F::from_shared(root).is_some() => {
+                    values.push(float(F::Shared(root)));
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(leaf) = view.written_leaf() {
+            values.push(leaf_key(leaf));
+        } else if let Some((format, op, [left, right])) = view.binary() {
+            pending.extend([
+                Task::Binary(BitvectorBinaryOp::Machine(format, op)),
+                Task::Enter(right),
+                Task::Enter(left),
+            ]);
+        } else if let Some((encoding, source, destination, child)) = view.cast() {
+            pending.extend([
+                Task::Unary(encoding.unary(source, destination)),
+                Task::Enter(child),
+            ]);
+        } else if let Some((format, op, child)) = view.unary() {
+            pending.extend([
+                Task::Unary(BitvectorUnaryOp::Machine(format, op)),
+                Task::Enter(child),
+            ]);
+        } else if let Some((guard, [yes, no])) = view.conditional_view() {
+            if exact_guard(guard) {
+                values.push(exact_control(view));
+            } else {
+                pending.extend([
+                    Task::If(Box::new(memory_erased_boolean_operand_key(guard))),
+                    Task::Enter(no),
+                    Task::Enter(yes),
+                ]);
+            }
+        } else if view.fold().is_some() || view.is_match() {
+            values.push(exact_control(view));
+        } else {
+            values.push(intern(Node::Exact(view.written_scalar_key())));
+        }
+    }
+    debug_assert_eq!(values.len(), 1);
+    values.pop().expect("keyed operand")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::StoredConditionTerm;
-    use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, KernelType,
-        MachineBinaryOp, MachineOperandView as V, ProgramPoint,
+    use crate::kernel::test_terms::{
+        binary, int32_literal, int32_var, machine_variable, read_root, read_word, root_condition,
     };
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelTermNode, KernelType, MachineBinaryOp,
+        MachineOperandView as V, ProgramPoint,
+    };
+
+    #[test]
+    fn float_predicate_keys_preserve_written_width_operands_and_polarity() {
+        use crate::kernel::{
+            KernelFloatType as F, MachineIntegerType as T, WrittenMachineLeaf as Leaf,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, carrier, op) in [
+            (F::Float32, T::UInt32, BitvectorUnaryOp::Float32Negate),
+            (F::Float64, T::UInt64, BitvectorUnaryOp::Float64Negate),
+        ] {
+            let bits = 1u128 << (carrier.bits() - 1);
+            let zero = format.literal_at(carrier, bits).unwrap();
+            let id = Variable(998654);
+            let variable = KernelTerm::variable(KernelType::Program(format.program_type()), id);
+            let negated = KernelTerm::float_negate(format, variable.clone()).unwrap();
+            let negative_zero = intern(Node::Leaf(Leaf::Literal(carrier, bits)));
+            let compound = intern(Node::Unary(op, intern(Node::Leaf(Leaf::Variable(id)))));
+            let operator = ComparisonOperator::LessThan;
+            let classification = FloatClassification::Nan;
+            let pair = [zero.clone(), negated.clone()];
+            let compare = KernelTerm::float_compare(format, operator, pair.clone()).unwrap();
+            let identity = KernelTerm::float_identity(format, pair).unwrap();
+            let classify =
+                KernelTerm::float_classify(format, classification, negated.clone()).unwrap();
+            let exports = KernelTermExport::float_export_count();
+            for (root, key) in [
+                (
+                    identity,
+                    MemoryErasedFloatConditionKey::Identity {
+                        left: negative_zero.clone(),
+                        right: compound.clone(),
+                    },
+                ),
+                (
+                    compare,
+                    MemoryErasedFloatConditionKey::Comparison {
+                        operator,
+                        left: negative_zero,
+                        right: compound.clone(),
+                    },
+                ),
+                (
+                    classify,
+                    MemoryErasedFloatConditionKey::Classification {
+                        classification,
+                        value: compound,
+                    },
+                ),
+            ] {
+                let expected = match format {
+                    F::Float32 => MemoryErasedConditionKey::Float32(key),
+                    F::Float64 => MemoryErasedConditionKey::Float64(key),
+                };
+                assert_stored_proposition_keys(&root, &expected);
+            }
+            for root in [variable, zero, negated] {
+                assert!(!root.has_cached_machine_leaf());
+            }
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn float_read_keys_ignore_the_state_and_retain_the_address_and_width() {
+        use crate::kernel::{FloatOperandView as F, KernelFloatType as T};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = crate::kernel::SymbolicMemory::global_pointer("float-state-key");
+        let before = crate::kernel::SymbolicMemory::new().with_block("float-state-key", 16);
+        let after = before
+            .clone()
+            .store(cell.clone(), crate::kernel::int32(1u32));
+        let read = |format, memory, pointer: &Address| {
+            KernelTerm::float_read(
+                format,
+                ProgramPoint::starting_at(memory).for_exact_read(),
+                pointer.shared().clone(),
+            )
+        };
+        let a = read(T::Float32, &before, &cell);
+        let b = read(T::Float32, &after, &cell);
+        let wide = read(T::Float64, &after, &cell);
+        let moved = read(T::Float32, &after, &cell.offset_by_bytes(4));
+        assert_ne!(a, b);
+        let exports = KernelTermExport::float_export_count();
+        let key = float(F::Shared(&a));
+        assert!(key.requires_checked_match());
+        assert_eq!(key, float(F::Shared(&b)));
+        assert_ne!(key, float(F::Shared(&wide)));
+        assert_ne!(key, float(F::Shared(&moved)));
+        assert_eq!(
+            key,
+            intern(Node::Load(
+                Box::new(memory_erased_address_key(&cell)),
+                LoadKind::Float32
+            ))
+        );
+        for root in [a, b, wide, moved] {
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+    }
 
     #[test]
     fn float_conversion_state_keys_are_exact_across_observation_widths() {
         let _session = crate::kernel::VerificationSession::enter();
-        for name in ["c_float32_to_int32", "c_float32_to_uint64"] {
-            let native =
-                OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(Variable(998209)));
-            let different =
-                OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(Variable(998210)));
-            let expected = written(&native);
-            assert_ne!(expected, written(&different));
+        // The C float-to-integer conversion `name` of a `float` variable,
+        // observed at `format`.
+        let conversion = |target: ProgramType, variable: u64, format: MachineIntegerType| {
+            let source = KernelTerm::variable(
+                KernelType::Program(ProgramType::Float32),
+                Variable(variable),
+            );
+            KernelTerm::numeric_float_convert(target, ProgramType::Float32, source)
+                .unwrap()
+                .with_machine_observation_type(format)
+        };
+        for target in [ProgramType::Int32, ProgramType::UInt64] {
+            let at = |variable, format| operand(V::Shared(&conversion(target, variable, format)));
+            let expected = at(998209, MachineIntegerType::Int32);
+            assert_ne!(expected, at(998210, MachineIntegerType::Int32));
             assert!(!expected.requires_checked_match());
             for format in crate::kernel::machine_integer::FORMATS {
-                let root = KernelTermImport::default().machine(format, &native);
+                let root = conversion(target, 998209, format);
                 let before = KernelTermExport::machine_export_count();
-                assert_eq!(operand(V::Shared(&root)), expected);
+                assert_eq!(operand(V::Shared(&root)), expected, "{format:?}");
                 assert_eq!(KernelTermExport::machine_export_count(), before);
             }
         }
+    }
+
+    #[test]
+    fn state_keys_keep_opaque_call_reads_exact_but_expose_arithmetic_reads() {
+        use crate::kernel::SymbolicMemory;
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let address = Address::symbolic(Variable(998_657));
+        let before = SymbolicMemory::new();
+        let after = before.clone().store(
+            address.clone(),
+            crate::kernel::test_terms::int32_literal_value(3),
+        );
+        let make = |memory: &SymbolicMemory| {
+            let read = read_word(
+                ProgramPoint::starting_at(memory).for_exact_read(),
+                Box::new(address.clone()),
+                LoadKind::Int32,
+            );
+            let written =
+                crate::kernel::test_terms::written_word_call(format, "state_call", [read.clone()]);
+            let typed =
+                KernelTerm::machine_word_call(format, "state_call".into(), vec![read.clone()]);
+            let sum = binary(format, MachineBinaryOp::Add, read, int32_literal(1));
+            let exports = KernelTermExport::machine_export_count();
+            let call = operand(V::Shared(&written));
+            assert!(!call.requires_checked_match());
+            assert_eq!(operand(V::Shared(&typed)), call);
+            assert!(!written.node().written_call_has_native_output());
+            let arithmetic = operand(V::Shared(&sum));
+            assert!(arithmetic.requires_checked_match());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            (call, arithmetic)
+        };
+        let (a, x) = make(&before);
+        let (b, y) = make(&after);
+        assert_ne!(a, b);
+        assert_eq!(x, y);
     }
 
     #[test]
@@ -373,23 +604,27 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
             crate::kernel::StoredConditionTerm::variable(Variable(998203)),
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(998204)),
-                OldMachineTerm::constant(0),
-            ),
+            root_condition::int32_equal(int32_var(Variable(998204)), int32_literal(0)),
             crate::kernel::IntegerComparisonOperator::Equal.written(
                 crate::kernel::IntegerTerm::Variable(Variable(998205)).into(),
                 crate::kernel::IntegerTerm::constant_i64(0).into(),
             ),
         ] {
-            let native = OldMachineTerm::If {
-                condition,
-                then_term: Box::new(OldMachineTerm::var(Variable(998206))),
-                else_term: Box::new(OldMachineTerm::constant(1)),
+            // The `int32` arms observed at `format`, as an imported written
+            // choice reads its untyped arms.
+            let choice = |format: MachineIntegerType| {
+                KernelTerm::machine_if_shared(
+                    format,
+                    [
+                        condition.kernel_operand(),
+                        int32_var(Variable(998206)).with_machine_observation_type(format),
+                        int32_literal(1).with_machine_observation_type(format),
+                    ],
+                )
             };
+            let expected = operand(V::Shared(&choice(MachineIntegerType::Int32)));
             for format in crate::kernel::machine_integer::FORMATS {
-                let shared = KernelTermImport::default().machine(format, &native);
-                let expected = written(&native);
+                let shared = choice(format);
                 let exports = KernelTermExport::machine_export_count();
                 assert_eq!(operand(V::Shared(&shared)), expected, "{format:?}");
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -400,12 +635,7 @@ mod tests {
     #[test]
     fn shared_state_operand_keys_match_written_structure_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -418,17 +648,24 @@ mod tests {
                 MachineBinaryOp::ShiftLeft,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let native = OldMachineTerm::written_binary(
-                    format,
-                    op,
-                    OldMachineTerm::var(Variable(998201)),
-                    OldMachineTerm::var(Variable(998202)),
-                );
-                let shared = KernelTermImport::default()
-                    .machine_arithmetic(format, &native)
-                    .unwrap();
+                let build = |right| {
+                    binary(
+                        format,
+                        op,
+                        machine_variable(format, Variable(998201)),
+                        machine_variable(format, Variable(right)),
+                    )
+                };
+                let shared = build(998202);
                 let exports = KernelTermExport::machine_export_count();
-                assert_eq!(operand(V::Shared(&shared)), written(&native));
+                assert_eq!(
+                    operand(V::Shared(&shared)),
+                    operand(V::Shared(&build(998202)))
+                );
+                assert_ne!(
+                    operand(V::Shared(&shared)),
+                    operand(V::Shared(&build(998203)))
+                );
                 assert!(!operand(V::Shared(&shared)).requires_checked_match());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
@@ -445,23 +682,31 @@ mod tests {
             crate::kernel::test_terms::int32_literal_value(7),
         ));
         let source = |memory: &SharedMemory, kind| {
-            OldMachineTerm::read_named(ProgramPoint::at(memory), Box::new(address.clone()), kind)
+            read_word(ProgramPoint::at(memory), Box::new(address.clone()), kind)
         };
         let before_read = source(&before, LoadKind::Int32);
         let after_read = source(&after, LoadKind::Int32);
         let other_kind = source(&after, LoadKind::UInt32);
-        let key = |read| {
-            let root = KernelTermImport::default().machine(MachineIntegerType::Int32, read);
+        let key = |root: &KernelTerm| {
             assert!(matches!(root.node(), KernelTermNode::MemoryLoad { .. }));
-            let retained = operand(V::Shared(&root));
-            assert_eq!(retained, written(read));
+            let retained = operand(V::Shared(root));
             assert!(!root.has_cached_machine_leaf());
             retained
         };
         assert_eq!(key(&before_read), key(&after_read));
         assert_ne!(key(&after_read), key(&other_kind));
-        let (name, _) = crate::kernel::eval::load_variable_for_term(&before_read).unwrap();
-        assert_eq!(written(&OldMachineTerm::var(name)), key(&before_read));
+        let name = crate::kernel::eval::load_variable_for_cell(
+            &ProgramPoint::at(&before),
+            &address,
+            LoadKind::Int32,
+        );
+        assert_eq!(
+            operand(V::Shared(&machine_variable(
+                MachineIntegerType::Int32,
+                name
+            ))),
+            key(&before_read)
+        );
     }
 
     #[test]
@@ -493,6 +738,58 @@ mod tests {
     }
 
     #[test]
+    fn state_comparison_keys_encode_negative_bounds_at_the_fact_width() {
+        use crate::kernel::MachineIntegerType as T;
+        use crate::kernel::machine_integer::comparison::comparison_field_view;
+        let _session = crate::kernel::VerificationSession::enter();
+        for (source, format, bits) in [
+            (T::Int8, T::Int8, 0x80u128),
+            (T::Int16, T::Int16, 0xffff),
+            (T::Int32, T::Int32, 0x8000_0000),
+            (T::UInt32, T::Int32, 0xffff_ffff),
+        ] {
+            let variable = machine_variable(source, Variable(998260));
+            let bound = KernelTerm::machine_word(source, bits);
+            let equality = root_condition::written_comparison(
+                source,
+                CompareRelation::Equal,
+                [&variable, &bound],
+            );
+            let expected = MemoryErasedConditionKey::Comparison(
+                BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
+                operand(V::Shared(&variable)),
+                operand(V::Shared(&KernelTerm::machine_word(format, bits))),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert_stored_proposition_keys(equality.root().unwrap(), &expected);
+            let imported = KernelTerm::owned_imported_scalar(
+                source.program_type(),
+                crate::kernel::WrittenWordSlot::rewritten_argument(bound).unwrap(),
+            );
+            let predicate = KernelTerm::boolean_comparison_raw(
+                source,
+                CompareRelation::Equal,
+                [variable, imported.clone()],
+            );
+            assert_stored_proposition_keys(&predicate, &expected);
+            let Some(crate::kernel::WrittenWordSlot::Leaf(_, output)) =
+                imported.node().written_word_slot()
+            else {
+                panic!("expected an imported literal");
+            };
+            assert!(output.get().is_none());
+            for truth in [true, false] {
+                let view = comparison_field_view(equality.producer_view(), truth).unwrap();
+                assert_eq!(
+                    state_observation_key(view),
+                    MemoryErasedPropositionKey::Condition(expected.clone(), truth)
+                );
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
     fn observation_keys_select_native_load_candidates_without_proving_them() {
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = crate::kernel::VerificationSession::enter();
@@ -511,16 +808,13 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let format = MachineIntegerType::Int32;
-        let native = OldMachineTerm::written_binary(
+        let shared = binary(
             format,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(variable),
-            OldMachineTerm::constant(1),
+            int32_var(variable),
+            int32_literal(1),
         );
-        let shared = KernelTermImport::default()
-            .machine_arithmetic(format, &native)
-            .unwrap();
-        let limit = OldMachineTerm::constant(20);
+        let limit = int32_literal(20);
         for relation in [
             CompareRelation::Equal,
             CompareRelation::LessThan,
@@ -530,14 +824,17 @@ mod tests {
                 StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    native.clone(),
-                    limit.clone(),
+                    [V::Shared(&shared), V::Shared(&limit)],
                 ),
                 true,
             );
             let exports = KernelTermExport::machine_export_count();
             let shared = Proposition::condition_is(
-                condition_for_operand_views(format, relation, [V::Shared(&shared), V::Old(&limit)]),
+                condition_for_operand_views(
+                    format,
+                    relation,
+                    [V::Shared(&shared), V::Shared(&limit)],
+                ),
                 true,
             );
             let key = memory_erased_proposition_key(&shared);
@@ -568,11 +865,12 @@ mod tests {
         assert!(key.requires_checked_match());
         assert_eq!(
             key,
-            written(&OldMachineTerm::read_named(
+            operand(V::Shared(&read_root(
+                MachineIntegerType::Int32,
                 crate::kernel::ProgramPoint::at(&memory),
                 Box::new(pointer),
                 LoadKind::Int32
-            ))
+            )))
         );
         crate::kernel::eval::restore_load_variable_registry(&empty);
         let unregistered = operand(V::Shared(&shared));

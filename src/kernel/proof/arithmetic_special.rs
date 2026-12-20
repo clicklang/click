@@ -4,18 +4,19 @@
 use super::super::StoredConditionTerm;
 use super::super::{
     Address, AddressBase, AddressOffset, ComparisonOperator, FloatClassification, FloatOperandView,
-    KernelFloatType, OldMachineTerm, Pointer, Proposition, SignedDefinedWidth,
+    KernelFloatType, Pointer, Proposition, SignedDefinedWidth,
 };
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 
-use crate::kernel::binary_term;
+use crate::kernel::MachineCastSpelling;
+use crate::kernel::machine_integer::identity::observed_machine_shared;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::{
     CompareRelation, MachineOperandView as View, OffsetTree, OffsetView, OverflowOperation,
 };
+use crate::kernel::{IntegerNode, KernelIntegerOperator, SharedIntegerTerm};
 use crate::kernel::{IntegerTerm, MachineIntegerConstant, MachineIntegerType, PureFactContext};
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,6 +33,18 @@ const MAX_TERM_PAYLOAD: usize = 256;
 fn charge_payload(payload: usize) -> bool {
     payload <= MAX_TERM_PAYLOAD
         && !crate::instrumentation::deadline_exceeded_with_work(payload.max(1))
+}
+
+/// The literal `value` written at `format`, when the format holds it.
+fn word_literal(
+    format: MachineIntegerType,
+    value: &num_bigint::BigInt,
+) -> Option<crate::kernel::KernelTerm> {
+    let constant = MachineIntegerConstant::from_integer(format, value)?;
+    Some(crate::kernel::KernelTerm::machine_word(
+        format,
+        constant.bits(),
+    ))
 }
 
 fn address_base_payload(block: &AddressBase) -> Option<usize> {
@@ -91,21 +104,15 @@ fn pointer_offset_payload(root: &AddressOffset) -> Option<usize> {
     Some(payload)
 }
 
-// Preserve the certificate's occurrence budget and supported native syntax.
-// The bounded walk never materializes the potentially much larger native tree.
+// Preserve the certificate's occurrence budget and supported syntax. The
+// bounded walk never materializes the potentially much larger shared DAG.
 fn pointer_index_payload(root: crate::kernel::MachineOperandView<'_>) -> Option<usize> {
-    use crate::kernel::{MachineCastSpelling as E, MachineOperandView as V};
+    use crate::kernel::MachineCastSpelling as E;
     let mut pending = vec![root];
     let mut total = 0usize;
     while let Some(view) = pending.pop() {
         if let Some(leaf) = operand_identity::pointer_leaf(view) {
             total = total.checked_add(leaf.payload()?)?;
-        } else if let Some(leaf) = view
-            .literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| view.read_source())
-        {
-            total = total.checked_add(bitvector_payload(&leaf)?)?;
         } else if let Some((format, op, operands)) = view.binary() {
             if !operand_identity::binary_supported(format, op) {
                 return None;
@@ -121,8 +128,6 @@ fn pointer_index_payload(root: crate::kernel::MachineOperandView<'_>) -> Option<
             }
             total = total.checked_add(1)?;
             pending.push(operand);
-        } else if let V::Old(term) = view {
-            total = total.checked_add(bitvector_payload(term)?)?;
         } else {
             return None;
         }
@@ -131,77 +136,6 @@ fn pointer_index_payload(root: crate::kernel::MachineOperandView<'_>) -> Option<
         }
     }
     Some(total)
-}
-
-fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
-    let mut pending = vec![root];
-    let mut payload = 0usize;
-    while let Some(term) = pending.pop() {
-        payload = payload.checked_add(1)?;
-        if payload > MAX_TERM_PAYLOAD {
-            return None;
-        }
-        match term {
-            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
-            // Integer operands are already interned by shallow identity.
-            OldMachineTerm::IntegerToMachine { .. } => {}
-            OldMachineTerm::FloatArithmetic(operation) => {
-                pending.extend(operation.written_operands())
-            }
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Add,
-                left,
-                right,
-            }
-            | binary_term!(Int32, BitwiseXor, left, right)
-            | binary_term!(Int32, Add, left, right)
-            | binary_term!(Int32, Subtract, left, right)
-            | OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op:
-                    MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::Divide
-                    | MachineBinaryOp::Remainder
-                    | MachineBinaryOp::BitwiseAnd
-                    | MachineBinaryOp::BitwiseOr,
-                left,
-                right,
-            }
-            | binary_term!(Int32, BitwiseAnd, left, right)
-            | binary_term!(Int32, BitwiseOr, left, right) => {
-                pending.push(left);
-                pending.push(right);
-            }
-            cast_term!(Int64FromUInt32, value)
-            | cast_term!(UInt64From32, value)
-            | cast_term!(UInt32From64, value) => pending.push(value),
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                ..
-            } => pending.push(value),
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                payload = payload.checked_add(name.len())?;
-                pending.extend(arguments.iter());
-            }
-            OldMachineTerm::IntegerAddress(pointer, _) => {
-                payload = payload.checked_add(pointer_payload(pointer)?)?;
-            }
-            OldMachineTerm::MemoryLoad(_, pointer, _) => {
-                // A read owns an interned state; only its written address
-                // contributes syntax payload, never the state contents.
-                payload = payload.checked_add(pointer_payload(pointer.address())?)?;
-            }
-            _ => return None,
-        }
-        if payload > MAX_TERM_PAYLOAD {
-            return None;
-        }
-    }
-    Some(payload)
 }
 
 fn charge_pointer_offset(offset: &AddressOffset) -> bool {
@@ -216,10 +150,6 @@ fn charge_address_base(block: &AddressBase) -> bool {
     address_base_payload(block).is_some_and(charge_payload)
 }
 
-fn charge_bitvector(term: &OldMachineTerm) -> bool {
-    bitvector_payload(term).is_some_and(charge_payload)
-}
-
 fn charge_map_insert(offset: &AddressOffset, map_len: usize) -> bool {
     let comparisons = (usize::BITS - map_len.max(1).leading_zeros()) as usize;
     pointer_offset_payload(offset).is_some_and(|payload| {
@@ -229,56 +159,12 @@ fn charge_map_insert(offset: &AddressOffset, map_len: usize) -> bool {
     })
 }
 
-/// Bounds over plain words can use the existing bounded shared walker. Keep
-/// the written reader for other shapes whose certificate payload rules still
-/// depend on compatibility fields.
-enum BoundOperand<'a> {
-    Plain(View<'a>),
-    Written(std::borrow::Cow<'a, OldMachineTerm>),
-}
-
-impl<'a> BoundOperand<'a> {
-    fn new(operand: View<'a>, format: MachineIntegerType) -> Option<Self> {
-        if let View::Shared(root) = operand
-            && root.plain_word_depth().is_some()
-            && (format == MachineIntegerType::UInt64
-                || root.is_machine_variable()
-                || operand.written_literal().is_some())
-        {
-            return Some(Self::Plain(operand));
-        }
-        Some(Self::Written(operand.try_written_predicate_operand().ok()?))
-    }
-
-    fn view(&self) -> View<'_> {
-        match self {
-            Self::Plain(view) => *view,
-            Self::Written(word) => View::Old(word),
-        }
-    }
-
-    fn payload(&self) -> Option<usize> {
-        match self {
-            Self::Plain(view)
-                if view.written_literal_bits().is_some() || view.variable().is_some() =>
-            {
-                Some(1)
-            }
-            Self::Plain(view) => pointer_index_payload(*view),
-            Self::Written(word) => bitvector_payload(word),
-        }
-    }
-
-    fn word32_constant(&self) -> Option<u32> {
-        // The compatibility reader also truncates an unsized literal.
-        self.view()
-            .written_word32()
-            .or_else(|| self.view().word32_constant())
-    }
-
-    fn uint64_constant(&self) -> Option<u64> {
-        self.view().written_unsigned64_constant()
-    }
+/// A bound operand's 32-bit constant. A written literal also truncates an
+/// unsized literal.
+fn bound_word32(operand: View<'_>) -> Option<u32> {
+    operand
+        .written_word32()
+        .or_else(|| operand.word32_constant())
 }
 
 fn written_order_premise(
@@ -293,22 +179,17 @@ fn written_order_premise(
         .then_some((format, relation, operands))
 }
 
-fn checked_bounds(
-    format: MachineIntegerType,
-    operands: [View<'_>; 2],
-) -> Option<[BoundOperand<'_>; 2]> {
-    let [Some(left), Some(right)] = operands.map(|operand| BoundOperand::new(operand, format))
-    else {
-        return None;
-    };
-    (left.payload().is_some_and(charge_payload) && right.payload().is_some_and(charge_payload))
-        .then_some([left, right])
+fn checked_bounds(operands: [View<'_>; 2]) -> Option<[View<'_>; 2]> {
+    operands
+        .into_iter()
+        .all(|operand| pointer_index_payload(operand).is_some_and(charge_payload))
+        .then_some(operands)
 }
 
 /// Read and charge a word order premise in written operand order.
 fn charged_signed_bound(
     proposition: &Proposition,
-) -> Option<(MachineIntegerType, CompareRelation, [BoundOperand<'_>; 2])> {
+) -> Option<(MachineIntegerType, CompareRelation, [View<'_>; 2])> {
     // Rule K8 files native narrow orders alongside the orders of their
     // widened operands.
     let (format, relation, operands) = written_order_premise(proposition, |format| {
@@ -322,7 +203,7 @@ fn charged_signed_bound(
                 | MachineIntegerType::UInt16
         )
     })?;
-    Some((format, relation, checked_bounds(format, operands)?))
+    Some((format, relation, checked_bounds(operands)?))
 }
 
 fn address_base_equal(left: &AddressBase, right: &AddressBase) -> bool {
@@ -382,19 +263,7 @@ fn pointer_index_equal(
             }
             continue;
         }
-        let a = left
-            .literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| left.read_source());
-        let b = right
-            .literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| right.read_source());
-        if let (Some(a), Some(b)) = (a, b) {
-            if !legacy_bitvector_equal_after_payload_check(&a, &b) {
-                return false;
-            }
-        } else if let (Some((af, ao, [al, ar])), Some((bf, bo, [bl, br]))) =
+        if let (Some((af, ao, [al, ar])), Some((bf, bo, [bl, br]))) =
             (left.binary(), right.binary())
         {
             if (af, ao) != (bf, bo) || !operand_identity::binary_supported(af, ao) {
@@ -481,148 +350,6 @@ fn address_equal(left: &Address, right: &Address) -> bool {
 
 mod operand_identity;
 
-/// Compare only the bounded structural fragment accepted by `bitvector_payload`.
-/// This avoids recursive equality on attacker-controlled expression depth after
-/// the payload has already been charged.
-fn bitvector_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    operand_identity::equal(
-        crate::kernel::MachineOperandView::Old(left),
-        crate::kernel::MachineOperandView::Old(right),
-    )
-}
-
-fn legacy_bitvector_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    if !charge_bitvector(left) || !charge_bitvector(right) {
-        return false;
-    }
-    legacy_bitvector_equal_after_payload_check(left, right)
-}
-
-fn legacy_bitvector_equal_after_payload_check(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> bool {
-    let mut pending = vec![(left, right)];
-    while let Some((left, right)) = pending.pop() {
-        if let (Some(left), Some(right)) = (
-            operand_identity::pointer_leaf(View::Old(left)),
-            operand_identity::pointer_leaf(View::Old(right)),
-        ) {
-            if !left.equal(&right) {
-                return false;
-            }
-            continue;
-        }
-        if let (Some(left), Some(right)) =
-            (left.written_literal_bits(), right.written_literal_bits())
-        {
-            if !operand_identity::literal_equal(left, right) {
-                return false;
-            }
-            continue;
-        }
-        match (left, right) {
-            (cast_term!(Int64FromUInt32, left), cast_term!(Int64FromUInt32, right))
-            | (cast_term!(UInt64From32, left), cast_term!(UInt64From32, right))
-            | (cast_term!(UInt32From64, left), cast_term!(UInt32From64, right)) => {
-                pending.push((left, right));
-            }
-            (
-                OldMachineTerm::IntegerToMachine {
-                    value: left,
-                    destination: left_destination,
-                },
-                OldMachineTerm::IntegerToMachine {
-                    value: right,
-                    destination: right_destination,
-                },
-            ) => {
-                if left_destination != right_destination || left != right {
-                    return false;
-                }
-            }
-            (
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    value: left,
-                    from: left_source,
-                    to: left_destination,
-                },
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    value: right,
-                    from: right_source,
-                    to: right_destination,
-                },
-            ) => {
-                if left_source != right_source || left_destination != right_destination {
-                    return false;
-                }
-                pending.push((left, right));
-            }
-            (
-                OldMachineTerm::PureFunctionApplication {
-                    name: left_name,
-                    arguments: left_arguments,
-                },
-                OldMachineTerm::PureFunctionApplication {
-                    name: right_name,
-                    arguments: right_arguments,
-                },
-            ) if left_name == right_name && left_arguments.len() == right_arguments.len() => {
-                pending.extend(left_arguments.iter().zip(right_arguments.iter()));
-            }
-            _ => {
-                use crate::kernel::BitvectorBinaryOp as Op;
-                let (
-                    Some((operator, left_first, left_second)),
-                    Some((other, right_first, right_second)),
-                ) = (left.as_binary(), right.as_binary())
-                else {
-                    return false;
-                };
-                let compared = matches!(
-                    operator,
-                    Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::Add
-                    ) | Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::Subtract
-                    ) | Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::BitwiseAnd
-                    ) | Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::BitwiseOr
-                    ) | Op::Machine(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineBinaryOp::BitwiseXor
-                    ) | Op::Machine(MachineIntegerType::Int64, MachineBinaryOp::Add)
-                        | Op::Machine(
-                            MachineIntegerType::UInt64,
-                            MachineBinaryOp::Add
-                                | MachineBinaryOp::Subtract
-                                | MachineBinaryOp::Multiply
-                                | MachineBinaryOp::Divide
-                                | MachineBinaryOp::Remainder
-                                | MachineBinaryOp::BitwiseAnd
-                                | MachineBinaryOp::BitwiseOr
-                        )
-                        | Op::Float32(_)
-                        | Op::Float64(_)
-                );
-                if operator != other || !compared {
-                    return false;
-                }
-                pending.push((left_first, right_first));
-                pending.push((left_second, right_second));
-            }
-        }
-    }
-    true
-}
-
 /// The canonical mask-and-zero spelling can be charged without exporting
 /// either predicate operand. Other constant expressions keep their legacy
 /// reading and admission checks.
@@ -660,7 +387,7 @@ fn literal_alignment_parts([left, right]: [View<'_>; 2]) -> Option<(&Address, u6
 /// uses the convenience `uint64_as_const` recognizer, whose implementation is
 /// recursive for constant expressions; keeping it behind this bounded walk
 /// makes attacker-controlled depth fail before that helper is reached.
-pub(crate) fn checked_pointer_alignment(
+pub fn checked_pointer_alignment(
     field: &crate::kernel::StoredConditionTerm,
 ) -> Option<(&Address, u64)> {
     use crate::kernel::MachineOperandView;
@@ -704,18 +431,18 @@ pub(crate) fn checked_pointer_alignment(
         let alignment = mask.checked_add(1)?;
         return alignment.is_power_of_two().then_some((address, alignment));
     }
-    let (_, [left, right]) = field.written_machine_predicate_operands()?;
-    if !(is_mask(MachineOperandView::Old(left)) || is_mask(MachineOperandView::Old(right)))
-        || !charge_bitvector(left)
-        || !charge_bitvector(right)
+    if !operands.into_iter().any(is_mask)
+        || !operands
+            .into_iter()
+            .all(|operand| word_view::charge(Word(operand)))
     {
         return None;
     }
-    crate::kernel::primitives::word64_alignment([left, right].map(MachineOperandView::Old))
+    crate::kernel::primitives::word64_alignment(operands)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum SpecialArithmeticNode {
+pub enum SpecialArithmeticNode {
     IntegerCastIdentity {
         bounds: Vec<usize>,
         result: Proposition,
@@ -779,9 +506,9 @@ pub(crate) enum SpecialArithmeticNode {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SpecialArithmeticPlan {
-    pub(crate) nodes: Vec<SpecialArithmeticNode>,
-    pub(crate) conclusion: usize,
+pub struct SpecialArithmeticPlan {
+    pub nodes: Vec<SpecialArithmeticNode>,
+    pub conclusion: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -802,11 +529,10 @@ pub(crate) enum ArithmeticRuleError {
 }
 
 /// The signed operation and ordered operands named by an explicit nonoverflow guard.
-pub(crate) fn signed_definedness_operands(
+pub fn signed_definedness_operands(
     proposition: &Proposition,
 ) -> Option<SignedDefinedOperation<'_>> {
     use crate::kernel::machine_integer::comparison::ComparisonOperand;
-    use crate::kernel::{KernelTermExport, MachineOperandView};
     let Proposition::ConditionIs(condition, false) = proposition else {
         return None;
     };
@@ -821,22 +547,13 @@ pub(crate) fn signed_definedness_operands(
         OverflowOperation::Subtract => true,
         _ => return None,
     };
-    let [left, right] = operands.map(|side| match side {
-        MachineOperandView::Old(value) => Some(ComparisonOperand::Written(value)),
-        MachineOperandView::Shared(root) => side
-            .try_retain(format)
-            .map(ComparisonOperand::Observation)
-            .or_else(|| {
-                KernelTermExport::condition_machine_operand(root)
-                    .ok()
-                    .map(ComparisonOperand::Owned)
-            }),
-    });
+    let [left, right] =
+        operands.map(|side| side.try_retain(format).map(ComparisonOperand::Observation));
     Some((width, [left?, right?], subtract))
 }
 
 /// The signed value of a borrowed constant at this width.
-pub(crate) fn signed_width_constant_view(
+pub fn signed_width_constant_view(
     width: SignedDefinedWidth,
     term: crate::kernel::MachineOperandView<'_>,
 ) -> Option<i64> {
@@ -847,7 +564,7 @@ pub(crate) fn signed_width_constant_view(
 }
 
 /// A constant fixed by a true machine equality of the requested width.
-pub(crate) fn exact_signed_equality_constant<'a>(
+pub fn exact_signed_equality_constant<'a>(
     width: SignedDefinedWidth,
     fact: &Proposition,
     term: impl Into<crate::kernel::MachineOperandView<'a>>,
@@ -881,7 +598,7 @@ pub(crate) fn exact_signed_equality_constant<'a>(
 
 /// What one explicitly supplied constant fact says about an operand.
 /// The source fact remains the witness; matching reads only its two endpoints.
-pub(crate) fn signed_constant_bound_on_view(
+pub fn signed_constant_bound_on_view(
     width: SignedDefinedWidth,
     premise: &Proposition,
     term: crate::kernel::MachineOperandView<'_>,
@@ -962,9 +679,9 @@ fn signed_constant_bound_on_key(
 /// operation is the one overflow conjunct no other conjunct takes as an
 /// operand, and every other conjunct must be a conjunct of a cited premise,
 /// which marks that premise used.
-pub(crate) type SignedDefinedOperation<'a> = (
+pub type SignedDefinedOperation<'a> = (
     SignedDefinedWidth,
-    [crate::kernel::machine_integer::comparison::ComparisonOperand<'a>; 2],
+    [crate::kernel::machine_integer::comparison::ComparisonOperand; 2],
     bool,
 );
 
@@ -998,9 +715,7 @@ impl<'a> IntervalLeaf<'a> {
 /// Read one complete signed addition/subtraction domain without constructing
 /// an overflow proposition or exporting its shared operands. Compound domains
 /// remain the responsibility of the certificate's outer-operation selection.
-pub(crate) fn signed_definedness_query(
-    proposition: &Proposition,
-) -> Option<SignedDefinedOperation<'_>> {
+pub fn signed_definedness_query(proposition: &Proposition) -> Option<SignedDefinedOperation<'_>> {
     if let Some(query) =
         crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(proposition)
     {
@@ -1009,8 +724,6 @@ pub(crate) fn signed_definedness_query(
         IntervalLeaf::Written(proposition).operation()
     }
 }
-
-impl SpecialArithmeticNode {}
 
 fn pointer_sides(
     proposition: &Proposition,
@@ -1057,14 +770,14 @@ fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<ScalarStorageKey,
         // These bounds are over signed words. A native-width or floating
         // operation cannot supply a signed-word interval merely by being
         // embedded in a syntactically signed comparison.
-        if super::signed_arithmetic::SignedArithmeticAtom::from_operand(left.view()).is_none()
-            || super::signed_arithmetic::SignedArithmeticAtom::from_operand(right.view()).is_none()
+        if super::signed_arithmetic::SignedArithmeticAtom::from_operand(left).is_none()
+            || super::signed_arithmetic::SignedArithmeticAtom::from_operand(right).is_none()
         {
             return None;
         }
-        let left_constant = left.word32_constant().map(|bits| i64::from(bits as i32));
-        let right_constant = right.word32_constant().map(|bits| i64::from(bits as i32));
-        let key_payload = left.payload()?.max(right.payload()?);
+        let left_constant = bound_word32(left).map(|bits| i64::from(bits as i32));
+        let right_constant = bound_word32(right).map(|bits| i64::from(bits as i32));
+        let key_payload = pointer_index_payload(left)?.max(pointer_index_payload(right)?);
         let comparisons = (usize::BITS - bounds.len().max(1).leading_zeros()) as usize;
         if crate::instrumentation::deadline_exceeded_with_work(
             key_payload.saturating_mul(comparisons).max(1),
@@ -1074,19 +787,19 @@ fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<ScalarStorageKey,
         match (left_constant, right_constant) {
             (None, Some(right)) => {
                 let entry = bounds
-                    .entry(left.view().written_scalar_key())
+                    .entry(left.written_scalar_key())
                     .or_insert((SIGNED_MIN, SIGNED_MAX));
                 entry.1 = entry.1.min(right - i64::from(strict));
             }
             (Some(left), None) => {
                 let entry = bounds
-                    .entry(right.view().written_scalar_key())
+                    .entry(right.written_scalar_key())
                     .or_insert((SIGNED_MIN, SIGNED_MAX));
                 entry.0 = entry.0.max(left + i64::from(strict));
             }
             (None, None) if strict => {
                 let entry = bounds
-                    .entry(left.view().written_scalar_key())
+                    .entry(left.written_scalar_key())
                     .or_insert((SIGNED_MIN, SIGNED_MAX));
                 entry.1 = entry.1.min(SIGNED_MAX - 1);
             }
@@ -1112,15 +825,18 @@ fn unsigned64_bounds(premises: &[&Proposition]) -> Option<BTreeMap<ScalarStorage
     let mut bounds = BTreeMap::new();
     for premise in premises {
         let (lower, upper, strict) = unsigned64_order(premise)?;
-        let [lower, upper] = checked_bounds(MachineIntegerType::UInt64, [lower, upper])?;
+        let [lower, upper] = checked_bounds([lower, upper])?;
         let strict = u64::from(strict);
-        match (lower.uint64_constant(), upper.uint64_constant()) {
+        match (
+            lower.written_unsigned64_constant(),
+            upper.written_unsigned64_constant(),
+        ) {
             (None, Some(limit)) => {
                 let Some(limit) = limit.checked_sub(strict) else {
                     continue;
                 };
                 let entry = bounds
-                    .entry(lower.view().written_scalar_key())
+                    .entry(lower.written_scalar_key())
                     .or_insert((0, u64::MAX));
                 entry.1 = entry.1.min(limit);
             }
@@ -1129,13 +845,13 @@ fn unsigned64_bounds(premises: &[&Proposition]) -> Option<BTreeMap<ScalarStorage
                     continue;
                 };
                 let entry = bounds
-                    .entry(upper.view().written_scalar_key())
+                    .entry(upper.written_scalar_key())
                     .or_insert((0, u64::MAX));
                 entry.0 = entry.0.max(limit);
             }
             (None, None) if strict == 1 => {
                 let entry = bounds
-                    .entry(lower.view().written_scalar_key())
+                    .entry(lower.written_scalar_key())
                     .or_insert((0, u64::MAX));
                 entry.1 = entry.1.min(u64::MAX - 1);
             }
@@ -1226,7 +942,7 @@ fn matches_selected_guards(premises: &[Proposition], required: &[Proposition]) -
 
 fn int32_order(
     proposition: &Proposition,
-) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView> {
     use crate::kernel::machine_integer::comparison::structural_comparison_field_view;
     let Proposition::ConditionIs(condition, truth) = proposition else {
         return None;
@@ -1238,10 +954,7 @@ fn int32_order(
 }
 
 fn int32_literal(operand: crate::kernel::MachineOperandView<'_>) -> Option<i32> {
-    operand
-        .literal()
-        .and_then(|term| term.constant32())
-        .map(|bits| bits as i32)
+    operand.direct_word32().map(|bits| bits as i32)
 }
 
 /// Walk the written signed additions and require each intermediate range to fit.
@@ -1295,7 +1008,7 @@ pub(crate) fn known_signed_addition_bound(goal: &Proposition, facts: &PureFactCo
     .is_some()
 }
 
-pub(crate) fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
+pub fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
     let [first, second] = premises else {
         return false;
     };
@@ -1324,7 +1037,7 @@ pub(crate) fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Prop
     .is_some()
 }
 
-pub(crate) fn checks_signed_product_guards(goal: &Proposition, premises: &[Proposition]) -> bool {
+pub fn checks_signed_product_guards(goal: &Proposition, premises: &[Proposition]) -> bool {
     matches!(premises.len(), 2 | 3)
         && signed_product_guard_candidates(goal)
             .any(|required| matches_selected_guards(premises, &required))
@@ -1512,11 +1225,7 @@ fn pointer_translation(
     };
     use crate::kernel::MachineOperandView as V;
     fn lookup<T: Copy>(bounds: &BTreeMap<ScalarStorageKey, T>, value: V<'_>) -> Option<T> {
-        let key = match value {
-            V::Old(word) => ScalarStorageKey::native(word),
-            V::Shared(root) => root.scalar_storage_key(),
-        };
-        bounds.get(&key).copied()
+        bounds.get(&value.written_scalar_key()).copied()
     }
     let wide_range = |value: V<'_>| match value.uint64_constant() {
         Some(value) => (value, value),
@@ -1693,7 +1402,7 @@ fn offset_difference(goal: &AddressOffset, premise: &AddressOffset) -> Option<i1
 
 /// Literal discovery over one explicit unsigned expression. The charged walk
 /// precedes the legacy constant recognizers; no fact or memory state is read.
-pub(crate) fn unsigned_word_constant_for_discovery(
+pub fn unsigned_word_constant_for_discovery(
     value: crate::kernel::MachineOperandView<'_>,
 ) -> Option<u64> {
     let word = Word(value);
@@ -1708,7 +1417,7 @@ pub(crate) fn unsigned_word_constant_for_discovery(
 
 /// A bounded discovery hint over two explicit pointers, with no fact context.
 /// The caller still constructs its ordinary address identity and offset law.
-pub(crate) fn constant_pointer_byte_difference(left: &Address, right: &Address) -> Option<i128> {
+pub fn constant_pointer_byte_difference(left: &Address, right: &Address) -> Option<i128> {
     if !charge_pointer(left)
         || !charge_pointer(right)
         || !address_base_equal(&left.base, &right.base)
@@ -1727,7 +1436,7 @@ pub(crate) fn intrinsic_pointer_alignment(result: &Proposition) -> bool {
 
 /// Select a formation premise by the written base, offset and alignment.
 /// Replay validates the selected premise with the ordinary alignment rule.
-pub(crate) fn known_pointer_alignment(result: &Proposition, facts: &PureFactContext) -> bool {
+pub fn known_pointer_alignment(result: &Proposition, facts: &PureFactContext) -> bool {
     let Proposition::ConditionIs(condition, expected) = result else {
         return false;
     };
@@ -2553,7 +2262,7 @@ fn pointer_tag_read_equal<'a>(
 fn word_comparison(
     proposition: &Proposition,
 ) -> Option<(
-    crate::kernel::machine_integer::comparison::StructuralComparisonView<'_>,
+    crate::kernel::machine_integer::comparison::StructuralComparisonView,
     bool,
 )> {
     let Proposition::ConditionIs(condition, truth) = proposition else {
@@ -2724,7 +2433,7 @@ fn shift_count_mask(
     if format != width {
         return None;
     }
-    let mask = u64::from(width.format().bits() - 1);
+    let mask = u64::from(width.bits() - 1);
     [(left, right), (right, left)]
         .into_iter()
         .find_map(|(count, literal)| {
@@ -2735,7 +2444,7 @@ fn shift_count_mask(
 
 /// In-range counts already fit the low-bit mask. The checker takes the
 /// upper bound. A signed count also needs an explicit nonnegative bound.
-pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Proposition>> {
+pub fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Proposition>> {
     use crate::kernel::MachineOperandView as View;
     use crate::kernel::machine_integer::comparison::{
         condition_for_operand_views, structural_boolean_comparison_view,
@@ -2744,7 +2453,7 @@ pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Pr
         return None;
     };
     let comparison = structural_boolean_comparison_view(condition.operand_view())?;
-    if !matches!(comparison.format.format().bits(), 32 | 64) {
+    if !matches!(comparison.format.bits(), 32 | 64) {
         return None;
     }
     if comparison.relation != CompareRelation::Equal || comparison.negated {
@@ -2758,7 +2467,7 @@ pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Pr
         let Some((width, _, _)) = masked.binary() else {
             continue;
         };
-        if width.format().bits() != comparison.format.format().bits() {
+        if width.bits() != comparison.format.bits() {
             continue;
         }
         let Some(count) = shift_count_mask(width, masked) else {
@@ -2768,15 +2477,14 @@ pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Pr
             continue;
         }
         let bound = |relation, endpoint: u32| {
-            let literal =
-                crate::kernel::machine_integer::range::constant_word(width, &endpoint.into())?;
+            let literal = word_literal(width, &endpoint.into())?;
             Some(Proposition::condition_is(
-                condition_for_operand_views(width, relation, [count, View::Old(&literal)]),
+                condition_for_operand_views(width, relation, [count, View::Shared(&literal)]),
                 true,
             ))
         };
-        let upper = bound(CompareRelation::LessThan, width.format().bits())?;
-        return Some(if width.format().is_signed() {
+        let upper = bound(CompareRelation::LessThan, width.bits())?;
+        return Some(if width.is_signed() {
             vec![bound(CompareRelation::GreaterEqual, 0)?, upper]
         } else {
             vec![upper]
@@ -2787,7 +2495,7 @@ pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Pr
 
 /// The equality that lets a proof rewrite a signed left-shift bound to
 /// the original count. This is a view of the goal, with no fact queries.
-pub(crate) fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Proposition> {
+pub fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Proposition> {
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
     if let Some((left, right)) = integer_less_equal_sides(goal)
         && let IntegerTerm::Machine(rhs) = right.as_ref()
@@ -2797,7 +2505,7 @@ pub(crate) fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Pro
                 matches!(
                     lhs.ty(),
                     MachineIntegerType::Int32 | MachineIntegerType::Int64
-                ) && lhs.ty().format().bits() == unsigned.format().bits()
+                ) && lhs.ty().bits() == unsigned.bits()
             }
             IntegerTerm::Constant(_) => true,
             _ => false,
@@ -2829,7 +2537,7 @@ fn signed_shift_bound_mask_identity_view(
     let (format, MachineBinaryOp::ShiftRight, [maximum, masked]) = bound.binary()? else {
         return None;
     };
-    let signed_max = match width.format().bits() {
+    let signed_max = match width.bits() {
         32 => i64::from(i32::MAX),
         _ => i64::MAX,
     };
@@ -2847,29 +2555,21 @@ fn signed_shift_bound_mask_identity_view(
 
 /// Read the positive signed maximum shifted at either signedness of the
 /// same width. In range, sign extension and zero extension give the same word.
+/// `bound` is the observation an Integer side reads through its value
+/// relation ([`observed_machine_shared`]).
 fn signed_max_shift(
-    bound: &crate::kernel::SharedIntegerTerm,
+    bound: &crate::kernel::SharedMachineIntegerTerm,
 ) -> Option<(MachineIntegerType, crate::kernel::MachineOperandView<'_>)> {
-    // Only a machine observation reads as a shift; other roots are refused
-    // before the native reading is built.
-    // TODO((B) SharedIntegerTerm Deref removal): read the observation's value
-    // reading from its root.
-    if !matches!(bound.node(), crate::kernel::IntegerNode::Machine(_)) {
-        return None;
-    }
-    let IntegerTerm::Machine(bound) = bound.value_read() else {
-        return None;
-    };
     let mut shifted = bound.operand_view();
     if let Some((_, source, destination, operand)) = shifted.cast()
-        && source.format().bits() == destination.format().bits()
+        && source.bits() == destination.bits()
     {
         shifted = operand;
     }
     let (format, MachineBinaryOp::ShiftRight, [max, count]) = shifted.binary()? else {
         return None;
     };
-    let (max_value, unsigned) = match format.format().bits() {
+    let (max_value, unsigned) = match format.bits() {
         32 => (i64::from(i32::MAX), MachineIntegerType::UInt32),
         64 => (i64::MAX, MachineIntegerType::UInt64),
         _ => return None,
@@ -2886,8 +2586,12 @@ pub(super) fn signed_max_shift_identity_count_bound(
     left: &crate::kernel::SharedIntegerTerm,
     right: &crate::kernel::SharedIntegerTerm,
 ) -> Option<Proposition> {
-    let (format, count) = signed_max_shift(left)?;
-    let (other_format, other_count) = signed_max_shift(right)?;
+    let (left, right) = (
+        observed_machine_shared(left)?,
+        observed_machine_shared(right)?,
+    );
+    let (format, count) = signed_max_shift(&left)?;
+    let (other_format, other_count) = signed_max_shift(&right)?;
     (format == other_format && count.try_retain(format)? == other_count.try_retain(format)?)
         .then(|| shift_count_upper_bound(format, count))
         .flatten()
@@ -2900,18 +2604,36 @@ pub(crate) fn same_signed_max_shift_bound(premise: &Proposition, goal: &Proposit
     let Some((premise_left, premise_right)) = integer_less_equal_sides(premise) else {
         return false;
     };
+    let (Some(right), Some(premise_right)) = (
+        observed_machine_shared(&right),
+        observed_machine_shared(&premise_right),
+    ) else {
+        return false;
+    };
     let Some((format, count)) = signed_max_shift(&right) else {
         return false;
     };
     let Some((premise_format, premise_count)) = signed_max_shift(&premise_right) else {
         return false;
     };
-    left.value_read() == premise_left.value_read()
+    same_reading(&left, &premise_left)
         && format == premise_format
         && count
             .try_retain(format)
             .zip(premise_count.try_retain(format))
             .is_some_and(|(a, b)| a == b)
+}
+
+/// Whether two Integer sides have the same value reading (rule W), as their
+/// native `value_read` forms compare.
+// TODO(M5): same_node stands in for native node equality; use identity once
+// an observation has one Integer root.
+fn same_reading(
+    a: &crate::kernel::SharedIntegerTerm,
+    b: &crate::kernel::SharedIntegerTerm,
+) -> bool {
+    a.value_reading_or_self()
+        .same_node(&b.value_reading_or_self())
 }
 
 fn shifted_max_operand(comparison: &Proposition) -> Option<crate::kernel::SharedIntegerTerm> {
@@ -2932,7 +2654,7 @@ fn integer_less_equal_sides(
     }
 }
 
-pub(crate) fn signed_max_shift_bound_identity(
+pub fn signed_max_shift_bound_identity(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<Proposition> {
@@ -2941,7 +2663,7 @@ pub(crate) fn signed_max_shift_bound_identity(
     }
     let from = shifted_max_operand(goal)?;
     let to = shifted_max_operand(premise)?;
-    (from.value_read() != to.value_read()).then(|| {
+    (!same_reading(&from, &to)).then(|| {
         Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to.clone()),
             true,
@@ -2952,39 +2674,35 @@ pub(crate) fn signed_max_shift_bound_identity(
 /// Recover the signed spelling when the premise index supplies only the
 /// unsigned reading of the comparison. The rewrite still checks the identity
 /// and the resulting signed bound independently.
-pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Proposition> {
-    use crate::kernel::{
-        KernelTerm, KernelTermImport, MachineOperandView, SharedMachineIntegerTerm,
-    };
+pub fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Proposition> {
+    use crate::kernel::{KernelTerm, MachineOperandView, SharedMachineIntegerTerm};
 
     let from = shifted_max_operand(goal)?;
-    let (unsigned, count) = signed_max_shift(&from)?;
+    let observed = observed_machine_shared(&from)?;
+    let (unsigned, count) = signed_max_shift(&observed)?;
     let signed = match unsigned {
         MachineIntegerType::UInt32 => MachineIntegerType::Int32,
         MachineIntegerType::UInt64 => MachineIntegerType::Int64,
         _ => return None,
     };
-    let maximum =
-        crate::kernel::machine_integer::range::constant_word(signed, &signed.format().bounds().1)?;
-    let mut import = KernelTermImport::default();
-    let maximum = import.machine_arithmetic(signed, &maximum)?;
-    let count = match count {
-        MachineOperandView::Shared(count) => count.clone(),
-        MachineOperandView::Old(count) => import.machine_arithmetic(unsigned, count)?,
-    };
+    let maximum = word_literal(signed, &signed.bounds().1)?;
+    // A shift's operands are its retained children.
+    let MachineOperandView::Shared(count) = count;
+    let count = count.clone();
     let signed_shift =
         KernelTerm::machine_binary_shared(signed, MachineBinaryOp::ShiftRight, [maximum, count]);
-    let to = IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(signed, signed_shift)?);
-    (from.value_read() != &to).then(|| {
+    let to: crate::kernel::SharedIntegerTerm =
+        IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(signed, signed_shift)?).into();
+    (!from.value_reading_or_self().same_node(&to)).then(|| {
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to),
             true,
         )
     })
 }
 
-pub(crate) fn signed_max_shift_count_bound(goal: &Proposition) -> Option<Proposition> {
-    let right = shifted_max_operand(goal)?;
+pub fn signed_max_shift_count_bound(goal: &Proposition) -> Option<Proposition> {
+    let right = observed_machine_shared(&shifted_max_operand(goal)?)?;
     let (format, count) = signed_max_shift(&right)?;
     shift_count_upper_bound(format, count)
 }
@@ -2994,15 +2712,13 @@ fn shift_count_upper_bound(
     count: crate::kernel::MachineOperandView<'_>,
 ) -> Option<Proposition> {
     use crate::kernel::MachineOperandView as View;
-    use crate::kernel::machine_integer::{
-        comparison::condition_for_operand_views, range::constant_word,
-    };
-    let limit = constant_word(format, &format.format().bits().into())?;
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    let limit = word_literal(format, &format.bits().into())?;
     Some(Proposition::condition_is(
         condition_for_operand_views(
             format,
             CompareRelation::LessThan,
-            [count, View::Old(&limit)],
+            [count, View::Shared(&limit)],
         ),
         true,
     ))
@@ -3010,7 +2726,7 @@ fn shift_count_upper_bound(
 
 /// One root shift of a zero-extended narrow word has an intrinsic range.
 /// A subsequent signed widening preserves the result and its endpoints.
-pub(crate) fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
+pub fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
 
     let Proposition::ConditionIs(condition, expected) = goal else {
@@ -3022,10 +2738,10 @@ pub(crate) fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
         .operands
         .each_ref()
         .map(|operand| operand.operand_view());
-    let (operand, literal, reversed) = if let Some(literal) = right.literal() {
+    let (operand, literal, reversed) = if let Some(literal) = right.direct_literal() {
         (left, literal, false)
     } else {
-        (right, left.literal()?, true)
+        (right, left.direct_literal()?, true)
     };
     use CompareRelation as R;
     let relation = match (comparison.relation, reversed, *expected) {
@@ -3066,12 +2782,12 @@ pub(crate) fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
     };
     let (narrow, _) = promoted.narrow_widening32_operand()?;
     let count = crate::kernel::machine_integer::bounds::constant_shift_count(amount)?;
-    if narrow.format().is_signed() || count >= 32 {
+    if narrow.is_signed() || count >= 32 {
         return None;
     }
-    let (minimum, maximum) = narrow.format().bounds();
+    let (minimum, maximum) = narrow.bounds();
     let maximum = maximum >> count;
-    let endpoint = format.constant_from_term(&literal)?.to_integer();
+    let endpoint = literal.constant_at(format)?.to_integer();
     Some(match relation {
         R::LessThan => maximum < endpoint,
         R::LessEqual => maximum <= endpoint,
@@ -3111,22 +2827,13 @@ fn with_shifted_one_count<R>(
         else {
             continue;
         };
-        let bits = format.format().bits();
-        if comparison.format.format().bits() != bits
+        let bits = format.bits();
+        if comparison.format.bits() != bits
             || constant_shift_count(one) != Some(1)
             || constant_shift_count(zero) != Some(0)
         {
             continue;
         }
-        // A bound generated from a written machine comparison must keep
-        // that comparison's spelling for exact premise replay.
-        let count = match shift {
-            crate::kernel::MachineOperandView::Old(OldMachineTerm::RetainedBinary {
-                right,
-                ..
-            }) => crate::kernel::MachineOperandView::Old(right.written()),
-            _ => count,
-        };
         return inspect(format, count);
     }
     None
@@ -3135,7 +2842,7 @@ fn with_shifted_one_count<R>(
 /// An unsigned shift of one retains its only set bit if the count is
 /// below the width. A nonnegative signed reading is the same count as
 /// the unsigned reading of those bits.
-pub(crate) fn shifted_one_bounds(goal: &Proposition, signed: bool) -> Option<Vec<Proposition>> {
+pub fn shifted_one_bounds(goal: &Proposition, signed: bool) -> Option<Vec<Proposition>> {
     with_shifted_one_count(goal, |format, count| {
         shifted_one_count_bounds(format, count, signed)
     })
@@ -3143,12 +2850,10 @@ pub(crate) fn shifted_one_bounds(goal: &Proposition, signed: bool) -> Option<Vec
 
 /// A low-word count is in range when its original unsigned word is below the
 /// shift width. This is an alternative to citing a bound on the cast result.
-pub(crate) fn shifted_one_widened_count_bound(goal: &Proposition) -> Option<Proposition> {
+pub fn shifted_one_widened_count_bound(goal: &Proposition) -> Option<Proposition> {
     use crate::kernel::MachineCastSpelling;
     use crate::kernel::MachineOperandView as View;
-    use crate::kernel::machine_integer::{
-        comparison::condition_for_operand_views, range::constant_word,
-    };
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     with_shifted_one_count(goal, |format, count| {
         if format != MachineIntegerType::UInt32 {
             return None;
@@ -3162,12 +2867,12 @@ pub(crate) fn shifted_one_widened_count_bound(goal: &Proposition) -> Option<Prop
         else {
             return None;
         };
-        let width = constant_word(MachineIntegerType::UInt64, &format.format().bits().into())?;
+        let width = word_literal(MachineIntegerType::UInt64, &format.bits().into())?;
         Some(Proposition::condition_is(
             condition_for_operand_views(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
-                [source, View::Old(&width)],
+                [source, View::Shared(&width)],
             ),
             true,
         ))
@@ -3180,19 +2885,15 @@ fn shifted_one_count_bounds(
     signed: bool,
 ) -> Option<Vec<Proposition>> {
     use crate::kernel::MachineOperandView as View;
-    use crate::kernel::machine_integer::range::constant_word;
-    let bits = format.format().bits();
+    let bits = format.bits();
     let written = count.binary_right_format(MachineBinaryOp::ShiftLeft, format);
-    let count_format = MachineIntegerType::of_format(crate::kernel::MachineIntegerFormat::new(
-        written.format().width(),
-        signed,
-    ));
+    let count_format = MachineIntegerType::new(written.width(), signed);
     let bound = |relation, endpoint: u32| {
-        let literal = constant_word(count_format, &endpoint.into())?;
+        let literal = word_literal(count_format, &endpoint.into())?;
         // The bound is the written comparison of the count, as lowering
         // builds it: its kind follows the count's type, whatever the count
         // computes, so `(d as uint64) < 64u64` is the native comparison.
-        let operands = [count, View::Old(&literal)];
+        let operands = [count, View::Shared(&literal)];
         let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
             count_format,
             relation,
@@ -3209,14 +2910,14 @@ fn shifted_one_count_bounds(
     })
 }
 
-pub(crate) fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposition> {
+pub fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposition> {
     with_shifted_one_count(goal, |format, count| {
         let (operation_format, MachineBinaryOp::ShiftRight, [_, amount]) = count.binary()? else {
             return None;
         };
         if operation_format != format
             || crate::kernel::machine_integer::bounds::constant_shift_count(amount)?
-                >= format.format().bits()
+                >= format.bits()
         {
             return None;
         }
@@ -3226,12 +2927,12 @@ pub(crate) fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposi
 
 /// A cited numeric word order excludes a literal on the same word.
 /// Equality at a fixed width is independent of the chosen signed reading.
-pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposition) -> bool {
+pub fn word_order_excludes_literal(goal: &Proposition, premise: &Proposition) -> bool {
     use crate::kernel::equality_graph::MachineAtom;
     use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     fn numeric_view(
         claim: &Proposition,
-    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView> {
         let Proposition::ConditionIs(condition, truth) = claim else {
             return None;
         };
@@ -3251,21 +2952,20 @@ pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposit
         .map(|operand| operand.operand_view());
     let Some((value, literal)) = [(a, b), (b, a)]
         .into_iter()
-        .find_map(|(value, literal)| Some((value, literal.literal()?)))
+        .find_map(|(value, literal)| Some((value, literal.direct_literal()?)))
     else {
         return false;
     };
     let Some(case) = numeric_view(premise) else {
         return false;
     };
-    if case.format.format().bits() != view.format.format().bits()
+    if case.format.bits() != view.format.bits()
         || !matches!(case.relation, Relation::Less | Relation::LessEqual)
     {
         return false;
     }
-    let Some(excluded) = case
-        .format
-        .constant_from_term(&literal)
+    let Some(excluded) = literal
+        .constant_at(case.format)
         .and_then(|term| term.to_i128())
     else {
         return false;
@@ -3280,8 +2980,8 @@ pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposit
         .into_iter()
         .any(|(word, endpoint, upper)| {
             endpoint
-                .literal()
-                .and_then(|term| case.format.constant_from_term(&term))
+                .direct_literal()
+                .and_then(|term| term.constant_at(case.format))
                 .and_then(|term| term.to_i128())
                 .is_some_and(|endpoint| {
                     let (lower, upper) = if upper {
@@ -3310,14 +3010,18 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
         if relation != CompareRelation::Equal || *truth {
             return None;
         }
-        let width = format.format().bits();
+        let width = format.bits();
         return [(left, right), (right, left)]
             .into_iter()
             .find_map(|(product, zero)| {
-                let zero = zero.literal()?;
-                let is_zero = match width {
-                    32 => zero.constant32() == Some(0),
-                    64 => zero.bitvector64_as_const() == Some(0),
+                let (ty, bits) = zero.direct_literal()?.written_bits();
+                let is_zero = match (width, ty) {
+                    (32, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
+                        bits as u32 == 0
+                    }
+                    (64, MachineIntegerType::Int64 | MachineIntegerType::UInt64) => {
+                        bits as u64 == 0
+                    }
                     _ => false,
                 };
                 if is_zero {
@@ -3358,7 +3062,7 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
             let KernelTermNode::MachineObservation { format, operand } = product.node() else {
                 return None;
             };
-            odd_product_operand_nonzero(format.format().bits(), View::Shared(operand))
+            odd_product_operand_nonzero(format.bits(), View::Shared(operand))
         })
 }
 
@@ -3367,9 +3071,7 @@ fn odd_product_operand_nonzero(
     product: crate::kernel::MachineOperandView<'_>,
 ) -> Option<Proposition> {
     use crate::kernel::MachineOperandView as View;
-    use crate::kernel::machine_integer::{
-        comparison::condition_for_operand_views, range::constant_word,
-    };
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 
     // Equality uses the same bits at either signedness. Native UInt64
     // equality, for example, uses the Int64 comparison format.
@@ -3379,7 +3081,7 @@ fn odd_product_operand_nonzero(
     if !matches!(
         format,
         MachineIntegerType::UInt32 | MachineIntegerType::UInt64
-    ) || width != format.format().bits()
+    ) || width != format.bits()
     {
         return None;
     }
@@ -3390,12 +3092,12 @@ fn odd_product_operand_nonzero(
             if multiplier.bits() & 1 == 0 {
                 return None;
             }
-            let zero = constant_word(format, &0.into())?;
+            let zero = word_literal(format, &0.into())?;
             Some(Proposition::condition_is(
                 condition_for_operand_views(
                     format,
                     CompareRelation::Equal,
-                    [operand, View::Old(&zero)],
+                    [operand, View::Shared(&zero)],
                 ),
                 false,
             ))
@@ -3419,7 +3121,7 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
     };
     if operation_format != format
         || if minus_one {
-            !format.format().is_signed()
+            !format.is_signed()
                 || !matches!(
                     operator,
                     MachineBinaryOp::BitwiseOr | MachineBinaryOp::BitwiseXor
@@ -3439,11 +3141,10 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
     {
         return true;
     }
-    let Some(zero) = crate::kernel::machine_integer::range::constant_word(format, &0.into()) else {
+    let Some(zero) = word_literal(format, &0.into()) else {
         return false;
     };
-    let one = crate::kernel::machine_integer::range::constant_word(format, &1.into())
-        .expect("word can hold one");
+    let one = word_literal(format, &1.into()).expect("word can hold one");
     let sufficient = |operand: View<'_>| {
         if let Some(value) = constant(operand) {
             return if minus_one {
@@ -3454,7 +3155,7 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
         }
         let mut test = |relation, literal, truth| {
             holds(
-                condition_for_operand_views(format, relation, [operand, View::Old(literal)]),
+                condition_for_operand_views(format, relation, [operand, View::Shared(literal)]),
                 truth,
             )
         };
@@ -3496,8 +3197,8 @@ pub(super) fn bitwise_division_disequality(
         .into_iter()
         .any(|(word, literal)| {
             let value = literal
-                .literal()
-                .and_then(|term| view.format.constant_from_term(&term));
+                .direct_literal()
+                .and_then(|term| term.constant_at(view.format));
             match value.and_then(|value| value.to_i128()) {
                 Some(0) => bitwise_divisor_excludes(view.format, word, false, &mut holds),
                 Some(-1) => bitwise_divisor_excludes(view.format, word, true, &mut holds),
@@ -3515,10 +3216,15 @@ pub(crate) fn signed_quotient_bridge_requirement(goal: &Proposition) -> Option<P
         return None;
     };
     for (native, exact) in [(&left, &right), (&right, &left)] {
-        let IntegerTerm::Machine(native) = native.as_ref() else {
+        let crate::kernel::IntegerNode::Machine(native) = native.node() else {
             continue;
         };
-        let IntegerTerm::TruncatingQuotient(a, b) = exact.as_ref() else {
+        let crate::kernel::IntegerNode::Binary(
+            crate::kernel::KernelIntegerOperator::TruncatingQuotient,
+            a,
+            b,
+        ) = exact.node()
+        else {
             continue;
         };
         let Some((
@@ -3533,14 +3239,12 @@ pub(crate) fn signed_quotient_bridge_requirement(goal: &Proposition) -> Option<P
             continue;
         }
         let observe = |operand: crate::kernel::MachineOperandView<'_>| {
-            IntegerTerm::Machine(operand.retain(width))
+            crate::kernel::SharedIntegerTerm::from(IntegerTerm::Machine(operand.retain(width)))
         };
-        if observe(dividend).value_read() == a.value_read()
-            && observe(divisor).value_read() == b.value_read()
-        {
+        if same_reading(&observe(dividend), &a) && same_reading(&observe(divisor), &b) {
             return Some(Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::GreaterThan
-                    .condition(b.as_ref().clone(), IntegerTerm::constant_i64(0)),
+                    .shared_condition(b, IntegerTerm::constant_i64(0).into()),
                 true,
             ));
         }
@@ -3558,7 +3262,7 @@ enum SignedProductSigns {
     BothNegativeStrictDivisor,
 }
 
-pub(crate) fn signed_product_guard_candidates(
+pub fn signed_product_guard_candidates(
     goal: &Proposition,
 ) -> impl Iterator<Item = Vec<Proposition>> + '_ {
     use SignedProductSigns::*;
@@ -3575,10 +3279,7 @@ pub(crate) fn signed_product_guard_candidates(
     .filter_map(|(signs, swap)| signed_product_guard_requirements(goal, swap, signs))
 }
 
-pub(crate) fn positive_divisor_product_guards(
-    goal: &Proposition,
-    swap: bool,
-) -> Option<Vec<Proposition>> {
+pub fn positive_divisor_product_guards(goal: &Proposition, swap: bool) -> Option<Vec<Proposition>> {
     signed_product_guard_requirements(goal, swap, SignedProductSigns::PositiveRight)
 }
 
@@ -3606,11 +3307,11 @@ fn signed_product_guard_requirements(
         Op::GreaterEqual if a.as_const().is_some() => (b, a, true),
         _ => return None,
     };
-    let IntegerTerm::Multiply(a, b) = product.as_ref() else {
+    let IntegerNode::Binary(KernelIntegerOperator::Multiply, a, b) = product.node() else {
         return None;
     };
     let (a, b) = if swap { (b, a) } else { (a, b) };
-    let (IntegerTerm::Machine(x), IntegerTerm::Machine(y)) = (a.as_ref(), b.as_ref()) else {
+    let (IntegerNode::Machine(x), IntegerNode::Machine(y)) = (a.node(), b.node()) else {
         return None;
     };
     let width = x.ty();
@@ -3624,18 +3325,18 @@ fn signed_product_guard_requirements(
         return None;
     }
     use SignedProductSigns::*;
-    let zero = || IntegerTerm::constant_i64(0);
+    let zero = || SharedIntegerTerm::from(IntegerTerm::constant_i64(0));
     let y_sign = match signs {
         PositiveRight | Nonnegative | NonpositiveLeft => {
             crate::kernel::IntegerComparisonOperator::GreaterThan
-                .condition(b.as_ref().clone(), zero())
+                .shared_condition(b.clone(), zero())
         }
         NegativeRight | BothNegativeStrictDivisor => {
             crate::kernel::IntegerComparisonOperator::LessThan
-                .condition(b.as_ref().clone(), IntegerTerm::constant_i64(-1))
+                .shared_condition(b.clone(), IntegerTerm::constant_i64(-1).into())
         }
         BothNegative => {
-            crate::kernel::IntegerComparisonOperator::LessThan.condition(b.as_ref().clone(), zero())
+            crate::kernel::IntegerComparisonOperator::LessThan.shared_condition(b.clone(), zero())
         }
     };
     let mut premises = vec![Proposition::condition_is(y_sign, true)];
@@ -3643,15 +3344,13 @@ fn signed_product_guard_requirements(
         PositiveRight => None,
         Nonnegative | NegativeRight => Some(
             crate::kernel::IntegerComparisonOperator::GreaterEqual
-                .condition(a.as_ref().clone(), zero()),
+                .shared_condition(a.clone(), zero()),
         ),
         NonpositiveLeft => Some(
-            crate::kernel::IntegerComparisonOperator::LessEqual
-                .condition(a.as_ref().clone(), zero()),
+            crate::kernel::IntegerComparisonOperator::LessEqual.shared_condition(a.clone(), zero()),
         ),
         BothNegative | BothNegativeStrictDivisor => Some(
-            crate::kernel::IntegerComparisonOperator::LessThan
-                .condition(a.as_ref().clone(), zero()),
+            crate::kernel::IntegerComparisonOperator::LessThan.shared_condition(a.clone(), zero()),
         ),
     };
     if let Some(x_sign) = x_sign {
@@ -3665,15 +3364,25 @@ fn signed_product_guard_requirements(
     if needs_quotient_guard {
         // This rule covers scalar variables, so building the native
         // quotient key never exports a potentially large operand DAG.
-        let x = OldMachineTerm::var(*x.operand_view().variable()?);
-        let y = OldMachineTerm::var(*y.operand_view().variable()?);
-        let numerator = match width {
-            MachineIntegerType::Int32 => OldMachineTerm::constant(endpoint as u32),
-            _ => OldMachineTerm::int64_constant(endpoint),
+        use crate::kernel::{KernelTerm, KernelType, MachineOperandView as View};
+        let variable = |term: &crate::kernel::SharedMachineIntegerTerm| {
+            let variable = *term.operand_view().variable()?;
+            Some(KernelTerm::variable(
+                KernelType::Program(width.program_type()),
+                variable,
+            ))
         };
-        let quotient = OldMachineTerm::machine_binary(width, MachineBinaryOp::Divide, numerator, y);
-        let observe = |value| IntegerTerm::from_machine(width, value);
-        let (x, quotient) = (observe(x)?, observe(quotient)?);
+        let (x, y) = (variable(&x)?, variable(&y)?);
+        let numerator = word_literal(width, &endpoint.into())?;
+        let quotient = KernelTerm::machine_binary_folded(
+            width,
+            MachineBinaryOp::Divide,
+            [View::Shared(&numerator), View::Shared(&y)],
+        );
+        let (x, quotient) = (
+            View::Shared(&x).observe(width)?,
+            View::Shared(&quotient).observe(width)?,
+        );
         let rejected_branch = match signs {
             PositiveRight if upper => {
                 crate::kernel::IntegerComparisonOperator::GreaterThan.condition(x, quotient)
@@ -3759,7 +3468,7 @@ impl FloatBound<'_> {
     }
 }
 
-pub(crate) fn is_float_bound(proposition: &Proposition) -> bool {
+pub fn is_float_bound(proposition: &Proposition) -> bool {
     float_bound(proposition).is_some()
 }
 
@@ -3820,7 +3529,7 @@ pub(super) fn adjacent_float_bound_sources(goal: &Proposition) -> [Option<Propos
 }
 
 /// Plan the inclusive comparison used to cite a strict interval endpoint.
-pub(crate) fn tighter_float_interval_bound(premise: &Proposition) -> Option<Proposition> {
+pub fn tighter_float_interval_bound(premise: &Proposition) -> Option<Proposition> {
     let bound = float_bound(premise)?;
     let endpoint = bound.finite_inclusive_endpoint();
     if endpoint == bound.endpoint {
@@ -3957,7 +3666,7 @@ pub(crate) fn is_compound_float_bound(goal: &Proposition) -> bool {
 /// operand. Use the goal endpoint as a candidate, and let the existing
 /// selected-endpoint checker test whether the resulting bound is strong
 /// enough. Every recursive planning goal removes one arithmetic node.
-pub(crate) fn float_compound_bound_operand(goal: &Proposition) -> Option<Proposition> {
+pub fn float_compound_bound_operand(goal: &Proposition) -> Option<Proposition> {
     let goal = float_bound(goal)?;
     let (operand, operation) = float_literal_operation(goal.operand)?;
     if !operation.increasing() || float_literal_operation(operand).is_none() {
@@ -3973,26 +3682,21 @@ fn float_bound_proposition(
     lower: bool,
     strict: bool,
 ) -> Option<Proposition> {
-    use crate::kernel::{KernelTerm, KernelTermImport, StoredConditionTerm};
+    use crate::kernel::{KernelTerm, StoredConditionTerm};
 
-    let literal = match format {
-        KernelFloatType::Float32 => OldMachineTerm::constant(endpoint as u32),
-        KernelFloatType::Float64 => OldMachineTerm::uint64_constant(endpoint),
-    };
-    let mut import = KernelTermImport::default();
-    let operand = match operand {
-        FloatOperandView::Native(format, term) => import.float(format, term),
-        FloatOperandView::Shared(term) => term.clone(),
-    };
+    let operand = operand.retained_operand();
     let operator = match (lower, strict) {
         (true, true) => ComparisonOperator::GreaterThan,
         (true, false) => ComparisonOperator::GreaterEqual,
         (false, true) => ComparisonOperator::LessThan,
         (false, false) => ComparisonOperator::LessEqual,
     };
-    let condition =
-        KernelTerm::float_compare(format, operator, [operand, import.float(format, &literal)])
-            .ok()?;
+    let condition = KernelTerm::float_compare(
+        format,
+        operator,
+        [operand, format.literal_from_bits(endpoint)],
+    )
+    .ok()?;
     Some(Proposition::condition_is(
         StoredConditionTerm::from_root(condition)?,
         true,
@@ -4001,7 +3705,7 @@ fn float_bound_proposition(
 
 /// A true ordered comparison excludes NaN in its operand. Exact widening
 /// preserves the order of a cited bound, and sign negation reverses it.
-pub(crate) fn float_bound_weakens(premise: &Proposition, goal: &Proposition) -> bool {
+pub fn float_bound_weakens(premise: &Proposition, goal: &Proposition) -> bool {
     let (Some(premise), Some(goal)) = (float_bound(premise), float_bound(goal)) else {
         return false;
     };
@@ -4063,18 +3767,18 @@ fn float_reciprocal_endpoint(
     Some((numerator, endpoint))
 }
 
-pub(crate) struct FloatReciprocalBoundPlan {
-    pub(crate) weakening: FloatBoundWeakening,
-    pub(crate) numerator: u64,
-    pub(crate) divisor_lower_bound: bool,
-    pub(crate) strict_source: bool,
-    pub(crate) minimum_positive_endpoint: Option<u64>,
-    pub(crate) uses_positive_law: bool,
+pub struct FloatReciprocalBoundPlan {
+    pub weakening: FloatBoundWeakening,
+    pub numerator: u64,
+    pub divisor_lower_bound: bool,
+    pub strict_source: bool,
+    pub minimum_positive_endpoint: Option<u64>,
+    pub uses_positive_law: bool,
 }
 
 /// Use the cited divisor endpoint, with a strict positive bound at zero
 /// strengthened to the smallest positive value of the same format.
-pub(crate) fn float_reciprocal_bound_weakening(
+pub fn float_reciprocal_bound_weakening(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<FloatReciprocalBoundPlan> {
@@ -4102,7 +3806,7 @@ pub(crate) fn float_reciprocal_bound_weakening(
 }
 
 /// Check float bounds and finiteness using only cited facts.
-pub(crate) fn checks_selected_float_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
+pub fn checks_selected_float_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
     match premises {
         [premise] => {
             float_bound_weakens(premise, goal)
@@ -4142,13 +3846,13 @@ pub(crate) fn rounded_integer_float_bound(
     })
 }
 
-pub(crate) fn rounded_integer_cast_plan(
+pub fn rounded_integer_cast_plan(
     source: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, MachineIntegerConstant, bool)> {
     let bound = float_bound(goal)?;
     let (format, endpoint, strict, bits) = rounded_integer_float_endpoint(&bound, Some(source))?;
-    let endpoint = MachineIntegerConstant::from_integer(format.format(), &endpoint.into())?;
+    let endpoint = MachineIntegerConstant::from_integer(format, &endpoint.into())?;
     Some((
         FloatBoundWeakening::new(&bound, bits, false)?,
         endpoint,
@@ -4167,18 +3871,14 @@ fn rounded_integer_float_endpoint(
     use crate::kernel::{MachineOperandView, equality_graph::MachineAtom};
     use num_traits::ToPrimitive;
 
-    let conversion = bound.operand.conversion()?;
-    let format = MachineIntegerType::from_program_type(conversion.source_type())?;
-    if format.format().bits() > 64 {
+    let (source, root) = bound.operand.conversion()?;
+    let format = MachineIntegerType::from_program_type(source)?;
+    if format.bits() > 64 {
         return None;
     }
-    let (minimum, maximum) = format.format().bounds();
+    let (minimum, maximum) = format.bounds();
     let (endpoint, strict) = if let Some(premise) = premise {
-        let operand = if let Some(root) = conversion.shared() {
-            MachineOperandView::Shared(root)
-        } else {
-            MachineOperandView::Old(conversion.native()?)
-        };
+        let operand = MachineOperandView::Shared(root);
         let Proposition::ConditionIs(condition, truth) = premise else {
             return None;
         };
@@ -4224,23 +3924,23 @@ fn rounded_integer_float_endpoint(
 pub(crate) fn is_rounded_integer_float_bound(goal: &Proposition) -> bool {
     float_bound(goal)
         .and_then(|bound| bound.operand.conversion())
-        .and_then(|conversion| MachineIntegerType::from_program_type(conversion.source_type()))
-        .is_some_and(|format| format.format().bits() <= 64)
+        .and_then(|(source, _)| MachineIntegerType::from_program_type(source))
+        .is_some_and(|format| format.bits() <= 64)
 }
 
 /// One checked unary transfer followed by ordered endpoint weakening.
-pub(crate) struct FloatBoundWeakening {
-    pub(crate) intermediate: Proposition,
-    pub(crate) format: KernelFloatType,
-    pub(crate) actual_endpoint: u64,
-    pub(crate) requested_endpoint: u64,
-    pub(crate) lower: bool,
-    pub(crate) intermediate_strict: bool,
-    pub(crate) endpoint_strict: bool,
+pub struct FloatBoundWeakening {
+    pub intermediate: Proposition,
+    pub format: KernelFloatType,
+    pub actual_endpoint: u64,
+    pub requested_endpoint: u64,
+    pub lower: bool,
+    pub intermediate_strict: bool,
+    pub endpoint_strict: bool,
 }
 
 /// Weaken an ordered endpoint on the same retained floating-point operand.
-pub(crate) fn same_float_bound_weakening(
+pub fn same_float_bound_weakening(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, bool)> {
@@ -4255,7 +3955,7 @@ pub(crate) fn same_float_bound_weakening(
     ))
 }
 
-pub(crate) fn exact_float_bound_transfer(
+pub fn exact_float_bound_transfer(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<FloatBoundWeakening> {
@@ -4275,7 +3975,7 @@ pub(crate) fn exact_float_bound_transfer(
 
 /// Narrowing rounds the bound at float32 precision and can merge distinct
 /// input values, so the transported comparison is always non-strict.
-pub(crate) fn float_narrow_bound_weakening(
+pub fn float_narrow_bound_weakening(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, bool)> {
@@ -4331,29 +4031,17 @@ fn same_float_operand(left: FloatOperandView<'_>, right: FloatOperandView<'_>) -
     {
         return true;
     }
-    let equal = match (float_certificate_leaf(left), float_certificate_leaf(right)) {
-        (Some(left), Some(right)) => {
-            left.payload().is_some_and(charge_payload)
-                && right.payload().is_some_and(charge_payload)
-                && left.equal(&right)
-        }
-        _ => left
-            .old_form()
-            .zip(right.old_form())
-            .is_some_and(|(left, right)| bitvector_equal(left, right)),
-    };
-    if equal {
+    if let (Some(left), Some(right)) = (float_certificate_leaf(left), float_certificate_leaf(right))
+        && left.payload().is_some_and(charge_payload)
+        && right.payload().is_some_and(charge_payload)
+        && left.equal(&right)
+    {
         return true;
     }
     // The fact buckets can supply a native spelling of a compound operand.
     // Retain that explicit syntax, so comparing it with a retained goal
     // does not export the goal's DAG.
-    let mut import = crate::kernel::KernelTermImport::default();
-    let mut retain = |operand| match operand {
-        FloatOperandView::Native(format, term) => import.float(format, term),
-        FloatOperandView::Shared(term) => term.clone(),
-    };
-    retain(left) == retain(right)
+    left.retained_operand() == right.retained_operand()
 }
 
 fn float_endpoint_establishes(
@@ -4409,23 +4097,14 @@ fn zero_product_operand<'a>(
 
 /// Zero times a finite value is a signed zero, which compares equal to
 /// either zero. A finite premise excludes the NaN and infinity cases.
-pub(crate) fn float_zero_product_premise(goal: &Proposition) -> Option<Proposition> {
+pub fn float_zero_product_premise(goal: &Proposition) -> Option<Proposition> {
     let bound = float_bound(goal)?;
     let (operator, operands) = bound.operand.binary()?;
     let operand = zero_product_operand(operator, operands)?;
     if !float_endpoint_establishes(&bound, 0, false) {
         return None;
     }
-    finite_float_requirement(bound.format, retained_float(operand))
-}
-
-fn retained_float(operand: FloatOperandView<'_>) -> crate::kernel::KernelTerm {
-    match operand {
-        FloatOperandView::Native(format, term) => {
-            crate::kernel::KernelTermImport::default().float(format, term)
-        }
-        FloatOperandView::Shared(term) => term.clone(),
-    }
+    finite_float_requirement(bound.format, operand.retained_operand())
 }
 
 fn finite_float_requirement(
@@ -4458,15 +4137,15 @@ fn float_finiteness_operand(goal: &Proposition) -> Option<FloatOperandView<'_>> 
 pub(crate) fn finite_integer_conversion(goal: &Proposition) -> bool {
     float_finiteness_operand(goal)
         .and_then(|operand| operand.conversion())
-        .and_then(|conversion| MachineIntegerType::from_program_type(conversion.source_type()))
-        .is_some_and(|format| format.format().bits() <= 64)
+        .and_then(|(source, _)| MachineIntegerType::from_program_type(source))
+        .is_some_and(|format| format.bits() <= 64)
 }
 
 /// One sign flip or exact widening preserves finiteness.
-pub(crate) fn float_finiteness_source(goal: &Proposition) -> Option<Proposition> {
+pub fn float_finiteness_source(goal: &Proposition) -> Option<Proposition> {
     let operand = float_finiteness_operand(goal)?;
     let source = operand.negate().or_else(|| operand.widened_float32())?;
-    finite_float_requirement(source.format(), retained_float(source))
+    finite_float_requirement(source.format(), source.retained_operand())
 }
 
 /// Ordered strict bounds inside both infinities exclude NaNs and infinities.
@@ -4487,9 +4166,7 @@ pub(crate) fn float_finiteness_bounds(goal: &Proposition) -> Option<[Proposition
 }
 
 /// The largest finite endpoints give an inclusive interval for finiteness.
-pub(crate) fn float_finite_interval(
-    goal: &Proposition,
-) -> Option<(KernelFloatType, [Proposition; 2])> {
+pub fn float_finite_interval(goal: &Proposition) -> Option<(KernelFloatType, [Proposition; 2])> {
     let operand = float_finiteness_operand(goal)?;
     let format = operand.format();
     let maximum = float_infinity(format) - 1;
@@ -4525,14 +4202,10 @@ pub(super) fn float_self_operation_bounds(
     if !float_endpoint_establishes(&bound, endpoint, false) || !same_float_operand(left, right) {
         return None;
     }
-    let operand = retained_float(left);
+    let operand = left.retained_operand();
     let finite = finite_float_requirement(bound.format, operand.clone())?;
     let nonzero = if operator == Divide {
-        let zero = match bound.format {
-            KernelFloatType::Float32 => OldMachineTerm::constant(0),
-            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0),
-        };
-        let zero = crate::kernel::KernelTermImport::default().float(bound.format, &zero);
+        let zero = bound.format.literal_from_bits(0);
         let condition = crate::kernel::KernelTerm::float_compare(
             bound.format,
             ComparisonOperator::Equal,
@@ -4706,7 +4379,7 @@ impl<'a> FloatPairBound<'a> {
 
 /// Plan the exact rounded endpoint from two selected finite ordered bounds.
 /// The ordinary addition and subtraction laws take non-strict comparisons.
-pub(crate) fn float_pair_bound_weakening(
+pub fn float_pair_bound_weakening(
     goal: &Proposition,
     bounds: &[Proposition; 2],
 ) -> Option<(FloatBoundWeakening, bool, [Option<Proposition>; 2])> {
@@ -4753,7 +4426,7 @@ pub(crate) fn float_pair_bound_weakening(
     ))
 }
 
-pub(crate) enum FloatLiteralSumOperation {
+pub enum FloatLiteralSumOperation {
     Add,
     AddAtInfinity,
     Subtract,
@@ -4761,7 +4434,7 @@ pub(crate) enum FloatLiteralSumOperation {
 }
 
 /// An addition or subtraction law can use reflexive order for a literal operand.
-pub(crate) fn float_literal_sum_or_difference_bound(
+pub fn float_literal_sum_or_difference_bound(
     source: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, u64, bool, FloatLiteralSumOperation)> {
@@ -4799,7 +4472,7 @@ pub(crate) fn float_literal_sum_or_difference_bound(
 
 /// A selected finite interval establishes the operand classification needed
 /// by the exact zero-product bridge.
-pub(crate) fn float_zero_product_from_bounds(
+pub fn float_zero_product_from_bounds(
     goal: &Proposition,
     [first, second]: &[Proposition; 2],
 ) -> Option<(KernelFloatType, Proposition)> {
@@ -4814,7 +4487,7 @@ pub(crate) fn float_zero_product_from_bounds(
 
 /// A finite square is bounded below by zero and above by the larger rounded
 /// endpoint square.
-pub(crate) fn float_square_bound(
+pub fn float_square_bound(
     goal: &Proposition,
     [first, second]: &[Proposition; 2],
 ) -> Option<(FloatBoundWeakening, u64)> {
@@ -4841,7 +4514,7 @@ pub(crate) fn float_square_bound(
 }
 
 /// The positive product's two lower bounds suffice even without upper bounds.
-pub(crate) fn float_positive_product_bound(
+pub fn float_positive_product_bound(
     goal: &Proposition,
     [first, second]: &[Proposition; 2],
 ) -> Option<FloatBoundWeakening> {
@@ -4865,7 +4538,7 @@ pub(crate) fn float_positive_product_bound(
 
 /// Select the tight rounded endpoint from a product or quotient rectangle.
 /// The proof cites all four operand bounds and each rounded corner order.
-pub(crate) fn float_corner_bound_weakening(
+pub fn float_corner_bound_weakening(
     goal: &Proposition,
     bounds: &[Proposition; 4],
 ) -> Option<(FloatBoundWeakening, crate::kernel::FloatBinaryOperator)> {
@@ -4912,7 +4585,7 @@ pub(crate) fn float_corner_bound_weakening(
     ))
 }
 
-pub(crate) enum FloatScaleOperation {
+pub enum FloatScaleOperation {
     MultiplyLeft,
     MultiplyRight,
     MultiplyNegativeLeft,
@@ -4922,7 +4595,7 @@ pub(crate) enum FloatScaleOperation {
 }
 
 /// Rounded division or multiplication by a nonzero finite literal.
-pub(crate) fn float_scale_bound_weakening(
+pub fn float_scale_bound_weakening(
     source: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, u64, FloatScaleOperation)> {
@@ -5058,13 +4731,6 @@ fn float_certificate_leaf(
             }
             _ => None,
         },
-        FloatOperandView::Native(
-            _,
-            word @ (OldMachineTerm::RetainedLiteral(_)
-            | OldMachineTerm::RetainedVariable(_)
-            | OldMachineTerm::MemoryLoad(..)),
-        ) => operand_identity::pointer_leaf(View::Old(word)),
-        FloatOperandView::Native(..) => None,
     }
 }
 
@@ -5081,10 +4747,8 @@ fn charged_float_payload(operand: FloatOperandView<'_>) -> Option<usize> {
             1
         } else if value.is_call() {
             return None;
-        } else if let Some(leaf) = float_certificate_leaf(value) {
-            leaf.payload()?
         } else {
-            bitvector_payload(value.written_operand()?)?
+            float_certificate_leaf(value)?.payload()?
         };
         size = size.checked_add(weight)?;
         if size > MAX_TERM_PAYLOAD {
@@ -5112,12 +4776,7 @@ fn float_operand_equal_after_payload_check(
                 return false;
             }
         } else {
-            let Some((left, right)) = left.written_operand().zip(right.written_operand()) else {
-                return false;
-            };
-            if !legacy_bitvector_equal_after_payload_check(left, right) {
-                return false;
-            }
+            return false;
         }
     }
     true
@@ -5171,21 +4830,28 @@ mod tests {
 
     #[test]
     fn signed_addition_bounds_checks_each_intermediate_and_both_citations() {
-        use crate::kernel::{StoredConditionTerm, Variable, VerificationSession};
-        let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(895021));
-        let y = OldMachineTerm::var(Variable(895022));
-        let number = |value: i32| OldMachineTerm::constant(value as u32);
-        let add = |left, right| {
-            OldMachineTerm::written_binary(
-                MachineIntegerType::Int32,
-                MachineBinaryOp::Add,
-                left,
-                right,
-            )
+        use crate::kernel::{
+            KernelTerm, KernelType, ProgramType, StoredConditionTerm, Variable, VerificationSession,
         };
-        let le = |left, right| {
-            Proposition::condition_is(StoredConditionTerm::signed_less_equal(left, right), true)
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable =
+            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+        let x = variable(895021);
+        let y = variable(895022);
+        let number = |value: i32| KernelTerm::int32_literal(value as u32);
+        let add = |left, right| {
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
+        };
+        let le = |left: KernelTerm, right: KernelTerm| {
+            Proposition::condition_is(
+                StoredConditionTerm::word32_compare_views(
+                    format,
+                    CompareRelation::LessEqual,
+                    [View::Shared(&left), View::Shared(&right)],
+                ),
+                true,
+            )
         };
 
         let sum = add(add(x.clone(), number(4)), number(-2));
@@ -5218,10 +4884,10 @@ mod tests {
     }
 
     #[test]
-    fn float_certificates_borrow_selected_reads_and_keep_native_parity() {
+    fn float_certificates_borrow_selected_reads() {
         use crate::kernel::{
-            KernelTerm, KernelTermExport, LoadKind, ProgramPoint, StoredConditionTerm,
-            SymbolicMemory, Variable, VerificationSession, intern_memory,
+            KernelTerm, KernelTermExport, ProgramPoint, StoredConditionTerm, SymbolicMemory,
+            Variable, VerificationSession, intern_memory,
         };
 
         let _session = VerificationSession::enter();
@@ -5229,7 +4895,6 @@ mod tests {
         let point = ProgramPoint::starting_at(memory.memory());
         let cell = Address::symbolic(Variable(895024));
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let kind = format.load_kind();
             let neighbour = cell.with_offset(AddressOffset::constant(8));
             let exact = point.clone().for_exact_read();
             let indexed = point.clone().for_indexed_cell_read();
@@ -5237,29 +4902,20 @@ mod tests {
                 KernelTerm::float_read(format, point, address.shared().clone())
             };
             let selected = make(exact.clone(), &cell);
-            let alternate = make(indexed.clone(), &cell);
-            let adjacent = make(exact.clone(), &neighbour);
-            let native = OldMachineTerm::read_named(exact.clone(), Box::new(cell.clone()), kind);
-            let other_kind =
-                OldMachineTerm::read_named(exact, Box::new(cell.clone()), LoadKind::Int32);
-            let alternative = OldMachineTerm::read_named(indexed, Box::new(cell.clone()), kind);
+            let alternate = make(indexed, &cell);
+            let adjacent = make(exact, &neighbour);
             let before = KernelTermExport::float_export_count();
             let same = FloatOperandView::Shared(&selected);
-            let old = FloatOperandView::Native(format, &native);
-            assert!(same_float_operand(same, old));
-            assert!(same_float_operand(old, same));
-            assert!(!same_float_operand(
-                FloatOperandView::Shared(&adjacent),
-                old
-            ));
+            assert!(same_float_operand(same, same));
             assert!(!same_float_operand(
                 same,
-                FloatOperandView::Native(format, &other_kind)
+                FloatOperandView::Shared(&adjacent)
             ));
-            assert_eq!(
-                float_operand_equal_after_payload_check(same, FloatOperandView::Shared(&alternate)),
-                bitvector_equal(&native, &alternative),
-            );
+            // Both read points select the same version of the cell.
+            assert!(float_operand_equal_after_payload_check(
+                same,
+                FloatOperandView::Shared(&alternate)
+            ));
 
             let finite = finite_float_requirement(format, selected.clone()).unwrap();
             let equal = |right: &KernelTerm| {
@@ -5335,30 +4991,20 @@ mod tests {
             }
 
             let view = FloatOperandView::Shared(&first);
-            let old = view.written_operand().unwrap();
-            assert_eq!(charged_float_payload(view), bitvector_payload(old));
-            assert!(float_operand_equal_after_payload_check(
-                FloatOperandView::Native(format, old),
-                view,
-            ));
+            assert_eq!(charged_float_payload(view), Some(3));
+            assert!(float_operand_equal_after_payload_check(view, view));
         }
     }
 
     #[test]
     fn finite_float_replay_requires_the_exact_bounded_operand_and_polarity() {
         use crate::kernel::{
-            KernelTerm, KernelTermImport, KernelType, StoredConditionTerm, Variable,
-            VerificationSession,
+            KernelTerm, KernelType, StoredConditionTerm, Variable, VerificationSession,
         };
         let _session = VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let value = KernelTermImport::for_exact_field_inputs().float(
-                format,
-                &OldMachineTerm::PureFunctionApplication {
-                    name: "finite_float_operand".into(),
-                    arguments: vec![OldMachineTerm::var(Variable(895019))],
-                },
-            );
+            let value =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(895019));
             let other =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(895020));
             let finite =
@@ -5409,14 +5055,18 @@ mod tests {
     #[test]
     fn shared_pointer_certificate_identity_preserves_payload_and_hash() {
         use crate::kernel::{
-            KernelTerm, KernelTermExport, MachineOperandView as V, SharedMachineIntegerTerm as S,
+            KernelTerm, KernelTermExport, KernelType, ProgramType, SharedMachineIntegerTerm as S,
             VerificationSession,
         };
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(crate::kernel::Variable(1081201));
-        let mut native = x.clone();
-        let mut root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, V::Old(&x));
+        let mut root = KernelTerm::variable(
+            KernelType::Program(ProgramType::Int32),
+            crate::kernel::Variable(1081201),
+        );
+        // Each level doubles the written occurrences and adds its sum.
+        let mut occurrences = 1usize;
         for depth in 0..9 {
+            let expected = (occurrences <= MAX_TERM_PAYLOAD).then_some(occurrences);
             let index = S::from_shared(MachineIntegerType::Int32, root.clone()).unwrap();
             let pointer = Address::new(
                 AddressBase::ExternalArgument,
@@ -5425,29 +5075,19 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 pointer_index_payload(index.operand_view()),
-                bitvector_payload(&native),
+                expected,
                 "depth {depth}"
             );
-            if bitvector_payload(&native).is_some() {
-                assert_eq!(
-                    word_view::hash_index(Word(index.operand_view())),
-                    word_view::hash_index(Word(V::Old(&native)))
-                );
-            }
+            assert!(word_view::hash_index(Word(index.operand_view())).is_some());
             let equal = address_offset_equal(&pointer.offset, &pointer.offset);
-            assert_eq!(equal, bitvector_payload(&native).is_some());
+            assert_eq!(equal, expected.is_some());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Add,
                 [root.clone(), root],
             );
-            native = OldMachineTerm::written_binary(
-                MachineIntegerType::Int32,
-                MachineBinaryOp::Add,
-                native.clone(),
-                native,
-            );
+            occurrences = 2 * occurrences + 1;
         }
     }
 
@@ -5491,12 +5131,6 @@ mod tests {
         assert!(!other.has_cached_machine_leaf());
         assert!(!kind.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-
-        let written = read.written_scalar(LoadKind::Int32);
-        assert_eq!(
-            word_view::hash_index(Word(View::Old(&written))),
-            Some(selected_key)
-        );
     }
 
     #[test]
@@ -5550,19 +5184,13 @@ mod tests {
             View::Shared(&wide)
         ));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-
-        let written = read.written_scalar(LoadKind::Int32);
-        assert!(pointer_index_equal(
-            View::Shared(&selected),
-            View::Old(&written)
-        ));
     }
 
     fn adapted_signed_definedness_operands(
         proposition: &Proposition,
     ) -> Option<(
         SignedDefinedWidth,
-        [std::borrow::Cow<'_, OldMachineTerm>; 2],
+        [crate::kernel::SharedMachineIntegerTerm; 2],
         bool,
     )> {
         let Proposition::ConditionIs(condition, false) = proposition else {
@@ -5579,30 +5207,31 @@ mod tests {
             OverflowOperation::Subtract => true,
             _ => return None,
         };
-        Some((
-            width,
-            operands.map(|operand| operand.written_predicate_operand()),
-            subtract,
-        ))
+        let [Some(left), Some(right)] = operands.map(|operand| operand.try_retain(format)) else {
+            return None;
+        };
+        Some((width, [left, right], subtract))
     }
 
     #[test]
     fn signed_domain_keeps_shared_operands_in_written_order() {
         use crate::kernel::{
-            KernelTermExport, KernelTermImport, MachineOperandView, StoredConditionTerm, Variable,
+            KernelTerm, KernelTermExport, KernelType, MachineOperandView, ProgramType,
+            StoredConditionTerm, Variable,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let term = OldMachineTerm::add(
-            OldMachineTerm::var(Variable(986307)),
-            OldMachineTerm::constant(2),
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(986307));
+        let left = KernelTerm::machine_binary_folded(
+            format,
+            MachineBinaryOp::Add,
+            [
+                MachineOperandView::Shared(&variable),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(2)),
+            ],
         );
-        let left = KernelTermImport::default()
-            .machine_arithmetic(format, &term)
-            .unwrap();
-        let right = KernelTermImport::default()
-            .machine_arithmetic(format, &OldMachineTerm::constant(9))
-            .unwrap();
+        let right = KernelTerm::int32_literal(9);
         let sides = [&left, &right].map(MachineOperandView::Shared);
         let condition =
             StoredConditionTerm::written_overflow(format, OverflowOperation::Subtract, sides);
@@ -5641,19 +5270,24 @@ mod tests {
                 OverflowOperation::Multiply,
                 OverflowOperation::Divide,
             ] {
-                use crate::kernel::{MachineOperandView, StoredConditionTerm};
-                let left = OldMachineTerm::var(crate::kernel::Variable(986302));
+                use crate::kernel::{
+                    KernelTerm, KernelType, MachineOperandView, StoredConditionTerm,
+                };
+                let left = KernelTerm::variable(
+                    KernelType::Program(format.program_type()),
+                    crate::kernel::Variable(986302),
+                );
                 let right = match format {
                     MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-                        OldMachineTerm::int64_constant(1)
+                        KernelTerm::machine_word(MachineIntegerType::Int64, 1)
                     }
-                    _ => OldMachineTerm::constant(1),
+                    _ => KernelTerm::int32_literal(1),
                 };
                 let written = Proposition::condition_is(
                     StoredConditionTerm::written_overflow(
                         format,
                         op,
-                        [&left, &right].map(MachineOperandView::Old),
+                        [&left, &right].map(MachineOperandView::Shared),
                     ),
                     false,
                 );
@@ -5689,13 +5323,7 @@ mod tests {
                             SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
                         };
                         for (operand, expected) in operands.iter().zip(expected_operands) {
-                            assert!(
-                                operand.operand_view().retain(ty)
-                                    == crate::kernel::SharedMachineIntegerTerm::intern(
-                                        ty,
-                                        expected.into_owned()
-                                    )
-                            );
+                            assert!(operand.operand_view().retain(ty) == expected);
                         }
                     }
                 }
@@ -5705,18 +5333,16 @@ mod tests {
 
     #[test]
     fn constant_bound_views_preserve_native_comparison_polarity() {
-        use crate::kernel::{MachineOperandView, Variable};
+        use crate::kernel::{KernelTerm, KernelType, MachineOperandView, Variable};
+        let _session = crate::kernel::VerificationSession::enter();
         for (format, width) in [
             (MachineIntegerType::Int32, SignedDefinedWidth::Int32),
             (MachineIntegerType::Int64, SignedDefinedWidth::Int64),
         ] {
-            let term = OldMachineTerm::var(Variable(982601));
-            for constant in [-5, 0, 7] {
-                let literal = if format == MachineIntegerType::Int32 {
-                    OldMachineTerm::constant(constant as u32)
-                } else {
-                    OldMachineTerm::int64_constant(constant)
-                };
+            let term =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982601));
+            for constant in [-5i64, 0, 7] {
+                let literal = KernelTerm::machine_word(format, constant as u128);
                 for relation in [
                     CompareRelation::Equal,
                     CompareRelation::LessThan,
@@ -5732,10 +5358,10 @@ mod tests {
                                 (term.clone(), literal.clone())
                             };
                             let premise = Proposition::condition_is(
-                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                crate::kernel::StoredConditionTerm::written_machine_comparison(
                                     format,
                                     relation,
-                                    [&left, &right],
+                                    [&left, &right].map(MachineOperandView::Shared),
                                 ),
                                 truth,
                             );
@@ -5761,7 +5387,7 @@ mod tests {
                                 signed_constant_bound_on_view(
                                     width,
                                     &premise,
-                                    MachineOperandView::Old(&term)
+                                    MachineOperandView::Shared(&term)
                                 ),
                                 expected
                             );
@@ -5774,60 +5400,67 @@ mod tests {
 
     #[test]
     fn cast_term_identity_keeps_formats_and_operand_identity() {
-        use crate::kernel::{IntegerTerm, MachineIntegerConstant, MachineIntegerType, Variable};
-        let native_cast = |source, destination, variable| OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(OldMachineTerm::var(Variable(variable))),
-            from: source,
-            to: destination,
+        use crate::kernel::{KernelTerm, KernelType, MachineIntegerType, Variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let same = |left: &KernelTerm, right: &KernelTerm| {
+            operand_identity::equal(View::Shared(left), View::Shared(right))
         };
-        let cast = native_cast(
+        let cast = |source: MachineIntegerType, destination, variable| {
+            KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(
+                    KernelType::Program(source.program_type()),
+                    Variable(variable),
+                ),
+            )
+        };
+        let widened = cast(
             MachineIntegerType::Int32,
             MachineIntegerType::Int64,
             891_001,
         );
-        assert!(bitvector_equal(&cast, &cast.clone()));
+        assert!(same(&widened, &widened.clone()));
         for other in [
-            native_cast(
+            cast(
                 MachineIntegerType::UInt32,
                 MachineIntegerType::Int64,
                 891_001,
             ),
-            native_cast(
+            cast(
                 MachineIntegerType::Int32,
                 MachineIntegerType::UInt64,
                 891_001,
             ),
-            native_cast(
+            cast(
                 MachineIntegerType::Int32,
                 MachineIntegerType::Int64,
                 891_002,
             ),
         ] {
-            assert!(!bitvector_equal(&cast, &other));
+            assert!(!same(&widened, &other));
         }
-        let observed = |destination, variable| OldMachineTerm::IntegerToMachine {
-            value: IntegerTerm::Variable(Variable(variable)).into(),
-            destination,
+        let observed = |destination, variable| {
+            KernelTerm::integer_to_machine(
+                destination,
+                KernelTerm::variable(KernelType::Integer, Variable(variable)),
+            )
+            .unwrap()
         };
-        let cast = observed(MachineIntegerType::Int64, 891_003);
-        assert!(bitvector_equal(&cast, &cast.clone()));
-        assert!(!bitvector_equal(
-            &cast,
+        let converted = observed(MachineIntegerType::Int64, 891_003);
+        assert!(same(&converted, &converted.clone()));
+        assert!(!same(
+            &converted,
             &observed(MachineIntegerType::UInt64, 891_003)
         ));
-        assert!(!bitvector_equal(
-            &cast,
+        assert!(!same(
+            &converted,
             &observed(MachineIntegerType::Int64, 891_004)
         ));
-        let constant = |value| {
-            OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_integer(MachineIntegerType::Int128.format(), &value)
-                    .unwrap(),
-            )
-        };
-        assert!(bitvector_equal(&constant(1.into()), &constant(1.into())));
-        assert!(!bitvector_equal(&constant(1.into()), &constant(2.into())));
+        let constant = |value| KernelTerm::machine_word(MachineIntegerType::Int128, value);
+        assert!(same(&constant(1), &constant(1)));
+        assert!(!same(&constant(1), &constant(2)));
     }
 
     fn pointer(offset: AddressOffset) -> Address {
@@ -5866,25 +5499,32 @@ mod tests {
     }
 
     fn measured_tagged_form(pointer_depth: usize, tag_depth: usize) -> (bool, usize, usize) {
-        let address = OldMachineTerm::IntegerAddress(
-            Box::new(deep_pointer(pointer_depth)),
+        let format = MachineIntegerType::UInt64;
+        let variable = |id: u64| {
+            crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                crate::kernel::Variable(id),
+            )
+        };
+        let mut tagged = crate::kernel::KernelTerm::numeric_address_term(
+            format,
+            &deep_pointer(pointer_depth),
             crate::kernel::AddressObjectClass::NONE,
         );
-        let variable = OldMachineTerm::var(crate::kernel::Variable(394));
-        let mut tagged = address;
         for index in 0..tag_depth {
-            tagged = OldMachineTerm::written_binary(
-                MachineIntegerType::UInt64,
+            tagged = crate::kernel::KernelTerm::machine_binary_shared(
+                format,
                 MachineBinaryOp::Add,
-                tagged,
-                OldMachineTerm::var(crate::kernel::Variable((400 + index) as u64)),
+                [tagged, variable((400 + index) as u64)],
             );
         }
+        let variable = variable(394);
         let alignments = AlignmentIndex::new(&[]).expect("empty alignment index");
         let (form, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let variable = Word(View::Shared(&variable));
             tagged_form(
-                (&variable).into(),
-                ((&variable).into(), (&tagged).into()),
+                variable,
+                (variable, Word(View::Shared(&tagged))),
                 &alignments,
             )
         });
@@ -5897,17 +5537,24 @@ mod tests {
 
     #[test]
     fn pointer_scalar_bounds_do_not_admit_native_width_operations() {
-        let wide = OldMachineTerm::written_binary(
+        use crate::kernel::{KernelTerm, KernelType, ProgramType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let wide = KernelTerm::machine_binary_shared(
             MachineIntegerType::UInt64,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(crate::kernel::Variable(1)),
-            OldMachineTerm::uint64_constant(1),
+            [
+                KernelTerm::variable(
+                    KernelType::Program(ProgramType::UInt64),
+                    crate::kernel::Variable(1),
+                ),
+                KernelTerm::machine_word(MachineIntegerType::UInt64, 1),
+            ],
         );
         let bound = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&wide, &OldMachineTerm::constant(i32::MAX as u32)],
+                [&wide, &KernelTerm::int32_literal(i32::MAX as u32)].map(View::Shared),
             ),
             true,
         );
@@ -5916,13 +5563,16 @@ mod tests {
 
     #[test]
     fn pointer_scalar_bounds_read_written_order_without_exporting_the_predicate() {
-        use crate::kernel::{MachineOperandView, StoredConditionTerm, Variable};
+        use crate::kernel::{
+            KernelTerm, KernelType, MachineOperandView, ProgramType, StoredConditionTerm, Variable,
+        };
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::var(Variable(188_549));
+        let value =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(188_549));
         let condition = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterThan,
-            [&value, &OldMachineTerm::constant(7)].map(MachineOperandView::Old),
+            [&value, &KernelTerm::int32_literal(7)].map(MachineOperandView::Shared),
         );
         let bound = Proposition::condition_is(condition, true);
         let exports = crate::kernel::KernelTermExport::machine_export_count();
@@ -5932,15 +5582,7 @@ mod tests {
             exports
         );
         assert_eq!(
-            bounds.get(&ScalarStorageKey::native(&value)),
-            Some(&(8, SIGNED_MAX))
-        );
-        let shared = crate::kernel::KernelTermImport::for_exact_field_inputs()
-            .machine(MachineIntegerType::Int32, &value);
-        assert_eq!(
-            scalar_bounds(&[&bound])
-                .unwrap()
-                .get(&shared.scalar_storage_key()),
+            bounds.get(&value.scalar_storage_key()),
             Some(&(8, SIGNED_MAX))
         );
     }
@@ -5966,15 +5608,11 @@ mod tests {
         };
         let value = binary(MachineBinaryOp::Add, variable.clone(), literal(5));
         let limit = binary(MachineBinaryOp::Add, literal(7), literal(3));
-        let native_value = KernelTermExport::machine(&value).expect("compatibility control");
-        let native_limit = KernelTermExport::machine(&limit).expect("compatibility control");
-        assert_eq!(native_limit.uint64_as_const(), Some(10));
+        let key = value.scalar_storage_key();
         let exports = KernelTermExport::machine_export_count();
         let premise = bound(value, limit);
         assert_eq!(
-            unsigned64_bounds(&[&premise])
-                .unwrap()
-                .get(&ScalarStorageKey::native(&native_value)),
+            unsigned64_bounds(&[&premise]).unwrap().get(&key),
             Some(&(0, 9)),
         );
         let unsupported = binary(MachineBinaryOp::BitwiseXor, variable.clone(), literal(1));
@@ -6055,42 +5693,57 @@ mod tests {
     }
 
     #[test]
-    fn retained_masked_read_equation_checks_native_pointer_goal() {
-        use crate::kernel::MachineOperandView;
+    fn retained_masked_read_equation_checks_pointer_goal() {
+        use crate::kernel::{KernelMemoryRead, KernelTerm, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
         let next = pointer(AddressOffset::constant(0));
-        let address = OldMachineTerm::integer_address(next.clone());
-        let raw = OldMachineTerm::read_named(
+        let address = KernelTerm::numeric_address_term(
+            format,
+            &next,
+            crate::kernel::AddressObjectClass::NONE,
+        );
+        let raw = KernelMemoryRead::at(
             crate::kernel::ProgramPoint::at(
                 &(crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new())),
             ),
-            Box::new(next.clone()),
-            crate::kernel::LoadKind::Bits64,
-        );
-        let tagged = OldMachineTerm::uint64_add(
-            address.clone(),
-            OldMachineTerm::uint64_bitwise_and(raw.clone(), OldMachineTerm::uint64_constant(1)),
-        );
-        let roots = [&raw, &tagged].map(|word| {
-            crate::kernel::KernelTerm::retained_machine_operand(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(word),
+            &next,
+        )
+        .scalar_operand(format, crate::kernel::LoadKind::Bits64);
+        let folded = |op, left: &KernelTerm, right: &KernelTerm| {
+            KernelTerm::machine_binary_folded(
+                format,
+                op,
+                [
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                ],
             )
-        });
+        };
+        let tag = folded(
+            MachineBinaryOp::BitwiseAnd,
+            &raw,
+            &KernelTerm::machine_word(format, 1),
+        );
+        let tagged = folded(MachineBinaryOp::Add, &address, &tag);
         let relation = Proposition::condition_is(
             crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                MachineIntegerType::UInt64,
+                format,
                 CompareRelation::Equal,
-                roots.each_ref().map(MachineOperandView::Shared),
+                [&raw, &tagged].map(MachineOperandView::Shared),
             ),
             true,
         );
         let alignment =
             Proposition::condition_is(StoredConditionTerm::pointer_aligned(next, 8), true);
+        let masked = folded(
+            MachineBinaryOp::BitwiseAnd,
+            &raw,
+            &KernelTerm::machine_word(format, u128::from(!1u64)),
+        );
         let goal = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::uint64_equal(
-                address,
-                OldMachineTerm::uint64_bitwise_and(raw, OldMachineTerm::uint64_constant(!1)),
+            StoredConditionTerm::word64_equal_views(
+                [&address, &masked].map(MachineOperandView::Shared),
             ),
             true,
         );
@@ -6102,29 +5755,34 @@ mod tests {
 
     #[test]
     fn tagged_word_tag_arena_stays_linear_for_deep_symbolic_chains() {
+        use crate::kernel::{KernelTerm, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let variable = |id| {
+            KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                crate::kernel::Variable(id),
+            )
+        };
         let alignments = AlignmentIndex::new(&[]).expect("empty alignment index");
         let mut previous = 0;
         for depth in [4, 16, 64, 256, 1024] {
-            let address = OldMachineTerm::IntegerAddress(
-                Box::new(pointer(AddressOffset::constant(0))),
+            let mut tagged = KernelTerm::numeric_address_term(
+                format,
+                &pointer(AddressOffset::constant(0)),
                 crate::kernel::AddressObjectClass::NONE,
             );
-            let variable = OldMachineTerm::var(crate::kernel::Variable(294));
-            let mut tagged = address;
             for index in 0..depth {
-                tagged = OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
+                tagged = KernelTerm::machine_binary_shared(
+                    format,
                     MachineBinaryOp::Add,
-                    tagged,
-                    OldMachineTerm::var(crate::kernel::Variable(300 + index)),
+                    [tagged, variable(300 + index)],
                 );
             }
-            let form = tagged_form(
-                (&variable).into(),
-                ((&variable).into(), (&tagged).into()),
-                &alignments,
-            )
-            .expect("the relation should provide a tagged form");
+            let source = variable(294);
+            let source = Word(View::Shared(&source));
+            let form = tagged_form(source, (source, Word(View::Shared(&tagged))), &alignments)
+                .expect("the relation should provide a tagged form");
             let nodes = tagged_tag_nodes(&form.tag);
             assert_eq!(nodes, depth as usize);
             assert!(nodes >= previous);
@@ -6172,30 +5830,49 @@ mod unsigned_widening_tests {
 
     #[test]
     fn widened_operand_identity_preserves_leaf_and_conversion_identity() {
-        let value = OldMachineTerm::var(Variable(994_101));
-        let widened =
-            OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(value.clone()));
-        assert!(bitvector_equal(&widened, &widened));
-        assert!(!bitvector_equal(
-            &widened,
-            &OldMachineTerm::legacy_cast(
+        use crate::kernel::{KernelTerm, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let narrow = MachineIntegerType::UInt32;
+        let variable =
+            |id| KernelTerm::variable(KernelType::Program(narrow.program_type()), Variable(id));
+        let cast = |encoding, source, destination, operand| {
+            KernelTerm::machine_cast_shared(encoding, source, destination, operand)
+        };
+        let widen = |operand| {
+            cast(
                 MachineCastSpelling::UInt64From32,
-                Box::new(OldMachineTerm::var(Variable(994_102)))
+                narrow,
+                MachineIntegerType::UInt64,
+                operand,
             )
-        ));
-        assert!(!bitvector_equal(
+        };
+        let same = |left: &KernelTerm, right: &KernelTerm| {
+            operand_identity::equal(View::Shared(left), View::Shared(right))
+        };
+        let value = variable(994_101);
+        let widened = widen(value.clone());
+        assert!(same(&widened, &widened));
+        assert!(!same(&widened, &widen(variable(994_102))));
+        assert!(!same(
             &widened,
-            &OldMachineTerm::legacy_cast(
+            &cast(
                 MachineCastSpelling::Int64FromUInt32,
-                Box::new(value.clone())
+                narrow,
+                MachineIntegerType::Int64,
+                value.clone()
             )
         ));
-        assert!(!bitvector_equal(&widened, &value));
+        assert!(!same(&widened, &value));
         let mut deep = value;
-        for _ in 0..MAX_TERM_PAYLOAD {
-            deep = OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(deep));
+        for _ in 0..MAX_TERM_PAYLOAD / 2 {
+            deep = cast(
+                MachineCastSpelling::UInt32From64,
+                MachineIntegerType::UInt64,
+                narrow,
+                widen(deep),
+            );
         }
-        assert!(!bitvector_equal(&deep, &deep));
+        assert!(!same(&deep, &deep));
     }
 }
 

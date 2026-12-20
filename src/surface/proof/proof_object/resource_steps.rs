@@ -122,56 +122,6 @@ impl<'a> Proof<'a> {
         self.apply_execution_population_member_exchange(resource, source, create)
     }
 
-    /// Ordinary wrappers transfer existing children; they do not create or
-    /// destroy a member by exposing its private memory body.
-    fn is_authority_transfer_wrapper(&self, resource: &ResourceClause) -> bool {
-        let ResourceClause::Declared { name, .. } = resource else {
-            return false;
-        };
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return false;
-        };
-        let Some(execution) = self.execution() else {
-            return false;
-        };
-        let (state, result) = match self.focused_obligation() {
-            Some(Obligation::FunctionOutcome(goal)) => {
-                (&*goal.data.core.state, Some(&goal.data.core.result))
-            }
-            _ => (&*execution.core.state, None),
-        };
-        let selected = if let Some(result) = result {
-            lower_resource_clause_at_state_with_result(
-                resource,
-                context.parameter_binding(),
-                state,
-                result,
-            )
-        } else {
-            lower_resource_clause_at_state(resource, context.parameter_binding(), state)
-        };
-        if selected.is_ok_and(|selected| state.tracks_authority_member(&selected)) {
-            return false;
-        }
-        let Some(definition) = context.resource_environment.get(name) else {
-            return false;
-        };
-        let Some(body) = definition.composite_body() else {
-            return false;
-        };
-        definition.resource_parameters().is_empty()
-            && definition.fields().is_empty()
-            && body.children.is_empty()
-            && body.matched.is_none()
-            && body.condition.is_none()
-            && body.facts.is_empty()
-            && body.witnesses.is_empty()
-            && !body.contains.is_empty()
-            && body.contains.iter().all(|child| {
-                matches!(child, ResourceClause::Declared { name, .. } if name != "authority")
-            })
-    }
-
     fn apply_execution_population_member_exchange(
         &self,
         resource: &ResourceClause,
@@ -241,9 +191,9 @@ impl<'a> Proof<'a> {
                     clause,
                     context.parameter_binding(),
                     before,
-                    (!goal.data.core.is_exceptional)
-                        .then_some(FixedStateResult::Retained(&goal.data.core.result)),
+                    normal_outcome_result(goal),
                     before_facts.assumptions(),
+                    Some(context.spec_definitions),
                 )
             } else {
                 lower_resource_clause_at_state(clause, context.parameter_binding(), before)
@@ -292,15 +242,30 @@ impl<'a> Proof<'a> {
                     )
                     .ok()
                     .and_then(|substitutions| {
-                        body.contains.iter().find_map(|clause| {
-                            let clause =
-                                instantiate_resource_clause(clause, &substitutions).ok()?;
-                            let fact = lower(&clause).ok()?;
-                            (!before
-                                .resources()
-                                .satisfies_fact(&fact, before_facts.assumptions()))
-                            .then(|| describe_resource_clause(&clause))
-                        })
+                        // The children are the compiled body's at the
+                        // selected member; the written clause only spells
+                        // the first one not held.
+                        let children = crate::kernel::lower_composite_resource_contained(
+                            selected.resource(),
+                            context.function.composite_resource_definitions(),
+                            before,
+                            before_facts.assumptions(),
+                        )
+                        .ok()?;
+                        body.contains
+                            .iter()
+                            .zip(children)
+                            .find_map(|(clause, fact)| {
+                                (!before
+                                    .resources()
+                                    .satisfies_fact(&fact, before_facts.assumptions()))
+                                .then(|| {
+                                    instantiate_resource_clause(clause, &substitutions)
+                                        .map(|clause| describe_resource_clause(&clause))
+                                        .ok()
+                                })
+                                .flatten()
+                            })
                     });
                     if let Some(missing) = missing {
                         return self
@@ -424,14 +389,14 @@ impl<'a> Proof<'a> {
             ))
         };
         let obligation = if let Obligation::FunctionOutcome(goal) = &original.obligation {
-            let result = (!goal.data.core.is_exceptional)
-                .then_some(FixedStateResult::Retained(&goal.data.core.result));
+            let result = normal_outcome_result(goal);
             let view = crate::surface::lowering::lower_resource_clause_at_state_with_assumptions(
                 resource,
                 context.parameter_binding(),
                 &goal.data.core.state,
                 result,
                 facts.assumptions(),
+                Some(context.spec_definitions),
             )?;
             let after = execution
                 .core
@@ -488,34 +453,63 @@ impl<'a> Proof<'a> {
                 "population authority `{operation}` requires a C execution proof"
             )));
         };
-        self.require_execution_frontier("population authority exchange")?;
+        let original = self.focused_branch().ok_or_else(|| {
+            self.step_error("population authority exchange requires an open goal")
+        })?;
         let mut execution = self
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("population authority exchange lost its C state"))?;
-        if execution.core.frontier.is_at_function_exit() {
-            return Err(self.step_error(format!(
-                "population authority `{operation}` must run before function exit"
-            )));
-        }
-        let before_facts = self.facts().clone();
-        let selected = lower_resource_clause_at_state(
-            resource,
-            context.parameter_binding(),
-            execution.core.reached_state(),
-        )?;
-        let after_state = execution
-            .core
-            .record_population_authority_rewrite(&before_facts, &selected, establish)
-            .map_err(|message| self.step_error(message))?;
-        execution.core.state = after_state.into();
-        let branch = self
-            .focused_branch()
-            .expect("population authority exchange requires an open goal")
-            .with_state(BranchState {
-                facts: before_facts,
+        let facts = self.facts();
+        let obligation = if let Obligation::FunctionOutcome(goal) = &original.obligation {
+            if establish {
+                return Err(
+                    self.step_error("population authority `create` must run before function exit")
+                );
+            }
+            let selected =
+                crate::surface::lowering::lower_resource_clause_at_state_with_assumptions(
+                    resource,
+                    context.parameter_binding(),
+                    &goal.data.core.state,
+                    normal_outcome_result(goal),
+                    facts.assumptions(),
+                    Some(context.spec_definitions),
+                )?;
+            let after = execution
+                .core
+                .record_return_authority_retirement(
+                    goal.path_index,
+                    &goal.data.core,
+                    facts,
+                    &selected,
+                )
+                .map_err(|message| self.step_error(message))?;
+            let mut goal = goal.clone();
+            Arc::make_mut(&mut goal.data).core.state = after.clone().into();
+            execution.core.state = after.into();
+            Obligation::FunctionOutcome(goal)
+        } else {
+            self.require_execution_frontier("population authority exchange")?;
+            let selected = lower_resource_clause_at_state(
+                resource,
+                context.parameter_binding(),
+                execution.core.reached_state(),
+            )?;
+            execution.core.state = execution
+                .core
+                .record_population_authority_rewrite(facts, &selected, establish)
+                .map_err(|message| self.step_error(message))?
+                .into();
+            original.obligation.clone()
+        };
+        let branch = OpenBranch::new(
+            obligation,
+            BranchState {
+                facts: facts.clone(),
                 execution: Some(Arc::new(execution)),
-            });
+            },
+        );
         Ok(CheckedFocusedTransition {
             locals: self.state().locals().clone(),
             branch: Some(branch),
@@ -603,13 +597,15 @@ impl<'a> Proof<'a> {
             // arguments, so `fold(cell_at(id), ...)` names the pointer a
             // `have` goal raising `id` does.
             let resource = &self.substitute_fixed_state_locals_in_resource_arguments(resource)?;
+            let result = outcome.and_then(normal_outcome_result);
             let lowered = lower_resource_clause_at_current_locals_with_entry_and_assumptions(
                 resource,
                 context.parameter_binding(),
                 pre_state,
                 before,
-                outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result)),
+                result,
                 self.facts().assumptions(),
+                context.spec_definitions,
             )?;
             let ResourceFact::Own(Resource::Composite { name, arguments }, _) = lowered else {
                 return Err(self.step_error(format!(
@@ -657,7 +653,7 @@ impl<'a> Proof<'a> {
                         .with_parameters(context.parameter_binding()),
                     pre_state,
                     before,
-                    None,
+                    result,
                     &execution.presentation.recorded_states,
                     context.spec_definitions,
                 )
@@ -827,7 +823,6 @@ impl<'a> Proof<'a> {
                 self.facts(),
                 instance,
                 selected_children.clone(),
-                execution.presentation.refuting_exit_match_arm,
                 lifecycle,
             )
         }
@@ -910,6 +905,20 @@ impl<'a> Proof<'a> {
             ) = (&refusal, &declaration)
             {
                 summary.push_str(&format!(": `{declaration}`"));
+            }
+            // The kernel names the child the step left out; the step's
+            // syntax for giving it is spelled here.
+            if let crate::kernel::ResourceRewriteRefusal::NamedChildUnselected {
+                tactic,
+                child,
+                ..
+            } = &refusal
+            {
+                summary.push_str(&if *tactic == "unfold" {
+                    format!(": `let {{ {child}: name }} = unfold(...)`")
+                } else {
+                    format!(": `{{ {child}: name }}`")
+                });
             }
             // The instantiated fact the fold could not establish is the
             // refused step's goal, reported on the standard `goal:` line.
@@ -1529,83 +1538,23 @@ impl<'a> Proof<'a> {
         Ok(locals)
     }
 
-    pub(in crate::surface::proof) fn named_range_fold_candidates(
+    /// Plan one of the two fold identities for a call already revealed by
+    /// close(). The certificate uses ordinary library applications only.
+    pub(in crate::surface::proof) fn plan_range_fold_law(
         &self,
         application: &ClickFunctionApplication,
-    ) -> Vec<TheoremApplication> {
+        index: &crate::kernel::IntegerRangeFoldIndex,
+        last: bool,
+    ) -> Result<Option<Vec<ProofStep>>, ClickError> {
+        let ClickFunctionApplication { name, arguments } = application;
         let definitions = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
             ProofContext::FixedState(context) => context.spec_definitions,
             ProofContext::Execution(context) => context.spec_definitions,
         };
         let Some(definition) = definitions.functions.get(&application.name) else {
-            return Vec::new();
-        };
-        let make = |law: &str, arguments: Vec<SyntaxTerm>| TheoremApplication {
-            name: format!("integer_range_fold_{law}"),
-            arguments: vec![SyntaxTerm::Call {
-                name: application.name.clone(),
-                arguments,
-            }],
-        };
-        let mut candidates = vec![make("empty", application.arguments.clone())];
-        if let Ok(position) = self.function_range_fold_endpoint_position(definition)
-            && position < application.arguments.len()
-        {
-            let mut arguments = application.arguments.clone();
-            let one = SyntaxTerm::IntegerLiteral("1".into());
-            let int32_one = crate::kernel::program_expression::int32_literal(1);
-            let uint64_one = crate::kernel::program_expression::uint64_literal(1);
-            let signed_one = SyntaxTerm::ProgramExpression(int32_one.clone());
-            let unsigned_one = SyntaxTerm::ProgramExpression(uint64_one.clone());
-            // Match the kernel's predecessor normalization so the written
-            // `integer_range_fold_append` argument and the recorded surface
-            // spelling agree with the normalized predecessor fact on cold replay.
-            arguments[position] = match &arguments[position] {
-                SyntaxTerm::Add(original, offset)
-                    if **offset == one || **offset == signed_one || **offset == unsigned_one =>
-                {
-                    original.as_ref().clone()
-                }
-                SyntaxTerm::ProgramExpression(ProgramExpression::Add(original, offset))
-                    if **offset == int32_one || **offset == uint64_one =>
-                {
-                    SyntaxTerm::ProgramExpression(original.as_ref().clone())
-                }
-                endpoint => SyntaxTerm::Subtract(Box::new(endpoint.clone()), Box::new(one)),
-            };
-            candidates.push(make("append", arguments));
-        }
-        candidates
-    }
-
-    pub(in crate::surface::proof) fn named_range_fold_steps(
-        &self,
-        application: &TheoremApplication,
-    ) -> Result<Option<Vec<ProofStep>>, ClickError> {
-        let append = match application.name.as_str() {
-            "integer_range_fold_empty" => false,
-            "integer_range_fold_append" => true,
-            _ => return Ok(None),
-        };
-        let [SyntaxTerm::Call { name, arguments }] = application.arguments.as_slice() else {
             return Ok(None);
         };
-        let definitions = match self.context.as_ref() {
-            ProofContext::Pure(context) => context.spec_definitions,
-            ProofContext::FixedState(context) => context.spec_definitions,
-            ProofContext::Execution(context) => context.spec_definitions,
-        };
-        let Some(definition) = definitions.functions.get(name) else {
-            return Ok(None);
-        };
-        if arguments.len() != definition.parameters().len() {
-            return Err(self.step_error(format!(
-                "function `{name}` expects {} argument(s), got {}",
-                definition.parameters().len(),
-                arguments.len()
-            )));
-        }
         let body = definition.body().ok_or_else(|| {
             self.step_error(format!("range-fold laws require a definition for `{name}`"))
         })?;
@@ -1623,59 +1572,86 @@ impl<'a> Proof<'a> {
         let fold = substitute_contract_expression(body, &substitutions)
             .and_then(|body| lambdas::reduce_head_fully(&body).map(|body| body.into_owned()))
             .map_err(|error| self.step_error(error))?;
-        if !matches!(fold, SyntaxTerm::RangeFold { .. }) {
-            return Err(self.step_error(format!(
-                "range-fold laws require an Integer range-fold definition for `{name}`"
-            )));
-        }
-
-        let mut whole_arguments = arguments.clone();
-        if append {
-            let position = self.function_range_fold_endpoint_position(definition)?;
-            let endpoint = &mut whole_arguments[position];
-            let one = SyntaxTerm::IntegerLiteral("1".to_string());
-            let unsigned_one =
-                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1));
-            *endpoint = match &*endpoint {
-                SyntaxTerm::Subtract(original, offset)
-                    if **offset == one || **offset == unsigned_one =>
-                {
-                    original.as_ref().clone()
-                }
-                endpoint => SyntaxTerm::Add(Box::new(endpoint.clone()), Box::new(one)),
-            };
-        }
-        let reveal = |arguments| {
-            ProofStep::Reveal(SyntaxProposition::PredicateCall {
-                name: name.clone(),
-                arguments,
-            })
+        let (prefix, item_type, one) = match index {
+            crate::kernel::IntegerRangeFoldIndex::Int32 { .. } => (
+                "int32",
+                ClickType::Program(InterfaceType::Int32),
+                SyntaxTerm::IntegerLiteral("1".into()),
+            ),
+            crate::kernel::IntegerRangeFoldIndex::UInt64 { .. } => (
+                "uint64",
+                ClickType::Program(InterfaceType::UInt64(LongRank::Long)),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1)),
+            ),
+            crate::kernel::IntegerRangeFoldIndex::Integer { .. } => (
+                "integer",
+                ClickType::Integer,
+                SyntaxTerm::IntegerLiteral("1".into()),
+            ),
         };
-        let mut steps = vec![reveal(arguments.clone())];
-        if append {
-            steps.push(reveal(whole_arguments.clone()));
+        let SyntaxTerm::RangeFold {
+            start,
+            end,
+            initial,
+            accumulator,
+            item,
+            body,
+        } = &fold
+        else {
+            return Ok(None);
+        };
+        // Range lowering promotes nonnegative int32 literals when the other
+        // endpoint is uint64. Preserve that type outside the range syntax.
+        let bound = |term: &SyntaxTerm| {
+            if matches!(index, crate::kernel::IntegerRangeFoldIndex::UInt64 { .. })
+                && let SyntaxTerm::IntegerLiteral(text) = term
+                && let Ok(value) = text.parse::<u64>()
+                && value <= i32::MAX as u64
+            {
+                return SyntaxTerm::ProgramExpression(
+                    crate::kernel::program_expression::uint64_literal(value),
+                );
+            }
+            term.clone()
+        };
+        let step = lambdas::range_fold_step(&fold)
+            .cloned()
+            .unwrap_or_else(|| SyntaxTerm::Lambda {
+                parameters: vec![
+                    (accumulator.clone(), ClickType::Integer),
+                    (item.clone(), item_type),
+                ],
+                result: ClickType::Integer,
+                body: body.clone(),
+            });
+        let mut steps = Vec::new();
+        let mut prefix_call = application.clone();
+        if last {
+            let Ok(position) = self.function_range_fold_endpoint_position(definition) else {
+                return Ok(None);
+            };
+            let endpoint = &mut prefix_call.arguments[position];
+            *endpoint = match &*endpoint {
+                SyntaxTerm::Add(original, offset) if **offset == one => original.as_ref().clone(),
+                endpoint => SyntaxTerm::Subtract(Box::new(endpoint.clone()), Box::new(one)),
+            };
+            steps.push(ProofStep::Reveal(SyntaxProposition::PredicateCall {
+                name: name.clone(),
+                arguments: prefix_call.arguments.clone(),
+            }));
         }
+        let law = if last { "last" } else { "empty" };
         steps.push(ProofStep::ApplyTheorem(TheoremApplication {
-            name: application.name.clone(),
-            arguments: vec![crate::surface::lowering::pure_function_result_value(
-                definition, fold,
-            )],
+            name: format!("click::fold::{prefix}_{law}"),
+            arguments: vec![bound(start), bound(end), *initial.clone(), step],
         }));
-        let conclusion = self
-            .named_range_fold_equation_surface(
-                &ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: whole_arguments,
-                },
-                &ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                },
-                definition,
-                append,
-            )?
-            .ok_or_else(|| self.step_error("range-fold law has no source equation"))?;
+        let Some(conclusion) =
+            self.named_range_fold_equation_surface(application, &prefix_call, definition, last)?
+        else {
+            return Ok(None);
+        };
         steps.push(ProofStep::Have {
+            name: None,
             proposition: conclusion,
             proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact])?),
         });
@@ -2329,7 +2305,13 @@ impl<'a> Proof<'a> {
             let Some((MachineIntegerType::Int32, word)) = value.written_machine() else {
                 return Err(self.step_error(format!("`{name}` slot index must be int32")));
             };
-            let index = word.written_predicate_operand().into_owned();
+            let index = crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::Int32,
+                crate::kernel::KernelTerm::retained_machine_operand(
+                    MachineIntegerType::Int32,
+                    word,
+                ),
+            );
             if unfold {
                 crate::kernel::IteratedStep::UnfoldSlot { template, index }
             } else {
@@ -2368,19 +2350,74 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(super) fn restore_iterated_scope(
+    /// A loop return is printed inside its original arm. Its explicit
+    /// contract proof follows restoration, so spell the selected element
+    /// at the return state, even if its source index has since changed.
+    pub(in crate::surface::proof) fn iteration_return_fold(
+        &self,
+        resource: &OpenTarget,
+        restoration: &OpenResourceRestoration,
+    ) -> Result<Option<ProofTactic>, ClickError> {
+        use crate::kernel::IteratedStep;
+        Ok(match (resource, restoration) {
+            (
+                _,
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body: true,
+                },
+            ) => None,
+            (OpenTarget::Composite(resource), _) => {
+                Some(ProofTactic::FoldResource(resource.clone()))
+            }
+            (OpenTarget::Iterated(target), OpenResourceRestoration::Iterated(step)) => {
+                let mut target = target.clone();
+                if let IteratedStep::FoldSlot { index, .. } = step.as_ref() {
+                    let view = self.outcome_fixed_state_view().ok_or_else(|| {
+                        self.step_error("the returned slot requires a checked function outcome")
+                    })?;
+                    let _names = self.requirement_binder_name_scope();
+                    let _points = surface_synthesis::SynthesisRecordedPointsScope::enter(
+                        view.fixed_state.recorded_states,
+                    );
+                    let site = surface_synthesis::RaisingSite {
+                        parameter_binding: view.parameter_binding,
+                        entry: Some(view.fixed_state.pre_state),
+                        state: view.fixed_state.state,
+                        names: &BTreeMap::new(),
+                    };
+                    target.index =
+                        Some(site.machine_operand(index.operand_view()).ok_or_else(|| {
+                            self.step_error(
+                                "cannot raise the selected slot index at the iteration return",
+                            )
+                        })?);
+                }
+                Some(ProofTactic::Iterated(IteratedTactic::Fold(target)))
+            }
+            _ => unreachable!("with records its selected restoration"),
+        })
+    }
+
+    pub(in crate::surface::proof) fn holds_iterated_scope(
         &self,
         step: &crate::kernel::IteratedStep,
-    ) -> Result<Self, ClickError> {
+    ) -> bool {
         let state = match self.focused_obligation() {
             Some(Obligation::FunctionOutcome(goal)) => Some(&*goal.data.core.state),
             _ => self
                 .execution()
                 .map(|execution| execution.core.reached_state()),
         };
-        if state.is_some_and(|state| {
+        state.is_some_and(|state| {
             crate::kernel::iterated_scope_is_restored(state, step, self.facts().assumptions())
-        }) {
+        })
+    }
+
+    pub(super) fn restore_iterated_scope(
+        &self,
+        step: &crate::kernel::IteratedStep,
+    ) -> Result<Self, ClickError> {
+        if self.holds_iterated_scope(step) {
             return Ok(self.clone());
         }
         let transition =
@@ -2451,7 +2488,7 @@ impl<'a> Proof<'a> {
             child: ResourceSubject::Emp,
         };
         let Proposition::ResourceContains { parent, .. } =
-            self.lower_surface_proposition_direct(&descriptor, "observation operand")?
+            self.lower_surface_proposition(&descriptor, "observation operand")?
         else {
             return Err(self.step_error("observation operand has unresolved span requirements"));
         };
@@ -2485,6 +2522,7 @@ impl<'a> Proof<'a> {
             view.fixed_state.state,
             view.fixed_state.result,
             self.facts().assumptions(),
+            view.spec_definitions,
         )?;
         let range = required
             .memory_range()
@@ -2899,6 +2937,7 @@ impl<'a> Proof<'a> {
             state,
             view.fixed_state.result,
             assumptions,
+            view.spec_definitions,
         )?;
         let Resource::Composite { arguments, .. } = requested.resource() else {
             return Ok(None);
@@ -2910,10 +2949,10 @@ impl<'a> Proof<'a> {
             instance.resource_arguments() == references
                 && instance
                     .arguments()
-                    .iter()
-                    .zip(arguments.iter())
+                    .roots()
+                    .zip(arguments.roots())
                     .all(|(held, asked)| {
-                        crate::kernel::resource_field_values_proven_equal(held, asked, assumptions)
+                        crate::kernel::resource_field_roots_proven_equal(held, asked, assumptions)
                     })
         });
         let Some(instance) = matching.next() else {
@@ -2963,6 +3002,42 @@ impl<'a> Proof<'a> {
         };
         self.apply_instance_rewrite(&binding, &named, true, Some(instance), witness_names, false)
             .map(Some)
+    }
+
+    pub(super) fn record_checked_unfold(
+        &self,
+        execution: &mut ExecutionProofState,
+        context: &ExecutionProofContext<'_>,
+        before_facts: &PureFactStore,
+        checked: &crate::surface::proof::resources::CheckedResourceUnfold,
+        tactic: &str,
+    ) -> Result<(), ClickError> {
+        let successor = if let Some(opening) = &checked.opening {
+            execution.core.record_resource_opening(
+                context.function,
+                context.arguments,
+                before_facts,
+                opening,
+                checked.state.resources(),
+                &checked.facts,
+            )
+        } else {
+            execution.core.record_resource_rewrite(
+                context.function,
+                context.arguments,
+                before_facts,
+                &checked.selected,
+                &checked.state,
+                &checked.facts,
+            )
+        }
+        .map_err(|message| {
+            self.step_error(format!(
+                "kernel rejected checked resource `{tactic}`: {message}"
+            ))
+        })?;
+        execution.core.state = successor.into();
+        Ok(())
     }
 
     pub(super) fn apply_execution_resource_unfold(
@@ -3041,32 +3116,8 @@ impl<'a> Proof<'a> {
                 .iter()
                 .map(|(slot, value)| (slot.as_str(), value)),
         )?;
-        let successor = if let Some(opening) = &checked.opening {
-            execution.core.record_resource_opening(
-                context.function,
-                context.arguments,
-                &before_facts,
-                opening,
-                checked.state.resources(),
-                &checked.facts,
-            )
-        } else {
-            execution.core.record_resource_rewrite(
-                context.function,
-                context.arguments,
-                &before_facts,
-                &checked.selected,
-                &checked.state,
-                &checked.facts,
-            )
-        }
-        .map_err(|message| {
-            self.step_error(format!(
-                "kernel rejected checked resource `unfold`: {message}"
-            ))
-        })?;
+        self.record_checked_unfold(&mut execution, context, &before_facts, &checked, "unfold")?;
         execution.presentation.resource_unfolded = true;
-        execution.core.state = successor.into();
         let branch = self
             .focused_branch()
             .expect("resource unfold requires an open goal")
@@ -3111,6 +3162,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 None,
                 self.facts().assumptions(),
+                context.spec_definitions,
             )?;
         let Resource::Composite {
             arguments: values, ..
@@ -3352,11 +3404,11 @@ impl<'a> Proof<'a> {
         let checked = unfold_composite_resource_for_proof_with_access(
             context.resource_environment,
             Some((context.function, &before)),
-            &resource,
+            resource,
             source_resource,
             context.parameter_binding(),
             (*before).clone(),
-            Some(FixedStateResult::Retained(&goal.data.core.result)),
+            normal_outcome_result(goal),
             self.facts().clone(),
             &mut data.surface_propositions,
             context.spec_definitions,
@@ -3423,8 +3475,8 @@ impl<'a> Proof<'a> {
     }
 
     /// Applies one source-ordered composite fold to the focused branch's typed outcome.
-    /// The result/state state and persistent fact root advance together in
-    /// the returned Proof successor; no caller-owned outcome is mutated.
+    /// The successor advances the resource state and facts together,
+    /// preserving the outcome kind and value.
     pub(super) fn apply_outcome_resource_fold(
         &self,
         resource: &ResourceClause,
@@ -3443,7 +3495,6 @@ impl<'a> Proof<'a> {
                 ResourceBodyClosure::Initialize
             },
             true,
-            false,
         )
     }
 
@@ -3454,7 +3505,6 @@ impl<'a> Proof<'a> {
         resource: &OpenTarget,
         restoration: &OpenResourceRestoration,
         contract_resources_established: bool,
-        opened_at_return: bool,
     ) -> Result<Self, ClickError> {
         let (resource, preserve_exposed_body) = match (resource, restoration) {
             (_, OpenResourceRestoration::Iterated(step)) => {
@@ -3477,7 +3527,6 @@ impl<'a> Proof<'a> {
                 preserve_exposed_body: *preserve_exposed_body,
             },
             !contract_resources_established,
-            opened_at_return,
         )?;
         let successor = Self {
             site: self.site.clone(),
@@ -3493,7 +3542,6 @@ impl<'a> Proof<'a> {
         resource: &ResourceClause,
         closure: ResourceBodyClosure,
         retain_return_exchange: bool,
-        restore_return_exchange: bool,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("outcome resource `fold` requires an execution proof"));
@@ -3510,10 +3558,7 @@ impl<'a> Proof<'a> {
             .core
             .frontier
             .execution_start_state(&execution.core.state);
-        let outcome = FunctionOutcome::Return {
-            value: goal.data.core.result.clone(),
-            state: Box::new((*goal.data.core.state).clone()),
-        };
+        let outcome = self.focused_outcome_state()?;
         let family_reaches_population = self.family_reaches_population(resource);
         let checked = fold_composite_resource_on_outcome_for_proof(
             context.resource_environment,
@@ -3529,44 +3574,16 @@ impl<'a> Proof<'a> {
             closure,
             family_reaches_population,
         )?;
-        let FunctionOutcome::Return { value, state } = checked.outcome else {
-            unreachable!("folding a return outcome preserves its outcome kind")
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            checked.outcome
+        else {
+            unreachable!("folding preserves the completed outcome")
         };
-        // Ordinary macro folds keep their final contract-definition law.
-        // Authority wrappers and guarded ownership need an execution exchange.
-        // Named outputs also require the exact published frontier after an
-        // ordinary refold, including a static wrapper with no guarded body.
-        // Contracts with only ordinary outputs retain their definition law.
-        let operational_exchange = match checked.selected.resource() {
-            Resource::Composite { name, .. } => context
-                .function
-                .composite_resource_definition(name)
-                .is_some_and(|definition| {
-                    definition.contains().iter().any(|spec| {
-                        matches!(
-                            spec.term(),
-                            crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                                | crate::kernel::ResourceTerm::Iterated(_)
-                        )
-                    })
-                }),
-            _ => false,
-        };
-        // The checked contract transition has its own resource evidence and
-        // may bind outputs to their interface identities. A later scope close
-        // still checks its body law, but does not exchange that final contract
-        // presentation against the earlier C-body publication.
-        if retain_return_exchange
-            && *state != *goal.data.core.state
-            && (restore_return_exchange
-                || operational_exchange
-                || context
-                    .function
-                    .resource_ensures()
-                    .iter()
-                    .any(|spec| spec.is_instance())
-                || (self.is_authority_transfer_wrapper(resource) && family_reaches_population))
-        {
+        // Before contract resource transfer, a later step can consume
+        // the exact occurrences produced here, even for a static wrapper.
+        // After transfer the contract owns that evidence and only the
+        // scope's closing law remains to check.
+        if retain_return_exchange && *state != *goal.data.core.state {
             let viewed = ResourceFact::View(checked.selected.resource().clone());
             let selected = if state
                 .resources()
@@ -3607,7 +3624,6 @@ impl<'a> Proof<'a> {
             );
         }
         let mut data = (*goal.data).clone();
-        data.core.result = value;
         data.core.state = (*state).into();
         let mut updated = goal.clone();
         updated.data = Arc::new(data);
@@ -3752,10 +3768,10 @@ fn bound_function_body(
             arguments.iter().map(|(parameter, _)| *parameter),
         ),
     )?;
-    while select_arms {
-        let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &selected else {
+    while let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &selected {
+        if !select_arms {
             break;
-        };
+        }
         crate::instrumentation::record_deterministic_work(1);
         let known = lets
             .iter()
@@ -3778,9 +3794,7 @@ fn bound_function_body(
         };
         let field_types =
             crate::surface::lowering::algebraic_kernel_type(functions, algebraic_type)?
-                .variants
-                .iter()
-                .find(|candidate| candidate.name == *variant)
+                .variant(variant)
                 .map(|candidate| {
                     candidate
                         .fields

@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Splits the proof on `split`, the variants of the enum a Rust `match`
     /// selects among, and runs each arm to function exit: the proof `match`
     /// a sidecar would write, each arm running to function exit. Arms the facts
@@ -22,15 +22,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 );
             }
         };
-        let prepared = search_input.prepare_execution_match(false, tactic_index)?;
+        let prepared = search_input.prepare_execution_match(tactic_index)?;
         let marker = prepared.checkpoint();
         let plan = prepared.plan_execution_match(split)?;
-        let live = plan.live_cases();
+        let cases = (0..split.arms.len()).collect::<Vec<_>>();
         let mut certificates = vec![None; split.arms.len()];
         let Some(proof) = Self::execute_enum_match_group(
             &prepared,
             &plan,
-            &live,
+            &cases,
             &mut certificates,
             enclosing,
             retried_requirements,
@@ -93,7 +93,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let index = *index;
         let entered = search_input.enter_execution_match_arm(plan, index)?;
         let marker = entered.checkpoint();
-        let Some(proof) = crate::kernel::search::ProofSearch::try_focused_execute_to_exit_within(
+        let Some(proof) = crate::surface::proof::ProofSearch::try_focused_execute_to_exit_within(
             &(entered),
             enclosing.to_vec(),
             retried_requirements,
@@ -157,7 +157,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             while proof.is_at_region_boundary() {
                 if proof
                     .execution()
-                    .is_some_and(|execution| execution.core.evidence_completed)
+                    .is_some_and(|execution| execution.core.evidence_completed())
                 {
                     return Ok(None);
                 }
@@ -248,7 +248,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 proof = next;
                 continue;
             }
-            if let Some(next) = crate::kernel::search::ProofSearch::try_smart_statement_step(
+            if let Some(next) = crate::surface::proof::ProofSearch::try_smart_statement_step(
                 &(proof),
                 ProofStep::Step,
                 retried_requirements,

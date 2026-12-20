@@ -29,7 +29,7 @@ pub(super) enum LocalTerminationInput {
 
 /// Inputs with no enclosing ordinary body owner. Only this adapter prepares
 /// legacy source-loop coverage; completed bodies never pass through it.
-pub(crate) struct IndependentTerminationInputs<'a> {
+pub struct IndependentTerminationInputs<'a> {
     pub rules: &'a [VerifiedFunctionRule],
     pub bodies: &'a [&'a ProgramFunction],
 }

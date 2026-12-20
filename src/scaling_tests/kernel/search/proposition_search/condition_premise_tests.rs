@@ -3,7 +3,8 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms as roots;
+
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
@@ -41,7 +42,7 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
     let mut samples = Vec::new();
     for size in [4, 8, 16, 32] {
         let mut terms = (0..size)
-            .map(|index| term(40_000 + (size * 100 + index) as u64))
+            .map(|index| roots::int32_variable(40_000 + (size * 100 + index) as u64))
             .collect::<Vec<_>>();
         while terms.len() > 1 {
             terms = terms
@@ -50,7 +51,7 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
                     if pair.len() == 1 {
                         pair[0].clone()
                     } else {
-                        binary_node!(Int32, Add, pair[0].clone(), pair[1].clone())
+                        roots::int32_add(pair[0].clone(), pair[1].clone())
                     }
                 })
                 .collect();
@@ -62,7 +63,7 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
             crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&sum, &OldMachineTerm::constant(0)].map(crate::kernel::MachineOperandView::Old),
+                [&sum, &roots::int32_literal(0)].map(crate::kernel::MachineOperandView::Shared),
             );
         let ((context, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -108,19 +109,21 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
         let (mut context, goal) = chain(8, 0);
         let memory = intern_memory(SymbolicMemory::new().with_block("other", size as u32 * 4));
         for index in 0..size {
-            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &term(20_000 + index as u64),
-                    &OldMachineTerm::read_named(
+                    crate::kernel::MachineOperandView::Shared(&roots::int32_variable(
+                        20_000 + index as u64,
+                    )),
+                    crate::kernel::MachineOperandView::Shared(&roots::read_word(
                         ProgramPoint::at(&memory),
                         Box::new(Address::new(
                             "other".into(),
                             AddressOffset::constant(index as i64 * 4),
                         )),
                         crate::kernel::LoadKind::Int32,
-                    ),
+                    )),
                 ],
             );
             context = context.assume_condition_field(condition, true);
@@ -148,16 +151,16 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
             branch_work, warm,
             "scalar insertion must share the completed state index"
         );
-        let extra = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let extra = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &term(90_000),
-                &OldMachineTerm::read_named(
+                crate::kernel::MachineOperandView::Shared(&roots::int32_variable(90_000)),
+                crate::kernel::MachineOperandView::Shared(&roots::read_word(
                     ProgramPoint::at(&memory),
                     Box::new(Address::new("other".into(), AddressOffset::constant(0))),
                     crate::kernel::LoadKind::Int32,
-                ),
+                )),
             ],
         );
         let extended = scalar_branch.assume_condition_field(extra, true);
@@ -238,10 +241,7 @@ fn connected_condition_selection_scales_linearly_in_chain_and_context() {
             complete.push(total);
         }
         if !grow_chain {
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 complete.iter().all(|work| *work == complete[0]),
                 "{complete:?}"
@@ -265,7 +265,7 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
         let pointer = |index| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(term(index), 4),
+                crate::kernel::test_terms::scale_int32(term(index), 4),
             )
         };
         let source = Proposition::MemoryLoadable {
@@ -285,10 +285,15 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
                 wide: false,
             });
             context = context.assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&term(10_000 + index), &1000.into()],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_variable(
+                            10_000 + index,
+                        )),
+                        crate::kernel::MachineOperandView::Shared(&roots::int32_literal(1000)),
+                    ],
                 ),
                 true,
             );
@@ -321,49 +326,33 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
     for size in [4, 16, 64] {
         let memory = intern_memory(SymbolicMemory::new().with_block("buffer", 4096));
         let mut context = PureFactContext::new();
+        use crate::kernel::test_terms::{
+            int32_add, int32_literal, int32_read, int32_var, name_integer_read, root_condition,
+        };
         let mut reads = Vec::new();
         for index in 0..size {
-            let read = OldMachineTerm::read_named(
+            let read = int32_read(
                 ProgramPoint::at(&memory),
-                Box::new(Address::new(
-                    "buffer".into(),
-                    AddressOffset::constant(index * 4),
-                )),
-                LoadKind::Int32,
+                Address::new("buffer".into(), AddressOffset::constant(index * 4)),
             );
-            let (variable, load) = load_variable_for_term(&read).unwrap();
+            let (variable, load) = name_integer_read(&read);
+            let name = int32_var(variable);
             context = context.assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    [&OldMachineTerm::var(variable), &load],
-                ),
+                root_condition::int32_equal(name.clone(), load.clone()),
                 true,
             );
-            reads.push((variable, load));
+            reads.push((name, load));
         }
-        // An equation between different reads is useful, even when its left
-        // operand is a reserved load name. It must remain a candidate.
         let alias = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&OldMachineTerm::var(reads[0].0), &reads[1].1.clone()],
-            ),
+            root_condition::int32_equal(reads[0].0.clone(), reads[1].1.clone()),
             true,
         );
         context = context.assume_proposition(alias.clone());
-        let sum = reads.iter().fold(0.into(), |sum, (variable, _)| {
-            binary_node!(Int32, Add, sum, OldMachineTerm::var(*variable),)
+        let sum = reads.iter().fold(int32_literal(0), |sum, (name, _)| {
+            int32_add(sum, name.clone())
         });
-        let goal = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&sum, &7.into()],
-            ),
-            true,
-        );
+        let goal =
+            Proposition::condition_is(root_condition::int32_equal(sum, int32_literal(7)), true);
         let ((equalities, premises), work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 (

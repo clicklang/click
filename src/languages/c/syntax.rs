@@ -5,6 +5,7 @@ use crate::kernel::{
     StaticBindingMetadata, StaticBindingOwner,
 };
 use crate::languages::interface::record_value_type;
+use crate::languages::interface::{array_shape_element_count, row_major_index_path};
 
 pub use crate::languages::interface::{
     CallbackInterface, CallbackParameter, ImportedFunction, ImportedParameter, InterfaceType,
@@ -155,6 +156,45 @@ struct StaticAddress {
     bounds: Option<crate::kernel::SubobjectBounds>,
 }
 
+impl StaticAddress {
+    fn into_pointer_value(self, declared_type: InterfaceType) -> crate::kernel::ProgramValue {
+        crate::kernel::ProgramValue::Pointer(
+            crate::kernel::Pointer::new(self.pointer, declared_type.to_kernel_type())
+                .with_bounds(self.bounds),
+        )
+    }
+}
+
+/// Parsing resolves only the type and qualification. Linking also keeps the
+/// resolved address so the initializer can use it without a second lookup.
+fn checked_static_pointer_initializer<T>(
+    declared_type: InterfaceType,
+    declared_pointee_constant: bool,
+    initializer: &CExpression,
+    resolve: impl FnOnce(&CExpression) -> Option<(InterfaceType, bool, T)>,
+) -> Result<Option<T>, String> {
+    let target = match initializer {
+        CExpression::Int32Literal(0) => return Ok(None),
+        CExpression::AddressOf(target) => resolve(target),
+        _ => None,
+    };
+    let Some((target_type, target_is_constant, resolved)) = target else {
+        return Err("static pointer initializers currently support only null or the address of a declared object or subobject".into());
+    };
+    let expected_type = target_type.ptr();
+    if expected_type != declared_type {
+        return Err(format!(
+            "address initializer has type `{expected_type:?}`, but `{declared_type:?}` is required"
+        ));
+    }
+    if target_is_constant && !declared_pointee_constant {
+        return Err(String::from(
+            "cannot discard const qualification from a pointer initializer",
+        ));
+    }
+    Ok(Some(resolved))
+}
+
 /// One string literal occurrence, with static storage and a source identity.
 /// `bytes` includes the required terminating NUL byte.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -293,7 +333,7 @@ impl CGlobal {
 
     /// This global with its pointer initializer's address resolved by its
     /// defining translation unit.
-    pub(crate) fn with_resolved_address(mut self, address: crate::kernel::ProgramValue) -> Self {
+    pub fn with_resolved_address(mut self, address: crate::kernel::ProgramValue) -> Self {
         self.resolved_address = Some(address);
         self
     }
@@ -315,7 +355,7 @@ impl CGlobal {
     }
 
     /// An external declaration eligible to link with a const library value.
-    pub(crate) fn can_supply_library_value(&self) -> bool {
+    pub fn can_supply_library_value(&self) -> bool {
         self.is_constant()
             && !self.is_file_static()
             && !self.is_defined()
@@ -323,20 +363,20 @@ impl CGlobal {
             && !self.pointee_is_volatile()
     }
 
-    pub(crate) fn with_library_value(mut self, value: crate::kernel::ProgramValue) -> Self {
+    pub fn with_library_value(mut self, value: crate::kernel::ProgramValue) -> Self {
         self.library_value = Some(value);
         self
     }
 
-    pub(crate) fn is_library_value(&self) -> bool {
+    pub fn is_library_value(&self) -> bool {
         self.library_value.is_some()
     }
 
-    pub(crate) fn is_hosted_stdout(&self) -> bool {
+    pub fn is_hosted_stdout(&self) -> bool {
         self.hosted_stdout
     }
 
-    pub(crate) fn library_value(&self) -> Option<&crate::kernel::ProgramValue> {
+    pub fn library_value(&self) -> Option<&crate::kernel::ProgramValue> {
         self.library_value.as_ref()
     }
 
@@ -348,7 +388,7 @@ impl CGlobal {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -527,7 +567,7 @@ impl CGlobalArray {
     }
 
     /// This array as lowered by its defining translation unit.
-    pub(crate) fn with_resolved(mut self, resolved: crate::kernel::GlobalArray) -> Self {
+    pub fn with_resolved(mut self, resolved: crate::kernel::GlobalArray) -> Self {
         self.resolved = Some(resolved);
         self
     }
@@ -541,7 +581,7 @@ impl CGlobalArray {
         self.row_type.without_array_bounds()
     }
 
-    pub(crate) fn row_type(&self) -> InterfaceType {
+    pub fn row_type(&self) -> InterfaceType {
         self.row_type
     }
 
@@ -550,7 +590,7 @@ impl CGlobalArray {
             .expect("incomplete external array has no source-level length")
     }
 
-    pub(crate) fn array_length(&self) -> Option<u32> {
+    pub fn array_length(&self) -> Option<u32> {
         self.complete_c_type()?
             .flat_array_parts()
             .map(|(_, length)| length)
@@ -570,7 +610,7 @@ impl CGlobalArray {
         self.outer_bound.is_none()
     }
 
-    pub(crate) fn complete_c_type(&self) -> Option<InterfaceType> {
+    pub fn complete_c_type(&self) -> Option<InterfaceType> {
         Some(self.row_type.array(self.outer_bound?))
     }
 
@@ -586,7 +626,7 @@ impl CGlobalArray {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -638,7 +678,6 @@ impl CGlobalArray {
 pub struct CGlobalAggregate {
     name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     initializer: Option<Vec<CAggregateInitializer>>,
     defined: bool,
@@ -655,7 +694,6 @@ pub struct CGlobalAggregate {
 pub struct CGlobalAggregateArray {
     name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     length: Option<u32>,
     initializer: Option<Vec<CAggregateInitializer>>,
@@ -664,11 +702,18 @@ pub struct CGlobalAggregateArray {
     constant: bool,
 }
 
+// Static C objects use their declaration's nominal type, including when
+// an array's outer bound is completed by a later declaration.
+fn declared_struct_tag(layout: &RecordLayout) -> &'static str {
+    record_value_type(layout)
+        .struct_name()
+        .expect("C struct storage has a struct layout")
+}
+
 impl CGlobalAggregateArray {
     fn declaration(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         length: Option<u32>,
         file_static: bool,
@@ -676,7 +721,6 @@ impl CGlobalAggregateArray {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             length,
             initializer: None,
@@ -689,7 +733,6 @@ impl CGlobalAggregateArray {
     fn definition(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         length: u32,
         initializer: Vec<CAggregateInitializer>,
@@ -698,7 +741,6 @@ impl CGlobalAggregateArray {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             length: Some(length),
             initializer: Some(initializer),
@@ -717,7 +759,7 @@ impl CGlobalAggregateArray {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn layout(&self) -> &RecordLayout {
@@ -729,7 +771,7 @@ impl CGlobalAggregateArray {
             .expect("incomplete external aggregate array has no source-level length")
     }
 
-    pub(crate) fn array_length(&self) -> Option<u32> {
+    pub fn array_length(&self) -> Option<u32> {
         self.length
     }
 
@@ -743,7 +785,7 @@ impl CGlobalAggregateArray {
     }
 
     pub(crate) fn complete_c_type(&self) -> Option<InterfaceType> {
-        Some(InterfaceType::struct_type(&self.struct_name).array(self.length?))
+        Some(record_value_type(&self.layout).array(self.length?))
     }
 
     pub fn is_defined(&self) -> bool {
@@ -759,7 +801,7 @@ impl CGlobalAggregateArray {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -802,12 +844,7 @@ impl CGlobalAggregateArray {
                 initializers,
             )
             .with_constant(self.is_constant())
-            .with_declared_class(
-                self.layout
-                    .class
-                    .clone()
-                    .map(crate::kernel::effective_type::CAccessClass::Struct),
-            ),
+            .with_declared_class(self.layout.declared_class()),
         )
     }
 }
@@ -816,14 +853,12 @@ impl CGlobalAggregate {
     fn declaration(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         file_static: bool,
     ) -> Self {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             initializer: None,
             defined: false,
@@ -836,7 +871,6 @@ impl CGlobalAggregate {
     fn definition(
         name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         initializer: Vec<CAggregateInitializer>,
         file_static: bool,
@@ -844,7 +878,6 @@ impl CGlobalAggregate {
         Self {
             name,
             kernel_name,
-            struct_name,
             layout,
             initializer: Some(initializer),
             defined: true,
@@ -863,7 +896,7 @@ impl CGlobalAggregate {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn layout(&self) -> &RecordLayout {
@@ -883,7 +916,7 @@ impl CGlobalAggregate {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -923,12 +956,7 @@ impl CGlobalAggregate {
                 initializers,
             )
             .with_constant(self.is_constant())
-            .with_declared_class(
-                self.layout
-                    .class
-                    .clone()
-                    .map(crate::kernel::effective_type::CAccessClass::Struct),
-            )
+            .with_declared_class(self.layout.declared_class())
         })
     }
 }
@@ -950,7 +978,7 @@ fn supports_local_array_initializer(interface_type: InterfaceType) -> bool {
 }
 
 fn array_type_for_element(element_type: InterfaceType, length: u32) -> Option<InterfaceType> {
-    (is_arithmetic_type(element_type) || element_type.is_object_pointer())
+    (element_type.is_c_arithmetic() || element_type.is_object_pointer())
         .then(|| element_type.array(length))
 }
 
@@ -989,7 +1017,7 @@ fn kernel_stored_literal_value(
         | InterfaceType::UInt32
         | InterfaceType::Char(_) => {
             let format = MachineIntegerType::from_program_type(interface_type.to_kernel_type())?;
-            let bits = u128::from(initializer_integer_bits(initializer)?) & format.format().mask();
+            let bits = u128::from(initializer_integer_bits(initializer)?) & format.mask();
             KernelTerm::written_machine_literal(format, bits)
         }
         InterfaceType::Int64(_) | InterfaceType::UInt64(_) => {
@@ -1048,18 +1076,7 @@ fn kernel_aggregate_initializer_value(
             )),
             _ => None,
         },
-        InterfaceType::Int8 => kernel_integer_literal_value(interface_type, initializer),
-        InterfaceType::Int16
-        | InterfaceType::Bool
-        | InterfaceType::Int32
-        | InterfaceType::Char(_)
-        | InterfaceType::UInt8
-        | InterfaceType::UInt16
-        | InterfaceType::UInt32
-        | InterfaceType::Int64(_)
-        | InterfaceType::UInt64(_)
-        | InterfaceType::Float32
-        | InterfaceType::Float64 => kernel_integer_literal_value(interface_type, initializer),
+        ty if ty.is_c_arithmetic() => kernel_integer_literal_value(interface_type, initializer),
         _ => None,
     }
 }
@@ -1417,7 +1434,7 @@ pub struct CZeroFill {
     stride: u32,
     count: u32,
     cells: std::sync::Arc<[(u32, InterfaceType, bool, CExpression)]>,
-    pub(crate) written_elements: std::sync::Arc<[(u32, CExpression)]>,
+    pub written_elements: std::sync::Arc<[(u32, CExpression)]>,
 }
 
 impl CZeroFill {
@@ -1612,7 +1629,6 @@ fn zero_initializer(interface_type: InterfaceType) -> CExpression {
 pub struct CStaticAggregate {
     source_name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     initializer: Vec<CAggregateInitializer>,
     constant: bool,
@@ -1625,7 +1641,6 @@ pub struct CStaticAggregate {
 pub struct CStaticAggregateArray {
     source_name: String,
     kernel_name: BindingName,
-    struct_name: String,
     layout: RecordLayout,
     length: u32,
     initializer: Vec<CAggregateInitializer>,
@@ -1636,7 +1651,6 @@ impl CStaticAggregateArray {
     fn new(
         source_name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         length: u32,
         initializer: Vec<CAggregateInitializer>,
@@ -1644,7 +1658,6 @@ impl CStaticAggregateArray {
         Self {
             source_name,
             kernel_name,
-            struct_name,
             layout,
             length,
             initializer,
@@ -1661,7 +1674,7 @@ impl CStaticAggregateArray {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn length(&self) -> u32 {
@@ -1669,7 +1682,7 @@ impl CStaticAggregateArray {
     }
 
     pub fn interface_type(&self) -> InterfaceType {
-        InterfaceType::struct_type(&self.struct_name).array(self.length)
+        record_value_type(&self.layout).array(self.length)
     }
 
     pub fn initializer(&self) -> &[CAggregateInitializer] {
@@ -1705,14 +1718,12 @@ impl CStaticAggregate {
     fn new(
         source_name: String,
         kernel_name: BindingName,
-        struct_name: String,
         layout: RecordLayout,
         initializer: Vec<CAggregateInitializer>,
     ) -> Self {
         Self {
             source_name,
             kernel_name,
-            struct_name,
             layout,
             initializer,
             constant: false,
@@ -1728,7 +1739,7 @@ impl CStaticAggregate {
     }
 
     pub fn struct_name(&self) -> &str {
-        &self.struct_name
+        declared_struct_tag(&self.layout)
     }
 
     pub fn layout(&self) -> &RecordLayout {
@@ -1992,30 +2003,6 @@ impl CAbi {
     }
 }
 
-pub(crate) fn is_integer_type(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Bool
-            | InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-            | InterfaceType::Char(_)
-    )
-}
-
-fn is_arithmetic_type(interface_type: InterfaceType) -> bool {
-    is_integer_type(interface_type)
-        || matches!(
-            interface_type,
-            InterfaceType::Float32 | InterfaceType::Float64
-        )
-}
-
 fn is_unsupported_concurrency_builtin(name: &str) -> bool {
     name.starts_with("__atomic_")
         || name.starts_with("__sync_")
@@ -2049,7 +2036,7 @@ fn usual_arithmetic_conversion_type(
     left: InterfaceType,
     right: InterfaceType,
 ) -> Option<InterfaceType> {
-    if !is_arithmetic_type(left) || !is_arithmetic_type(right) {
+    if !left.is_c_arithmetic() || !right.is_c_arithmetic() {
         return None;
     }
     if left == InterfaceType::Float64 || right == InterfaceType::Float64 {
@@ -2203,7 +2190,7 @@ pub struct CStatementSite {
 }
 
 /// Persistent lexical declaration index captured at a C loop head.
-pub(crate) type CSourceBindings = imbl::OrdMap<String, (usize, BindingName)>;
+pub type CSourceBindings = imbl::OrdMap<String, (usize, BindingName)>;
 
 /// The longest statement excerpt a site keeps, in characters.
 const SITE_TEXT_LIMIT: usize = 100;
@@ -2272,12 +2259,12 @@ impl std::fmt::Debug for CSite {
 }
 
 impl CStatementSite {
-    pub(crate) fn source_bindings(&self) -> Option<&CSourceBindings> {
+    pub fn source_bindings(&self) -> Option<&CSourceBindings> {
         self.source_bindings.as_deref()
     }
 
     /// The declarations visible where this statement starts; see the field.
-    pub(crate) fn scope(&self) -> Option<&CSourceBindings> {
+    pub fn scope(&self) -> Option<&CSourceBindings> {
         self.scope.as_ref()
     }
 
@@ -2285,7 +2272,7 @@ impl CStatementSite {
     /// the one visible both where the statement starts and where it ends.
     /// `None` when the statement itself declares `name`, or a scope is not
     /// recorded.
-    pub(crate) fn declaration_throughout(&self, name: &str) -> Option<&BindingName> {
+    pub fn declaration_throughout(&self, name: &str) -> Option<&BindingName> {
         let (start_order, start) = self.scope.as_ref()?.get(name)?;
         let (end_order, end) = self.end_scope.as_ref()?.get(name)?;
         (start_order == end_order && start == end).then_some(start)
@@ -2573,6 +2560,51 @@ pub enum CFloatClassification {
     Nan,
 }
 
+impl CFloatClassification {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Finite => "isfinite",
+            Self::Infinite => "isinf",
+            Self::Zero => "iszero",
+            Self::Subnormal => "issubnormal",
+            Self::Nan => "isnan",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "isfinite" => Self::Finite,
+            "isinf" => Self::Infinite,
+            "iszero" => Self::Zero,
+            "issubnormal" => Self::Subnormal,
+            "isnan" => Self::Nan,
+            _ => return None,
+        })
+    }
+
+    pub fn from_kernel(classification: crate::kernel::FloatClassification) -> Self {
+        use crate::kernel::FloatClassification as K;
+        match classification {
+            K::Finite => Self::Finite,
+            K::Infinite => Self::Infinite,
+            K::Zero => Self::Zero,
+            K::Subnormal => Self::Subnormal,
+            K::Nan => Self::Nan,
+        }
+    }
+
+    pub fn to_kernel(self) -> crate::kernel::FloatClassification {
+        use crate::kernel::FloatClassification as K;
+        match self {
+            Self::Finite => K::Finite,
+            Self::Infinite => K::Infinite,
+            Self::Zero => K::Zero,
+            Self::Subnormal => K::Subnormal,
+            Self::Nan => K::Nan,
+        }
+    }
+}
+
 /// Scale an index for pointer arithmetic in a type wide enough for a C int
 /// index and a stride that can span the modeled storage extent.
 fn widened_stride(index: CExpression, width: u32) -> CExpression {
@@ -2664,7 +2696,7 @@ pub enum CAssignmentTarget {
 }
 
 impl CAssignmentTarget {
-    pub(crate) fn pointer(&self) -> Option<&CExpression> {
+    pub fn pointer(&self) -> Option<&CExpression> {
         match self {
             Self::Variable(_) => None,
             Self::Field { pointer, .. } => Some(pointer),
@@ -2956,7 +2988,7 @@ pub struct CSyntaxError {
 }
 
 impl ImportedFunction {
-    pub(crate) fn with_file_literals(mut self, literals: std::sync::Arc<[CStringLiteral]>) -> Self {
+    pub fn with_file_literals(mut self, literals: std::sync::Arc<[CStringLiteral]>) -> Self {
         self.file_literals = literals;
         self
     }
@@ -3186,10 +3218,7 @@ impl ImportedFunction {
         if address.interface_type.ptr() != declared_type {
             return None;
         }
-        Some(crate::kernel::ProgramValue::Pointer(
-            crate::kernel::Pointer::new(address.pointer, declared_type.to_kernel_type())
-                .with_bounds(address.bounds),
-        ))
+        Some(address.into_pointer_value(declared_type))
     }
 
     fn validate_static_pointer_initializer(
@@ -3197,32 +3226,17 @@ impl ImportedFunction {
         declared_type: InterfaceType,
         declared_pointee_constant: bool,
         initializer: &CExpression,
-    ) -> Result<(), CSyntaxError> {
-        if matches!(initializer, CExpression::Int32Literal(0)) {
-            return Ok(());
-        }
-        let CExpression::AddressOf(target) = initializer else {
-            return Err(CSyntaxError::new(
-                "static pointer initializers currently support only null or the address of a declared object or subobject",
-            ));
-        };
-        let Some(address) = self.static_address_expression(target) else {
-            return Err(CSyntaxError::new(
-                "static pointer initializers currently support only null or the address of a declared object or subobject",
-            ));
-        };
-        let expected_type = address.interface_type.ptr();
-        if expected_type != declared_type {
-            return Err(CSyntaxError::new(format!(
-                "address initializer has type `{expected_type:?}`, but `{declared_type:?}` is required"
-            )));
-        }
-        if address.constant && !declared_pointee_constant {
-            return Err(CSyntaxError::new(
-                "cannot discard const qualification from a pointer initializer",
-            ));
-        }
-        Ok(())
+    ) -> Result<Option<StaticAddress>, CSyntaxError> {
+        checked_static_pointer_initializer(
+            declared_type,
+            declared_pointee_constant,
+            initializer,
+            |target| {
+                let address = self.static_address_expression(target)?;
+                Some((address.interface_type, address.constant, address))
+            },
+        )
+        .map_err(CSyntaxError::new)
     }
 
     /// Revalidates address-valued static initializers after global linkage has
@@ -3232,7 +3246,7 @@ impl ImportedFunction {
     /// The address an externally linked pointer global's initializer names,
     /// resolved against this translation unit's own names, where any private
     /// object it names is visible. Validates the initializer first.
-    pub(crate) fn resolve_linked_pointer_initializer(
+    pub fn resolve_linked_pointer_initializer(
         &self,
         global: &CGlobal,
     ) -> Result<Option<crate::kernel::ProgramValue>, CSyntaxError> {
@@ -3242,18 +3256,18 @@ impl ImportedFunction {
         if !global.interface_type().is_pointer() {
             return Ok(None);
         }
-        self.validate_static_pointer_initializer(
+        let address = self.validate_static_pointer_initializer(
             global.interface_type(),
             global.pointee_is_constant(),
             initializer,
         )?;
-        Ok(self.static_address_initializer_value(global.interface_type(), initializer))
+        Ok(address.map(|address| address.into_pointer_value(global.interface_type())))
     }
 
     /// An externally linked pointer array lowered against this translation
     /// unit's own names, as [`Self::resolve_linked_pointer_initializer`] does
     /// for a scalar. Validates the element initializers first.
-    pub(crate) fn resolve_linked_pointer_array(
+    pub fn resolve_linked_pointer_array(
         &self,
         array: &CGlobalArray,
     ) -> Result<Option<crate::kernel::GlobalArray>, CSyntaxError> {
@@ -3269,7 +3283,7 @@ impl ImportedFunction {
         Ok(self.to_kernel_global_array(array))
     }
 
-    pub(crate) fn validate_static_initializers(&self) -> Result<(), CSyntaxError> {
+    pub fn validate_static_initializers(&self) -> Result<(), CSyntaxError> {
         for global in self.globals.values() {
             if global.interface_type().is_pointer()
                 && global.resolved_address.is_none()
@@ -3366,7 +3380,7 @@ impl ImportedFunction {
     }
 
     /// This function's static storage alone, as a storage-only function.
-    pub(crate) fn kernel_static_storage(&self) -> crate::kernel::ProgramFunction {
+    pub fn kernel_static_storage(&self) -> crate::kernel::ProgramFunction {
         match &self.prelowered_kernel_function {
             Some(function) => function.static_storage_only(),
             None => self.to_kernel_static_storage(true),
@@ -3447,7 +3461,7 @@ impl ImportedFunction {
 
     /// Startup needs storage declarations, not another copy of each body
     /// or each function's complete visible global environment.
-    pub(crate) fn to_kernel_static_storage(
+    pub fn to_kernel_static_storage(
         &self,
         include_globals: bool,
     ) -> crate::kernel::ProgramFunction {
@@ -3643,7 +3657,7 @@ impl CUnionLayout {
 
     /// An entire union owns one overlapping region. None of its alternative
     /// members is a separately owned scalar cell or an assumed active field.
-    pub(crate) fn record_layout(&self, tag: &str) -> RecordLayout {
+    pub fn record_layout(&self, tag: &str) -> RecordLayout {
         RecordLayout {
             record: Some(InterfaceType::union_type(tag)),
             fields: BTreeMap::new(),
@@ -3767,22 +3781,7 @@ impl InterfaceType {
     }
 
     pub(in crate::languages) fn is_supported_static_scalar(self) -> bool {
-        matches!(
-            self,
-            Self::Bool
-                | Self::Int8
-                | Self::Int16
-                | Self::Int32
-                | Self::Char(_)
-                | Self::UInt8
-                | Self::UInt16
-                | Self::UInt32
-                | Self::Int64(_)
-                | Self::UInt64(_)
-                | Self::Float32
-                | Self::Float64
-                | Self::Pointer(_)
-        )
+        self.is_c_arithmetic() || self.is_thin_pointer()
     }
 }
 
@@ -3859,7 +3858,7 @@ impl CStatement {
         }
     }
 
-    pub(crate) fn to_kernel_statement_with_control_targets(
+    pub fn to_kernel_statement_with_control_targets(
         &self,
         targets: &BTreeMap<String, (crate::kernel::ControlTargetId, usize)>,
     ) -> crate::kernel::ProgramStatement {
@@ -3926,15 +3925,9 @@ impl CStatement {
                 pointee_constant,
                 ..
             } => crate::kernel::ProgramStatement::StepValue {
-                aggregate_layout: aggregate_layout.as_ref().map(|record| {
-                    crate::kernel::AggregateResultLayout {
-                        layout: record.to_kernel_aggregate_layout(),
-                        declared_class: record
-                            .class
-                            .clone()
-                            .map(crate::kernel::effective_type::CAccessClass::Struct),
-                    }
-                }),
+                aggregate_layout: aggregate_layout
+                    .as_ref()
+                    .map(RecordLayout::to_kernel_result_layout),
                 steps: steps.clone(),
                 expression: expression.to_kernel_expression(),
                 value_type: interface_type.map(|interface_type| interface_type.to_kernel_type()),
@@ -4019,10 +4012,7 @@ impl CStatement {
                 crate::kernel::program_declare_classed_aggregate(
                     name.clone(),
                     layout.to_kernel_aggregate_layout(),
-                    layout
-                        .class
-                        .clone()
-                        .map(crate::kernel::effective_type::CAccessClass::Struct),
+                    layout.declared_class(),
                 )
             }
             Self::Assign {
@@ -4047,15 +4037,9 @@ impl CStatement {
                 callee,
                 ..
             } => crate::kernel::ProgramStatement::CallResult {
-                aggregate_layout: aggregate_layout.as_ref().map(|record| {
-                    crate::kernel::AggregateResultLayout {
-                        layout: record.to_kernel_aggregate_layout(),
-                        declared_class: record
-                            .class
-                            .clone()
-                            .map(crate::kernel::effective_type::CAccessClass::Struct),
-                    }
-                }),
+                aggregate_layout: aggregate_layout
+                    .as_ref()
+                    .map(RecordLayout::to_kernel_result_layout),
                 call: *call,
                 function_name: function_name.clone(),
                 arguments: arguments
@@ -4348,15 +4332,7 @@ impl CExpression {
                 classification,
             } => crate::kernel::program_expression::float_classification(
                 expression.lower_expression(),
-                match classification {
-                    CFloatClassification::Finite => crate::kernel::FloatClassification::Finite,
-                    CFloatClassification::Infinite => crate::kernel::FloatClassification::Infinite,
-                    CFloatClassification::Zero => crate::kernel::FloatClassification::Zero,
-                    CFloatClassification::Subnormal => {
-                        crate::kernel::FloatClassification::Subnormal
-                    }
-                    CFloatClassification::Nan => crate::kernel::FloatClassification::Nan,
-                },
+                classification.to_kernel(),
             ),
             Self::AddressOf(target) => match target.as_ref() {
                 // The underlying address can be the address of an enclosing
@@ -4589,7 +4565,7 @@ impl CSyntaxError {
     }
 
     /// The parser stopped at a run limit rather than rejecting C syntax.
-    pub(crate) fn limit_exceeded(&self) -> bool {
+    pub fn limit_exceeded(&self) -> bool {
         self.limit_exceeded
     }
 
@@ -4627,7 +4603,7 @@ pub fn parse_functions(source: &str) -> Result<Vec<ImportedFunction>, CSyntaxErr
 }
 
 #[derive(Clone)]
-pub(crate) struct CTranslationUnit {
+pub struct CTranslationUnit {
     pub file_literals: Vec<CStringLiteral>,
     pub functions: Vec<ImportedFunction>,
     pub function_declarations: BTreeMap<String, CFunctionHeader>,
@@ -4650,7 +4626,7 @@ pub(crate) struct CTranslationUnit {
 /// `typedef unsigned int u32;`, `typedef const char *name_t;`,
 /// `typedef struct node node_t;` or `typedef struct node *node_ptr;`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum CHeadTypedef {
+pub enum CHeadTypedef {
     Type {
         interface_type: InterfaceType,
         constant: bool,
@@ -4692,7 +4668,7 @@ impl CHeadTypedef {
         }
     }
 
-    pub(crate) fn object(&self) -> Option<(InterfaceType, bool, bool)> {
+    pub fn object(&self) -> Option<(InterfaceType, bool, bool)> {
         let Self::Type {
             interface_type,
             constant,
@@ -4710,8 +4686,8 @@ impl CHeadTypedef {
 }
 
 /// [`parse_translation_unit_for_target`] under the default target.
-#[cfg(test)]
-pub(crate) fn parse_translation_unit_for_source(
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_translation_unit_for_source(
     source: &str,
     source_identity: &str,
     line_map: &ExpandedLineMap,
@@ -4721,16 +4697,18 @@ pub(crate) fn parse_translation_unit_for_source(
         source_identity,
         line_map,
         super::target::CTarget::SUPPORTED,
+        &BTreeSet::new(),
     )
 }
 
 /// Parses one expanded source-bundle translation unit under `target`, whose
 /// ABI and plain `char` signedness its types take.
-pub(crate) fn parse_translation_unit_for_target(
+pub fn parse_translation_unit_for_target(
     source: &str,
     source_identity: &str,
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
+    interfaces: &BTreeSet<String>,
 ) -> Result<CTranslationUnit, CSyntaxError> {
     let mut unit = Parser::new_with_source_identity_and_line_map(
         source,
@@ -4738,6 +4716,7 @@ pub(crate) fn parse_translation_unit_for_target(
         Some(source_identity),
         line_map,
     )?
+    .with_interfaces(interfaces)
     .with_target(target)
     .parse_translation_unit()?;
     unit.builtin_pthread_declarations = unit
@@ -4770,20 +4749,23 @@ pub(crate) fn parse_translation_unit_for_import(
         map,
         promises,
         super::target::CTarget::SUPPORTED,
+        &BTreeSet::new(),
     )
 }
 
 /// Parses compiler-preprocessed C under the import's target, retaining
 /// original file/line locations from validated line markers.
-pub(crate) fn parse_translation_unit_for_import_target(
+pub fn parse_translation_unit_for_import_target(
     source: &str,
     source_identity: &str,
     map: &CSourceMap,
     promises: PromiseAttributes,
     target: super::target::CTarget,
+    interfaces: &BTreeSet<String>,
 ) -> Result<CTranslationUnit, CSyntaxError> {
     let mut parser =
         Parser::new_with_source_identity_and_map(source, target.abi(), Some(source_identity), map)?
+            .with_interfaces(interfaces)
             .with_target(target);
     parser.refuse_promises = promises == PromiseAttributes::Refuse;
     parser.parse_translation_unit()
@@ -4829,8 +4811,8 @@ fn optimizer_promise(attribute: &str) -> Option<&'static str> {
     })
 }
 
-#[cfg(test)]
-pub(crate) fn parse_functions_for_source(
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_functions_for_source(
     source: &str,
     source_identity: &str,
 ) -> Result<Vec<ImportedFunction>, CSyntaxError> {
@@ -4840,8 +4822,8 @@ pub(crate) fn parse_functions_for_source(
 
 /// [`parse_functions`] under `target`, whose plain `char` signedness its
 /// types take.
-#[cfg(test)]
-pub(crate) fn parse_functions_for_target(
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_functions_for_target(
     source: &str,
     target: super::target::CTarget,
 ) -> Result<Vec<ImportedFunction>, CSyntaxError> {
@@ -4872,7 +4854,17 @@ pub fn validate_header_for_target(
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
 ) -> Result<(), CSyntaxError> {
+    validate_header_with_interfaces(source, line_map, target, &BTreeSet::new())
+}
+
+pub fn validate_header_with_interfaces(
+    source: &str,
+    line_map: &ExpandedLineMap,
+    target: super::target::CTarget,
+    interfaces: &BTreeSet<String>,
+) -> Result<(), CSyntaxError> {
     Parser::new_with_source_identity_and_line_map(source, target.abi(), None, line_map)?
+        .with_interfaces(interfaces)
         .with_target(target)
         .parse_header()
 }
@@ -4939,7 +4931,7 @@ fn validate_function_returns(
     }
 }
 
-pub(crate) fn flatten_direct_c_statements<'a>(
+pub fn flatten_direct_c_statements<'a>(
     statement: &'a CStatement,
     statements: &mut Vec<&'a CStatement>,
 ) {
@@ -5495,7 +5487,29 @@ fn statement_contains_control_transfer(statement: &CStatement) -> bool {
     }
 }
 
-fn validate_global_initializer(
+#[derive(Clone, Copy)]
+enum LocalStorage {
+    Automatic,
+    Static,
+}
+
+#[derive(Clone, Copy)]
+enum InitializerStorage {
+    Global,
+    StaticLocal,
+}
+
+impl InitializerStorage {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::StaticLocal => "static local",
+        }
+    }
+}
+
+fn validate_static_initializer(
+    storage: InitializerStorage,
     parser: &Parser,
     interface_type: InterfaceType,
     pointee_constant: bool,
@@ -5513,7 +5527,14 @@ fn validate_global_initializer(
         return if matches_type {
             Ok(())
         } else {
-            Err(parser.error_here("floating-point global initializer has the wrong type"))
+            Err(parser.error_here(match storage {
+                InitializerStorage::Global => {
+                    "floating-point global initializer has the wrong type"
+                }
+                InitializerStorage::StaticLocal => {
+                    "floating-point static initializer has the wrong type"
+                }
+            }))
         };
     }
     if interface_type.is_pointer() {
@@ -5528,9 +5549,10 @@ fn validate_global_initializer(
         CExpression::UInt8Literal(value) => u64::from(*value),
         CExpression::UInt32Literal(value) => u64::from(*value),
         _ => {
-            return Err(
-                parser.error_here("global initializers currently support only integer literals")
-            );
+            return Err(parser.error_here(format!(
+                "{} initializers currently support only integer literals",
+                storage.label()
+            )));
         }
     };
     let valid = match interface_type {
@@ -5549,7 +5571,8 @@ fn validate_global_initializer(
         Ok(())
     } else {
         Err(parser.error_here(format!(
-            "integer literal is out of range for global type {}",
+            "integer literal is out of range for {} type {}",
+            storage.label(),
             interface_type.c_spelling()
         )))
     }
@@ -5576,19 +5599,8 @@ enum StaticIntegerKind {
     Unsigned,
 }
 
-fn is_static_integer_type(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::Char(_)
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-    )
+pub fn is_non_bool_integer_type(interface_type: InterfaceType) -> bool {
+    static_integer_type_info(interface_type).is_some()
 }
 
 fn static_integer_type_info(interface_type: InterfaceType) -> Option<(StaticIntegerKind, u32)> {
@@ -5756,11 +5768,12 @@ fn evaluate_static_integer_binary(
 }
 
 fn evaluate_static_integer_comparison(
-    left: StaticIntegerValue,
-    right: StaticIntegerValue,
-    signed_operation: fn(i128, i128) -> bool,
-    unsigned_operation: fn(u128, u128) -> bool,
+    left: &CExpression,
+    right: &CExpression,
+    predicate: fn(std::cmp::Ordering) -> bool,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
+    let left = evaluate_static_integer_expression(left)?;
+    let right = evaluate_static_integer_expression(right)?;
     let (kind, bits) = static_integer_common_kind(left, right);
     let left = convert_static_integer_for_comparison(left, kind, bits)?;
     let right = convert_static_integer_for_comparison(right, kind, bits)?;
@@ -5769,12 +5782,12 @@ fn evaluate_static_integer_comparison(
             StaticIntegerKind::Signed,
             StaticIntegerValue::Signed { value: left, .. },
             StaticIntegerValue::Signed { value: right, .. },
-        ) => signed_operation(left, right),
+        ) => predicate(left.cmp(&right)),
         (
             StaticIntegerKind::Unsigned,
             StaticIntegerValue::Unsigned { value: left, .. },
             StaticIntegerValue::Unsigned { value: right, .. },
-        ) => unsigned_operation(left, right),
+        ) => predicate(left.cmp(&right)),
         _ => unreachable!("static integer conversion preserves the common kind"),
     };
     checked_static_signed(i128::from(result), 32)
@@ -5888,7 +5901,7 @@ fn evaluate_static_integer_expression(
             i128::checked_mul,
             |left, right| Some(left.wrapping_mul(right)),
         ),
-        CExpression::Divide(left, right) => {
+        CExpression::Divide(left, right) | CExpression::Remainder(left, right) => {
             let left = evaluate_static_integer_expression(left)?;
             let right = evaluate_static_integer_expression(right)?;
             if matches!(right, StaticIntegerValue::Signed { value: 0, .. })
@@ -5896,19 +5909,13 @@ fn evaluate_static_integer_expression(
             {
                 return Err(StaticIntegerEvaluationError::DivisionByZero);
             }
-            evaluate_static_integer_binary(left, right, i128::checked_div, u128::checked_div)
-        }
-        CExpression::Remainder(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
-            if matches!(right, StaticIntegerValue::Signed { value: 0, .. })
-                || matches!(right, StaticIntegerValue::Unsigned { value: 0, .. })
-            {
-                return Err(StaticIntegerEvaluationError::DivisionByZero);
+            if matches!(expression, CExpression::Divide(..)) {
+                evaluate_static_integer_binary(left, right, i128::checked_div, u128::checked_div)
+            } else {
+                evaluate_static_integer_binary(left, right, i128::checked_rem, u128::checked_rem)
             }
-            evaluate_static_integer_binary(left, right, i128::checked_rem, u128::checked_rem)
         }
-        CExpression::ShiftLeft(left, right) => {
+        CExpression::ShiftLeft(left, right) | CExpression::ShiftRight(left, right) => {
             let left = evaluate_static_integer_expression(left)?;
             let right = evaluate_static_integer_expression(right)?;
             let shift =
@@ -5922,7 +5929,14 @@ fn evaluate_static_integer_expression(
             if shift >= bits {
                 return Err(StaticIntegerEvaluationError::InvalidShift);
             }
+            let right_shift = matches!(expression, CExpression::ShiftRight(..));
             match left {
+                StaticIntegerValue::Signed { value, .. } if right_shift => {
+                    checked_static_signed(value >> shift, bits)
+                }
+                StaticIntegerValue::Unsigned { value, .. } if right_shift => {
+                    checked_static_unsigned(value >> shift, bits)
+                }
                 StaticIntegerValue::Signed { value, .. } => {
                     if value < 0 {
                         return Err(StaticIntegerEvaluationError::InvalidShift);
@@ -5943,29 +5957,6 @@ fn evaluate_static_integer_expression(
                 ),
             }
         }
-        CExpression::ShiftRight(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
-            let shift =
-                match right {
-                    StaticIntegerValue::Signed { value, .. } => u32::try_from(value)
-                        .map_err(|_| StaticIntegerEvaluationError::InvalidShift)?,
-                    StaticIntegerValue::Unsigned { value, .. } => u32::try_from(value)
-                        .map_err(|_| StaticIntegerEvaluationError::InvalidShift)?,
-                };
-            let bits = static_integer_value_bits(left);
-            if shift >= bits {
-                return Err(StaticIntegerEvaluationError::InvalidShift);
-            }
-            match left {
-                StaticIntegerValue::Signed { value, .. } => {
-                    checked_static_signed(value >> shift, bits)
-                }
-                StaticIntegerValue::Unsigned { value, .. } => {
-                    checked_static_unsigned(value >> shift, bits)
-                }
-            }
-        }
         CExpression::BitwiseAnd(left, right) => evaluate_static_integer_binary(
             evaluate_static_integer_expression(left)?,
             evaluate_static_integer_expression(right)?,
@@ -5984,42 +5975,24 @@ fn evaluate_static_integer_expression(
             |left, right| Some(left ^ right),
             |left, right| Some(left ^ right),
         ),
-        CExpression::LessThan(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left < right,
-            |left, right| left < right,
-        ),
-        CExpression::LessEqual(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left <= right,
-            |left, right| left <= right,
-        ),
-        CExpression::GreaterThan(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left > right,
-            |left, right| left > right,
-        ),
-        CExpression::GreaterEqual(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left >= right,
-            |left, right| left >= right,
-        ),
-        CExpression::Equal(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left == right,
-            |left, right| left == right,
-        ),
-        CExpression::NotEqual(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left != right,
-            |left, right| left != right,
-        ),
+        CExpression::LessThan(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_lt)
+        }
+        CExpression::LessEqual(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_le)
+        }
+        CExpression::GreaterThan(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_gt)
+        }
+        CExpression::GreaterEqual(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_ge)
+        }
+        CExpression::Equal(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_eq)
+        }
+        CExpression::NotEqual(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_ne)
+        }
         CExpression::And(left, right) => {
             let left = evaluate_static_integer_expression(left)?;
             if !static_integer_is_true(left) {
@@ -6162,22 +6135,24 @@ fn normalize_static_initializer(
     interface_type: InterfaceType,
     pointee_constant: bool,
     initializer: &CExpression,
-    storage: &str,
-    static_local: bool,
+    storage: InitializerStorage,
 ) -> Result<CExpression, CSyntaxError> {
-    if !is_static_integer_type(interface_type) {
+    if !is_non_bool_integer_type(interface_type) {
         let initializer = if interface_type.is_pointer() {
             parser.decayed_static_pointer_initializer(initializer)
         } else {
             initializer.clone()
         };
-        if static_local {
-            validate_static_initializer(parser, interface_type, pointee_constant, &initializer)?;
-        } else {
-            validate_global_initializer(parser, interface_type, pointee_constant, &initializer)?;
-        }
+        validate_static_initializer(
+            storage,
+            parser,
+            interface_type,
+            pointee_constant,
+            &initializer,
+        )?;
         return Ok(initializer);
     }
+    let storage = storage.label();
     let value = evaluate_static_integer_expression(initializer).map_err(|error| {
         let message = match error {
             StaticIntegerEvaluationError::NotConstant => {
@@ -6217,122 +6192,51 @@ fn normalize_static_initializer(
     })
 }
 
-fn validate_static_initializer(
-    parser: &Parser,
-    interface_type: InterfaceType,
-    pointee_constant: bool,
-    initializer: &CExpression,
-) -> Result<(), CSyntaxError> {
-    if matches!(
-        interface_type,
-        InterfaceType::Float32 | InterfaceType::Float64
-    ) {
-        let matches_type = matches!(
-            (interface_type, initializer),
-            (InterfaceType::Float32, CExpression::Float32Literal(_))
-                | (InterfaceType::Float64, CExpression::Float64Literal(_))
-        );
-        return if matches_type {
-            Ok(())
-        } else {
-            Err(parser.error_here("floating-point static initializer has the wrong type"))
-        };
-    }
-    if interface_type.is_pointer() {
-        return parser.validate_static_pointer_initializer(
-            interface_type,
-            pointee_constant,
-            initializer,
-        );
-    }
-    let bits = match initializer {
-        CExpression::Int32Literal(value) => u64::from(*value),
-        CExpression::UInt8Literal(value) => u64::from(*value),
-        CExpression::UInt32Literal(value) => u64::from(*value),
-        _ => {
-            return Err(parser
-                .error_here("static local initializers currently support only integer literals"));
-        }
-    };
-    let valid = match interface_type {
-        InterfaceType::Bool => true,
-        InterfaceType::Int8 => bits <= i8::MAX as u64,
-        InterfaceType::Int16 => bits <= i16::MAX as u64,
-        InterfaceType::Int32 => bits <= i32::MAX as u64,
-        InterfaceType::Char(PlainChar::Signed) => bits <= i8::MAX as u64,
-        InterfaceType::Char(PlainChar::Unsigned) => bits <= u8::MAX as u64,
-        InterfaceType::UInt8 => bits <= u8::MAX as u64,
-        InterfaceType::UInt16 => bits <= u16::MAX as u64,
-        InterfaceType::UInt32 => true,
-        _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(parser.error_here(format!(
-            "integer literal is out of range for static local type {}",
-            interface_type.c_spelling()
-        )))
-    }
-}
-
 fn validate_aggregate_initializer(
     parser: &Parser,
     interface_type: InterfaceType,
     initializer: &CExpression,
 ) -> Result<(), CSyntaxError> {
-    match interface_type {
-        InterfaceType::Int64(_) => {
-            if matches!(
-                initializer,
-                CExpression::Int32Literal(_)
-                    | CExpression::UInt8Literal(_)
-                    | CExpression::UInt32Literal(_)
-                    | CExpression::Int64Literal(_)
-            ) {
-                Ok(())
-            } else {
-                Err(parser.error_here(
-                    "aggregate initializers currently support only integer, floating-point, or null-pointer literals",
-                ))
-            }
-        }
-        InterfaceType::UInt64(_) => {
-            let valid = match initializer {
-                CExpression::Int32Literal(_)
-                | CExpression::UInt8Literal(_)
-                | CExpression::UInt32Literal(_)
-                | CExpression::UInt64Literal(_) => true,
-                CExpression::Int64Literal(value) => *value >= 0,
-                _ => false,
-            };
-            if valid {
-                Ok(())
-            } else {
-                Err(parser.error_here(
-                    "aggregate initializers currently support only integer, floating-point, or null-pointer literals",
-                ))
-            }
-        }
+    use CExpression::{Int32Literal, Int64Literal, UInt8Literal, UInt32Literal, UInt64Literal};
+    const UNSUPPORTED: &str = "aggregate initializers currently support only integer, floating-point, or null-pointer literals";
+    let valid = match interface_type {
+        InterfaceType::Int64(_) => matches!(
+            initializer,
+            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | Int64Literal(_)
+        ),
+        InterfaceType::UInt64(_) => match initializer {
+            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | UInt64Literal(_) => true,
+            Int64Literal(value) => *value >= 0,
+            _ => false,
+        },
         ty if ty.is_object_pointer() => {
-            if matches!(initializer, CExpression::Int32Literal(0)) {
-                Ok(())
-            } else {
-                Err(parser.error_here(
+            if !matches!(initializer, Int32Literal(0)) {
+                return Err(parser.error_here(
                     "aggregate pointer initializers currently support only the null pointer literal",
-                ))
+                ));
             }
+            true
         }
-        _ => validate_global_initializer(parser, interface_type, false, initializer).map_err(|error| {
-            if error.message().contains("out of range") {
-                error
-            } else {
-                parser.error_here(
-                    "aggregate initializers currently support only integer, floating-point, or null-pointer literals",
-                )
-            }
-        }),
-    }
+        _ => {
+            return validate_static_initializer(
+                InitializerStorage::Global,
+                parser,
+                interface_type,
+                false,
+                initializer,
+            )
+            .map_err(|error| {
+                if error.message().contains("out of range") {
+                    error
+                } else {
+                    parser.error_here(UNSUPPORTED)
+                }
+            });
+        }
+    };
+    valid
+        .then_some(())
+        .ok_or_else(|| parser.error_here(UNSUPPORTED))
 }
 
 fn align_up(offset: u32, alignment: u32) -> Option<u32> {
@@ -6358,7 +6262,7 @@ fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     }
 }
 
-fn offset_field_pointer(base: CExpression, offset_bytes: u32) -> CExpression {
+pub fn offset_field_pointer(base: CExpression, offset_bytes: u32) -> CExpression {
     if offset_bytes == 0 {
         return base;
     }
@@ -6462,14 +6366,6 @@ fn is_plain_struct_type(parsed_type: &ParsedType) -> bool {
     matches!(parsed_type.interface_type, InterfaceType::Struct(_))
 }
 
-fn struct_scalar_array_shape(field: &RecordField) -> Option<(InterfaceType, Vec<u32>)> {
-    let element = field.interface_type.array_leaf_type()?;
-    if matches!(element, InterfaceType::Struct(_)) {
-        return None;
-    }
-    Some((element, field.array_shape()?))
-}
-
 fn zero_initializer_value(interface_type: InterfaceType) -> CExpression {
     match interface_type {
         InterfaceType::Float32 => CExpression::Float32Literal(0),
@@ -6495,21 +6391,9 @@ fn flatten_aggregate_layout(
     structs: &DeclarationMap<RecordLayout>,
     unions: &DeclarationMap<CUnionLayout>,
 ) -> (Vec<RecordScalarField>, Vec<RecordUnionLayout>) {
-    fn row_major_index_path(flat_index: u32, shape: &[u32]) -> String {
-        let mut remaining = flat_index;
-        let mut indexes = vec![0; shape.len()];
-        for (dimension, length) in shape.iter().enumerate().rev() {
-            indexes[dimension] = remaining % *length;
-            remaining /= *length;
-        }
-        indexes
-            .into_iter()
-            .map(|index| format!("[{index}]"))
-            .collect()
-    }
-
-    fn append_nested_fields(
+    fn append_nested(
         aggregate_fields: &mut Vec<RecordScalarField>,
+        aggregate_unions: &mut Vec<RecordUnionLayout>,
         prefix: &str,
         base_offset: u32,
         nested_layout: &RecordLayout,
@@ -6525,14 +6409,6 @@ fn flatten_aggregate_layout(
                 interface_type: nested_field.interface_type,
             });
         }
-    }
-
-    fn append_nested_unions(
-        aggregate_unions: &mut Vec<RecordUnionLayout>,
-        prefix: &str,
-        base_offset: u32,
-        nested_layout: &RecordLayout,
-    ) {
         for nested_union in &nested_layout.aggregate_unions {
             aggregate_unions.push(RecordUnionLayout {
                 name: format!("{prefix}.{}", nested_union.name),
@@ -6555,13 +6431,8 @@ fn flatten_aggregate_layout(
             let nested_layout = structs
                 .get(nested_name)
                 .expect("embedded struct field has a parsed layout");
-            append_nested_fields(
+            append_nested(
                 &mut aggregate_fields,
-                field_name,
-                field.offset_bytes(),
-                nested_layout,
-            );
-            append_nested_unions(
                 &mut aggregate_unions,
                 field_name,
                 field.offset_bytes(),
@@ -6575,9 +6446,7 @@ fn flatten_aggregate_layout(
             let nested_layout = structs
                 .get(nested_name)
                 .expect("embedded struct array field has a parsed layout");
-            let element_count = shape
-                .iter()
-                .try_fold(1u32, |count, length| count.checked_mul(*length))
+            let element_count = array_shape_element_count(shape)
                 .expect("validated embedded struct array field element count");
             for flat_index in 0..element_count {
                 let element_offset = field
@@ -6589,13 +6458,8 @@ fn flatten_aggregate_layout(
                     )
                     .expect("validated embedded struct array field offset");
                 let index_path = row_major_index_path(flat_index, shape);
-                append_nested_fields(
+                append_nested(
                     &mut aggregate_fields,
-                    &format!("{field_name}{index_path}"),
-                    element_offset,
-                    nested_layout,
-                );
-                append_nested_unions(
                     &mut aggregate_unions,
                     &format!("{field_name}{index_path}"),
                     element_offset,
@@ -6648,6 +6512,19 @@ fn field_expression(
 }
 
 fn contains_aggregate_value(expression: &CExpression) -> bool {
+    contains_aggregate_where(expression, &|_| false)
+}
+
+fn contains_aggregate_where(
+    expression: &CExpression,
+    contextual: &impl Fn(&CExpression) -> bool,
+) -> bool {
+    let contains = |child: &CExpression| contains_aggregate_where(child, contextual);
+    // An aggregate ternary already has aggregate branches. Looking up
+    // its result type here would recursively inspect those branches twice.
+    if !matches!(expression, CExpression::Ternary { .. }) && contextual(expression) {
+        return true;
+    }
     match expression {
         CExpression::VariableArguments(_) => false,
         CExpression::ScalarUpdate { .. } => false,
@@ -6678,27 +6555,22 @@ fn contains_aggregate_value(expression: &CExpression) -> bool {
         | CExpression::Load(expression, _)
         | CExpression::CheckedArrayIndex {
             index: expression, ..
-        } => contains_aggregate_value(expression),
-        CExpression::SequentialRead { target, .. } => contains_aggregate_value(target),
-        CExpression::SequentialWrite { target, value, .. } => {
-            contains_aggregate_value(target) || contains_aggregate_value(value)
-        }
+        } => contains(expression),
+        CExpression::SequentialRead { target, .. } => contains(target),
+        CExpression::SequentialWrite { target, value, .. } => contains(target) || contains(value),
         CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => {
-            contains_aggregate_value(condition)
-                || contains_aggregate_value(then_branch)
-                || contains_aggregate_value(else_branch)
-        }
+        } => contains(condition) || contains(then_branch) || contains(else_branch),
+        // The enclosing statement expression carries its own type. Only
+        // structural aggregate forms count inside its final value.
         CExpression::StatementExpression { value, .. } => contains_aggregate_value(value),
         CExpression::Assignment { target, value, .. } => {
-            target.pointer().is_some_and(contains_aggregate_value)
-                || contains_aggregate_value(value)
+            target.pointer().is_some_and(contains) || contains(value)
         }
         crate::languages::c::syntax::binary_c_expression!(left, right) => {
-            contains_aggregate_value(left) || contains_aggregate_value(right)
+            contains(left) || contains(right)
         }
         CExpression::StringLiteral(_)
         | CExpression::Void
@@ -6718,7 +6590,8 @@ fn contains_aggregate_value(expression: &CExpression) -> bool {
     }
 }
 
-fn is_builtin_type_start(name: &str) -> bool {
+/// Type starts recognized by both the C and Click parsers.
+pub fn shared_type_keyword(name: &str) -> bool {
     matches!(
         name,
         "void"
@@ -6726,7 +6599,6 @@ fn is_builtin_type_start(name: &str) -> bool {
             | "bool"
             | "struct"
             | "union"
-            | "enum"
             | "int8"
             | "int16"
             | "int32"
@@ -6747,7 +6619,6 @@ fn is_builtin_type_start(name: &str) -> bool {
             | "size_t"
             | "uintptr_t"
             | "ssize_t"
-            | "ptrdiff_t"
             | "int8_t"
             | "int16_t"
             | "int64_t"
@@ -6756,9 +6627,11 @@ fn is_builtin_type_start(name: &str) -> bool {
             | "float"
             | "double"
             | "volatile"
-            | "typeof"
-            | "__typeof__"
     )
+}
+
+fn is_builtin_type_start(name: &str) -> bool {
+    shared_type_keyword(name) || matches!(name, "enum" | "ptrdiff_t" | "typeof" | "__typeof__")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -6916,23 +6789,19 @@ enum GlobalArrayLength {
     Incomplete(Vec<u32>),
 }
 
-fn array_shape_element_count(shape: &[u32]) -> Option<u32> {
-    shape.iter().copied().try_fold(1u32, u32::checked_mul)
-}
-
-pub(crate) fn array_lengths_compatible(left: Option<u32>, right: Option<u32>) -> bool {
+pub fn array_lengths_compatible(left: Option<u32>, right: Option<u32>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => left == right,
         _ => true,
     }
 }
 
-pub(crate) fn array_shapes_compatible(left: &CGlobalArray, right: &CGlobalArray) -> bool {
+pub fn array_shapes_compatible(left: &CGlobalArray, right: &CGlobalArray) -> bool {
     array_lengths_compatible(left.outer_bound, right.outer_bound)
         && left.row_type.array_shape() == right.row_type.array_shape()
 }
 
-pub(crate) fn merge_global_array_declarations(
+pub fn merge_global_array_declarations(
     previous: Option<&CGlobalArray>,
     declaration: CGlobalArray,
 ) -> CGlobalArray {
@@ -7115,6 +6984,7 @@ struct Parser {
     static_aggregate_arrays: BTreeMap<BindingName, CStaticAggregateArray>,
     file_literals: Vec<CStringLiteral>,
     string_literals: Vec<CStringLiteral>,
+    interface_candidates: BTreeSet<String>,
     header_mode: bool,
     source_identity: Option<String>,
     current_function_source_name: Option<String>,
@@ -7162,7 +7032,7 @@ struct VariableMetadata {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CFunctionHeader {
+pub struct CFunctionHeader {
     declaration_line: usize,
     /// Where the declarator names the function, for a diagnostic about the
     /// declaration as a whole.
@@ -7211,28 +7081,27 @@ impl CFunctionHeader {
         &self.parameters
     }
 
-    pub(crate) fn linkage_name(&self) -> &str {
+    pub fn linkage_name(&self) -> &str {
         self.name.execution_key()
     }
 
-    pub(crate) fn linkage_identity(&self) -> &FunctionName {
+    pub fn linkage_identity(&self) -> &FunctionName {
         &self.name
     }
 
     /// Whether the declaration ends with `...`.
-    pub(crate) fn is_variadic(&self) -> bool {
+    pub fn is_variadic(&self) -> bool {
         self.variadic
     }
 
-    pub(crate) fn compatible_with(&self, other: &Self) -> bool {
+    pub fn compatible_with(&self, other: &Self) -> bool {
         function_headers_compatible(self, other)
     }
 }
 
 mod standard_library;
-pub(crate) use standard_library::{
-    allocator, library_contract_module, library_contract_module_named,
-};
+pub use standard_library::allocator;
+pub use standard_library::{library_contract_module, library_contract_module_named};
 
 /// The `extern` contract a C library declaration of `header` brings, read
 /// with the sidecar as a C++ library interface is: `fprintf`, declared as the
@@ -7240,7 +7109,7 @@ pub(crate) use standard_library::{
 /// ...)`, has the contract of `library/c/fprintf.interface.click`.
 /// `printf`'s contract names the hosted `stdout`, so it is supplied only
 /// where the unit declares it (`hosted_stdout`).
-pub(crate) fn library_interface_contract(
+pub fn library_interface_contract(
     header: &CFunctionHeader,
     hosted_stdout: bool,
 ) -> Option<&'static str> {
@@ -7287,7 +7156,7 @@ pub(crate) fn library_interface_contract(
 
 /// Whether `name` is a C library function whose contract
 /// [`library_interface_contract`] supplies.
-pub(crate) fn is_library_interface_function(name: &str) -> bool {
+pub fn is_library_interface_function(name: &str) -> bool {
     matches!(name, "fprintf" | "printf" | "snprintf")
 }
 
@@ -7377,6 +7246,11 @@ enum CLoopContext {
     Switch,
 }
 
+enum ExpressionScan {
+    Lowering,
+    RuntimeEffect,
+}
+
 impl Parser {
     fn new(source: &str, abi: CAbi) -> Result<Self, CSyntaxError> {
         Self::new_with_source_identity(source, abi, None)
@@ -7402,6 +7276,11 @@ impl Parser {
                 (byte as char).escape_default()
             ))
         })
+    }
+
+    fn with_interfaces(mut self, names: &BTreeSet<String>) -> Self {
+        self.interface_candidates.clone_from(names);
+        self
     }
 
     /// Selects the target's plain `char` signedness. Every parser starts
@@ -7549,6 +7428,7 @@ impl Parser {
             static_aggregate_arrays: BTreeMap::new(),
             file_literals: Vec::new(),
             string_literals: Vec::new(),
+            interface_candidates: BTreeSet::new(),
             header_mode: false,
             source_identity: source_identity.map(str::to_string),
             current_function_source_name: None,
@@ -8184,40 +8064,23 @@ impl Parser {
         initializer.clone()
     }
 
-    fn static_address_target(&self, expression: &CExpression) -> Option<(InterfaceType, bool)> {
-        let CExpression::AddressOf(target) = expression else {
-            return None;
-        };
-        self.static_address_expression(target)
-    }
-
     fn validate_static_pointer_initializer(
         &self,
         declared_type: InterfaceType,
         declared_pointee_constant: bool,
         initializer: &CExpression,
     ) -> Result<(), CSyntaxError> {
-        if matches!(initializer, CExpression::Int32Literal(0)) {
-            return Ok(());
-        }
-        let Some((target_type, target_is_constant)) = self.static_address_target(initializer)
-        else {
-            return Err(self.error_here(
-                "static pointer initializers currently support only null or the address of a declared object or subobject",
-            ));
-        };
-        let expected_type = target_type.ptr();
-        if expected_type != declared_type {
-            return Err(self.error_here(format!(
-                "address initializer has type `{expected_type:?}`, but `{declared_type:?}` is required"
-            )));
-        }
-        if target_is_constant && !declared_pointee_constant {
-            return Err(
-                self.error_here("cannot discard const qualification from a pointer initializer")
-            );
-        }
-        Ok(())
+        checked_static_pointer_initializer(
+            declared_type,
+            declared_pointee_constant,
+            initializer,
+            |target| {
+                self.static_address_expression(target)
+                    .map(|(ty, constant)| (ty, constant, ()))
+            },
+        )
+        .map(|_| ())
+        .map_err(|message| self.error_here(message))
     }
 
     /// A function typedef followed by a bare name declares a prototype.
@@ -8419,68 +8282,22 @@ impl Parser {
     /// continue to resolve by their ordinary C spelling. Call right after
     /// consuming the name token so a duplicate diagnostic points at it.
     fn declare_name(&mut self, name: &str) -> Result<BindingName, CSyntaxError> {
-        if super::thread_runtime::PthreadOperation::is_thread_function(name) {
-            self.shadowed_pthread_names.insert(name.to_string());
-        }
-        if self.enum_constants.contains_key(name) {
-            return Err(
-                self.error_at_previous(format!("`{name}` is already declared as an enum constant"))
-            );
-        }
-        if self
-            .visible_bindings
-            .get(name)
-            .is_some_and(|(depth, _)| *depth == self.scopes.len().saturating_sub(1))
-        {
-            return Err(
-                self.error_at_previous(format!("`{name}` is already declared in this scope"))
-            );
-        }
-        self.out_of_scope_names.remove(name);
-        let kernel_name = self.new_automatic_binding(Some(name.to_owned()));
-        let previous_visible = self.visible_bindings.insert(
-            name.to_owned(),
-            (self.scopes.len().saturating_sub(1), kernel_name.clone()),
-        );
-        if let Some(function) = &self.binding_function {
-            let shadows = previous_visible.is_some() || self.is_file_scope_object(name);
-            function.record_declaration_spelling(name, shadows);
-        }
-        // A parameter may keep the source spelling of a file-scope object.
-        // Save only that object's metadata, not the translation-unit tables.
-        let shadowed = self
-            .variable_types
-            .remove(&kernel_name)
-            .map(|interface_type| VariableMetadata {
-                interface_type,
-                constant: self.variable_constants.remove(&kernel_name),
-                pointee_constant: self.variable_pointee_constants.remove(&kernel_name),
-                pointee_volatile: self.variable_pointee_volatiles.remove(&kernel_name),
-                object_volatile: self.variable_object_volatiles.remove(&kernel_name),
-                incomplete_array: self.incomplete_array_names.remove(&kernel_name),
-            });
-        match self.scopes.last_mut() {
-            Some(scope) => scope.push(ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed,
-                previous_visible: previous_visible.clone(),
-            }),
-            None => self.scopes.push(vec![ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed,
-                previous_visible: previous_visible.clone(),
-            }]),
-        }
-        Ok(kernel_name)
+        self.declare_local_name(name, LocalStorage::Automatic)
     }
 
     /// Records a static local with an identity that remains unique even when
     /// two sibling blocks reuse the same C spelling. The source spelling is
     /// retained in the scope table so later expressions resolve normally.
     fn declare_static_name(&mut self, name: &str) -> Result<BindingName, CSyntaxError> {
-        if super::thread_runtime::PthreadOperation::is_thread_function(name) {
+        self.declare_local_name(name, LocalStorage::Static)
+    }
+
+    fn declare_local_name(
+        &mut self,
+        name: &str,
+        storage: LocalStorage,
+    ) -> Result<BindingName, CSyntaxError> {
+        if super::thread_runtime::is_thread_function(name) {
             self.shadowed_pthread_names.insert(name.to_string());
         }
         if self.enum_constants.contains_key(name) {
@@ -8498,45 +8315,65 @@ impl Parser {
             );
         }
         self.out_of_scope_names.remove(name);
-        let kernel_name: BindingName = StaticBindingId::new(
-            StaticBindingOwner::Function(
-                self.binding_function
-                    .clone()
-                    .expect("C static belongs to a function"),
-            ),
-            self.next_static_binding,
-            name.to_owned(),
-        )
-        .into();
-        self.next_static_binding = self.next_static_binding.saturating_add(1);
+        let kernel_name = match storage {
+            LocalStorage::Automatic => self.new_automatic_binding(Some(name.to_owned())),
+            LocalStorage::Static => {
+                let kernel_name: BindingName = StaticBindingId::new(
+                    StaticBindingOwner::Function(
+                        self.binding_function
+                            .clone()
+                            .expect("C static belongs to a function"),
+                    ),
+                    self.next_static_binding,
+                    name.to_owned(),
+                )
+                .into();
+                self.next_static_binding = self.next_static_binding.saturating_add(1);
+                kernel_name
+            }
+        };
         let previous_visible = self.visible_bindings.insert(
             name.to_owned(),
             (self.scopes.len().saturating_sub(1), kernel_name.clone()),
         );
-        // An automatic declaration of the same spelling could resolve to
-        // this static, so the spelling no longer names one declaration.
         if let Some(function) = &self.binding_function {
-            function.record_declaration_spelling(name, true);
+            let shadows = matches!(storage, LocalStorage::Static)
+                || previous_visible.is_some()
+                || self.is_file_scope_object(name);
+            function.record_declaration_spelling(name, shadows);
         }
+        // A parameter may keep the source spelling of a file-scope object.
+        // Save only that object's metadata, not the translation-unit tables.
+        let shadowed = match storage {
+            LocalStorage::Static => None,
+            LocalStorage::Automatic => {
+                self.variable_types
+                    .remove(&kernel_name)
+                    .map(|interface_type| VariableMetadata {
+                        interface_type,
+                        constant: self.variable_constants.remove(&kernel_name),
+                        pointee_constant: self.variable_pointee_constants.remove(&kernel_name),
+                        pointee_volatile: self.variable_pointee_volatiles.remove(&kernel_name),
+                        object_volatile: self.variable_object_volatiles.remove(&kernel_name),
+                        incomplete_array: self.incomplete_array_names.remove(&kernel_name),
+                    })
+            }
+        };
+        let binding = ScopeBinding {
+            source_name: Some(name.to_owned()),
+            kernel_name: kernel_name.clone(),
+            shadowed,
+            previous_visible,
+        };
         match self.scopes.last_mut() {
-            Some(scope) => scope.push(ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed: None,
-                previous_visible: previous_visible.clone(),
-            }),
-            None => self.scopes.push(vec![ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed: None,
-                previous_visible: previous_visible.clone(),
-            }]),
+            Some(scope) => scope.push(binding),
+            None => self.scopes.push(vec![binding]),
         }
         Ok(kernel_name)
     }
 
-    fn scalar_struct_value_layout(&self, struct_name: &str) -> Result<RecordLayout, CSyntaxError> {
-        let layout = self.structs.get(struct_name).cloned().ok_or_else(|| {
+    fn scalar_struct_value_layout(&self, struct_name: &str) -> Result<&RecordLayout, CSyntaxError> {
+        let layout = self.structs.get(struct_name).ok_or_else(|| {
             self.error_here(format!("unknown struct declaration `{struct_name}`"))
         })?;
         for field in layout.fields.values() {
@@ -8555,14 +8392,8 @@ impl Parser {
                 }
                 continue;
             }
-            if let Some(nested_name) = field.interface_type.base_type().struct_name()
-                && field.array_element_width().is_some()
-            {
+            if let Some(nested_name) = field.interface_type.without_array_bounds().struct_name() {
                 self.scalar_struct_value_layout(nested_name)?;
-                continue;
-            }
-            if let Some(name) = field.interface_type.struct_name() {
-                self.scalar_struct_value_layout(name)?;
                 continue;
             }
             if field.interface_type.union_name().is_some()
@@ -8723,29 +8554,30 @@ impl Parser {
             .collect())
     }
 
+    fn consume_ident(&mut self, spelling: &str) -> bool {
+        if self.peek_ident() != Some(spelling) {
+            return false;
+        }
+        self.position += 1;
+        true
+    }
+
+    fn parse_function_modifiers(&mut self) -> (bool, bool, bool) {
+        let is_extern = self.consume_ident("extern");
+        let is_static = self.consume_ident("static");
+        let is_inline = self.peek_inline_specifier();
+        if is_inline {
+            self.position += 1;
+        }
+        (is_extern, is_static, is_inline)
+    }
+
     fn parse_translation_unit(mut self) -> Result<CTranslationUnit, CSyntaxError> {
         self.parse_declarations()?;
         let mut functions = Vec::new();
         while self.peek().is_some() {
             self.checkpoint()?;
-            let is_extern = if self.peek_ident() == Some("extern") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_static = if self.peek_ident() == Some("static") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_inline = if self.peek_inline_specifier() {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
+            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
             let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
                 self.consume_function_attributes()?;
             if is_inline && !is_static {
@@ -8846,24 +8678,7 @@ impl Parser {
         self.header_mode = true;
         self.parse_declarations()?;
         while self.peek().is_some() {
-            let is_extern = if self.peek_ident() == Some("extern") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_static = if self.peek_ident() == Some("static") {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
-            let is_inline = if self.peek_inline_specifier() {
-                self.position += 1;
-                true
-            } else {
-                false
-            };
+            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
             let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
                 self.consume_function_attributes()?;
             if is_inline && !is_static {
@@ -9002,7 +8817,24 @@ impl Parser {
             std::mem::replace(&mut self.goto_scope_start, function_body_scope);
         let previous_bit_field_flag = std::mem::replace(&mut self.function_has_bit_fields, false);
         let parameter_scope = self.visible_bindings.clone();
-        let body_result = self.parse_block_statement_with_end_scope();
+        let interface_only = self.interface_candidates.contains(&header.source_name);
+        let body_result = if interface_only {
+            // Comments and literals are already single tokens. Keep the
+            // parameter scope and the actual definition's linkage and ABI.
+            self.expect(Token::LBrace)?;
+            let mut depth = 1;
+            while depth != 0 {
+                match self.next() {
+                    Some(Token::LBrace) => depth += 1,
+                    Some(Token::RBrace) => depth -= 1,
+                    Some(_) => {}
+                    None => return Err(self.error_here("unterminated interface function body")),
+                }
+            }
+            Ok((CStatement::Skip, self.visible_bindings.clone()))
+        } else {
+            self.parse_block_statement_with_end_scope()
+        };
         self.function_has_compound_literals = previous_literal_flag;
         self.function_has_goto = previous_goto_flag;
         self.goto_scope_start = previous_goto_scope_start;
@@ -9056,10 +8888,15 @@ impl Parser {
             object.prepare_static_binding();
         }
         for object in self.static_aggregates.values() {
-            object.prepare_static_binding();
+            prepare_aggregate_binding(&object.kernel_name, &object.layout, object.constant, None);
         }
         for object in self.static_aggregate_arrays.values() {
-            object.prepare_static_binding();
+            prepare_aggregate_binding(
+                &object.kernel_name,
+                &object.layout,
+                object.constant,
+                Some(object.length),
+            );
         }
         let static_locals = std::mem::take(&mut self.static_locals);
         let static_arrays = std::mem::take(&mut self.static_arrays);
@@ -9078,6 +8915,7 @@ impl Parser {
         let string_literals = std::mem::take(&mut self.string_literals);
         let inline_body = header.linkage_name() != header.source_name;
         Ok(ImportedFunction {
+            interface_only,
             source_sites: None,
             return_type: header.return_type,
             return_pointee_constant: header.return_pointee_constant,
@@ -9850,7 +9688,8 @@ impl Parser {
                             .base_type()
                             .struct_name()
                             .expect("plain struct parameter carries its name"),
-                    )?,
+                    )?
+                    .clone(),
                 )
             } else {
                 None
@@ -9943,18 +9782,8 @@ impl Parser {
         allow_long_double_layout: bool,
         allow_opaque_declaration: bool,
     ) -> Result<ParsedType, CSyntaxError> {
-        let is_constant = if self.peek_ident() == Some("const") {
-            self.position += 1;
-            true
-        } else {
-            false
-        };
-        let is_volatile = if self.peek_ident() == Some("volatile") {
-            self.position += 1;
-            true
-        } else {
-            false
-        };
+        let is_constant = self.consume_ident("const");
+        let is_volatile = self.consume_ident("volatile");
         let function_alias = self
             .peek_ident()
             .is_some_and(|name| matches!(self.typedefs.get(name), Some(CTypeAlias::Function(_))));
@@ -10535,7 +10364,7 @@ impl Parser {
                 "const qualification beyond the first pointer level in an array parameter is not supported",
             ));
         }
-        if is_arithmetic_type(element)
+        if element.is_c_arithmetic()
             || element.is_object_pointer()
             || matches!(element, InterfaceType::Struct(_))
         {
@@ -10723,7 +10552,7 @@ impl Parser {
             statements.push(self.parse_statement()?);
         }
         self.expect(Token::RBrace)?;
-        let body = balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+        let body = statement_sequence(statements);
         let body = self.lower_call_expressions(body)?;
         let body = self.finish_compound_literal_block(body);
         let end_scope = self.visible_bindings.clone();
@@ -10814,7 +10643,7 @@ impl Parser {
             }
             cases.push(CSwitchCase {
                 value,
-                body: Box::new(balanced_statement_sequence(statements).unwrap_or(CStatement::Skip)),
+                body: Box::new(statement_sequence(statements)),
             });
         }
         self.expect(Token::RBrace)?;
@@ -11019,8 +10848,7 @@ impl Parser {
                 Task::Block(statements, lowerable) => {
                     if self.peek() == Some(&Token::RBrace) {
                         self.expect(Token::RBrace)?;
-                        let body =
-                            balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+                        let body = statement_sequence(statements);
                         let body = if lowerable {
                             self.lower_statement_calls(body)?
                         } else {
@@ -11716,6 +11544,28 @@ impl Parser {
         }
     }
 
+    fn register_local_qualifiers(&mut self, name: &BindingName, parsed_type: &ParsedType) {
+        let object_volatile = parsed_type.object_is_volatile();
+        let pointee_volatile = parsed_type.pointee_is_volatile();
+        if object_volatile {
+            self.variable_object_volatiles.insert(name.clone());
+        }
+        if object_volatile || pointee_volatile {
+            self.volatile_locals.insert(name.clone());
+        }
+        let object_constant = parsed_type.is_constant;
+        let pointee_constant = parsed_type.pointee_constant;
+        if object_constant {
+            self.variable_constants.insert(name.clone());
+        }
+        if pointee_constant {
+            self.variable_pointee_constants.insert(name.clone());
+        }
+        if pointee_volatile {
+            self.variable_pointee_volatiles.insert(name.clone());
+        }
+    }
+
     fn parse_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
         let parsed_type = self.parse_type()?;
         if parsed_type
@@ -11834,7 +11684,7 @@ impl Parser {
                     // Keep copy/initializer validation at the operations that
                     // actually read or construct aggregate values.
                     Some(if self.peek() == Some(&Token::Equal) {
-                        self.scalar_struct_value_layout(struct_name)?
+                        self.scalar_struct_value_layout(struct_name)?.clone()
                     } else {
                         self.structs.get(struct_name).cloned().ok_or_else(|| {
                             self.error_here(format!("unknown struct declaration `{struct_name}`"))
@@ -11914,25 +11764,12 @@ impl Parser {
             } else {
                 self.variable_types.insert(name.clone(), interface_type);
             }
+            self.register_local_qualifiers(&name, &parsed_type);
             let object_volatile = parsed_type.object_is_volatile();
             let pointee_volatile = parsed_type.pointee_is_volatile();
-            if object_volatile {
-                self.variable_object_volatiles.insert(name.clone());
-            }
-            if object_volatile || pointee_volatile {
-                self.volatile_locals.insert(name.clone());
-            }
             let object_constant = parsed_type.is_constant;
             let pointee_constant = parsed_type.pointee_constant;
-            if object_constant {
-                self.variable_constants.insert(name.clone());
-            }
-            if pointee_constant {
-                self.variable_pointee_constants.insert(name.clone());
-            }
-            if pointee_volatile {
-                self.variable_pointee_volatiles.insert(name.clone());
-            }
+
             if parsed_type
                 .interface_type
                 .base_type()
@@ -12016,7 +11853,7 @@ impl Parser {
                 }
                 if supports_local_array_initializer(interface_type) {
                     if object_constant
-                        && (!is_arithmetic_type(parsed_type.interface_type)
+                        && (!parsed_type.interface_type.is_c_arithmetic()
                             || is_plain_struct_type(&parsed_type)
                             || parsed_type.interface_type.union_name().is_some()
                             || parsed_type.long_double
@@ -12183,7 +12020,7 @@ impl Parser {
             self.position += 1;
         }
         self.expect(Token::Semicolon)?;
-        Ok(balanced_statement_sequence(declarations).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(declarations))
     }
 
     fn parse_static_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -12201,24 +12038,15 @@ impl Parser {
             }
             let struct_name = parsed_type
                 .interface_type
-                .base_type()
                 .struct_name()
-                .map(str::to_owned)
                 .expect("plain static aggregate carries a struct name");
-            let layout = self.scalar_struct_value_layout(&struct_name)?;
-            Some((struct_name, layout))
+            Some(self.scalar_struct_value_layout(struct_name)?.clone())
         } else {
-            if parsed_type
-                .interface_type
-                .base_type()
-                .struct_name()
-                .is_some()
-                || parsed_type.enum_name.is_some()
-                || parsed_type.interface_type.union_name().is_some()
+            if parsed_type.enum_name.is_some()
                 || !parsed_type.interface_type.is_supported_static_scalar()
             {
                 return Err(self.error_here(
-                    "function-local `static` declarations currently support scalar integer, floating-point, or supported structs",
+                    "function-local `static` declarations currently support arithmetic types, object pointers and supported structs",
                 ));
             }
             None
@@ -12227,7 +12055,8 @@ impl Parser {
         loop {
             let source_name = self.expect_ident("static local name")?;
             let kernel_name = self.declare_static_name(&source_name)?;
-            if let Some((struct_name, layout)) = &aggregate_struct {
+            if let Some(layout) = &aggregate_struct {
+                let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
                     let shape = self
                         .parse_global_array_length(&source_name)?
@@ -12260,10 +12089,8 @@ impl Parser {
                     length
                         .checked_mul(layout.size_bytes())
                         .ok_or_else(|| self.error_here("static aggregate array size overflows"))?;
-                    self.variable_types.insert(
-                        kernel_name.clone(),
-                        InterfaceType::struct_type(struct_name).array(length),
-                    );
+                    self.variable_types
+                        .insert(kernel_name.clone(), record_value_type(layout).array(length));
                     if parsed_type.is_constant {
                         self.variable_constants.insert(kernel_name.clone());
                     }
@@ -12272,7 +12099,6 @@ impl Parser {
                         CStaticAggregateArray::new(
                             source_name,
                             kernel_name,
-                            struct_name.clone(),
                             layout.clone(),
                             length,
                             initializer,
@@ -12298,14 +12124,8 @@ impl Parser {
                 }
                 self.static_aggregates.insert(
                     kernel_name.clone(),
-                    CStaticAggregate::new(
-                        source_name,
-                        kernel_name,
-                        struct_name.clone(),
-                        layout.clone(),
-                        initializer,
-                    )
-                    .with_constant(parsed_type.is_constant),
+                    CStaticAggregate::new(source_name, kernel_name, layout.clone(), initializer)
+                        .with_constant(parsed_type.is_constant),
                 );
                 if self.peek() != Some(&Token::Comma) {
                     break;
@@ -12329,9 +12149,7 @@ impl Parser {
                     .expect("static scalar array suffix");
                 let (shape, initializer) = match dimensions {
                     GlobalArrayLength::Complete(shape) => {
-                        let length = shape
-                            .iter()
-                            .try_fold(1u32, |n, d| n.checked_mul(*d))
+                        let length = array_shape_element_count(&shape)
                             .ok_or_else(|| self.error_here("static array size overflows"))?;
                         let initializer = if self.peek() == Some(&Token::Equal) {
                             self.position += 1;
@@ -12420,8 +12238,7 @@ impl Parser {
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
                         &initializer,
-                        "static local",
-                        true,
+                        InitializerStorage::StaticLocal,
                     )?
                 } else {
                     zero_initializer(parsed_type.interface_type)
@@ -12460,7 +12277,13 @@ impl Parser {
         pointee_constant: bool,
         length: u32,
     ) -> Result<CArrayInitializer, CSyntaxError> {
-        self.parse_scalar_array_initializer(name, element_type, pointee_constant, length, true)
+        self.parse_scalar_array_initializer(
+            name,
+            element_type,
+            pointee_constant,
+            length,
+            InitializerStorage::StaticLocal,
+        )
     }
 
     fn struct_value_copy_statement(
@@ -12488,23 +12311,9 @@ impl Parser {
         let start = self.aggregate_expression_steps.len();
         let (prefix, expression) = self.lower_expression_calls(expression)?;
         let copy = self.aggregate_copy_statement_raw(target_pointer, target_struct, expression)?;
-        let steps = self
-            .aggregate_expression_steps
-            .drain(start..)
-            .collect::<Vec<_>>();
+        let steps = self.aggregate_expression_steps.split_off(start);
         let lowered = prepend_statements(prefix, copy);
-        Ok(if steps.is_empty() {
-            lowered
-        } else {
-            CStatement::Seq(
-                Box::new(lowered),
-                Box::new(CStatement::EndAggregateLifetimes {
-                    names: Vec::new(),
-                    steps,
-                    site: CSite::NONE,
-                }),
-            )
-        })
+        Ok(end_steps_after(lowered, steps, CSite::NONE))
     }
 
     fn aggregate_copy_statement_raw(
@@ -12513,7 +12322,7 @@ impl Parser {
         target_struct: &str,
         expression: CExpression,
     ) -> Result<CStatement, CSyntaxError> {
-        self.scalar_struct_value_layout(target_struct)?;
+        let layout = self.scalar_struct_value_layout(target_struct)?;
         let is_step_result = matches!(expression, CExpression::StepResult { .. });
         let (source_pointer, source_struct) = self.aggregate_copy_source(expression)?;
         if target_struct != source_struct {
@@ -12521,10 +12330,6 @@ impl Parser {
                 "cannot copy `struct {source_struct}` into `struct {target_struct}`"
             )));
         }
-        let layout = self
-            .structs
-            .get(target_struct)
-            .expect("validated struct value has a layout");
         if is_step_result || !layout.aggregate_unions.is_empty() {
             return Ok(CStatement::AggregateCopy {
                 target: target_pointer,
@@ -12629,7 +12434,7 @@ impl Parser {
                 });
             }
         }
-        Ok(balanced_statement_sequence(stores).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(stores))
     }
 
     fn parse_for_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -12645,7 +12450,7 @@ impl Parser {
             self.position += 1;
             initializers.push(self.parse_for_assignment_initializer()?);
         }
-        Ok(balanced_statement_sequence(initializers).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(initializers))
     }
 
     fn parse_for_declaration_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -12673,25 +12478,11 @@ impl Parser {
             let name = self.declare_name(&source_name)?;
             self.variable_types
                 .insert(name.clone(), parsed_type.interface_type);
+            self.register_local_qualifiers(&name, &parsed_type);
             let object_volatile = parsed_type.object_is_volatile();
             let pointee_volatile = parsed_type.pointee_is_volatile();
-            if object_volatile {
-                self.variable_object_volatiles.insert(name.clone());
-            }
-            if object_volatile || pointee_volatile {
-                self.volatile_locals.insert(name.clone());
-            }
             let object_constant = parsed_type.is_constant;
             let pointee_constant = parsed_type.pointee_constant;
-            if object_constant {
-                self.variable_constants.insert(name.clone());
-            }
-            if pointee_constant {
-                self.variable_pointee_constants.insert(name.clone());
-            }
-            if pointee_volatile {
-                self.variable_pointee_volatiles.insert(name.clone());
-            }
             if self.peek() != Some(&Token::Equal) {
                 return Err(self.error_here("for-loop declarations require an initializer"));
             }
@@ -12730,7 +12521,7 @@ impl Parser {
             }
             self.position += 1;
         }
-        Ok(balanced_statement_sequence(initializers).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(initializers))
     }
 
     fn parse_for_assignment_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13142,7 +12933,7 @@ impl Parser {
             self.position += 1;
             steps.push(self.parse_update_statement("for-loop step")?);
         }
-        Ok(balanced_statement_sequence(steps).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(steps))
     }
 
     fn lower_aggregate_call_result(
@@ -13159,7 +12950,7 @@ impl Parser {
         self.next_call_result = self.next_call_result.saturating_add(1);
         // Value returns already materialize independent aggregate storage.
         // Retain its pointer; copying into the destination is a separate effect.
-        let layout = self.scalar_struct_value_layout(&struct_name)?;
+        let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
         self.aggregate_expression_steps.push(call);
         prefix.push(CStatement::CallResult {
             aggregate_layout: Some(layout.clone()),
@@ -13278,7 +13069,7 @@ impl Parser {
                         "aggregate call result requires a destination of type `struct {struct_name}`"
                     )));
                 }
-                let layout = self.scalar_struct_value_layout(&struct_name)?;
+                let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
                 let start = self.aggregate_expression_steps.len();
                 let (mut prefix, source) =
                     self.lower_aggregate_call_result(function_name, arguments, struct_name)?;
@@ -13288,7 +13079,7 @@ impl Parser {
                     layout,
                     site: CSite::NONE,
                 });
-                let steps = self.aggregate_expression_steps.drain(start..).collect();
+                let steps = self.aggregate_expression_steps.split_off(start);
                 prefix.push(CStatement::EndAggregateLifetimes {
                     names: Vec::new(),
                     steps,
@@ -13350,7 +13141,7 @@ impl Parser {
                                 ..
                             }
                     ),
-                    Some(InterfaceType::Pointer(t)) if is_arithmetic_type(t.get()) => {
+                    Some(InterfaceType::Pointer(t)) if t.get().is_c_arithmetic() => {
                         let target_element = self
                             .variable_types
                             .get(&target)
@@ -13565,81 +13356,9 @@ impl Parser {
     }
 
     fn expression_contains_aggregate(&self, expression: &CExpression) -> bool {
-        if contains_aggregate_value(expression) || self.aggregate_struct_name(expression).is_some()
-        {
-            return true;
-        }
-        match expression {
-            CExpression::VariableArguments(_) => false,
-            CExpression::ScalarUpdate { .. } => false,
-            CExpression::BuiltinConstantP { .. }
-            | CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::StatementExpression { .. }
-            | CExpression::AddressOf(_)
-            | CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::Variable(_)
-            | CExpression::StepResult { .. }
-            | CExpression::FunctionAddress(_)
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_)
-            | CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. }
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. }
-            | CExpression::UnionField { .. } => false,
-            CExpression::SequentialRead { target, .. } => {
-                self.expression_contains_aggregate(target)
-            }
-            CExpression::SequentialWrite { target, value, .. } => {
-                self.expression_contains_aggregate(target)
-                    || self.expression_contains_aggregate(value)
-            }
-            CExpression::Assignment { target, value, .. } => {
-                target
-                    .pointer()
-                    .is_some_and(|pointer| self.expression_contains_aggregate(pointer))
-                    || self.expression_contains_aggregate(value)
-            }
-            CExpression::Cast { expression, .. }
-            | CExpression::FloatNegate(expression)
-            | CExpression::FloatClassification { expression, .. }
-            | CExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Not(expression)
-            | CExpression::BitwiseNot(expression)
-            | CExpression::Load(expression, _) => self.expression_contains_aggregate(expression),
-            CExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                self.expression_contains_aggregate(condition)
-                    || self.expression_contains_aggregate(then_branch)
-                    || self.expression_contains_aggregate(else_branch)
-            }
-            CExpression::Field { .. } => false,
-            CExpression::CheckedArrayIndex { index, .. } => {
-                self.expression_contains_aggregate(index)
-            }
-            crate::languages::c::syntax::binary_c_expression!(left, right) => {
-                self.expression_contains_aggregate(left)
-                    || self.expression_contains_aggregate(right)
-            }
-        }
+        contains_aggregate_where(expression, &|expr| {
+            self.aggregate_struct_name(expr).is_some()
+        })
     }
 
     fn string_literal_expression(&mut self, bytes: Vec<u8>) -> CExpression {
@@ -13829,139 +13548,40 @@ impl Parser {
     }
 
     fn expression_contains_lowerable_expression(&self, expression: &CExpression) -> bool {
-        let mut expressions = vec![expression];
-        while let Some(expression) = expressions.pop() {
-            if self.aggregate_struct_name(expression).is_some() {
-                return true;
-            }
-            match expression {
-                CExpression::VariableArguments(arguments) => {
-                    expressions.extend(arguments.iter().map(|(_, argument)| argument));
-                }
-                CExpression::BuiltinConstantP { .. }
-                | CExpression::Call { .. }
-                | CExpression::IndirectCall { .. }
-                | CExpression::Assignment { .. }
-                | CExpression::ScalarUpdate { .. }
-                | CExpression::StatementExpression { .. } => return true,
-                CExpression::Cast { expression, .. }
-                | CExpression::FloatNegate(expression)
-                | CExpression::FloatClassification { expression, .. }
-                | CExpression::AddressOf(expression)
-                | CExpression::PointerOffsetBytes {
-                    pointer: expression,
-                    ..
-                }
-                | CExpression::Subobject {
-                    pointer: expression,
-                    ..
-                }
-                | CExpression::Not(expression)
-                | CExpression::BitwiseNot(expression)
-                | CExpression::Load(expression, _) => expressions.push(expression),
-                CExpression::SequentialRead { target, .. } => expressions.push(target),
-                CExpression::SequentialWrite { .. } => return true,
-                CExpression::AggregateAddress { pointer, .. }
-                | CExpression::UnionAddress { pointer, .. }
-                | CExpression::Field { pointer, .. }
-                | CExpression::UnionField { pointer, .. } => expressions.push(pointer),
-                CExpression::CheckedArrayIndex { .. } => return true,
-                CExpression::Ternary {
-                    condition,
-                    then_branch,
-                    else_branch,
-                } => {
-                    expressions.push(condition);
-                    expressions.push(then_branch);
-                    expressions.push(else_branch);
-                }
-                crate::languages::c::syntax::binary_c_expression!(left, right) => {
-                    expressions.push(left);
-                    expressions.push(right);
-                }
-                CExpression::StringLiteral(_)
-                | CExpression::Void
-                | CExpression::Variable(_)
-                | CExpression::StepResult { .. }
-                | CExpression::FunctionAddress(_)
-                | CExpression::Int32Literal(_)
-                | CExpression::UInt8Literal(_)
-                | CExpression::UInt32Literal(_)
-                | CExpression::Int64Literal(_)
-                | CExpression::UInt64Literal(_)
-                | CExpression::Float32Literal(_)
-                | CExpression::Float64Literal(_)
-                | CExpression::SizeOfStruct { .. }
-                | CExpression::SizeOfUnion { .. }
-                | CExpression::SizeOfType { .. } => {}
-            }
-        }
-        false
+        self.scan_expression(expression, ExpressionScan::Lowering)
     }
 
     fn expression_has_runtime_effect(&self, expression: &CExpression) -> bool {
+        self.scan_expression(expression, ExpressionScan::RuntimeEffect)
+    }
+
+    fn scan_expression(&self, expression: &CExpression, mode: ExpressionScan) -> bool {
         let mut expressions = vec![expression];
         while let Some(expression) = expressions.pop() {
+            if matches!(mode, ExpressionScan::Lowering)
+                && self.aggregate_struct_name(expression).is_some()
+            {
+                return true;
+            }
             match expression {
-                CExpression::VariableArguments(arguments) => {
-                    expressions.extend(arguments.iter().map(|(_, argument)| argument));
-                }
                 CExpression::BuiltinConstantP { .. }
                 | CExpression::Call { .. }
                 | CExpression::IndirectCall { .. }
                 | CExpression::Assignment { .. }
                 | CExpression::ScalarUpdate { .. }
-                | CExpression::StatementExpression { .. } => return true,
-                CExpression::Cast { expression, .. }
-                | CExpression::FloatNegate(expression)
-                | CExpression::FloatClassification { expression, .. }
-                | CExpression::AddressOf(expression)
-                | CExpression::PointerOffsetBytes {
-                    pointer: expression,
-                    ..
+                | CExpression::StatementExpression { .. }
+                | CExpression::SequentialWrite { .. } => return true,
+                CExpression::CheckedArrayIndex { .. } => {
+                    if matches!(mode, ExpressionScan::Lowering) {
+                        return true;
+                    }
                 }
-                | CExpression::Subobject {
-                    pointer: expression,
-                    ..
-                }
-                | CExpression::Not(expression)
-                | CExpression::BitwiseNot(expression)
-                | CExpression::Load(expression, _) => expressions.push(expression),
-                CExpression::SequentialRead { target, .. } => expressions.push(target),
-                CExpression::SequentialWrite { .. } => return true,
-                CExpression::AggregateAddress { pointer, .. }
-                | CExpression::UnionAddress { pointer, .. }
-                | CExpression::Field { pointer, .. }
-                | CExpression::UnionField { pointer, .. } => expressions.push(pointer),
-                CExpression::Ternary {
-                    condition,
-                    then_branch,
-                    else_branch,
-                } => {
-                    expressions.push(condition);
-                    expressions.push(then_branch);
-                    expressions.push(else_branch);
-                }
-                crate::languages::c::syntax::binary_c_expression!(left, right) => {
-                    expressions.push(left);
-                    expressions.push(right);
-                }
-                CExpression::StringLiteral(_)
-                | CExpression::Void
-                | CExpression::Variable(_)
-                | CExpression::StepResult { .. }
-                | CExpression::FunctionAddress(_)
-                | CExpression::Int32Literal(_)
-                | CExpression::UInt8Literal(_)
-                | CExpression::UInt32Literal(_)
-                | CExpression::Int64Literal(_)
-                | CExpression::UInt64Literal(_)
-                | CExpression::Float32Literal(_)
-                | CExpression::Float64Literal(_)
-                | CExpression::SizeOfStruct { .. }
-                | CExpression::SizeOfUnion { .. }
-                | CExpression::SizeOfType { .. }
-                | CExpression::CheckedArrayIndex { .. } => {}
+                // Statement expressions already stop the scan above.
+                _ => super::address_taken::child_expressions(
+                    expression,
+                    &mut expressions,
+                    &mut Vec::new(),
+                ),
             }
         }
         false
@@ -13978,93 +13598,7 @@ impl Parser {
     /// scalar cells whose address is never formed are stable; memory loads,
     /// static-storage scalars, and address-exposed automatic scalars are not.
     fn expression_reads_potentially_changed_value(&self, expression: &CExpression) -> bool {
-        match expression {
-            CExpression::VariableArguments(arguments) => arguments
-                .iter()
-                .any(|(_, argument)| self.expression_reads_potentially_changed_value(argument)),
-            // A call's result is the term the call returned: nothing the
-            // statement does afterwards changes it.
-            CExpression::StepResult { .. } => false,
-            CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::BuiltinConstantP { .. }
-            | CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::FunctionAddress(_)
-            | CExpression::StatementExpression { .. }
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_)
-            | CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. } => false,
-            CExpression::ScalarUpdate { .. } => true,
-            CExpression::Assignment { target, value, .. } => {
-                target
-                    .pointer()
-                    .is_some_and(|pointer| self.expression_reads_potentially_changed_value(pointer))
-                    || self.expression_reads_potentially_changed_value(value)
-            }
-            CExpression::Variable(name) => {
-                if self.variable_is_constant(name) {
-                    return false;
-                }
-                if self.variable_types.struct_value(name).is_some() {
-                    return true;
-                }
-                let is_array = matches!(
-                    self.variable_types.get(name),
-                    Some(InterfaceType::Array(..))
-                );
-                !is_array
-                    && (self.address_taken_variables.contains(name)
-                        || self.variable_has_static_storage(name))
-            }
-            CExpression::AddressOf(target) => {
-                self.lvalue_address_reads_potentially_changed_value(target)
-            }
-            CExpression::Load(_, _)
-            | CExpression::SequentialRead { .. }
-            | CExpression::SequentialWrite { .. }
-            | CExpression::Field { .. }
-            | CExpression::UnionField { .. }
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. }
-            | CExpression::Index(_, _, _) => true,
-            CExpression::Cast { expression, .. }
-            | CExpression::FloatNegate(expression)
-            | CExpression::FloatClassification { expression, .. }
-            | CExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Not(expression)
-            | CExpression::BitwiseNot(expression)
-            | CExpression::CheckedArrayIndex {
-                index: expression, ..
-            } => self.expression_reads_potentially_changed_value(expression),
-            CExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                self.expression_reads_potentially_changed_value(condition)
-                    || self.expression_reads_potentially_changed_value(then_branch)
-                    || self.expression_reads_potentially_changed_value(else_branch)
-            }
-            crate::languages::c::syntax::binary_c_operation!(left, right) => {
-                self.expression_reads_potentially_changed_value(left)
-                    || self.expression_reads_potentially_changed_value(right)
-            }
-        }
+        expression_reads_value(expression, ValueRead::PotentiallyChanged(self))
     }
 
     /// Address formation does not read the designated object, but it can read
@@ -14134,6 +13668,33 @@ impl Parser {
         }
     }
 
+    fn lower_loop_test_calls(
+        &mut self,
+        test: Option<Box<CStatement>>,
+        condition: CExpression,
+        site: &CSite,
+    ) -> Result<(Option<Box<CStatement>>, CExpression), CSyntaxError> {
+        let start = self.aggregate_expression_steps.len();
+        let (prefix, condition) = self.lower_expression_calls(condition)?;
+        let aggregate_steps = self.aggregate_expression_steps.split_off(start);
+        let (test, condition) = if prefix.is_empty() {
+            (test, condition)
+        } else {
+            (
+                Some(Box::new(prepend_statements(
+                    prefix,
+                    CStatement::LoopTest {
+                        aggregate_steps,
+                        condition,
+                        site: site.clone(),
+                    },
+                ))),
+                CExpression::Int32Literal(1),
+            )
+        };
+        Ok((test, condition))
+    }
+
     /// Lowers embedded calls in a statement. Only the arms that nest
     /// statements recurse; every other statement is lowered by
     /// [`Self::lower_flat_statement_calls`], kept out of line so that each
@@ -14154,26 +13715,11 @@ impl Parser {
             } => {
                 let start = self.aggregate_expression_steps.len();
                 let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
-                let before_arm = |arm| {
-                    if steps.is_empty() {
-                        arm
-                    } else {
-                        CStatement::Seq(
-                            Box::new(CStatement::EndAggregateLifetimes {
-                                names: Vec::new(),
-                                steps: steps.clone(),
-                                site: CSite::NONE,
-                            }),
-                            Box::new(arm),
-                        )
-                    }
-                };
-                let then_branch = before_arm(self.lower_statement_calls(*then_branch)?);
-                let else_branch = before_arm(self.lower_statement_calls(*else_branch)?);
+                let steps = self.aggregate_expression_steps.split_off(start);
+                let then_branch =
+                    end_steps_before(self.lower_statement_calls(*then_branch)?, &steps);
+                let else_branch =
+                    end_steps_before(self.lower_statement_calls(*else_branch)?, &steps);
                 Ok(prepend_statements(
                     prefix,
                     CStatement::If {
@@ -14191,28 +13737,8 @@ impl Parser {
                 body,
                 site,
             } => {
-                let start = self.aggregate_expression_steps.len();
-                let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let aggregate_steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let (test, condition) = self.lower_loop_test_calls(test, condition, &site)?;
                 let body = self.lower_statement_calls(*body)?;
-                let (test, condition) = if prefix.is_empty() {
-                    (test, condition)
-                } else {
-                    (
-                        Some(Box::new(prepend_statements(
-                            prefix,
-                            CStatement::LoopTest {
-                                aggregate_steps,
-                                condition,
-                                site: site.clone(),
-                            },
-                        ))),
-                        CExpression::Int32Literal(1),
-                    )
-                };
                 Ok(CStatement::While {
                     test,
                     condition,
@@ -14226,28 +13752,8 @@ impl Parser {
                 body,
                 site,
             } => {
-                let start = self.aggregate_expression_steps.len();
-                let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let aggregate_steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let (test, condition) = self.lower_loop_test_calls(test, condition, &site)?;
                 let body = self.lower_statement_calls(*body)?;
-                let (test, condition) = if prefix.is_empty() {
-                    (test, condition)
-                } else {
-                    (
-                        Some(Box::new(prepend_statements(
-                            prefix,
-                            CStatement::LoopTest {
-                                aggregate_steps,
-                                condition,
-                                site: site.clone(),
-                            },
-                        ))),
-                        CExpression::Int32Literal(1),
-                    )
-                };
                 Ok(CStatement::DoWhile {
                     test,
                     condition,
@@ -14263,30 +13769,10 @@ impl Parser {
                 body,
                 site,
             } => {
-                let start = self.aggregate_expression_steps.len();
-                let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let aggregate_steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let (test, condition) = self.lower_loop_test_calls(test, condition, &site)?;
                 let initializer = self.lower_statement_calls(*initializer)?;
                 let step = self.lower_statement_calls(*step)?;
                 let body = self.lower_statement_calls(*body)?;
-                let (test, condition) = if prefix.is_empty() {
-                    (test, condition)
-                } else {
-                    (
-                        Some(Box::new(prepend_statements(
-                            prefix,
-                            CStatement::LoopTest {
-                                aggregate_steps,
-                                condition,
-                                site: site.clone(),
-                            },
-                        ))),
-                        CExpression::Int32Literal(1),
-                    )
-                };
                 Ok(CStatement::For {
                     test,
                     initializer: Box::new(initializer),
@@ -14303,30 +13789,16 @@ impl Parser {
             } => {
                 let start = self.aggregate_expression_steps.len();
                 let (prefix, expression) = self.lower_expression_calls(expression)?;
-                let steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let steps = self.aggregate_expression_steps.split_off(start);
                 let cases = cases
                     .into_iter()
                     .map(|case| {
                         Ok(CSwitchCase {
                             value: case.value,
-                            body: Box::new({
-                                let body = self.lower_statement_calls(*case.body)?;
-                                if steps.is_empty() {
-                                    body
-                                } else {
-                                    CStatement::Seq(
-                                        Box::new(CStatement::EndAggregateLifetimes {
-                                            names: Vec::new(),
-                                            steps: steps.clone(),
-                                            site: CSite::NONE,
-                                        }),
-                                        Box::new(body),
-                                    )
-                                }
-                            }),
+                            body: Box::new(end_steps_before(
+                                self.lower_statement_calls(*case.body)?,
+                                &steps,
+                            )),
                         })
                     })
                     .collect::<Result<Vec<_>, CSyntaxError>>()?;
@@ -14338,18 +13810,7 @@ impl Parser {
                         site: site.clone(),
                     },
                 );
-                Ok(if steps.is_empty() {
-                    lowered
-                } else {
-                    CStatement::Seq(
-                        Box::new(lowered),
-                        Box::new(CStatement::EndAggregateLifetimes {
-                            names: Vec::new(),
-                            steps,
-                            site,
-                        }),
-                    )
-                })
+                Ok(end_steps_after(lowered, steps, site))
             }
             statement => self.lower_flat_statement_calls(statement),
         }
@@ -14366,21 +13827,12 @@ impl Parser {
         let site = statement.site().cloned().unwrap_or(CSite::NONE);
         let is_return = matches!(statement, CStatement::Return(..));
         let lowered = self.lower_flat_statement_calls_inner(statement)?;
-        let steps = self
-            .aggregate_expression_steps
-            .drain(start..)
-            .collect::<Vec<_>>();
-        if steps.is_empty() || is_return {
-            return Ok(lowered);
-        }
-        Ok(CStatement::Seq(
-            Box::new(lowered),
-            Box::new(CStatement::EndAggregateLifetimes {
-                names: Vec::new(),
-                steps,
-                site,
-            }),
-        ))
+        let steps = self.aggregate_expression_steps.split_off(start);
+        Ok(if is_return {
+            lowered
+        } else {
+            end_steps_after(lowered, steps, site)
+        })
     }
 
     fn lower_flat_statement_calls_inner(
@@ -14755,7 +14207,7 @@ impl Parser {
                 lowered.push(argument);
                 continue;
             };
-            let layout = self.scalar_struct_value_layout(&struct_name)?;
+            let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
             let (source, source_struct) = self.aggregate_copy_source(argument)?;
             if source_struct != struct_name {
                 return Err(self.error_here(format!(
@@ -15132,8 +14584,8 @@ impl Parser {
         let mut checks = Vec::new();
         for cursor in cursors {
             if is_parameter(cursor) {
-                // Pointer parameters have no addressable slot in the model.
-                // Require that the rest of the source never forms their address.
+                // This lowering omits an alias check for the cursor's own
+                // slot. Keep that optimization limited to value-only cursors.
                 self.value_only_parameters
                     .insert(cursor.clone(), "postfix copy cursor");
                 continue;
@@ -15289,19 +14741,7 @@ impl Parser {
                 let interface_type = self.variable_types.get(name).copied()?;
                 // Integer and object-pointer values compare exactly; a float
                 // can be NaN, which `==` would refuse spuriously.
-                let integer = matches!(
-                    interface_type,
-                    InterfaceType::Bool
-                        | InterfaceType::Int8
-                        | InterfaceType::Int16
-                        | InterfaceType::Int32
-                        | InterfaceType::Char(_)
-                        | InterfaceType::UInt8
-                        | InterfaceType::UInt16
-                        | InterfaceType::UInt32
-                        | InterfaceType::Int64(_)
-                        | InterfaceType::UInt64(_)
-                );
+                let integer = interface_type.is_c_integer();
                 if !(integer || interface_type.is_object_pointer()) {
                     return None;
                 }
@@ -16332,8 +15772,8 @@ impl Parser {
             return CExpression::Int32Literal(0);
         }
         if expression_type == common_type
-            || !is_arithmetic_type(expression_type)
-            || !is_arithmetic_type(common_type)
+            || !expression_type.is_c_arithmetic()
+            || !common_type.is_c_arithmetic()
         {
             return expression;
         }
@@ -16479,7 +15919,7 @@ impl Parser {
                 ) if !self.expression_pointee_is_volatile(&argument) => {
                     Some(InterfaceType::UInt8.ptr())
                 }
-                Some(ty) if is_integer_type(ty) => Some(ty),
+                Some(ty) if ty.is_c_integer() => Some(ty),
                 _ => None,
             };
             let Some((promoted, variant)) = promoted.and_then(|promoted| {
@@ -16898,7 +16338,7 @@ impl Parser {
                     let right = self.parse_multiply()?;
                     if self
                         .source_expression_type(&expression)
-                        .is_some_and(is_integer_type)
+                        .is_some_and(InterfaceType::is_c_integer)
                         && self.struct_pointer_name(&right).is_some()
                     {
                         self.scale_struct_pointer_arithmetic(
@@ -17019,7 +16459,7 @@ impl Parser {
         } else if !computed {
             let interface_type = self
                 .source_expression_type(&value)
-                .filter(|interface_type| is_arithmetic_type(*interface_type) || interface_type.is_pointer())
+                .filter(|interface_type| interface_type.is_c_arithmetic() || interface_type.is_pointer())
                 .filter(|_| !contains_aggregate_value(&value))
                 .ok_or_else(|| {
                     self.error_here(
@@ -17037,7 +16477,7 @@ impl Parser {
                 site: CSite::NONE,
             });
         }
-        Ok(balanced_statement_sequence(statements).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(statements))
     }
 
     fn parse_cast_expression(&mut self) -> Result<CExpression, CSyntaxError> {
@@ -17337,7 +16777,7 @@ impl Parser {
                         "`__builtin_expect` requires an integer constant prediction",
                     ));
                 };
-                if !is_integer_type(expected_type) {
+                if !expected_type.is_c_integer() {
                     return Err(self.error_at_position(
                         position.clone(),
                         "`__builtin_expect` requires an integer constant prediction",
@@ -17443,7 +16883,7 @@ impl Parser {
                 format!("`{primitive}` requires a scalar condition"),
             ));
         };
-        if !is_arithmetic_type(interface_type) && !interface_type.is_object_pointer() {
+        if !interface_type.is_c_arithmetic() && !interface_type.is_object_pointer() {
             return Err(self.error_at_position(
                 position,
                 format!(
@@ -17627,38 +17067,6 @@ impl Parser {
                         expression = result.map_err(|reason| {
                             self.error_at_position(call_position.clone(), reason)
                         })?;
-                        continue;
-                    }
-                    if source_name == "__builtin_expect" {
-                        let [value, hint] = arguments.as_slice() else {
-                            return Err(self.error_at_position(
-                                call_position,
-                                "`__builtin_expect` expects two integer arguments",
-                            ));
-                        };
-                        for (name, operand) in [("value", value), ("hint", hint)] {
-                            if !self
-                                .source_expression_type(operand)
-                                .is_some_and(is_integer_type)
-                            {
-                                return Err(self.error_at_position(
-                                    call_position,
-                                    format!(
-                                        "`__builtin_expect` {name} operand must have an integer type"
-                                    ),
-                                ));
-                            }
-                        }
-                        if self.expression_has_runtime_effect(hint) {
-                            return Err(self.error_at_position(
-                                call_position,
-                                "the hint operand of `__builtin_expect` must be side-effect free",
-                            ));
-                        }
-                        // The hint affects optimization only. Retaining the
-                        // first operand as the C expression preserves its
-                        // value and any effects in the existing lowering path.
-                        expression = value.clone();
                         continue;
                     }
                     if source_name == "__builtin_constant_p" {
@@ -17990,13 +17398,8 @@ impl Parser {
             _ => None,
         };
         matches!(
-            interface_type,
-            Some(
-                InterfaceType::Pointer(interned!(InterfaceType::Float32))
-                    | InterfaceType::Pointer(interned!(InterfaceType::Float64))
-                    | InterfaceType::Array(interned!(InterfaceType::Float32), _)
-                    | InterfaceType::Array(interned!(InterfaceType::Float64), _)
-            )
+            interface_type.and_then(InterfaceType::subscript_type),
+            Some(InterfaceType::Float32 | InterfaceType::Float64)
         )
     }
 
@@ -18081,9 +17484,9 @@ impl Parser {
             CExpression::Add(left, right) => {
                 let left_type = decay_to_pointer(self.source_expression_type(left)?);
                 let right_type = decay_to_pointer(self.source_expression_type(right)?);
-                if left_type.is_object_pointer() && is_integer_type(right_type) {
+                if left_type.is_object_pointer() && right_type.is_c_integer() {
                     Some(left_type)
-                } else if right_type.is_object_pointer() && is_integer_type(left_type) {
+                } else if right_type.is_object_pointer() && left_type.is_c_integer() {
                     Some(right_type)
                 } else {
                     usual_arithmetic_conversion_type(left_type, right_type)
@@ -18092,7 +17495,7 @@ impl Parser {
             CExpression::Subtract(left, right) => {
                 let left_type = decay_to_pointer(self.source_expression_type(left)?);
                 let right_type = decay_to_pointer(self.source_expression_type(right)?);
-                if left_type.is_object_pointer() && is_integer_type(right_type) {
+                if left_type.is_object_pointer() && right_type.is_c_integer() {
                     Some(left_type)
                 } else if left_type.is_object_pointer() && right_type.is_object_pointer() {
                     Some(InterfaceType::Int64(LongRank::Long))
@@ -18871,7 +18274,7 @@ impl Parser {
                 let interface_type = self
                     .source_expression_type(&operand)
                     .filter(|interface_type| {
-                        (interface_type.is_pointer() || is_arithmetic_type(*interface_type))
+                        (interface_type.is_pointer() || interface_type.is_c_arithmetic())
                             && self.aggregate_struct_name(&operand).is_none()
                     })
                     .ok_or_else(|| {
@@ -19011,7 +18414,7 @@ impl Parser {
                         "GNU statement expression final values must have a modeled scalar type",
                     )
                 })?;
-                if !(is_arithmetic_type(interface_type) || interface_type.is_pointer())
+                if !(interface_type.is_c_arithmetic() || interface_type.is_pointer())
                     || contains_aggregate_value(&value)
                     || candidate.aggregate_struct_name(&value).is_some()
                 {
@@ -19023,7 +18426,7 @@ impl Parser {
                 *self = candidate;
                 self.expect(Token::RBrace)?;
                 self.expect(Token::RParen)?;
-                let body = balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+                let body = statement_sequence(statements);
                 if statement_contains_control_transfer(&body) {
                     return Err(self.error_here(
                         "GNU statement expressions cannot contain `return`, `break`, or `continue` in this slice",
@@ -19045,6 +18448,27 @@ impl Parser {
             }
 
             statements.push(self.parse_statement()?);
+        }
+    }
+
+    /// Consume a separator, allowing a trailing comma. The caller consumes the closing brace.
+    fn more_braced_items(
+        &mut self,
+        context: std::fmt::Arguments<'_>,
+    ) -> Result<bool, CSyntaxError> {
+        match self.peek() {
+            Some(Token::Comma) => {
+                self.position += 1;
+                Ok(self.peek() != Some(&Token::RBrace))
+            }
+            Some(Token::RBrace) => Ok(false),
+            Some(token) => Err(self.error_here(format!(
+                "expected `,` or `}}` in {context}, got {}",
+                token.describe()
+            ))),
+            None => Err(self.error_here(format!(
+                "expected `,` or `}}` in {context}, got end of input"
+            ))),
         }
     }
 
@@ -19276,7 +18700,7 @@ fn function_pointer_signature_from_header(header: &CFunctionHeader) -> CallbackI
 /// typed pointer receives it. `None` when the program cannot take the address
 /// (a variadic, returns-twice or `error`-attributed function) or its
 /// signature uses a type the kernel does not model.
-pub(crate) fn function_address_signature(
+pub fn function_address_signature(
     header: &CFunctionHeader,
 ) -> Option<crate::kernel::CallbackSignature> {
     if header.variadic || header.returns_twice || header.compile_time_error {
@@ -19317,7 +18741,7 @@ fn one_byte_pointer(ty: InterfaceType) -> bool {
 fn same_width_integer_pointers(left: InterfaceType, right: InterfaceType) -> bool {
     let class = |ty: InterfaceType| {
         let element = ty.pointee()?;
-        (is_integer_type(element) && element != InterfaceType::Bool)
+        (element.is_c_integer() && element != InterfaceType::Bool)
             .then(|| (element.abi_size_bytes(), element.long_rank()))
     };
     class(left).is_some_and(|width| class(right) == Some(width))
@@ -19512,25 +18936,21 @@ fn parse_float_classification_call(
     function_name: &str,
     arguments: &[CExpression],
 ) -> Option<Result<CExpression, &'static str>> {
-    let classification = match function_name {
-        "isfinite" | "__builtin_isfinite" => CFloatClassification::Finite,
-        "isinf" => CFloatClassification::Infinite,
-        "iszero" => CFloatClassification::Zero,
-        "issubnormal" => CFloatClassification::Subnormal,
-        "isnan" | "__builtin_isnan" => CFloatClassification::Nan,
-        _ => return None,
-    };
+    let classification = CFloatClassification::from_name(match function_name {
+        "__builtin_isfinite" => "isfinite",
+        "__builtin_isnan" => "isnan",
+        name => name,
+    })?;
     if arguments.len() != 1 {
         return Some(Err(
             "floating classification predicates require one argument",
         ));
     }
     let result = match &arguments[0] {
-        CExpression::Float32Literal(bits) => {
-            classify_float_bits(u64::from(*bits), 8, 23, classification_name(classification))
-        }
+        CExpression::Float32Literal(bits) => crate::kernel::KernelFloatType::Float32
+            .classify_bits(u64::from(*bits), classification.to_kernel()),
         CExpression::Float64Literal(bits) => {
-            classify_float_bits(*bits, 11, 52, classification_name(classification))
+            crate::kernel::KernelFloatType::Float64.classify_bits(*bits, classification.to_kernel())
         }
         _ => {
             return Some(Ok(CExpression::FloatClassification {
@@ -19540,37 +18960,6 @@ fn parse_float_classification_call(
         }
     };
     Some(Ok(CExpression::Int32Literal(u32::from(result))))
-}
-
-fn classification_name(classification: CFloatClassification) -> &'static str {
-    match classification {
-        CFloatClassification::Finite => "isfinite",
-        CFloatClassification::Infinite => "isinf",
-        CFloatClassification::Zero => "iszero",
-        CFloatClassification::Subnormal => "issubnormal",
-        CFloatClassification::Nan => "isnan",
-    }
-}
-
-fn classify_float_bits(
-    bits: u64,
-    exponent_bits: u32,
-    fraction_bits: u32,
-    classification: &str,
-) -> bool {
-    let exponent_mask = (1u64 << exponent_bits) - 1;
-    let exponent = (bits >> fraction_bits) & exponent_mask;
-    let fraction = bits & ((1u64 << fraction_bits) - 1);
-    let all_ones = exponent == exponent_mask;
-    let zero_exponent = exponent == 0;
-    match classification {
-        "isfinite" => !all_ones,
-        "isinf" => all_ones && fraction == 0,
-        "iszero" => zero_exponent && fraction == 0,
-        "issubnormal" => zero_exponent && fraction != 0,
-        "isnan" => all_ones && fraction != 0,
-        _ => unreachable!("classification was validated by the caller"),
-    }
 }
 
 fn tokenize(source: &str) -> Result<(Vec<Token>, Vec<SourcePosition>), CSyntaxError> {
@@ -19783,6 +19172,10 @@ fn tokenize(source: &str) -> Result<(Vec<Token>, Vec<SourcePosition>), CSyntaxEr
     Ok((tokens, positions))
 }
 
+fn statement_sequence(statements: Vec<CStatement>) -> CStatement {
+    balanced_statement_sequence(statements).unwrap_or(CStatement::Skip)
+}
+
 fn balanced_statement_sequence(mut statements: Vec<CStatement>) -> Option<CStatement> {
     while statements.len() > 1 {
         let mut next_level = Vec::with_capacity(statements.len().div_ceil(2));
@@ -19959,6 +19352,34 @@ fn fill_missing_sites(statement: &mut CStatement, site: &CSite) {
     }
 }
 
+fn end_steps_before(arm: CStatement, steps: &[u32]) -> CStatement {
+    if steps.is_empty() {
+        return arm;
+    }
+    CStatement::Seq(
+        Box::new(CStatement::EndAggregateLifetimes {
+            names: Vec::new(),
+            steps: steps.to_vec(),
+            site: CSite::NONE,
+        }),
+        Box::new(arm),
+    )
+}
+
+fn end_steps_after(statement: CStatement, steps: Vec<u32>, site: CSite) -> CStatement {
+    if steps.is_empty() {
+        return statement;
+    }
+    CStatement::Seq(
+        Box::new(statement),
+        Box::new(CStatement::EndAggregateLifetimes {
+            names: Vec::new(),
+            steps,
+            site,
+        }),
+    )
+}
+
 /// `statement` after `prefix`, the statements its lowering moved ahead of
 /// it; each takes the statement's site, being part of what it does.
 fn prepend_statements(mut prefix: Vec<CStatement>, statement: CStatement) -> CStatement {
@@ -19985,39 +19406,70 @@ fn prefix_has_non_assertion(prefix: &[CStatement]) -> bool {
 }
 
 fn first_embedded_call_position(expression: &CExpression) -> Option<SourcePosition> {
+    first_effect_position(expression, ExpressionEffect::Call)
+}
+
+fn first_assignment_position(expression: &CExpression) -> Option<SourcePosition> {
+    first_effect_position(expression, ExpressionEffect::Assignment)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExpressionEffect {
+    Call,
+    Assignment,
+}
+
+fn first_effect_position(
+    expression: &CExpression,
+    effect: ExpressionEffect,
+) -> Option<SourcePosition> {
+    use ExpressionEffect::{Assignment, Call};
+    let search = |child: &CExpression| first_effect_position(child, effect);
+    let position_for = |kind, position: &Option<SourcePosition>| {
+        if effect == kind {
+            position.clone()
+        } else {
+            None
+        }
+    };
     match expression {
-        CExpression::VariableArguments(arguments) => arguments
-            .iter()
-            .find_map(|(_, argument)| first_embedded_call_position(argument)),
-        CExpression::ScalarUpdate { .. } => None,
-        CExpression::BuiltinConstantP { position } => position.clone(),
+        CExpression::VariableArguments(arguments) => {
+            arguments.iter().find_map(|(_, argument)| search(argument))
+        }
+        CExpression::ScalarUpdate { position, .. } => position_for(Assignment, position),
+        CExpression::BuiltinConstantP { position } => position_for(Call, position),
         CExpression::Call {
             position,
             arguments,
             ..
-        } => position
-            .clone()
-            .or_else(|| arguments.iter().find_map(first_embedded_call_position)),
+        } => position_for(Call, position).or_else(|| arguments.iter().find_map(search)),
         CExpression::IndirectCall {
             function,
             position,
             arguments,
             ..
-        } => position
-            .clone()
-            .or_else(|| first_embedded_call_position(function))
-            .or_else(|| arguments.iter().find_map(first_embedded_call_position)),
+        } => position_for(Call, position)
+            .or_else(|| search(function))
+            .or_else(|| arguments.iter().find_map(search)),
         CExpression::StatementExpression {
             initializer_call,
+            initializer_assignment,
             value,
             ..
-        } => initializer_call
-            .clone()
-            .or_else(|| first_embedded_call_position(value)),
-        CExpression::Assignment { target, value, .. } => target
-            .pointer()
-            .and_then(first_embedded_call_position)
-            .or_else(|| first_embedded_call_position(value)),
+        } => match effect {
+            Call => initializer_call,
+            Assignment => initializer_assignment,
+        }
+        .clone()
+        .or_else(|| search(value)),
+        CExpression::Assignment {
+            position,
+            target,
+            value,
+            ..
+        } => position_for(Assignment, position)
+            .or_else(|| target.pointer().and_then(search))
+            .or_else(|| search(value)),
         CExpression::Cast { expression, .. }
         | CExpression::FloatNegate(expression)
         | CExpression::FloatClassification { expression, .. }
@@ -20032,26 +19484,26 @@ fn first_embedded_call_position(expression: &CExpression) -> Option<SourcePositi
         }
         | CExpression::Not(expression)
         | CExpression::BitwiseNot(expression)
-        | CExpression::Load(expression, _) => first_embedded_call_position(expression),
-        CExpression::SequentialRead { target, .. } => first_embedded_call_position(target),
+        | CExpression::Load(expression, _) => search(expression),
+        CExpression::SequentialRead { target, .. } => search(target),
         CExpression::SequentialWrite { target, value, .. } => {
-            first_embedded_call_position(target).or_else(|| first_embedded_call_position(value))
+            search(target).or_else(|| search(value))
         }
         CExpression::AggregateAddress { pointer, .. }
         | CExpression::Field { pointer, .. }
         | CExpression::UnionField { pointer, .. }
-        | CExpression::UnionAddress { pointer, .. } => first_embedded_call_position(pointer),
+        | CExpression::UnionAddress { pointer, .. } => search(pointer),
         CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => first_embedded_call_position(condition)
-            .or_else(|| first_embedded_call_position(then_branch))
-            .or_else(|| first_embedded_call_position(else_branch)),
+        } => search(condition)
+            .or_else(|| search(then_branch))
+            .or_else(|| search(else_branch)),
         crate::languages::c::syntax::binary_c_expression!(left, right) => {
-            first_embedded_call_position(left).or_else(|| first_embedded_call_position(right))
+            search(left).or_else(|| search(right))
         }
-        CExpression::CheckedArrayIndex { index, .. } => first_embedded_call_position(index),
+        CExpression::CheckedArrayIndex { index, .. } => search(index),
         CExpression::StringLiteral(_)
         | CExpression::Void
         | CExpression::Variable(_)
@@ -20102,96 +19554,27 @@ fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>
     (!targets.is_empty() && first_assignment_position(current).is_none()).then_some(targets)
 }
 
-fn first_assignment_position(expression: &CExpression) -> Option<SourcePosition> {
-    match expression {
-        CExpression::VariableArguments(arguments) => arguments
-            .iter()
-            .find_map(|(_, argument)| first_assignment_position(argument)),
-        CExpression::ScalarUpdate { position, .. } => position.clone(),
-        CExpression::Assignment {
-            position,
-            target,
-            value,
-            ..
-        } => position
-            .clone()
-            .or_else(|| target.pointer().and_then(first_assignment_position))
-            .or_else(|| first_assignment_position(value)),
-        CExpression::Call { arguments, .. } => arguments.iter().find_map(first_assignment_position),
-        CExpression::IndirectCall {
-            function,
-            arguments,
-            ..
-        } => first_assignment_position(function)
-            .or_else(|| arguments.iter().find_map(first_assignment_position)),
-        CExpression::StatementExpression {
-            initializer_assignment,
-            value,
-            ..
-        } => initializer_assignment
-            .clone()
-            .or_else(|| first_assignment_position(value)),
-        CExpression::Cast {
-            expression: value, ..
-        }
-        | CExpression::FloatNegate(value)
-        | CExpression::FloatClassification {
-            expression: value, ..
-        }
-        | CExpression::AddressOf(value)
-        | CExpression::PointerOffsetBytes { pointer: value, .. }
-        | CExpression::Subobject { pointer: value, .. }
-        | CExpression::Not(value)
-        | CExpression::BitwiseNot(value)
-        | CExpression::Load(value, _)
-        | CExpression::SequentialRead { target: value, .. }
-        | CExpression::AggregateAddress { pointer: value, .. }
-        | CExpression::Field { pointer: value, .. }
-        | CExpression::UnionField { pointer: value, .. }
-        | CExpression::UnionAddress { pointer: value, .. }
-        | CExpression::CheckedArrayIndex { index: value, .. } => first_assignment_position(value),
-        CExpression::SequentialWrite { target, value, .. } => {
-            first_assignment_position(target).or_else(|| first_assignment_position(value))
-        }
-        CExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => first_assignment_position(condition)
-            .or_else(|| first_assignment_position(then_branch))
-            .or_else(|| first_assignment_position(else_branch)),
-        crate::languages::c::syntax::binary_c_expression!(left, right) => {
-            first_assignment_position(left).or_else(|| first_assignment_position(right))
-        }
-        CExpression::StringLiteral(_)
-        | CExpression::Void
-        | CExpression::Variable(_)
-        | CExpression::BuiltinConstantP { .. }
-        | CExpression::StepResult { .. }
-        | CExpression::FunctionAddress(_)
-        | CExpression::Int32Literal(_)
-        | CExpression::UInt8Literal(_)
-        | CExpression::UInt32Literal(_)
-        | CExpression::Int64Literal(_)
-        | CExpression::UInt64Literal(_)
-        | CExpression::Float32Literal(_)
-        | CExpression::Float64Literal(_)
-        | CExpression::SizeOfStruct { .. }
-        | CExpression::SizeOfUnion { .. }
-        | CExpression::SizeOfType { .. } => None,
-    }
-}
-
 /// A deliberately conservative companion to assignment lowering. If a
 /// sibling operand computes any runtime value, moving an assignment before
 /// it would choose an order C leaves unspecified (and can turn an
 /// unsequenced modification/read into defined behavior), so that shape is
 /// refused rather than guessed.
 fn expression_reads_runtime_value(expression: &CExpression) -> bool {
+    expression_reads_value(expression, ValueRead::Runtime)
+}
+
+#[derive(Clone, Copy)]
+enum ValueRead<'a> {
+    Runtime,
+    PotentiallyChanged(&'a Parser),
+}
+
+fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool {
+    let reads = |child: &CExpression| expression_reads_value(child, kind);
     match expression {
-        CExpression::VariableArguments(arguments) => arguments
-            .iter()
-            .any(|(_, argument)| expression_reads_runtime_value(argument)),
+        CExpression::VariableArguments(arguments) => {
+            arguments.iter().any(|(_, argument)| reads(argument))
+        }
         CExpression::ScalarUpdate { .. } => true,
         CExpression::StringLiteral(_)
         | CExpression::Void
@@ -20206,14 +19589,37 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
         | CExpression::SizeOfStruct { .. }
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => false,
-        CExpression::Variable(_)
-        | CExpression::StepResult { .. }
+        CExpression::Variable(name) => {
+            let ValueRead::PotentiallyChanged(parser) = kind else {
+                return true;
+            };
+            if parser.variable_is_constant(name) {
+                return false;
+            }
+            if parser.variable_types.struct_value(name).is_some() {
+                return true;
+            }
+            let is_array = parser
+                .variable_types
+                .get(name)
+                .is_some_and(|ty| ty.array_parts().is_some());
+            !is_array
+                && (parser.address_taken_variables.contains(name)
+                    || parser.variable_has_static_storage(name))
+        }
+        CExpression::AddressOf(target) => match kind {
+            ValueRead::Runtime => true,
+            ValueRead::PotentiallyChanged(parser) => {
+                parser.lvalue_address_reads_potentially_changed_value(target)
+            }
+        },
+        // A call result is a runtime value, but later effects cannot change it.
+        CExpression::StepResult { .. }
         | CExpression::BuiltinConstantP { .. }
         | CExpression::Call { .. }
         | CExpression::IndirectCall { .. }
-        | CExpression::StatementExpression { .. }
-        | CExpression::AddressOf(_)
-        | CExpression::Load(_, _)
+        | CExpression::StatementExpression { .. } => matches!(kind, ValueRead::Runtime),
+        CExpression::Load(_, _)
         | CExpression::SequentialRead { .. }
         | CExpression::SequentialWrite { .. }
         | CExpression::AggregateAddress { .. }
@@ -20222,8 +19628,7 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
         | CExpression::UnionAddress { .. }
         | CExpression::Index(_, _, _) => true,
         CExpression::Assignment { target, value, .. } => {
-            target.pointer().is_some_and(expression_reads_runtime_value)
-                || expression_reads_runtime_value(value)
+            target.pointer().is_some_and(reads) || reads(value)
         }
         CExpression::Cast {
             expression: value, ..
@@ -20236,20 +19641,14 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
         | CExpression::Subobject { pointer: value, .. }
         | CExpression::Not(value)
         | CExpression::BitwiseNot(value)
-        | CExpression::CheckedArrayIndex { index: value, .. } => {
-            expression_reads_runtime_value(value)
-        }
+        | CExpression::CheckedArrayIndex { index: value, .. } => reads(value),
         CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => {
-            expression_reads_runtime_value(condition)
-                || expression_reads_runtime_value(then_branch)
-                || expression_reads_runtime_value(else_branch)
-        }
+        } => reads(condition) || reads(then_branch) || reads(else_branch),
         crate::languages::c::syntax::binary_c_operation!(left, right) => {
-            expression_reads_runtime_value(left) || expression_reads_runtime_value(right)
+            reads(left) || reads(right)
         }
     }
 }
@@ -20413,7 +19812,7 @@ impl ImportedFunction {
     /// cycle region. The gotos may be nested in an `if`; the proof layer wraps
     /// this exact source region in a checked loop rule while retaining the
     /// original gotos.
-    pub(crate) fn natural_control_loop(
+    pub fn natural_control_loop(
         &self,
     ) -> Option<(
         crate::kernel::ControlTargetId,
@@ -20569,38 +19968,23 @@ impl CGlobalArray {
     }
 }
 
-impl CGlobalAggregate {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: crate::kernel::ProgramType::struct_type(&self.struct_name),
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
-}
-
-impl CGlobalAggregateArray {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-        let Some(length) = self.length else {
-            return;
-        };
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: crate::kernel::ProgramType::struct_type(&self.struct_name).array(length),
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
+fn prepare_aggregate_binding(
+    binding: &BindingName,
+    layout: &RecordLayout,
+    constant: bool,
+    length: Option<u32>,
+) {
+    let Some(id) = binding.static_id() else {
+        return;
+    };
+    let record = record_value_type(layout).to_kernel_type();
+    id.initialize_metadata(StaticBindingMetadata {
+        program_type: length.map_or(record, |n| record.array(n)),
+        volatile: false,
+        pointee_volatile: false,
+        constant,
+        pointee_constant: false,
+    });
 }
 
 impl CStaticLocal {
@@ -20635,39 +20019,6 @@ impl CStaticArray {
     }
 }
 
-impl CStaticAggregate {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: crate::kernel::ProgramType::struct_type(&self.struct_name),
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
-}
-
-impl CStaticAggregateArray {
-    fn prepare_static_binding(&self) {
-        let Some(id) = self.kernel_name.static_id() else {
-            return;
-        };
-
-        id.initialize_metadata(StaticBindingMetadata {
-            program_type: crate::kernel::ProgramType::struct_type(&self.struct_name)
-                .array(self.length),
-            volatile: false,
-            pointee_volatile: false,
-            constant: self.constant,
-            pointee_constant: false,
-        });
-    }
-}
-
 impl Parser {
     fn prepare_file_static_bindings(&self) {
         for object in self.globals.values() {
@@ -20677,10 +20028,17 @@ impl Parser {
             object.prepare_static_binding();
         }
         for object in self.global_aggregates.values() {
-            object.prepare_static_binding();
+            prepare_aggregate_binding(&object.kernel_name, &object.layout, object.constant, None);
         }
         for object in self.global_aggregate_arrays.values() {
-            object.prepare_static_binding();
+            if let Some(length) = object.length {
+                prepare_aggregate_binding(
+                    &object.kernel_name,
+                    &object.layout,
+                    object.constant,
+                    Some(length),
+                );
+            }
         }
     }
 }

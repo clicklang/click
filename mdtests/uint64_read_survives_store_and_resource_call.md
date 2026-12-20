@@ -46,7 +46,7 @@ void caller(struct Node* p, struct Node* q, struct Root* root) {
     apply(separation::separate_restrict(at(statement(1).entry, before) * memory(p->tag),
         memory(q->tag), statement(1).footprint, memory(q->tag)));
     have q->tag == at(statement(1).entry, q->tag) by {
-        preserve(memory(q->tag), statement(1));
+        close();
     }
     have (q->tag & 1) == 1;
 }

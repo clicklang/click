@@ -118,9 +118,9 @@ fn unrelated_concrete_guard_does_not_refine_named_guard() {
 
 fn active_is_zero(value: bool) -> PureFactContext {
     PureFactContext::new().assume_proposition(Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(980_001)),
-            OldMachineTerm::constant(0),
+        crate::kernel::test_terms::root_condition::int32_equal(
+            crate::kernel::test_terms::int32_var(Variable(980_001)),
+            crate::kernel::test_terms::int32_literal(0),
         ),
         value,
     ))

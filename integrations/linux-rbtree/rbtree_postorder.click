@@ -695,6 +695,7 @@ struct rb_node* rb_left_deepest_node(const struct rb_node* node) {
                                     }
                                 },
                                 RbTree::Node(rid, rp, rc, rl, rr) => {
+                                    finish();
                                     let { left: rl_res, right: rr_res } = unfold(r);
                                     have node->rb_right != 0 by close();
                                     let r = fold(rb_at(node->rb_right), {
@@ -733,6 +734,7 @@ struct rb_node* rb_left_deepest_node(const struct rb_node* node) {
                             }
                         },
                         RbTree::Node(lid, lp, lc, ll, lr) => {
+                            finish();
                             let { left: ll_res, right: lr_res } = unfold(l);
                             have node->rb_left != 0 by close();
                             let l = fold(rb_at(node->rb_left), {

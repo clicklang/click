@@ -1,5 +1,6 @@
 // Scaling coverage for rebuilding a loop's retained frame in kernel/loops.rs.
 use super::*;
+use crate::kernel::test_terms::{int32_literal, retained_int32};
 
 #[test]
 fn a_loop_frame_normalizes_its_retained_views_once() {
@@ -73,18 +74,14 @@ fn loop_binding_carryover_ignores_ambient_observations() {
             );
             let view = ResourceFact::view_memory(MemoryRange::from_pointer_value(
                 &pointer,
-                0u32.into(),
-                8u32.into(),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(8),
                 4,
             ));
             let spec = ResourceSpec::viewed_memory(MemorySegment::new(
                 ProgramExpression::value(ProgramValue::Pointer(pointer)),
-                ProgramExpression::value(ProgramValue::Int32(
-                    crate::kernel::RetainedInt32::from_written_word(0u32.into()),
-                )),
-                ProgramExpression::value(ProgramValue::Int32(
-                    crate::kernel::RetainedInt32::from_written_word(8u32.into()),
-                )),
+                ProgramExpression::value(ProgramValue::Int32(retained_int32(int32_literal(0)))),
+                ProgramExpression::value(ProgramValue::Int32(retained_int32(int32_literal(8)))),
             ));
             let observations = if case == "retained_metadata" {
                 1
@@ -287,18 +284,14 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
         );
         let view = ResourceFact::view_memory(MemoryRange::from_pointer_value(
             &viewed,
-            0u32.into(),
-            1u32.into(),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(1),
             4,
         ));
         let spec = ResourceSpec::viewed_memory(MemorySegment::new(
             ProgramExpression::value(ProgramValue::Pointer(viewed)),
-            ProgramExpression::value(ProgramValue::Int32(
-                crate::kernel::RetainedInt32::from_written_word(0u32.into()),
-            )),
-            ProgramExpression::value(ProgramValue::Int32(
-                crate::kernel::RetainedInt32::from_written_word(1u32.into()),
-            )),
+            ProgramExpression::value(ProgramValue::Int32(retained_int32(int32_literal(0)))),
+            ProgramExpression::value(ProgramValue::Int32(retained_int32(int32_literal(1)))),
         ));
         let mut withheld =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(scalar_owner.clone());

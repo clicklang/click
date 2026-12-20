@@ -43,10 +43,10 @@ fn wide_address_symbolic_arrays_keep_typed_loads_and_bounded_work() {
             let state = ExecutionState::new()
                 .with_memory(memory.clone())
                 .with_resource_context(ResourceContext::new().unchecked_with_facts([
-                    ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                    ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(
                         at(count - 1),
-                        0u32.into(),
-                        1u32.into(),
+                        0,
+                        1,
                         16,
                     )),
                 ]));
@@ -64,7 +64,9 @@ fn wide_address_symbolic_arrays_keep_typed_loads_and_bounded_work() {
             });
             assert_eq!(loaded.program_type(), ty);
             let machine = MachineIntegerType::from_program_type(ty).unwrap();
-            assert!(machine.accepts_wide_term(&program_value_bitvector_term(&loaded).unwrap()));
+            let (format, word) = loaded.written_integer_operand().expect("loaded integer");
+            assert_eq!(format, machine);
+            assert!(machine.accepts_wide_operand(word));
             let replacement = value(
                 &ExecutionState::new(),
                 if ty == ProgramType::Int128 {

@@ -1,29 +1,27 @@
+use crate::kernel::test_terms as roots;
 // Scaling tests of `src/kernel/assumptions/condition_reasoning/order_paths.rs` (module `order_path_stored_key_tests`): deterministic work measured at several
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
 
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn var(id: u64) -> crate::kernel::KernelTerm {
+    roots::int32_var(Variable(id))
 }
 
 fn order(
     context: PureFactContext,
-    lower: OldMachineTerm,
-    upper: OldMachineTerm,
+    lower: crate::kernel::KernelTerm,
+    upper: crate::kernel::KernelTerm,
 ) -> PureFactContext {
-    context.assume_condition_field(StoredConditionTerm::signed_less_equal(lower, upper), true)
+    context.assume_condition_field(roots::conditions::signed_less_equal(lower, upper), true)
 }
 
 /// A model of `depth` nested `Node`s around a variable.
 fn tree_model(depth: u64) -> crate::kernel::AlgebraicTerm {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType,
     };
-    let nominal = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let nominal = AlgebraicValueType::application("Tree".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),
@@ -35,15 +33,7 @@ fn tree_model(depth: u64) -> crate::kernel::AlgebraicTerm {
         },
     ]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Tree".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            nominal, variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(nominal, variants);
     (0..depth).fold(
         AlgebraicTerm {
             algebraic_type: ty.clone(),
@@ -69,13 +59,13 @@ fn order_path_edge_work_is_independent_of_endpoint_size() {
         let _session = crate::kernel::VerificationSession::enter();
         // A model accessor applied to a large model, as `size(tree)` is in the
         // rbtree proofs: keying it from its view re-interns the whole model.
-        let large = OldMachineTerm::ClickFunctionApplication {
-            name: "model_size".into(),
-            arguments: vec![crate::kernel::PureFunctionArgument::algebraic(tree_model(
+        let large = roots::click_call(
+            "model_size",
+            vec![crate::kernel::PureFunctionArgument::algebraic(tree_model(
                 size,
             ))],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
+            crate::kernel::DeclaredResultType::int32(),
+        );
         let start = var(764_000);
         let middle = var(764_001);
         let index = var(764_002);
@@ -84,7 +74,11 @@ fn order_path_edge_work_is_independent_of_endpoint_size() {
         context = order(context, middle.clone(), large);
         context = order(context, middle, index.clone());
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.has_exact_order_path(&start, &index, false)
+            context.has_exact_order_path_views(
+                crate::kernel::MachineOperandView::Shared(&start),
+                crate::kernel::MachineOperandView::Shared(&index),
+                false,
+            )
         });
         assert!(proved);
         samples.push((size, work));

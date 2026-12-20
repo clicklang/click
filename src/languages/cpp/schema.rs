@@ -13,7 +13,46 @@ struct ValidationPlaces<'a> {
     names: BTreeSet<String>,
 }
 
+impl CppPlace {
+    fn validate_local_identity(&self, logical_source: &str) -> Result<(), String> {
+        self.span.validate(logical_source)?;
+        if self.declaration_id.is_empty() || self.name.is_empty() {
+            return Err("C++ local is missing declaration identity".into());
+        }
+        Ok(())
+    }
+}
+
 impl<'a> ValidationPlaces<'a> {
+    fn register_local(
+        &mut self,
+        local: &CppPlace,
+        initializer: &CppInitializer,
+        records: &RecordIndex<'_>,
+        logical_source: &str,
+    ) -> Result<(), String> {
+        initializer.validate_for_local(&local.value_type, self, records, logical_source)?;
+        if self
+            .insert(
+                local.declaration_id.clone(),
+                (local.name.clone(), local.value_type.clone()),
+            )
+            .is_err()
+        {
+            return Err(format!(
+                "duplicate C++ local declaration identity `{}`",
+                local.declaration_id
+            ));
+        }
+        if !self.insert_name(local.name.clone()) {
+            return Err(format!(
+                "C++ local `{}` shadows another supported place",
+                local.name
+            ));
+        }
+        Ok(())
+    }
+
     fn new() -> Self {
         Self::default()
     }
@@ -23,6 +62,50 @@ impl<'a> ValidationPlaces<'a> {
             parent: Some(self),
             ..ValidationPlaces::default()
         }
+    }
+
+    fn validate_catch_binding(
+        &self,
+        binding: &CppPlace,
+        logical_source: &str,
+        alias_sources: Option<&BTreeSet<String>>,
+    ) -> Result<(), String> {
+        binding.span.validate(logical_source)?;
+        if binding.declaration_id.is_empty() || binding.name.is_empty() {
+            return Err("C++ catch binding is missing declaration identity".into());
+        }
+        require_int32(&binding.value_type, false, "catch binding")?;
+        if let Some(sources) = alias_sources {
+            binding.value_type.validate_aliases_in(sources)?;
+        }
+        if self.contains_key(&binding.declaration_id) || self.contains_name(&binding.name) {
+            return Err(format!(
+                "C++ catch binding `{}` shadows another supported place",
+                binding.name
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_handler(
+        &self,
+        binding: &CppPlace,
+        handler: &[CppStatement],
+        records: &RecordIndex<'_>,
+        logical_source: &str,
+    ) -> Result<(), String> {
+        let mut scope = self.child();
+        scope.insert_name(binding.name.clone());
+        scope
+            .insert(
+                binding.declaration_id.clone(),
+                (binding.name.clone(), binding.value_type.clone()),
+            )
+            .map_err(|()| "duplicate C++ catch binding identity")?;
+        for statement in handler {
+            statement.validate(&scope, records, logical_source)?;
+        }
+        Ok(())
     }
 
     fn get(&self, id: &str) -> Option<&(String, CppType)> {
@@ -743,6 +826,11 @@ pub enum CppExpression {
         value_type: CppType,
         span: CppSpan,
     },
+    StringLiteral {
+        bytes: Vec<u8>,
+        value_type: CppType,
+        span: CppSpan,
+    },
     NullPointer {
         value_type: CppType,
         span: CppSpan,
@@ -1049,21 +1137,13 @@ impl CppCondition {
 
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
-            Self::Expression(value) => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            Self::Expression(value) => value.validate_constant_references(refs),
             Self::Call { call } => {
                 for argument in &call.arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -1459,6 +1539,11 @@ pub struct CppSpan {
 }
 
 impl CppExport {
+    /// Lowering and interface preparation pair functions in this order.
+    pub(super) fn all_functions(&self) -> impl Iterator<Item = &CppFunction> + Clone {
+        self.functions.iter().chain(&self.reachable_functions)
+    }
+
     pub(crate) fn validate(
         &self,
         logical_source: &str,
@@ -1655,14 +1740,11 @@ impl CppExport {
             if function.axiom.is_some() {
                 return Err("the selected C++ function cannot be a standard-library axiom".into());
             }
-            if function.external {
-                return Err("the selected C++ function must be defined in its source".into());
-            }
             function.span.validate(logical_source)?;
         }
         let mut functions = BTreeMap::new();
         let mut referenced_constants = BTreeSet::new();
-        for source in self.functions.iter().chain(&self.reachable_functions) {
+        for source in self.all_functions() {
             if source.is_pure_virtual() {
                 source.span.validate(logical_source)?;
                 source.validate_pure_virtual(&records)?;
@@ -1681,9 +1763,7 @@ impl CppExport {
                 source.span.validate_in(&declaration_sources)?;
                 source.validate_generic_instance(&records)?;
                 let found = self
-                    .functions
-                    .iter()
-                    .chain(&self.reachable_functions)
+                    .all_functions()
                     .find(|candidate| candidate.declaration_id == generic.declaration_id);
                 if !found.is_some_and(|method| {
                     method.generic_instance.is_none()
@@ -1756,10 +1836,13 @@ impl CppExport {
                 self.profile.exceptions,
                 self.exception_behavior,
             )?;
-            source.validate_constant_references(
-                &source.span.file,
-                &constants,
-                &mut referenced_constants,
+            validate_statement_constant_references(
+                &source.body,
+                &mut ConstantReferences {
+                    logical_source: &source.span.file,
+                    constants: &constants,
+                    referenced: &mut referenced_constants,
+                },
             )?;
             if functions
                 .insert(source.declaration_id.clone(), source)
@@ -2208,6 +2291,45 @@ pub(super) fn record_layout_order<'a>(
     Ok(ordered)
 }
 
+/// Inventory each body in source order before visiting its nested bodies.
+/// The last scheduled body runs first, including else before then and
+/// handler before try. Keep that order for first-error diagnostics.
+pub(super) fn inventory_statements(
+    mut pending: Vec<&[CppStatement]>,
+) -> impl Iterator<Item = &CppStatement> {
+    let mut current = [].iter();
+    std::iter::from_fn(move || {
+        loop {
+            let Some(statement) = current.next() else {
+                current = pending.pop()?.iter();
+                continue;
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            match statement {
+                CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
+                    pending.push(body)
+                }
+                CppStatement::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    pending.push(then_branch);
+                    pending.push(else_branch);
+                }
+                CppStatement::TryCatchInt32 {
+                    try_body, handler, ..
+                } => {
+                    pending.push(try_body);
+                    pending.push(handler);
+                }
+                _ => {}
+            }
+            return Some(statement);
+        }
+    })
+}
+
 // Every layout must belong to a typed declaration in the selected graph.
 // This structural check is separate from the supported field-type policy.
 fn validate_reachable_records(
@@ -2252,36 +2374,15 @@ fn validate_reachable_records(
             }
             _ => {}
         }
-        let mut pending = vec![function.body.as_slice()];
-        while let Some(body) = pending.pop() {
-            for statement in body {
-                crate::instrumentation::record_deterministic_work(1);
-                match statement {
-                    CppStatement::ThrowAggregate { value_type, .. } => {
-                        reference(value_type, &mut referenced)
-                    }
-                    CppStatement::Declare { local, .. } => {
-                        reference(&local.value_type, &mut referenced)
-                    }
-                    CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
-                        pending.push(body)
-                    }
-                    CppStatement::If {
-                        then_branch,
-                        else_branch,
-                        ..
-                    } => {
-                        pending.push(then_branch);
-                        pending.push(else_branch);
-                    }
-                    CppStatement::TryCatchInt32 {
-                        try_body, handler, ..
-                    } => {
-                        pending.push(try_body);
-                        pending.push(handler);
-                    }
-                    _ => {}
+        for statement in inventory_statements(vec![&function.body]) {
+            match statement {
+                CppStatement::ThrowAggregate { value_type, .. } => {
+                    reference(value_type, &mut referenced)
                 }
+                CppStatement::Declare { local, .. } => {
+                    reference(&local.value_type, &mut referenced)
+                }
+                _ => {}
             }
         }
     }
@@ -3389,10 +3490,7 @@ impl CppFunction {
             } = statement
             {
                 span.validate(logical_source)?;
-                local.span.validate(logical_source)?;
-                if local.declaration_id.is_empty() || local.name.is_empty() {
-                    return Err("C++ local is missing declaration identity".into());
-                }
+                local.validate_local_identity(logical_source)?;
                 match &local.value_type {
                     CppType::Integer { .. } | CppType::Enumeration { .. } => {
                         require_scalar_integer(
@@ -3471,30 +3569,7 @@ impl CppFunction {
                         );
                     }
                 }
-                initializer.validate_for_local(
-                    &local.value_type,
-                    &places,
-                    records,
-                    logical_source,
-                )?;
-                if places
-                    .insert(
-                        local.declaration_id.clone(),
-                        (local.name.clone(), local.value_type.clone()),
-                    )
-                    .is_err()
-                {
-                    return Err(format!(
-                        "duplicate C++ local declaration identity `{}`",
-                        local.declaration_id
-                    ));
-                }
-                if !places.insert_name(local.name.clone()) {
-                    return Err(format!(
-                        "C++ local `{}` shadows another supported place",
-                        local.name
-                    ));
-                }
+                places.register_local(local, initializer, records, logical_source)?;
             } else if let CppStatement::TryCatchInt32 {
                 try_body,
                 binding,
@@ -3514,20 +3589,7 @@ impl CppFunction {
                     );
                 }
                 span.validate(logical_source)?;
-                binding.span.validate(logical_source)?;
-                if binding.declaration_id.is_empty() || binding.name.is_empty() {
-                    return Err("C++ catch binding is missing declaration identity".into());
-                }
-                require_int32(&binding.value_type, false, "catch binding")?;
-                binding.value_type.validate_aliases_in(alias_sources)?;
-                if places.contains_key(&binding.declaration_id)
-                    || places.contains_name(&binding.name)
-                {
-                    return Err(format!(
-                        "C++ catch binding `{}` shadows another supported place",
-                        binding.name
-                    ));
-                }
+                places.validate_catch_binding(binding, logical_source, Some(alias_sources))?;
                 if let [
                     CppStatement::Scope {
                         body,
@@ -3567,17 +3629,7 @@ impl CppFunction {
                         member.validate(&places, records, logical_source)?;
                     }
                 }
-                let mut handler_places = places.child();
-                debug_assert!(!handler_places.contains_name(&binding.name));
-                handler_places.insert_name(binding.name.clone());
-                let inserted = handler_places.insert(
-                    binding.declaration_id.clone(),
-                    (binding.name.clone(), binding.value_type.clone()),
-                );
-                debug_assert!(inserted.is_ok());
-                for member in handler {
-                    member.validate(&handler_places, records, logical_source)?;
-                }
+                places.validate_handler(binding, handler, records, logical_source)?;
             } else if let CppStatement::Scope {
                 body,
                 cleanups,
@@ -3667,20 +3719,7 @@ impl CppFunction {
                 try_span.validate(logical_source)?;
                 condition.validate(&places, records, logical_source)?;
                 require_bool(condition.value_type(), false, "if condition")?;
-                binding.span.validate(logical_source)?;
-                if binding.declaration_id.is_empty() || binding.name.is_empty() {
-                    return Err("C++ catch binding is missing declaration identity".into());
-                }
-                require_int32(&binding.value_type, false, "catch binding")?;
-                binding.value_type.validate_aliases_in(alias_sources)?;
-                if places.contains_key(&binding.declaration_id)
-                    || places.contains_name(&binding.name)
-                {
-                    return Err(format!(
-                        "C++ catch binding `{}` shadows another supported place",
-                        binding.name
-                    ));
-                }
+                places.validate_catch_binding(binding, logical_source, Some(alias_sources))?;
                 validate_nested_scope(
                     body,
                     cleanups,
@@ -3690,17 +3729,7 @@ impl CppFunction {
                     logical_source,
                     &self.name,
                 )?;
-                let mut handler_places = places.child();
-                debug_assert!(!handler_places.contains_name(&binding.name));
-                handler_places.insert_name(binding.name.clone());
-                let inserted = handler_places.insert(
-                    binding.declaration_id.clone(),
-                    (binding.name.clone(), binding.value_type.clone()),
-                );
-                debug_assert!(inserted.is_ok());
-                for member in handler {
-                    member.validate(&handler_places, records, logical_source)?;
-                }
+                places.validate_handler(binding, handler, records, logical_source)?;
                 nested_scopes += 1;
                 nested_scope_outer_cleanup_counts.push(0);
                 has_conditional_cleanup_scope = true;
@@ -4973,6 +5002,7 @@ impl CppExpression {
         match self {
             Self::ObserverCall { value_type, .. }
             | Self::IntegerLiteral { value_type, .. }
+            | Self::StringLiteral { value_type, .. }
             | Self::NullPointer { value_type, .. }
             | Self::RuntimeConstantEvaluation { value_type, .. }
             | Self::LogicalNot { value_type, .. }
@@ -5000,6 +5030,7 @@ impl CppExpression {
                 .iter()
                 .any(|argument| argument.references_place(declaration_id)),
             Self::IntegerLiteral { .. }
+            | Self::StringLiteral { .. }
             | Self::NullPointer { .. }
             | Self::RuntimeConstantEvaluation { .. }
             | Self::CompilerConstant { .. }
@@ -5151,6 +5182,16 @@ impl CppExpression {
                     .is_some();
                 if !valid {
                     return Err(format!("unsupported C++ integer constant `{value}`"));
+                }
+                span.validate(logical_source)
+            }
+            Self::StringLiteral {
+                bytes,
+                value_type,
+                span,
+            } => {
+                if bytes.len() > 4096 || Scalar::literal_element(value_type).is_none() {
+                    return Err("expected a bounded C++ string literal of type const char *".into());
                 }
                 span.validate(logical_source)
             }
@@ -5617,34 +5658,11 @@ impl<'a> FunctionPlaces<'a> {
         for parameter in &function.parameters {
             places.insert(parameter)?;
         }
-        let mut pending = vec![function.body.as_slice()];
-        while let Some(body) = pending.pop() {
-            for statement in body {
-                crate::instrumentation::record_deterministic_work(1);
-                match statement {
-                    CppStatement::Declare { local, .. } => places.insert(local)?,
-                    CppStatement::Scope { body, .. } => pending.push(body),
-                    CppStatement::TryCatchInt32 {
-                        try_body,
-                        binding,
-                        handler,
-                        ..
-                    } => {
-                        places.insert(binding)?;
-                        pending.push(try_body);
-                        pending.push(handler);
-                    }
-                    CppStatement::If {
-                        then_branch,
-                        else_branch,
-                        ..
-                    } => {
-                        pending.push(then_branch);
-                        pending.push(else_branch);
-                    }
-                    CppStatement::While { body, .. } => pending.push(body),
-                    _ => {}
-                }
+        for statement in inventory_statements(vec![&function.body]) {
+            match statement {
+                CppStatement::Declare { local, .. } => places.insert(local)?,
+                CppStatement::TryCatchInt32 { binding, .. } => places.insert(binding)?,
+                _ => {}
             }
         }
         Ok(places)
@@ -5693,10 +5711,7 @@ fn validate_nested_scope(
         } = statement
         {
             span.validate(logical_source)?;
-            candidate.span.validate(logical_source)?;
-            if candidate.declaration_id.is_empty() || candidate.name.is_empty() {
-                return Err("C++ local is missing declaration identity".into());
-            }
+            candidate.validate_local_identity(logical_source)?;
             let CppType::Record {
                 declaration_id,
                 name,
@@ -5715,30 +5730,7 @@ fn validate_nested_scope(
                     candidate.name
                 ));
             }
-            initializer.validate_for_local(
-                &candidate.value_type,
-                &places,
-                records,
-                logical_source,
-            )?;
-            if places
-                .insert(
-                    candidate.declaration_id.clone(),
-                    (candidate.name.clone(), candidate.value_type.clone()),
-                )
-                .is_err()
-            {
-                return Err(format!(
-                    "duplicate C++ local declaration identity `{}`",
-                    candidate.declaration_id
-                ));
-            }
-            if !places.insert_name(candidate.name.clone()) {
-                return Err(format!(
-                    "C++ local `{}` shadows another supported place",
-                    candidate.name
-                ));
-            }
+            places.register_local(candidate, initializer, records, logical_source)?;
             local_count += 1;
         } else {
             statement.validate(&places, records, logical_source)?;
@@ -5803,31 +5795,11 @@ fn validate_loop_body(
             } = statement
         {
             span.validate(logical_source)?;
-            binding.span.validate(logical_source)?;
-            if binding.declaration_id.is_empty() || binding.name.is_empty() {
-                return Err("C++ catch binding is missing declaration identity".into());
-            }
-            require_int32(&binding.value_type, false, "catch binding")?;
-            if scope.contains_key(&binding.declaration_id) || scope.contains_name(&binding.name) {
-                return Err(format!(
-                    "C++ catch binding `{}` shadows another supported place",
-                    binding.name
-                ));
-            }
+            scope.validate_catch_binding(binding, logical_source, None)?;
             for statement in try_body {
                 statement.validate(&scope, records, logical_source)?;
             }
-            let mut handler_scope = scope.child();
-            handler_scope.insert_name(binding.name.clone());
-            handler_scope
-                .insert(
-                    binding.declaration_id.clone(),
-                    (binding.name.clone(), binding.value_type.clone()),
-                )
-                .map_err(|()| "duplicate C++ catch binding identity")?;
-            for statement in handler {
-                statement.validate(&handler_scope, records, logical_source)?;
-            }
+            scope.validate_handler(binding, handler, records, logical_source)?;
             continue;
         }
         let CppStatement::Declare {
@@ -5840,10 +5812,7 @@ fn validate_loop_body(
             continue;
         };
         span.validate(logical_source)?;
-        local.span.validate(logical_source)?;
-        if local.declaration_id.is_empty() || local.name.is_empty() {
-            return Err("C++ local is missing declaration identity".into());
-        }
+        local.validate_local_identity(logical_source)?;
         match &local.value_type {
             CppType::Integer { .. } | CppType::Enumeration { .. } => require_scalar_integer(
                 &super::scalar::scalar_value_type(&local.value_type),
@@ -5855,25 +5824,7 @@ fn validate_loop_body(
             CppType::Parameter { .. } => {}
             _ => return Err("a C++ loop body declares only scalar and pointer locals".into()),
         }
-        initializer.validate_for_local(&local.value_type, &scope, records, logical_source)?;
-        if scope
-            .insert(
-                local.declaration_id.clone(),
-                (local.name.clone(), local.value_type.clone()),
-            )
-            .is_err()
-        {
-            return Err(format!(
-                "duplicate C++ local declaration identity `{}`",
-                local.declaration_id
-            ));
-        }
-        if !scope.insert_name(local.name.clone()) {
-            return Err(format!(
-                "C++ local `{}` shadows another supported place",
-                local.name
-            ));
-        }
+        scope.register_local(local, initializer, records, logical_source)?;
     }
     Ok(())
 }
@@ -6757,12 +6708,7 @@ fn collect_expression_calls<'a>(value: &'a CppExpression, calls: &mut Vec<Collec
 
 pub(super) fn observer_callees(import: &super::PreparedCppImport) -> BTreeSet<String> {
     let mut result = BTreeSet::new();
-    for function in import
-        .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
-    {
+    for function in import.export().all_functions() {
         let mut calls = Vec::new();
         collect_calls(&function.body, &mut calls);
         for call in calls {
@@ -7271,27 +7217,15 @@ fn evaluate_int32_literal(expression: &CppExpression, logical_source: &str) -> R
         .map_err(|_| format!("unsupported C++ integer literal `{value}`"))
 }
 
-impl CppFunction {
-    fn validate_constant_references(
-        &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
-    ) -> Result<(), String> {
-        validate_statement_constant_references(
-            &self.body,
-            logical_source,
-            constants,
-            referenced_constants,
-        )
-    }
+struct ConstantReferences<'a> {
+    logical_source: &'a str,
+    constants: &'a BTreeMap<String, &'a CppConstant>,
+    referenced: &'a mut BTreeSet<String>,
 }
 
 fn validate_statement_constant_references(
     statements: &[CppStatement],
-    logical_source: &str,
-    constants: &BTreeMap<String, &CppConstant>,
-    referenced_constants: &mut BTreeSet<String>,
+    refs: &mut ConstantReferences<'_>,
 ) -> Result<(), String> {
     for statement in statements {
         match statement {
@@ -7302,11 +7236,7 @@ fn validate_statement_constant_references(
             | CppStatement::ReturnRecord { .. }
             | CppStatement::ReturnVoid { .. } => {}
             CppStatement::Declare { initializer, .. } => {
-                initializer.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                initializer.validate_constant_references(refs)?;
             }
             CppStatement::Assign { value, .. }
             | CppStatement::MemberStore { value, .. }
@@ -7318,64 +7248,29 @@ fn validate_statement_constant_references(
             | CppStatement::LibraryAssert {
                 condition: value, ..
             } => {
-                value.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                value.validate_constant_references(refs)?;
             }
             CppStatement::NewObject { fields, .. }
             | CppStatement::ThrowAggregate { fields, .. } => {
                 for field in fields {
-                    field.value.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    field.value.validate_constant_references(refs)?;
                 }
             }
             CppStatement::DeleteObject { pointer, .. } => {
-                pointer.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                pointer.validate_constant_references(refs)?;
             }
             CppStatement::Store { pointer, value, .. } => {
-                pointer.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                value.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                pointer.validate_constant_references(refs)?;
+                value.validate_constant_references(refs)?;
             }
             CppStatement::Scope { body, .. } => {
-                validate_statement_constant_references(
-                    body,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                validate_statement_constant_references(body, refs)?;
             }
             CppStatement::TryCatchInt32 {
                 try_body, handler, ..
             } => {
-                validate_statement_constant_references(
-                    try_body,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    handler,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                validate_statement_constant_references(try_body, refs)?;
+                validate_statement_constant_references(handler, refs)?;
             }
             CppStatement::If {
                 condition,
@@ -7383,38 +7278,15 @@ fn validate_statement_constant_references(
                 else_branch,
                 ..
             } => {
-                condition.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    then_branch,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    else_branch,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                condition.validate_constant_references(refs)?;
+                validate_statement_constant_references(then_branch, refs)?;
+                validate_statement_constant_references(else_branch, refs)?;
             }
             CppStatement::While {
                 condition, body, ..
             } => {
-                condition.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    body,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                condition.validate_constant_references(refs)?;
+                validate_statement_constant_references(body, refs)?;
             }
             CppStatement::ReturnConstruct { arguments, .. }
             | CppStatement::AssignConstructionCall { arguments, .. }
@@ -7424,28 +7296,16 @@ fn validate_statement_constant_references(
             | CppStatement::MemberConstruct { arguments, .. }
             | CppStatement::BaseConstruct { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
             }
             CppStatement::CallStore {
                 arguments, value, ..
             } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
-                value.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                value.validate_constant_references(refs)?;
             }
         }
     }
@@ -7455,34 +7315,22 @@ fn validate_statement_constant_references(
 impl CppInitializer {
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
             Self::Uninitialized => Ok(()),
-            Self::Value { value } => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            Self::Value { value } => value.validate_constant_references(refs),
             Self::ConstructionCall { arguments, .. }
             | Self::Call { arguments, .. }
             | Self::Constructor { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
             Self::Aggregate { fields, .. } => {
                 for field in fields {
-                    field.value.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    field.value.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -7504,21 +7352,13 @@ impl CppCallArgument {
     }
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
-            Self::Value { value } => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            Self::Value { value } => value.validate_constant_references(refs),
             Self::Call { arguments, .. } | Self::Construct { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -7530,29 +7370,19 @@ impl CppCallArgument {
 impl CppExpression {
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
             Self::FunctionAddress { .. } => Ok(()),
             Self::ClosureInstance { captures, .. } => {
                 for capture in captures {
-                    capture.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    capture.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
             Self::ObserverCall { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -7561,13 +7391,16 @@ impl CppExpression {
                 value_type,
                 ..
             } => {
-                constant.span.validate(logical_source)?;
-                let resolved = constants.get(&constant.declaration_id).ok_or_else(|| {
-                    format!(
-                        "C++ expression refers to unknown constant declaration `{}`",
-                        constant.declaration_id
-                    )
-                })?;
+                constant.span.validate(refs.logical_source)?;
+                let resolved = refs
+                    .constants
+                    .get(&constant.declaration_id)
+                    .ok_or_else(|| {
+                        format!(
+                            "C++ expression refers to unknown constant declaration `{}`",
+                            constant.declaration_id
+                        )
+                    })?;
                 if resolved.name != constant.name {
                     return Err(format!(
                         "C++ constant declaration `{}` is named `{}`, not `{}`",
@@ -7580,30 +7413,25 @@ impl CppExpression {
                         constant.name
                     ));
                 }
-                referenced_constants.insert(constant.declaration_id.clone());
+                refs.referenced.insert(constant.declaration_id.clone());
                 Ok(())
             }
             Self::Dereference { pointer, .. }
             | Self::ReferenceBinding {
                 address: pointer, ..
-            } => pointer.validate_constant_references(
-                logical_source,
-                constants,
-                referenced_constants,
-            ),
+            } => pointer.validate_constant_references(refs),
             Self::LogicalNot { value, .. }
             | Self::IntegralCast { value, .. }
             | Self::EnumCast { value, .. }
             | Self::PointerQualification { value, .. }
             | Self::VoidPointerCast { value, .. }
-            | Self::BytePointerCast { value, .. } => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            | Self::BytePointerCast { value, .. } => value.validate_constant_references(refs),
             Self::Binary { left, right, .. } => {
-                left.validate_constant_references(logical_source, constants, referenced_constants)?;
-                right.validate_constant_references(logical_source, constants, referenced_constants)
+                left.validate_constant_references(refs)?;
+                right.validate_constant_references(refs)
             }
             Self::IntegerLiteral { .. }
+            | Self::StringLiteral { .. }
             | Self::NullPointer { .. }
             | Self::RuntimeConstantEvaluation { .. }
             | Self::CompilerConstant { .. }
@@ -8044,7 +7872,7 @@ fn same_function_pointer_type(left: &CppType, right: &CppType) -> bool {
 /// captures still tag call operators with an ordinal path segment. Use that
 /// tag only to identify lambda declarations, and join by declaration ID.
 pub(super) fn lambda_paths(export: &CppExport) -> Result<BTreeMap<&str, String>, String> {
-    let functions = export.functions.iter().chain(&export.reachable_functions);
+    let functions = export.all_functions();
     let lambdas = functions
         .clone()
         .filter(|function| {
@@ -8176,6 +8004,7 @@ fn lambda_argument_span(argument: &CppCallArgument) -> &CppSpan {
             | CppExpression::LogicalNot { span, .. }
             | CppExpression::ObserverCall { span, .. }
             | CppExpression::IntegerLiteral { span, .. }
+            | CppExpression::StringLiteral { span, .. }
             | CppExpression::NullPointer { span, .. }
             | CppExpression::CompilerConstant { span, .. }
             | CppExpression::ConstantReference { span, .. }
@@ -8406,6 +8235,27 @@ mod tests {
             is_const,
             source_aliases: Vec::new(),
         }
+    }
+
+    #[test]
+    fn string_literal_artifacts_require_bounded_const_character_arrays() {
+        let places = validation_places([]);
+        let records = RecordIndex::default();
+        let validate = |size, bits, is_const| {
+            CppExpression::StringLiteral {
+                bytes: vec![0; size],
+                value_type: CppType::Pointer {
+                    pointee: Box::new(signed_integer(bits, is_const)),
+                },
+                span: cleanup_span(),
+            }
+            .validate(&places, &records, "fixture.cpp")
+        };
+        assert!(validate(0, 8, true).is_ok());
+        assert!(validate(4096, 8, true).is_ok());
+        assert!(validate(4097, 8, true).is_err());
+        assert!(validate(1, 8, false).is_err());
+        assert!(validate(1, 32, true).is_err());
     }
 
     #[test]

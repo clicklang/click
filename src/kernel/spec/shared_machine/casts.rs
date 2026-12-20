@@ -49,12 +49,12 @@ pub(in crate::kernel) fn execution_machine_cast(
     destination: MachineIntegerType,
     mode: IntegerCastMode,
 ) -> Option<KernelTerm> {
-    if destination.format().bits() > 64 {
+    if destination.bits() > 64 {
         return None;
     }
     if mode == IntegerCastMode::UInt64BitsToInt64 {
         use MachineIntegerType as T;
-        let (T::UInt64, MachineOperandView::Shared(root)) = value.machine()? else {
+        let (T::UInt64, root) = value.machine()? else {
             return None;
         };
         if destination != T::Int64 || !root.is_shared_machine_operand() {
@@ -65,6 +65,12 @@ pub(in crate::kernel) fn execution_machine_cast(
                 encoding: E::UInt64FromInt64 | E::UInt64From32 | E::UInt64FromInt32,
                 ..
             } => Some(cast_root(root, T::UInt64, T::Int64)),
+            // A binary producer records its own operation format. Read its
+            // result at the signed type just as an explicit proof cast does,
+            // without wrapping the same bits in a second conversion.
+            _ if MachineOperandView::Shared(root).binary().is_some() => {
+                Some(cast_root(root, T::UInt64, T::Int64))
+            }
             KernelTermNode::MachineLiteral(_)
             | KernelTermNode::Variable(_)
             | KernelTermNode::MemoryLoad { .. } => {
@@ -73,7 +79,7 @@ pub(in crate::kernel) fn execution_machine_cast(
             node if owns_written_read(node) => {
                 Some(root.checking_machine_cast_preserving_sign_pairs(T::UInt64, T::Int64))
             }
-            KernelTermNode::MachineIf { arguments }
+            KernelTermNode::If { arguments }
                 if crate::kernel::BooleanOperandView::Shared(&arguments[0])
                     .constant()
                     .is_none() =>
@@ -110,24 +116,21 @@ pub(in crate::kernel) fn execution_machine_cast(
         return None;
     }
     let (source, operand) = value.machine()?;
-    if source.format().bits() > 64 {
+    if source.bits() > 64 {
         return None;
     }
     // Rust and C++20 fold a literal before applying the word conversion.
     // C applies the conversion table directly, including its literal spelling.
     if mode == IntegerCastMode::Modulo
-        && let Some(constant) = operand
+        && let Some(constant) = MachineOperandView::Shared(operand)
             .written_literal()
             .and_then(|literal| literal.constant_at(source))
     {
-        let bits = constant.convert_modulo(destination.format()).bits();
+        let bits = constant.convert_modulo(destination).bits();
         return Some(KernelTerm::machine_word(destination, bits));
     }
     if source == destination {
-        let MachineOperandView::Shared(root) = operand else {
-            return None;
-        };
-        return root.is_shared_machine_operand().then(|| root.clone());
+        return operand.is_shared_machine_operand().then(|| operand.clone());
     }
     cast_operand(operand, source, destination)
 }
@@ -135,7 +138,7 @@ pub(in crate::kernel) fn execution_machine_cast(
 /// Float-producing conversions preserve shared operands. Float-to-integer
 /// conversion keeps the existing finite/range-obligation producer boundary.
 fn float_producing_cast(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
-    let target_format = KernelFloatType::from_program_type(target)?;
+    KernelFloatType::from_program_type(target)?;
     let root = value.shared()?;
     let source = value.program_type();
     if let Some(float) = value.float() {
@@ -143,23 +146,12 @@ fn float_producing_cast(value: &SpecValue, target: ProgramType) -> Option<Kernel
             return Some(root.clone());
         }
         if let Some(bits) = float.constant_bits() {
-            let literal = match float.format() {
-                KernelFloatType::Float32 => OldMachineTerm::constant(bits as u32),
-                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(bits),
-            };
-            let native = OldMachineTerm::opaque_conversion(
-                format!(
-                    "c_{}_to_{}",
-                    crate::kernel::program_type_spelling(source),
-                    crate::kernel::program_type_spelling(target)
-                ),
-                literal,
-            );
-            return Some(KernelTermImport::default().float(target_format, &native));
+            let literal = float.format().literal_from_bits(bits);
+            return KernelTerm::numeric_conversion_folded(source, target, literal).ok();
         }
     } else {
         let format = MachineIntegerType::from_program_type(source)?;
-        if format.format().bits() > 64
+        if format.bits() > 64
             || !root.is_shared_machine_operand()
             || root.machine_constant_reading().is_some()
         {
@@ -178,7 +170,7 @@ pub(in crate::kernel::spec) fn cast_narrowing(
 ) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source.format().bits() <= destination.format().bits() || source.format().bits() > 64 {
+    if source.bits() <= destination.bits() || source.bits() > 64 {
         return None;
     }
     cast_operand(operand, source, destination)
@@ -191,7 +183,7 @@ pub(in crate::kernel::spec) fn cast_widening(
 ) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source.format().bits() >= destination.format().bits() || destination.format().bits() > 64 {
+    if source.bits() >= destination.bits() || destination.bits() > 64 {
         return None;
     }
     cast_operand(operand, source, destination)
@@ -204,42 +196,18 @@ pub(in crate::kernel::spec) fn cast_signedness(
 ) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source == destination
-        || source.format().bits() != destination.format().bits()
-        || source.format().bits() > 64
-    {
+    if source == destination || source.bits() != destination.bits() || source.bits() > 64 {
         return None;
     }
     cast_operand(operand, source, destination)
 }
 
-/// Import ordinary machine operands once, preserving any registered read's
-/// written variable. Opaque inputs continue through the language conversion.
+/// A cast uses the supplied producer, including its exact read handle.
 fn cast_operand(
-    operand: MachineOperandView<'_>,
+    root: &KernelTerm,
     source: MachineIntegerType,
     destination: MachineIntegerType,
 ) -> Option<KernelTerm> {
-    let imported;
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-        MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(point, cell, kind))
-            if (source.format().bits() == 64 || destination.format().bits() == 64)
-                && Some(*kind) == crate::kernel::LoadKind::of_type(source.program_type())
-                && point.point().read_version_id().is_some()
-                && KernelTerm::scalar_read_address(cell.address()).is_some() =>
-        {
-            // At the owned cast boundary the written input already has its
-            // Load; importing only the descriptor would discard that handle.
-            imported = KernelTerm::owned_written_machine_operand(source, word.clone());
-            &imported
-        }
-        MachineOperandView::Old(word) => {
-            imported =
-                KernelTermImport::for_exact_field_inputs().machine_arithmetic(source, word)?;
-            &imported
-        }
-    };
     root.is_shared_machine_operand()
         .then(|| cast_root(root, source, destination))
 }
@@ -251,37 +219,34 @@ fn owns_written_read(node: &KernelTermNode) -> bool {
     )
 }
 
-fn cast_root(
+/// Expose a stored operator to the cast reductions. Leave exact leaves,
+/// reads and calls in their slots so the cast keeps its selected input.
+fn conversion_operand(
+    root: &KernelTerm,
+    source: MachineIntegerType,
+) -> std::borrow::Cow<'_, KernelTerm> {
+    use crate::kernel::WrittenWordSlot;
+    use std::borrow::Cow;
+    let root = root.retained_observation_producer();
+    match root.node().written_word_slot() {
+        Some(slot @ WrittenWordSlot::Produced(_)) => Cow::Owned(slot.opened(source)),
+        _ => Cow::Borrowed(root),
+    }
+}
+
+/// Cast a machine root whose source format is already known. Value-level
+/// conversion policies and their domain checks belong to the caller.
+pub(in crate::kernel) fn cast_root(
     root: &KernelTerm,
     source: MachineIntegerType,
     destination: MachineIntegerType,
 ) -> KernelTerm {
-    // Only explicit native leaves use the native constructor. Shared prefixes
-    // never cross this boundary, including when their leaf is opaque.
-    let native = match root.node() {
-        node if owns_written_read(node)
-            || matches!(
-                node.written_word_slot(),
-                Some(crate::kernel::WrittenWordSlot::Leaf(..))
-            ) =>
-        {
-            None
-        }
-        KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
-            root.machine_conversion_leaf().cloned()
-        }
-        KernelTermNode::MachineLiteral(_) => root.retained_machine_leaf(),
-        _ => None,
-    };
-    if let Some(native) = native {
-        let converted =
-            crate::kernel::machine_integer::conversion::convert_term(source, destination, native);
-        return KernelTerm::retained_machine_operand(
-            destination,
-            crate::kernel::MachineOperandView::Old(&converted),
-        );
+    let operand = conversion_operand(root, source);
+    let root = operand.as_ref();
+    if matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
+        return root.cast_written_literal(source, destination);
     }
-    let result = if source.format().bits() < 64 {
+    let result = if source.bits() < 64 {
         // Producer syntax keeps the native constructor's inverse sign pair;
         // checking is allowed a different numeric reading of that pair.
         root.checking_machine_cast_preserving_sign_pairs(source, destination)
@@ -322,27 +287,54 @@ fn cast_wide(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
     let source = MachineIntegerType::from_program_type(value.program_type())?;
     let destination = MachineIntegerType::from_program_type(target)?;
     if source == destination
-        || (source.format().bits() != 128 && destination.format().bits() != 128)
+        || (source.bits() != 128 && destination.bits() != 128)
         || !root.is_shared_machine_operand()
         || !MachineOperandView::Shared(root).accepts_cast_operand(source)
     {
         return None;
     }
-    if matches!(
-        root.node(),
-        KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
-    ) {
-        let converted = crate::kernel::machine_integer::conversion::convert_term(
-            source,
-            destination,
-            root.machine_conversion_leaf()?.clone(),
-        );
-        return Some(KernelTerm::retained_machine_operand(
-            destination,
-            MachineOperandView::Old(&converted),
-        ));
-    }
-    Some(root.checking_machine_cast_preserving_sign_pairs(source, destination))
+    Some(
+        conversion_operand(root, source)
+            .checking_machine_cast_preserving_sign_pairs(source, destination),
+    )
+}
+
+#[test]
+fn signed_quotient_reading_matches_the_explicit_cast() {
+    use crate::kernel::{ExecutionValue, MachineBinaryOp, test_terms};
+    use MachineIntegerType as T;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let value = test_terms::uint64_binary(
+        MachineBinaryOp::Divide,
+        test_terms::uint64_var(Variable(995_854)),
+        test_terms::uint64_literal(3),
+    );
+    let expected = cast_root(&value, T::UInt64, T::Int64);
+    let result = execution_machine_cast(
+        &ExecutionValue::Shared(value),
+        T::Int64,
+        IntegerCastMode::UInt64BitsToInt64,
+    );
+    assert_eq!(result, Some(expected));
+}
+
+#[test]
+fn execution_cast_reverses_a_stored_reinterpretation_without_writing_the_operand() {
+    use crate::kernel::{ExecutionValue, KernelTermExport};
+    use MachineIntegerType as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let original = crate::kernel::test_terms::uint64_var(Variable(997_659));
+    let signed = KernelTerm::fixture_written_cast(T::UInt64, T::Int64, original.clone());
+    let input = ExecutionValue::Shared(signed.clone());
+    let exports = KernelTermExport::machine_export_count();
+    assert!(!signed.has_exported_machine_leaf());
+    assert_eq!(
+        execution_machine_cast(&input, T::UInt64, IntegerCastMode::CConversion),
+        Some(original),
+    );
+    assert!(!signed.has_exported_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -358,7 +350,10 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
     let address = Address::symbolic(Variable(997_660));
     let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
     let read = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
-    let root = KernelTerm::owned_written_machine_operand(T::UInt64, read.clone().into_word());
+    let root = crate::kernel::test_terms::written_slot(
+        T::UInt64,
+        KernelTerm::from_owned_machine_read(T::UInt64, read.clone()),
+    );
     let input = ExecutionValue::Shared(root.clone());
     let exports = KernelTermExport::machine_export_count();
     for (destination, mode, spelling) in [
@@ -382,7 +377,7 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
         assert_eq!(operand, &root);
     }
     let signed = ExecutionValue::Native(ProgramValue::Int64(
-        crate::kernel::RetainedInt64::from_test_word(read.clone().into_word()),
+        crate::kernel::RetainedInt64::from_read(read.clone()).unwrap(),
     ));
     let widened = execution_machine_cast(&signed, T::UInt64, IntegerCastMode::Modulo).unwrap();
     let KernelTermNode::MachineCast {
@@ -409,9 +404,8 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
-/// The retained execution cast builds the language conversion table's term
-/// for every pair of formats up to 64 bits, and folds a literal as the
-/// native conversion does.
+/// Pin the symbolic cast spelling and literal result for all source and
+/// destination pairs through 64 bits.
 #[test]
 fn execution_cast_builds_the_conversion_table_term() {
     use crate::kernel::{ExecutionValue, KernelTermExport};
@@ -447,27 +441,48 @@ fn execution_cast_builds_the_conversion_table_term() {
             index += 1;
             let root =
                 KernelTerm::variable(KernelType::Program(source.program_type()), Variable(index));
-            let reference = crate::kernel::machine_integer::conversion::convert_term(
-                source,
-                destination,
-                KernelTermExport::machine(&root).unwrap(),
-            );
+            let exports = KernelTermExport::machine_export_count();
             let retained = execution_machine_cast(
-                &ExecutionValue::Shared(root),
+                &ExecutionValue::Shared(root.clone()),
                 destination,
                 IntegerCastMode::Modulo,
             )
             .unwrap();
+            let variable = |format: T| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(index))
+            };
+            let expected = match (source, destination) {
+                (a, b) if a == b => root,
+                (T::UInt64, T::Int64) => variable(T::Int64),
+                (T::Int64 | T::UInt64, T::Int32 | T::UInt32) => {
+                    // A low word always has the unsigned cast spelling.
+                    KernelTerm::machine_cast_shared(
+                        E::UInt32From64,
+                        T::UInt64,
+                        T::UInt32,
+                        variable(T::UInt64),
+                    )
+                    .with_machine_observation_type(destination)
+                }
+                _ => {
+                    let encoding = match (source, destination) {
+                        (T::Int32, T::Int64) => E::Int64From32,
+                        (T::Int32, T::UInt64) => E::UInt64FromInt32,
+                        (T::UInt32, T::Int64) => E::Int64FromUInt32,
+                        (T::UInt32, T::UInt64) => E::UInt64From32,
+                        (T::Int64, T::UInt64) => E::UInt64FromInt64,
+                        _ => E::Generic,
+                    };
+                    KernelTerm::machine_cast_shared(encoding, source, destination, root)
+                }
+            };
             assert_eq!(
                 retained.ty(),
                 &KernelType::Program(destination.program_type())
             );
-            assert_eq!(
-                KernelTermExport::machine(&retained).unwrap(),
-                reference,
-                "{source:?} to {destination:?}"
-            );
-            let width = source.format().bits();
+            assert_eq!(retained, expected, "{source:?} to {destination:?}");
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let width = source.bits();
             for bits in patterns {
                 let bits = if width >= 64 {
                     bits

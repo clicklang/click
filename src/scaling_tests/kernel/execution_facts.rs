@@ -1,12 +1,10 @@
 use super::*;
-use crate::kernel::{OldMachineTerm, Variable};
+use crate::kernel::Variable;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 fn equation(index: u64) -> Proposition {
     Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(index)),
-            OldMachineTerm::constant(0),
-        ),
+        root_condition::int32_equal(int32_var(Variable(index)), int32_literal(0)),
         true,
     )
 }
@@ -157,6 +155,44 @@ fn interface_publication_keeps_first_occurrences_without_scanning_the_prefix() {
         assert_eq!(facts.len(), size as usize);
         for (index, fact) in facts.iter().enumerate() {
             assert_eq!(fact, &ExecutionPureFact::new(equation(index as u64)));
+        }
+    }
+}
+
+#[test]
+fn early_return_publication_does_not_read_the_shared_prefix() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for size in [4, 16, 64, 256] {
+        let mut cases = ExecutionFacts::for_open_trace();
+        let mut effects = ExecutionFacts::for_open_trace();
+        cases.ensure_indexed();
+        effects.ensure_indexed();
+        for i in 0..size {
+            cases.push(ExecutionPureFact::new(equation(i)));
+            effects.push(ExecutionPureFact::certified_transport(
+                equation(i),
+                equation(i + 1),
+                crate::kernel::Theorem::new(equation(i)),
+            ));
+        }
+        for branch in 0..4 {
+            let mut path = cases.clone();
+            path.push(ExecutionPureFact::new(equation(branch)));
+            path.push(ExecutionPureFact::internal(equation(branch)));
+            take_fact_reads();
+            let indexed = indexed_execution_facts();
+            path.extend_shared(&effects);
+            let (public, memory, public_first) = path.publication_parts().unwrap();
+            assert!(public.contains_proposition(&equation(size - 1)));
+            assert!(memory.contains_proposition(&equation(size)));
+            assert_eq!(take_fact_reads(), 0);
+            assert_eq!(indexed_execution_facts(), indexed);
+            assert_eq!(public, path.filtered(ExecutionPureFact::is_public));
+            assert_eq!(memory, path.filtered(ExecutionPureFact::is_memory_effect));
+            assert!(public_first);
+            // An edit on the fork invalidates only its own projections.
+            *path.get_mut(0) = ExecutionPureFact::internal(equation(0));
+            assert!(path.publication_parts().is_none());
         }
     }
 }

@@ -7,10 +7,6 @@ pub(in crate::surface) fn program_expression_uses_variable(
     variable: &(impl binders::BinderKey + ?Sized),
 ) -> bool {
     match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => false,
         ProgramExpression::Variable(name) => match (name, variable.binder_key()) {
             (
                 crate::kernel::BindingName::Named(name),
@@ -22,276 +18,211 @@ pub(in crate::surface) fn program_expression_uses_variable(
             ) => id == variable,
             _ => false,
         },
-        ProgramExpression::Cast { expression, .. } => {
-            program_expression_uses_variable(expression, variable)
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            program_expression_uses_variable(expression, variable)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_uses_variable(field, variable)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_uses_variable(condition, variable)
-                || program_expression_uses_variable(then_branch, variable)
-                || program_expression_uses_variable(else_branch, variable)
-        }
-        ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(_, expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        } => program_expression_uses_variable(expression, variable),
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_uses_variable(left, variable)
-                || program_expression_uses_variable(right, variable)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_uses_variable(child, variable)
+        }),
     }
 }
 
 pub(in crate::surface) fn contains_old_expression(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_old_expression(value),
+    search_expression(expression, ExpressionSearch::Old)
+}
 
-        SyntaxTerm::Proposition(proposition) => proposition_contains_old_expression(proposition),
-        SyntaxTerm::Resource(subject) => resource_subject_contains_old_expression(subject),
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => contains_old_expression(body),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => contains_old_expression(function) || arguments.iter().any(contains_old_expression),
+#[derive(Clone, Copy)]
+enum ExpressionSearch<'a> {
+    Old,
+    Count,
+    At(&'a dyn Fn(&ProgramPointSelector) -> bool),
+}
 
-        SyntaxTerm::IntegerLiteral(_) => false,
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => contains_old_expression(inner),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => false,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            arguments.iter().any(contains_old_expression)
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contains_old_expression(scrutinee)
-                || arms.iter().any(|arm| contains_old_expression(&arm.body))
-        }
-        SyntaxTerm::SequenceLiteral(elements) => elements.iter().any(contains_old_expression),
-        SyntaxTerm::SequenceConcat(left, right) => {
-            contains_old_expression(left) || contains_old_expression(right)
-        }
-        SyntaxTerm::Old(_) => true,
-        SyntaxTerm::Exact(place) => contains_old_expression(place),
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => false,
-        SyntaxTerm::ResourceCount(resource) => match resource.as_ref() {
-            ResourceClause::Declared { arguments, .. } => {
-                arguments.iter().any(contains_old_expression)
-            }
-            _ => false,
-        },
-        SyntaxTerm::Field { base, .. } => contains_old_expression(base),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_old_expression(base),
-        SyntaxTerm::At { expression, .. } => contains_old_expression(expression),
-        crate::surface::binary_contract_expression!(left, right) => {
-            contains_old_expression(left) || contains_old_expression(right)
-        }
-        SyntaxTerm::BitwiseNot(expression) => contains_old_expression(expression),
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            proposition_contains_old_expression(condition)
-                || contains_old_expression(then_branch)
-                || contains_old_expression(else_branch)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            contains_old_expression(start)
-                || contains_old_expression(end)
-                || contains_old_expression(initial)
-                || contains_old_expression(body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_old_expression(value) || contains_old_expression(body)
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => contains_old_expression(receiver) || arguments.iter().any(contains_old_expression),
-        SyntaxTerm::Call { arguments, .. } => arguments.iter().any(contains_old_expression),
+impl ExpressionSearch<'_> {
+    fn matches_selector(self, selector: &ProgramPointSelector) -> bool {
+        matches!(self, Self::At(later) if later(selector))
     }
 }
 
-pub(in crate::surface) fn contains_resource_count(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_resource_count(value),
+/// Immediate inputs for contract analysis. Array projections expose only
+/// their base here. Analyses needing lowered reads or indexes handle those
+/// explicitly. Resource subjects have their own traversal rules.
+#[derive(Clone, Copy)]
+pub(in crate::surface) enum AnalysisInput<'a> {
+    Term(&'a SyntaxTerm),
+    Proposition(&'a SyntaxProposition),
+    Resource(&'a ResourceSubject),
+}
 
-        SyntaxTerm::Proposition(proposition) => proposition_contains_resource_count(proposition),
-        SyntaxTerm::Resource(_) => false,
+impl<'a> AnalysisInput<'a> {
+    pub(in crate::surface) fn for_each_child(self, mut visit: impl FnMut(Self)) {
+        self.any_child(|input| {
+            visit(input);
+            false
+        });
+    }
+
+    /// Visit inputs in order, stopping at the first error.
+    pub(super) fn try_for_each_child<E>(
+        self,
+        mut visit: impl FnMut(Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut result = Ok(());
+        self.any_child(|child| {
+            result = visit(child);
+            result.is_err()
+        });
+        result
+    }
+
+    pub(in crate::surface) fn any_child(self, mut visit: impl FnMut(Self) -> bool) -> bool {
+        match self {
+            Self::Term(term) => Self::term_inputs(term, visit),
+            Self::Resource(_) => false,
+            Self::Proposition(prop) => {
+                use SyntaxProposition as P;
+                match prop {
+                    P::Value(term)
+                    | P::FloatClassification {
+                        expression: term, ..
+                    }
+                    | P::Defined { expression: term }
+                    | P::IsA { pointer: term, .. } => visit(Self::Term(term)),
+                    P::Comparison { left, right, .. } => {
+                        visit(Self::Term(left)) || visit(Self::Term(right))
+                    }
+                    P::Separate { left, right }
+                    | P::Contains {
+                        parent: left,
+                        child: right,
+                    } => visit(Self::Resource(left)) || visit(Self::Resource(right)),
+                    P::ResourceViewable { resource } => visit(Self::Resource(resource)),
+                    P::Loadable { .. } => false,
+                    P::At {
+                        proposition: body, ..
+                    }
+                    | P::Not(body)
+                    | P::ForAll { body, .. }
+                    | P::Exists { body, .. } => visit(Self::Proposition(body)),
+                    P::And(left, right) | P::Or(left, right) | P::Implies(left, right) => {
+                        visit(Self::Proposition(left)) || visit(Self::Proposition(right))
+                    }
+                    P::RangeAll {
+                        start, end, body, ..
+                    }
+                    | P::RangeAny {
+                        start, end, body, ..
+                    } => {
+                        visit(Self::Term(start))
+                            || visit(Self::Term(end))
+                            || visit(Self::Proposition(body))
+                    }
+                    P::PredicateCall { arguments, .. } => {
+                        arguments.iter().any(|arg| visit(Self::Term(arg)))
+                    }
+                }
+            }
+        }
+    }
+
+    fn term_inputs(term: &'a SyntaxTerm, mut visit: impl FnMut(Self) -> bool) -> bool {
+        use SyntaxTerm as T;
+        let mut has = |child| visit(Self::Term(child));
+        match term {
+            T::IntegerContext(inner)
+            | T::Old(inner)
+            | T::Exact(inner)
+            | T::Negate(inner)
+            | T::BitwiseNot(inner)
+            | T::CUnary { operand: inner, .. }
+            | T::MemoryLoad { pointer: inner, .. }
+            | T::Lambda { body: inner, .. }
+            | T::Field { base: inner, .. }
+            | T::ArrayIndex { base: inner, .. }
+            | T::At {
+                expression: inner, ..
+            } => has(inner),
+            T::Proposition(prop) => visit(Self::Proposition(prop)),
+            T::Resource(subject) => visit(Self::Resource(subject)),
+            T::Apply {
+                function,
+                arguments,
+            }
+            | T::MethodCall {
+                receiver: function,
+                arguments,
+                ..
+            } => has(function) || arguments.iter().any(has),
+            T::AlgebraicConstructor { arguments, .. }
+            | T::Call { arguments, .. }
+            | T::SequenceLiteral(arguments) => arguments.iter().any(has),
+            T::AlgebraicMatch { scrutinee, arms } => {
+                has(scrutinee) || arms.iter().any(|arm| has(&arm.body))
+            }
+            T::ResourceCount(resource) => match resource.as_ref() {
+                ResourceClause::Declared { arguments, .. } => arguments.iter().any(has),
+                _ => false,
+            },
+            T::SequenceConcat(left, right)
+            | T::Let {
+                value: left,
+                body: right,
+                ..
+            }
+            | crate::surface::binary_contract_expression!(left, right) => has(left) || has(right),
+            T::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                visit(Self::Proposition(condition))
+                    || visit(Self::Term(then_branch))
+                    || visit(Self::Term(else_branch))
+            }
+            T::RangeFold {
+                start,
+                end,
+                initial,
+                body,
+                ..
+            } => has(start) || has(end) || has(initial) || has(body),
+            T::RegionResult(_)
+            | T::RegionAllocation(_)
+            | T::RegionParameter { .. }
+            | T::IntegerLiteral(_)
+            | T::ResourceField(_)
+            | T::AlgebraicVariable { .. }
+            | T::Binding(_)
+            | T::QualifiedC { .. }
+            | T::ProgramExpression(_)
+            | T::ProgramBinding(_)
+            | T::ResourceWildcard => false,
+        }
+    }
+}
+
+fn search_expression(expression: &SyntaxTerm, search: ExpressionSearch<'_>) -> bool {
+    match expression {
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => contains_resource_count(body),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => contains_resource_count(function) || arguments.iter().any(contains_resource_count),
+        | SyntaxTerm::RegionParameter { .. } => return matches!(search, ExpressionSearch::At(_)),
+        SyntaxTerm::Old(_) if matches!(search, ExpressionSearch::Old) => return true,
+        SyntaxTerm::ResourceCount(_) if matches!(search, ExpressionSearch::Count) => return true,
+        SyntaxTerm::At { selector, .. } if search.matches_selector(selector) => return true,
+        _ => {}
+    }
+    AnalysisInput::Term(expression).any_child(|child| search_input(child, search))
+}
 
-        SyntaxTerm::IntegerLiteral(_) => false,
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => contains_resource_count(inner),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => false,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            arguments.iter().any(contains_resource_count)
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contains_resource_count(scrutinee)
-                || arms.iter().any(|arm| contains_resource_count(&arm.body))
-        }
-        SyntaxTerm::SequenceLiteral(elements) => elements.iter().any(contains_resource_count),
-        SyntaxTerm::SequenceConcat(left, right) => {
-            contains_resource_count(left) || contains_resource_count(right)
-        }
-        SyntaxTerm::ResourceCount(_) => true,
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => false,
-        SyntaxTerm::Field { base, .. }
-        | SyntaxTerm::Old(base)
-        | SyntaxTerm::Exact(base)
-        | SyntaxTerm::At {
-            expression: base, ..
-        }
-        | SyntaxTerm::BitwiseNot(base) => contains_resource_count(base),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_resource_count(base),
-        crate::surface::binary_contract_expression!(left, right) => {
-            contains_resource_count(left) || contains_resource_count(right)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            proposition_contains_resource_count(condition)
-                || contains_resource_count(then_branch)
-                || contains_resource_count(else_branch)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            contains_resource_count(start)
-                || contains_resource_count(end)
-                || contains_resource_count(initial)
-                || contains_resource_count(body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_resource_count(value) || contains_resource_count(body)
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => contains_resource_count(receiver) || arguments.iter().any(contains_resource_count),
-        SyntaxTerm::Call { arguments, .. } => arguments.iter().any(contains_resource_count),
+fn search_input(input: AnalysisInput<'_>, search: ExpressionSearch<'_>) -> bool {
+    match input {
+        AnalysisInput::Term(term) => search_expression(term, search),
+        AnalysisInput::Proposition(prop) => search_proposition(prop, search),
+        AnalysisInput::Resource(subject) => search_resource_subject(subject, search),
     }
 }
 
 pub(in crate::surface) fn proposition_contains_resource_count(
     proposition: &SyntaxProposition,
 ) -> bool {
-    match proposition {
-        SyntaxProposition::Value(expression) => contains_resource_count(expression),
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contains_resource_count(left) || contains_resource_count(right)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            contains_resource_count(expression)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => contains_resource_count(expression),
-        SyntaxProposition::At { proposition, .. }
-        | SyntaxProposition::Not(proposition)
-        | SyntaxProposition::ForAll {
-            body: proposition, ..
-        }
-        | SyntaxProposition::Exists {
-            body: proposition, ..
-        } => proposition_contains_resource_count(proposition),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            proposition_contains_resource_count(left) || proposition_contains_resource_count(right)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            contains_resource_count(start)
-                || contains_resource_count(end)
-                || proposition_contains_resource_count(body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            arguments.iter().any(contains_resource_count)
-        }
-        SyntaxProposition::Separate { .. }
-        | SyntaxProposition::ResourceViewable { .. }
-        | SyntaxProposition::Contains { .. }
-        | SyntaxProposition::Loadable { .. } => false,
-    }
+    search_proposition(proposition, ExpressionSearch::Count)
 }
 
 /// Whether a proposition claims allocation liveness (`loadable(...)`),
@@ -386,175 +317,15 @@ pub(in crate::surface) fn collect_resource_count_families(
     proposition: &SyntaxProposition,
     families: &mut BTreeSet<String>,
 ) {
-    fn collect_expression(expression: &SyntaxTerm, families: &mut BTreeSet<String>) {
-        match expression {
-            SyntaxTerm::IntegerContext(value) => collect_expression(value, families),
-
-            SyntaxTerm::Proposition(proposition) => {
-                collect_resource_count_families(proposition, families)
-            }
-            SyntaxTerm::Resource(_) => {}
-            SyntaxTerm::RegionResult(_)
-            | SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionParameter { .. } => {}
-            SyntaxTerm::Lambda { body, .. } => collect_expression(body, families),
-            SyntaxTerm::Apply {
-                function,
-                arguments,
-            } => {
-                collect_expression(function, families);
-                for argument in arguments {
-                    collect_expression(argument, families);
-                }
-            }
-
-            SyntaxTerm::IntegerLiteral(_) => {}
-            SyntaxTerm::CUnary { operand: inner, .. }
-            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-            | SyntaxTerm::Negate(inner) => collect_expression(inner, families),
-            SyntaxTerm::ResourceField(_)
-            | SyntaxTerm::AlgebraicVariable { .. }
-            | SyntaxTerm::Binding(_) => {}
-            SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-                for argument in arguments {
-                    collect_expression(argument, families);
-                }
-            }
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                collect_expression(scrutinee, families);
-                for arm in arms {
-                    collect_expression(&arm.body, families);
-                }
-            }
-            SyntaxTerm::SequenceLiteral(elements) => {
-                for element in elements {
-                    collect_expression(element, families);
-                }
-            }
-            SyntaxTerm::SequenceConcat(left, right) => {
-                collect_expression(left, families);
-                collect_expression(right, families);
-            }
-            SyntaxTerm::ResourceCount(resource) => {
-                if let ResourceClause::Declared {
-                    name, arguments, ..
-                } = resource.as_ref()
-                {
-                    families.insert(name.clone());
-                    for argument in arguments {
-                        collect_expression(argument, families);
-                    }
-                }
-            }
-            SyntaxTerm::Field { base, .. }
-            | SyntaxTerm::Old(base)
-            | SyntaxTerm::Exact(base)
-            | SyntaxTerm::At {
-                expression: base, ..
-            }
-            | SyntaxTerm::BitwiseNot(base) => collect_expression(base, families),
-            SyntaxTerm::ArrayIndex { base, .. } => collect_expression(base, families),
-            crate::surface::binary_contract_expression!(left, right) => {
-                collect_expression(left, families);
-                collect_expression(right, families);
-            }
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                collect_resource_count_families(condition, families);
-                collect_expression(then_branch, families);
-                collect_expression(else_branch, families);
-            }
-            SyntaxTerm::RangeFold {
-                start,
-                end,
-                initial,
-                body,
-                ..
-            } => {
-                collect_expression(start, families);
-                collect_expression(end, families);
-                collect_expression(initial, families);
-                collect_expression(body, families);
-            }
-            SyntaxTerm::Let { value, body, .. } => {
-                collect_expression(value, families);
-                collect_expression(body, families);
-            }
-            SyntaxTerm::MethodCall {
-                receiver,
-                arguments,
-                ..
-            } => {
-                collect_expression(receiver, families);
-                for argument in arguments {
-                    collect_expression(argument, families);
-                }
-            }
-            SyntaxTerm::Call { arguments, .. } => {
-                for argument in arguments {
-                    collect_expression(argument, families);
-                }
-            }
-            SyntaxTerm::QualifiedC { .. }
-            | SyntaxTerm::ProgramExpression(_)
-            | SyntaxTerm::ProgramBinding(_)
-            | SyntaxTerm::ResourceWildcard => {}
+    fn collect(input: AnalysisInput<'_>, families: &mut BTreeSet<String>) {
+        if let AnalysisInput::Term(SyntaxTerm::ResourceCount(resource)) = input
+            && let ResourceClause::Declared { name, .. } = resource.as_ref()
+        {
+            families.insert(name.clone());
         }
+        input.for_each_child(|child| collect(child, families));
     }
-
-    match proposition {
-        SyntaxProposition::Value(expression) => collect_expression(expression, families),
-        SyntaxProposition::Comparison { left, right, .. } => {
-            collect_expression(left, families);
-            collect_expression(right, families);
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            collect_expression(expression, families);
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => collect_expression(expression, families),
-        SyntaxProposition::At { proposition, .. }
-        | SyntaxProposition::Not(proposition)
-        | SyntaxProposition::ForAll {
-            body: proposition, ..
-        }
-        | SyntaxProposition::Exists {
-            body: proposition, ..
-        } => {
-            collect_resource_count_families(proposition, families);
-        }
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            collect_resource_count_families(left, families);
-            collect_resource_count_families(right, families);
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            collect_expression(start, families);
-            collect_expression(end, families);
-            collect_resource_count_families(body, families);
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                collect_expression(argument, families);
-            }
-        }
-        SyntaxProposition::Separate { .. }
-        | SyntaxProposition::ResourceViewable { .. }
-        | SyntaxProposition::Contains { .. }
-        | SyntaxProposition::Loadable { .. } => {}
-    }
+    collect(AnalysisInput::Proposition(proposition), families);
 }
 
 pub(in crate::surface) fn collect_called_predicates(
@@ -605,100 +376,10 @@ pub(in crate::surface) fn collect_called_predicates(
     }
 }
 
-fn contract_segment_contains_old_expression(segment: &ContractSegment) -> bool {
-    [&segment.base, &segment.start, &segment.end]
-        .into_iter()
-        .any(|expression| {
-            contains_old_expression(&SyntaxTerm::ProgramExpression(expression.clone()))
-        })
-}
-
-fn resource_subject_contains_old_expression(resource: &ResourceSubject) -> bool {
-    match resource {
-        ResourceSubject::At { resource, .. } => resource_subject_contains_old_expression(resource),
-        ResourceSubject::Emp => false,
-        ResourceSubject::Star(left, right) => {
-            resource_subject_contains_old_expression(left)
-                || resource_subject_contains_old_expression(right)
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => false,
-        ResourceSubject::Memory(segment) => contract_segment_contains_old_expression(segment),
-        ResourceSubject::SavedMemory { base, start, end } => [base, start]
-            .into_iter()
-            .chain(end.iter())
-            .any(contains_old_expression),
-        ResourceSubject::Declared { arguments, .. } => {
-            arguments.iter().any(contains_old_expression)
-        }
-        ResourceSubject::Authority(protected) => {
-            crate::surface::authority_subject_arguments(protected)
-                .iter()
-                .any(contains_old_expression)
-        }
-    }
-}
-
 pub(in crate::surface) fn proposition_contains_old_expression(
     proposition: &SyntaxProposition,
 ) -> bool {
-    match proposition {
-        SyntaxProposition::Value(expression) => contains_old_expression(expression),
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contains_old_expression(left) || contains_old_expression(right)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            contains_old_expression(expression)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            resource_subject_contains_old_expression(left)
-                || resource_subject_contains_old_expression(right)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            resource_subject_contains_old_expression(resource)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            resource_subject_contains_old_expression(parent)
-                || resource_subject_contains_old_expression(child)
-        }
-        SyntaxProposition::Loadable { segment } => {
-            contract_segment_contains_old_expression(segment)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => contains_old_expression(expression),
-        SyntaxProposition::At { proposition, .. } => {
-            proposition_contains_old_expression(proposition)
-        }
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            proposition_contains_old_expression(left) || proposition_contains_old_expression(right)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => proposition_contains_old_expression(body),
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            contains_old_expression(start)
-                || contains_old_expression(end)
-                || proposition_contains_old_expression(body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            arguments.iter().any(contains_old_expression)
-        }
-    }
+    search_proposition(proposition, ExpressionSearch::Old)
 }
 
 /// Whether the expression names a point of the body: an `at(...)` or a
@@ -736,156 +417,38 @@ fn contains_at_expression_where(
     later: &dyn Fn(&ProgramPointSelector) -> bool,
     expression: &SyntaxTerm,
 ) -> bool {
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_at_expression_where(later, value),
+    search_expression(expression, ExpressionSearch::At(later))
+}
 
-        SyntaxTerm::Proposition(proposition) => {
-            proposition_contains_at_expression_where(later, proposition)
-        }
-        SyntaxTerm::Resource(subject) => {
-            resource_subject_contains_at_expression_where(later, subject)
-        }
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => true,
-        SyntaxTerm::Lambda { body, .. } => contains_at_expression_where(later, body),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            contains_at_expression_where(later, function)
-                || arguments
-                    .iter()
-                    .any(|item| contains_at_expression_where(later, item))
-        }
-
-        SyntaxTerm::IntegerLiteral(_) => false,
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => contains_at_expression_where(later, inner),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => false,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contains_at_expression_where(later, scrutinee)
-                || arms
-                    .iter()
-                    .any(|arm| contains_at_expression_where(later, &arm.body))
-        }
-        SyntaxTerm::SequenceLiteral(elements) => elements
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
-        SyntaxTerm::SequenceConcat(left, right) => {
-            contains_at_expression_where(later, left) || contains_at_expression_where(later, right)
-        }
-        SyntaxTerm::At {
-            selector,
-            expression,
-        } => later(selector) || contains_at_expression_where(later, expression),
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => false,
-        SyntaxTerm::ResourceCount(resource) => match resource.as_ref() {
-            ResourceClause::Declared { arguments, .. } => arguments
-                .iter()
-                .any(|item| contains_at_expression_where(later, item)),
-            _ => false,
-        },
-        SyntaxTerm::Field { base, .. } => contains_at_expression_where(later, base),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_at_expression_where(later, base),
-        SyntaxTerm::Old(expression)
-        | SyntaxTerm::Exact(expression)
-        | SyntaxTerm::BitwiseNot(expression) => contains_at_expression_where(later, expression),
-        crate::surface::binary_contract_expression!(left, right) => {
-            contains_at_expression_where(later, left) || contains_at_expression_where(later, right)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            proposition_contains_at_expression_where(later, condition)
-                || contains_at_expression_where(later, then_branch)
-                || contains_at_expression_where(later, else_branch)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            contains_at_expression_where(later, start)
-                || contains_at_expression_where(later, end)
-                || contains_at_expression_where(later, initial)
-                || contains_at_expression_where(later, body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_at_expression_where(later, value) || contains_at_expression_where(later, body)
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            contains_at_expression_where(later, receiver)
-                || arguments
-                    .iter()
-                    .any(|item| contains_at_expression_where(later, item))
-        }
-        SyntaxTerm::Call { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
+fn search_resource_subject(resource: &ResourceSubject, search: ExpressionSearch<'_>) -> bool {
+    // Count queries only inspect terms outside resource subjects.
+    if matches!(search, ExpressionSearch::Count) {
+        return false;
     }
-}
-
-fn contract_segment_contains_at_expression_where(
-    later: &dyn Fn(&ProgramPointSelector) -> bool,
-    segment: &ContractSegment,
-) -> bool {
-    [&segment.base, &segment.start, &segment.end]
-        .into_iter()
-        .any(|expression| {
-            contains_at_expression_where(later, &SyntaxTerm::ProgramExpression(expression.clone()))
-        })
-}
-
-fn resource_subject_contains_at_expression_where(
-    later: &dyn Fn(&ProgramPointSelector) -> bool,
-    resource: &ResourceSubject,
-) -> bool {
+    let recur = |subject: &ResourceSubject| search_resource_subject(subject, search);
+    let has = |term: &SyntaxTerm| search_expression(term, search);
     match resource {
         ResourceSubject::At { selector, resource } => {
-            later(selector) || resource_subject_contains_at_expression_where(later, resource)
+            search.matches_selector(selector) || recur(resource)
         }
         ResourceSubject::Emp => false,
-        ResourceSubject::Star(left, right) => {
-            resource_subject_contains_at_expression_where(later, left)
-                || resource_subject_contains_at_expression_where(later, right)
+        ResourceSubject::Star(left, right) => recur(left) || recur(right),
+        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => {
+            matches!(search, ExpressionSearch::At(_))
         }
-        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => true,
         ResourceSubject::Parameter { .. }
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
-        ResourceSubject::Memory(segment) => {
-            contract_segment_contains_at_expression_where(later, segment)
+        ResourceSubject::Memory(_) => false,
+        ResourceSubject::SavedMemory { base, start, end } => {
+            [base, start].into_iter().chain(end.iter()).any(has)
         }
-        ResourceSubject::SavedMemory { base, start, end } => [base, start]
-            .into_iter()
-            .chain(end.iter())
-            .any(|item| contains_at_expression_where(later, item)),
-        ResourceSubject::Declared { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
+        ResourceSubject::Declared { arguments, .. } => arguments.iter().any(has),
         ResourceSubject::Authority(protected) => {
             crate::surface::authority_subject_arguments(protected)
                 .iter()
-                .any(|item| contains_at_expression_where(later, item))
+                .any(has)
         }
     }
 }
@@ -895,76 +458,23 @@ fn proposition_contains_at_expression_where(
 
     proposition: &SyntaxProposition,
 ) -> bool {
-    match proposition {
-        SyntaxProposition::Value(expression) => contains_at_expression_where(later, expression),
+    search_proposition(proposition, ExpressionSearch::At(later))
+}
 
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contains_at_expression_where(later, left) || contains_at_expression_where(later, right)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            contains_at_expression_where(later, expression)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            resource_subject_contains_at_expression_where(later, left)
-                || resource_subject_contains_at_expression_where(later, right)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            resource_subject_contains_at_expression_where(later, resource)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            resource_subject_contains_at_expression_where(later, parent)
-                || resource_subject_contains_at_expression_where(later, child)
-        }
-        SyntaxProposition::Loadable { segment } => {
-            contract_segment_contains_at_expression_where(later, segment)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => contains_at_expression_where(later, expression),
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => later(selector) || proposition_contains_at_expression_where(later, proposition),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            proposition_contains_at_expression_where(later, left)
-                || proposition_contains_at_expression_where(later, right)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            proposition_contains_at_expression_where(later, body)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            contains_at_expression_where(later, start)
-                || contains_at_expression_where(later, end)
-                || proposition_contains_at_expression_where(later, body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
+fn search_proposition(proposition: &SyntaxProposition, search: ExpressionSearch<'_>) -> bool {
+    if let SyntaxProposition::At { selector, .. } = proposition
+        && search.matches_selector(selector)
+    {
+        return true;
     }
+    AnalysisInput::Proposition(proposition).any_child(|child| search_input(child, search))
 }
 
 pub(in crate::surface) fn collect_click_function_calls(
     expression: &SyntaxTerm,
     calls: &mut BTreeSet<String>,
 ) {
-    let mut depth = 0;
-    let mut current = expression;
-    while let SyntaxTerm::Add(left, _) = current {
-        depth += 1;
-        current = left;
-    }
-    if depth > 128 {
+    if deep_add_operands(expression).is_some() {
         let mut pending = vec![expression];
         while let Some(expression) = pending.pop() {
             match expression {
@@ -986,128 +496,61 @@ fn collect_click_function_calls_one(expression: &SyntaxTerm, calls: &mut BTreeSe
         collect_click_function_calls(&reduced, calls);
         return;
     }
-    match expression {
-        SyntaxTerm::IntegerContext(value) => collect_click_function_calls(value, calls),
+    if let SyntaxTerm::Call { name, .. } = expression {
+        calls.insert(name.clone());
+    }
+    AnalysisInput::Term(expression).for_each_child(|input| collect_input_calls(input, calls));
+}
 
-        SyntaxTerm::Proposition(proposition) => {
-            collect_click_function_calls_in_proposition(proposition, calls)
+fn collect_input_calls(input: AnalysisInput<'_>, calls: &mut BTreeSet<String>) {
+    match input {
+        AnalysisInput::Term(term) => collect_click_function_calls(term, calls),
+        AnalysisInput::Proposition(prop) => {
+            collect_click_function_calls_in_proposition(prop, calls)
         }
-        SyntaxTerm::Resource(subject) => {
+        AnalysisInput::Resource(subject) => {
             collect_click_function_calls_in_resource_subject(subject, calls)
-        }
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => {}
-        SyntaxTerm::Lambda { body, .. } => collect_click_function_calls(body, calls),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            collect_click_function_calls(function, calls);
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-
-        SyntaxTerm::IntegerLiteral(_) => {}
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => collect_click_function_calls(inner, calls),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => {}
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_click_function_calls(scrutinee, calls);
-            for arm in arms {
-                collect_click_function_calls(&arm.body, calls);
-            }
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                collect_click_function_calls(element, calls);
-            }
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            collect_click_function_calls(left, calls);
-            collect_click_function_calls(right, calls);
-        }
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => {}
-        SyntaxTerm::ResourceCount(resource) => {
-            if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
-                for argument in arguments {
-                    collect_click_function_calls(argument, calls);
-                }
-            }
-        }
-        SyntaxTerm::Field { base, .. } => collect_click_function_calls(base, calls),
-        SyntaxTerm::ArrayIndex { base, .. } => collect_click_function_calls(base, calls),
-        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) => {
-            collect_click_function_calls(body, calls)
-        }
-        SyntaxTerm::At { expression, .. } => collect_click_function_calls(expression, calls),
-        crate::surface::binary_contract_expression!(left, right) => {
-            collect_click_function_calls(left, calls);
-            collect_click_function_calls(right, calls);
-        }
-        SyntaxTerm::BitwiseNot(expression) => collect_click_function_calls(expression, calls),
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_click_function_calls_in_proposition(condition, calls);
-            collect_click_function_calls(then_branch, calls);
-            collect_click_function_calls(else_branch, calls);
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_click_function_calls(start, calls);
-            collect_click_function_calls(end, calls);
-            collect_click_function_calls(initial, calls);
-            collect_click_function_calls(body, calls);
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            collect_click_function_calls(value, calls);
-            collect_click_function_calls(body, calls);
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            collect_click_function_calls(receiver, calls);
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-        SyntaxTerm::Call { name, arguments } => {
-            calls.insert(name.clone());
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
         }
     }
 }
 
-fn collect_click_function_calls_in_segment(
-    segment: &ContractSegment,
-    calls: &mut BTreeSet<String>,
-) {
-    for expression in [&segment.base, &segment.start, &segment.end] {
-        collect_click_function_calls(&SyntaxTerm::ProgramExpression(expression.clone()), calls);
+pub(super) enum ResourceInput<'a> {
+    Expression(&'a SyntaxTerm),
+    Segment(&'a ContractSegment),
+}
+
+/// Visit the inputs of a resource subject in source order. A segment's
+/// written bounds and lowered reads are distinct, so leave it intact.
+pub(super) fn try_for_each_resource_input<E>(
+    subject: &ResourceSubject,
+    visit: &mut impl FnMut(ResourceInput<'_>) -> Result<(), E>,
+) -> Result<(), E> {
+    match subject {
+        ResourceSubject::At { resource, .. } => try_for_each_resource_input(resource, visit),
+        ResourceSubject::Star(left, right) => {
+            try_for_each_resource_input(left, visit)?;
+            try_for_each_resource_input(right, visit)
+        }
+        ResourceSubject::Emp
+        | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::Parameter { .. }
+        | ResourceSubject::Shadowed { .. }
+        | ResourceSubject::Instance { .. }
+        | ResourceSubject::Captured { .. } => Ok(()),
+        ResourceSubject::Memory(segment) => visit(ResourceInput::Segment(segment)),
+        ResourceSubject::SavedMemory { base, start, end } => [base, start]
+            .into_iter()
+            .chain(end.iter())
+            .try_for_each(|arg| visit(ResourceInput::Expression(arg))),
+        ResourceSubject::Declared { arguments, .. } => arguments
+            .iter()
+            .try_for_each(|arg| visit(ResourceInput::Expression(arg))),
+        ResourceSubject::Authority(protected) => {
+            crate::surface::authority_subject_arguments(protected)
+                .iter()
+                .try_for_each(|arg| visit(ResourceInput::Expression(arg)))
+        }
     }
 }
 
@@ -1115,132 +558,30 @@ fn collect_click_function_calls_in_resource_subject(
     resource: &ResourceSubject,
     calls: &mut BTreeSet<String>,
 ) {
-    match resource {
-        ResourceSubject::At { resource, .. } => {
-            collect_click_function_calls_in_resource_subject(resource, calls)
+    let Ok(()) = try_for_each_resource_input(resource, &mut |input| {
+        if let ResourceInput::Expression(argument) = input {
+            collect_click_function_calls(argument, calls);
         }
-        ResourceSubject::Emp => (),
-        ResourceSubject::Star(left, right) => {
-            collect_click_function_calls_in_resource_subject(left, calls);
-            collect_click_function_calls_in_resource_subject(right, calls);
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => {}
-        ResourceSubject::Memory(segment) => collect_click_function_calls_in_segment(segment, calls),
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-        ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-    }
+        Ok::<_, std::convert::Infallible>(())
+    });
 }
 
 pub(in crate::surface) fn collect_click_function_calls_in_proposition(
     proposition: &SyntaxProposition,
     calls: &mut BTreeSet<String>,
 ) {
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            proposition => collect_click_function_calls_in_proposition_one(proposition, calls),
-        }
+    for proposition in super::proposition_leaves(proposition) {
+        AnalysisInput::Proposition(proposition)
+            .for_each_child(|input| collect_input_calls(input, calls));
     }
 }
 
-fn collect_click_function_calls_in_proposition_one(
-    proposition: &SyntaxProposition,
-    calls: &mut BTreeSet<String>,
-) {
-    match proposition {
-        SyntaxProposition::Value(expression) => collect_click_function_calls(expression, calls),
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            collect_click_function_calls(left, calls);
-            collect_click_function_calls(right, calls);
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            collect_click_function_calls(expression, calls);
-        }
-        SyntaxProposition::Separate { left, right } => {
-            collect_click_function_calls_in_resource_subject(left, calls);
-            collect_click_function_calls_in_resource_subject(right, calls);
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            collect_click_function_calls_in_resource_subject(resource, calls)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            collect_click_function_calls_in_resource_subject(parent, calls);
-            collect_click_function_calls_in_resource_subject(child, calls);
-        }
-        SyntaxProposition::Loadable { segment } => {
-            collect_click_function_calls_in_segment(segment, calls);
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => {
-            collect_click_function_calls(expression, calls);
-        }
-        SyntaxProposition::At { proposition, .. } => {
-            collect_click_function_calls_in_proposition(proposition, calls);
-        }
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            collect_click_function_calls_in_proposition(left, calls);
-            collect_click_function_calls_in_proposition(right, calls);
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            collect_click_function_calls_in_proposition(body, calls);
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            collect_click_function_calls(start, calls);
-            collect_click_function_calls(end, calls);
-            collect_click_function_calls_in_proposition(body, calls);
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
-    }
-}
-
-pub(super) fn validate_well_founded_click_recursion(
-    definitions: &[ClickFunctionDefinition],
+pub(super) fn validate_well_founded_click_recursion<'a>(
+    definitions: impl Iterator<Item = &'a ClickFunctionDefinition>,
     function_calls: &BTreeMap<String, BTreeSet<String>>,
     algebraic_definitions: &[AlgebraicTypeDefinition],
 ) -> Result<(), ClickError> {
     let definitions = definitions
-        .iter()
         .map(|definition| (definition.name(), definition))
         .collect::<BTreeMap<_, _>>();
     let recursive_functions = definitions
@@ -1279,17 +620,19 @@ pub(super) fn validate_well_founded_click_recursion(
     }
 
     for caller in &recursive_functions {
-        validate_recursive_calls_in_expression(
+        RecursionValidator {
             caller,
+            definitions: &definitions,
+            function_calls,
+            measures: &measures,
+            algebraic_definitions: &algebraic_definitions,
+        }
+        .expression(
             definitions[caller]
                 .body()
                 .expect("a recursive function has a body"),
             &BinderMap::new(),
             &BinderMap::new(),
-            &definitions,
-            function_calls,
-            &measures,
-            &algebraic_definitions,
         )?;
     }
     Ok(())
@@ -1396,607 +739,304 @@ fn component_internal_call(
     caller == callee || click_function_reaches(callee, caller, function_calls, &mut BTreeSet::new())
 }
 
-fn validate_recursive_call_edge(
-    caller: &str,
-    callee: &str,
-    arguments: &[SyntaxTerm],
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-) -> Result<(), ClickError> {
-    if !component_internal_call(caller, callee, function_calls) {
-        return Ok(());
-    }
-    let caller_measure = measures
-        .get(caller)
-        .expect("recursive callers have validated measures");
-    let callee_measure = measures.get(callee).ok_or_else(|| {
-        ClickError::new(format!(
-            "recursive call `{caller}` -> `{callee}` requires `{callee}` to declare `decreases`"
-        ))
-    })?;
-    let measure_index = definitions
-        .get(callee)
-        .and_then(|definition| {
-            definition
-                .parameters()
-                .iter()
-                .position(|parameter| parameter.name() == callee_measure.parameter())
-        })
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "internal error locating decreases parameter `{}` for `{callee}`",
-                callee_measure.parameter()
-            ))
-            .with_kind(ClickErrorKind::Internal)
-        })?;
-    let next = arguments.get(measure_index).ok_or_else(|| {
-        ClickError::new(format!(
-            "recursive call `{caller}` -> `{callee}` is missing its decreases argument"
-        ))
-    })?;
-    let valid = match (caller_measure, callee_measure) {
-        (
-            ClickRecursionMeasure::Int32 {
-                parameter: caller_parameter,
-            },
-            ClickRecursionMeasure::Int32 { .. },
-        ) => {
-            let caller_lower = lower_bounds.get(caller_parameter).copied();
-            match next {
-                SyntaxTerm::Subtract(left, right)
-                    if contract_expression_variable(left)
-                        .is_some_and(|name| name == *caller_parameter) =>
-                {
-                    let step = contract_expression_int32_constant(right);
-                    step.is_some_and(|step| {
-                        step > 0 && caller_lower.is_some_and(|lower| lower >= step)
-                    })
-                }
-                _ => contract_expression_int32_constant(next).is_some_and(|next| {
-                    next >= 0 && caller_lower.is_some_and(|lower| lower > next)
-                }),
-            }
-        }
-        (
-            ClickRecursionMeasure::Algebraic { .. },
-            ClickRecursionMeasure::Algebraic {
-                algebraic_type: callee_type,
-                ..
-            },
-        ) => contract_expression_variable(next)
-            .and_then(|name| structural_subterms.get(&name))
-            .is_some_and(|subterm_type| subterm_type == &ClickType::Algebraic(callee_type.clone())),
-        _ => false,
-    };
-    if !valid {
-        let requirement = match caller_measure {
-            ClickRecursionMeasure::Int32 { parameter } => format!(
-                "a nonnegative decreases measure strictly smaller than `{parameter}` on this path"
-            ),
-            ClickRecursionMeasure::Algebraic { parameter, .. } => format!(
-                "a recursive field structurally below `{parameter}` as its decreases argument"
-            ),
-        };
-        return Err(ClickError::new(format!(
-            "recursive call `{caller}` -> `{callee}` must pass {requirement}"
-        )));
-    }
-    Ok(())
+struct RecursionValidator<'a> {
+    caller: &'a str,
+    definitions: &'a BTreeMap<&'a str, &'a ClickFunctionDefinition>,
+    function_calls: &'a BTreeMap<String, BTreeSet<String>>,
+    measures: &'a BTreeMap<String, ClickRecursionMeasure>,
+    algebraic_definitions: &'a BTreeMap<&'a str, &'a AlgebraicTypeDefinition>,
 }
 
-fn validate_recursive_calls_in_expression(
-    caller: &str,
-    expression: &SyntaxTerm,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    let recurse =
-        |expression: &SyntaxTerm, bounds: &BinderMap<i64>, subterms: &BinderMap<ClickType>| {
-            validate_recursive_calls_in_expression(
-                caller,
-                expression,
-                bounds,
-                subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        };
-    match expression {
-        SyntaxTerm::IntegerContext(value) => recurse(value, lower_bounds, structural_subterms),
-
-        SyntaxTerm::Proposition(proposition) => validate_recursive_calls_in_proposition(
-            caller,
-            proposition,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-        SyntaxTerm::Resource(_) => Ok(()),
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(()),
-        SyntaxTerm::Lambda { body, .. } => recurse(body, lower_bounds, structural_subterms),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            recurse(function, lower_bounds, structural_subterms)?;
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
-            }
-            Ok(())
+impl RecursionValidator<'_> {
+    fn edge(
+        &self,
+        callee: &str,
+        arguments: &[SyntaxTerm],
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        let caller = self.caller;
+        if !component_internal_call(caller, callee, self.function_calls) {
+            return Ok(());
         }
-
-        SyntaxTerm::IntegerLiteral(_) => Ok(()),
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => recurse(inner, lower_bounds, structural_subterms),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => Ok(()),
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            recurse(scrutinee, lower_bounds, structural_subterms)?;
-            // Parameter nodes retain their binder identity, whereas a match
-            // or `let` binder that shadows the same spelling is a `Binding`.
-            // Require that identity here so shadowing cannot turn a field of
-            // an unrelated value into the root termination measure.
-            let structural_scrutinee_type = match (scrutinee.as_ref(), measures.get(caller)) {
-                (
-                    SyntaxTerm::AlgebraicVariable {
-                        name,
-                        algebraic_type: actual_type,
-                        ..
-                    },
-                    Some(ClickRecursionMeasure::Algebraic {
-                        parameter,
-                        algebraic_type,
+        let caller_measure = self
+            .measures
+            .get(caller)
+            .expect("recursive callers have validated measures");
+        let callee_measure = self.measures.get(callee).ok_or_else(|| {
+            ClickError::new(format!(
+                "recursive call `{caller}` -> `{callee}` requires `{callee}` to declare `decreases`"
+            ))
+        })?;
+        let measure_index = self
+            .definitions
+            .get(callee)
+            .and_then(|definition| {
+                definition
+                    .parameters()
+                    .iter()
+                    .position(|parameter| parameter.name() == callee_measure.parameter())
+            })
+            .ok_or_else(|| {
+                ClickError::new(format!(
+                    "internal error locating decreases parameter `{}` for `{callee}`",
+                    callee_measure.parameter()
+                ))
+                .with_kind(ClickErrorKind::Internal)
+            })?;
+        let next = arguments.get(measure_index).ok_or_else(|| {
+            ClickError::new(format!(
+                "recursive call `{caller}` -> `{callee}` is missing its decreases argument"
+            ))
+        })?;
+        let valid = match (caller_measure, callee_measure) {
+            (
+                ClickRecursionMeasure::Int32 {
+                    parameter: caller_parameter,
+                },
+                ClickRecursionMeasure::Int32 { .. },
+            ) => {
+                let caller_lower = lower_bounds.get(caller_parameter).copied();
+                match next {
+                    SyntaxTerm::Subtract(left, right)
+                        if contract_expression_variable(left)
+                            .is_some_and(|name| name == *caller_parameter) =>
+                    {
+                        let step = contract_expression_int32_constant(right);
+                        step.is_some_and(|step| {
+                            step > 0 && caller_lower.is_some_and(|lower| lower >= step)
+                        })
+                    }
+                    _ => contract_expression_int32_constant(next).is_some_and(|next| {
+                        next >= 0 && caller_lower.is_some_and(|lower| lower > next)
                     }),
-                ) if name == parameter && actual_type == algebraic_type => {
-                    Some(ClickType::Algebraic(algebraic_type.clone()))
                 }
-                _ => contract_expression_variable(scrutinee)
-                    .and_then(|name| structural_subterms.get(&name).cloned()),
+            }
+            (
+                ClickRecursionMeasure::Algebraic { .. },
+                ClickRecursionMeasure::Algebraic {
+                    algebraic_type: callee_type,
+                    ..
+                },
+            ) => contract_expression_variable(next)
+                .and_then(|name| structural_subterms.get(&name))
+                .is_some_and(|subterm_type| {
+                    subterm_type == &ClickType::Algebraic(callee_type.clone())
+                }),
+            _ => false,
+        };
+        if !valid {
+            let requirement = match caller_measure {
+                ClickRecursionMeasure::Int32 { parameter } => format!(
+                    "a nonnegative decreases measure strictly smaller than `{parameter}` on this path"
+                ),
+                ClickRecursionMeasure::Algebraic { parameter, .. } => format!(
+                    "a recursive field structurally below `{parameter}` as its decreases argument"
+                ),
             };
-            for arm in arms {
-                let mut arm_subterms = structural_subterms.clone();
-                let mut arm_bounds = lower_bounds.clone();
-                for binding in &arm.bindings {
-                    arm_subterms.remove(binding);
-                    arm_bounds.remove(binding);
-                }
-                if let Some(ClickType::Algebraic(application)) = &structural_scrutinee_type {
-                    let datatype = algebraic_definitions
-                        .get(application.name())
-                        .expect("validated algebraic match has a declared datatype");
-                    let variant = datatype
-                        .variants()
-                        .iter()
-                        .find(|variant| variant.name() == arm.variant)
-                        .expect("validated algebraic match has a declared variant");
-                    for (binding, field) in arm.bindings.iter().zip(variant.fields()) {
-                        let field_type = instantiate_field_type(datatype, application, field)?;
-                        if matches!(field_type, ClickType::Algebraic(_)) {
-                            arm_subterms.insert(binding.clone(), field_type);
+            return Err(ClickError::new(format!(
+                "recursive call `{caller}` -> `{callee}` must pass {requirement}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn expression(
+        &self,
+        expression: &SyntaxTerm,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        match expression {
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.expression(scrutinee, lower_bounds, structural_subterms)?;
+                // Parameter nodes retain their binder identity, whereas a match
+                // or `let` binder that shadows the same spelling is a `Binding`.
+                // Require that identity here so shadowing cannot turn a field of
+                // an unrelated value into the root termination measure.
+                let structural_scrutinee_type =
+                    match (scrutinee.as_ref(), self.measures.get(self.caller)) {
+                        (
+                            SyntaxTerm::AlgebraicVariable {
+                                name,
+                                algebraic_type: actual_type,
+                                ..
+                            },
+                            Some(ClickRecursionMeasure::Algebraic {
+                                parameter,
+                                algebraic_type,
+                            }),
+                        ) if name == parameter && actual_type == algebraic_type => {
+                            Some(ClickType::Algebraic(algebraic_type.clone()))
+                        }
+                        _ => contract_expression_variable(scrutinee)
+                            .and_then(|name| structural_subterms.get(&name).cloned()),
+                    };
+                for arm in arms {
+                    let mut arm_subterms = structural_subterms.clone();
+                    let mut arm_bounds = lower_bounds.clone();
+                    for binding in &arm.bindings {
+                        arm_subterms.remove(binding);
+                        arm_bounds.remove(binding);
+                    }
+                    if let Some(ClickType::Algebraic(application)) = &structural_scrutinee_type {
+                        let datatype = self
+                            .algebraic_definitions
+                            .get(application.name())
+                            .expect("validated algebraic match has a declared datatype");
+                        let variant = datatype
+                            .variants()
+                            .iter()
+                            .find(|variant| variant.name() == arm.variant)
+                            .expect("validated algebraic match has a declared variant");
+                        for (binding, field) in arm.bindings.iter().zip(variant.fields()) {
+                            let field_type = instantiate_field_type(datatype, application, field)?;
+                            if matches!(field_type, ClickType::Algebraic(_)) {
+                                arm_subterms.insert(binding.clone(), field_type);
+                            }
                         }
                     }
+                    self.expression(&arm.body, &arm_bounds, &arm_subterms)?;
                 }
-                recurse(&arm.body, &arm_bounds, &arm_subterms)?;
+                Ok(())
             }
-            Ok(())
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                recurse(element, lower_bounds, structural_subterms)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            recurse(left, lower_bounds, structural_subterms)?;
-            recurse(right, lower_bounds, structural_subterms)
-        }
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => Ok(()),
-        SyntaxTerm::ResourceCount(resource) => {
-            if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
-                for argument in arguments {
-                    recurse(argument, lower_bounds, structural_subterms)?;
-                }
-            }
-            Ok(())
-        }
-        SyntaxTerm::Field { base, .. } => recurse(base, lower_bounds, structural_subterms),
-        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) | SyntaxTerm::BitwiseNot(body) => {
-            recurse(body, lower_bounds, structural_subterms)
-        }
-        SyntaxTerm::At { expression, .. } => recurse(expression, lower_bounds, structural_subterms),
-        crate::surface::binary_contract_expression!(left, right) => {
-            recurse(left, lower_bounds, structural_subterms)?;
-            recurse(right, lower_bounds, structural_subterms)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            validate_recursive_calls_in_proposition(
-                caller,
+            SyntaxTerm::If {
                 condition,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )?;
-            let mut then_bounds = lower_bounds.clone();
-            add_condition_lower_bounds(condition, true, &mut then_bounds);
-            let mut else_bounds = lower_bounds.clone();
-            add_condition_lower_bounds(condition, false, &mut else_bounds);
-            recurse(then_branch, &then_bounds, structural_subterms)?;
-            recurse(else_branch, &else_bounds, structural_subterms)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            recurse(start, lower_bounds, structural_subterms)?;
-            recurse(end, lower_bounds, structural_subterms)?;
-            recurse(initial, lower_bounds, structural_subterms)?;
-            // A fold binder that reuses the measure's spelling is a different
-            // variable, so the body may not descend on it: `decreases n` with
-            // a `|acc, n|` binder would otherwise accept `f(n - 1)` as a
-            // descending edge while the parameter never changes.
-            let mut body_bounds = lower_bounds.clone();
-            let mut body_subterms = structural_subterms.clone();
-            for binder in [accumulator, item] {
-                body_bounds.remove(binder);
-                body_subterms.remove(binder);
+                then_branch,
+                else_branch,
+            } => {
+                self.proposition(condition, lower_bounds, structural_subterms)?;
+                let mut then_bounds = lower_bounds.clone();
+                add_condition_lower_bounds(condition, true, &mut then_bounds);
+                let mut else_bounds = lower_bounds.clone();
+                add_condition_lower_bounds(condition, false, &mut else_bounds);
+                self.expression(then_branch, &then_bounds, structural_subterms)?;
+                self.expression(else_branch, &else_bounds, structural_subterms)
             }
-            recurse(body, &body_bounds, &body_subterms)
-        }
-        SyntaxTerm::Let {
-            name, value, body, ..
-        } => {
-            recurse(value, lower_bounds, structural_subterms)?;
-            let mut body_bounds = lower_bounds.clone();
-            if let Some(name) = name.written() {
-                body_bounds.remove(name);
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                self.expression(start, lower_bounds, structural_subterms)?;
+                self.expression(end, lower_bounds, structural_subterms)?;
+                self.expression(initial, lower_bounds, structural_subterms)?;
+                // A fold binder that reuses the measure's spelling is a different
+                // variable, so the body may not descend on it: `decreases n` with
+                // a `|acc, n|` binder would otherwise accept `f(n - 1)` as a
+                // descending edge while the parameter never changes.
+                let mut body_bounds = lower_bounds.clone();
+                let mut body_subterms = structural_subterms.clone();
+                for binder in [accumulator, item] {
+                    body_bounds.remove(binder);
+                    body_subterms.remove(binder);
+                }
+                self.expression(body, &body_bounds, &body_subterms)
             }
-            let mut body_subterms = structural_subterms.clone();
-            if let Some(name) = name.written() {
-                body_subterms.remove(name);
+            SyntaxTerm::Let {
+                name, value, body, ..
+            } => {
+                self.expression(value, lower_bounds, structural_subterms)?;
+                let mut body_bounds = lower_bounds.clone();
+                if let Some(name) = name.written() {
+                    body_bounds.remove(name);
+                }
+                let mut body_subterms = structural_subterms.clone();
+                if let Some(name) = name.written() {
+                    body_subterms.remove(name);
+                }
+                self.expression(body, &body_bounds, &body_subterms)
             }
-            recurse(body, &body_bounds, &body_subterms)
-        }
-        SyntaxTerm::ArrayIndex { base, .. } => recurse(base, lower_bounds, structural_subterms),
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            recurse(receiver, lower_bounds, structural_subterms)?;
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
+            // Resource terms are opaque here. Resource propositions below
+            // inspect their subjects as part of the recursion check.
+            SyntaxTerm::Resource(_) => Ok(()),
+            _ => {
+                self.children(
+                    AnalysisInput::Term(expression),
+                    lower_bounds,
+                    structural_subterms,
+                )?;
+                if let SyntaxTerm::Call { name, arguments } = expression {
+                    self.edge(name, arguments, lower_bounds, structural_subterms)?;
+                }
+                Ok(())
             }
-            Ok(())
-        }
-        SyntaxTerm::Call { name, arguments } => {
-            for argument in arguments {
-                recurse(argument, lower_bounds, structural_subterms)?;
-            }
-            validate_recursive_call_edge(
-                caller,
-                name,
-                arguments,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-            )
         }
     }
-}
 
-fn validate_recursive_calls_in_proposition(
-    caller: &str,
-    proposition: &SyntaxProposition,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    let expression = |expression: &SyntaxTerm| {
-        validate_recursive_calls_in_expression(
-            caller,
-            expression,
+    fn proposition(
+        &self,
+        proposition: &SyntaxProposition,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        if let SyntaxProposition::Loadable { segment } = proposition {
+            return self.segment(segment, lower_bounds, structural_subterms);
+        }
+        self.children(
+            AnalysisInput::Proposition(proposition),
             lower_bounds,
             structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
         )
-    };
-    let recurse_proposition = |proposition: &SyntaxProposition| {
-        validate_recursive_calls_in_proposition(
-            caller,
-            proposition,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        )
-    };
-    match proposition {
-        SyntaxProposition::Value(expression) => validate_recursive_calls_in_expression(
-            caller,
-            expression,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            expression(left)?;
-            expression(right)
-        }
-        SyntaxProposition::FloatClassification {
-            expression: value, ..
-        } => expression(value),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            recurse_proposition(left)?;
-            recurse_proposition(right)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. }
-        | SyntaxProposition::At {
-            proposition: body, ..
-        } => recurse_proposition(body),
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            expression(start)?;
-            expression(end)?;
-            recurse_proposition(body)
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                expression(argument)?;
-            }
-            Ok(())
-        }
-        SyntaxProposition::Defined { expression: body }
-        | SyntaxProposition::IsA { pointer: body, .. } => expression(body),
-        SyntaxProposition::ResourceViewable { resource } => {
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                resource,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        }
-        SyntaxProposition::Separate { left, right }
-        | SyntaxProposition::Contains {
-            parent: left,
-            child: right,
-        } => {
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                left,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )?;
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                right,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        }
-        SyntaxProposition::Loadable { segment } => validate_recursive_calls_in_segment(
-            caller,
-            segment,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
     }
-}
 
-fn validate_recursive_calls_in_resource_subject(
-    caller: &str,
-    subject: &ResourceSubject,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    match subject {
-        ResourceSubject::At { resource, .. } => validate_recursive_calls_in_resource_subject(
-            caller,
-            resource,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-        ResourceSubject::Emp => Ok(()),
-        ResourceSubject::Star(left, right) => {
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                left,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )?;
-            validate_recursive_calls_in_resource_subject(
-                caller,
-                right,
-                lower_bounds,
-                structural_subterms,
-                definitions,
-                function_calls,
-                measures,
-                algebraic_definitions,
-            )
-        }
-        ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. }
-        | ResourceSubject::Parameter { .. }
-        | ResourceSubject::Shadowed { .. }
-        | ResourceSubject::Instance { .. }
-        | ResourceSubject::Captured { .. } => Ok(()),
-        ResourceSubject::Memory(segment) => validate_recursive_calls_in_segment(
-            caller,
-            segment,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        ),
-        ResourceSubject::SavedMemory { base, start, end } => {
-            for argument in [base, start].into_iter().chain(end.iter()) {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
+    fn children(
+        &self,
+        input: AnalysisInput<'_>,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        input.try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => self.expression(term, lower_bounds, structural_subterms),
+            AnalysisInput::Proposition(prop) => {
+                self.proposition(prop, lower_bounds, structural_subterms)
             }
-            Ok(())
-        }
-        ResourceSubject::Declared { arguments, .. } => {
-            for argument in arguments {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
+            AnalysisInput::Resource(subject) => {
+                self.subject(subject, lower_bounds, structural_subterms)
             }
-            Ok(())
-        }
-        ResourceSubject::Authority(protected) => {
-            for argument in crate::surface::authority_subject_arguments(protected) {
-                validate_recursive_calls_in_expression(
-                    caller,
-                    argument,
-                    lower_bounds,
-                    structural_subterms,
-                    definitions,
-                    function_calls,
-                    measures,
-                    algebraic_definitions,
-                )?;
-            }
-            Ok(())
-        }
+        })
     }
-}
 
-fn validate_recursive_calls_in_segment(
-    caller: &str,
-    segment: &ContractSegment,
-    lower_bounds: &BinderMap<i64>,
-    structural_subterms: &BinderMap<ClickType>,
-    definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    function_calls: &BTreeMap<String, BTreeSet<String>>,
-    measures: &BTreeMap<String, ClickRecursionMeasure>,
-    algebraic_definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
-) -> Result<(), ClickError> {
-    let expressions = match &segment.surface {
-        ContractSegmentSurface::Range { base, start, end }
-        | ContractSegmentSurface::RecordRange {
-            base, start, end, ..
-        } => vec![base, start, end],
-        ContractSegmentSurface::Field { .. }
-        | ContractSegmentSurface::FieldSpan { .. }
-        | ContractSegmentSurface::Object(_)
-        | ContractSegmentSurface::ObjectPlace { .. } => Vec::new(),
-    };
-    for expression in expressions {
-        validate_recursive_calls_in_expression(
-            caller,
-            expression,
-            lower_bounds,
-            structural_subterms,
-            definitions,
-            function_calls,
-            measures,
-            algebraic_definitions,
-        )?;
+    fn subject(
+        &self,
+        subject: &ResourceSubject,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        try_for_each_resource_input(subject, &mut |input| match input {
+            ResourceInput::Expression(argument) => {
+                self.expression(argument, lower_bounds, structural_subterms)
+            }
+            ResourceInput::Segment(segment) => {
+                self.segment(segment, lower_bounds, structural_subterms)
+            }
+        })
     }
-    Ok(())
+
+    fn segment(
+        &self,
+        segment: &ContractSegment,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        let expressions = match &segment.surface {
+            ContractSegmentSurface::Range { base, start, end }
+            | ContractSegmentSurface::RecordRange {
+                base, start, end, ..
+            } => [base, start, end],
+            ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::FieldSpan { .. }
+            | ContractSegmentSurface::Object(_)
+            | ContractSegmentSurface::ObjectPlace { .. } => return Ok(()),
+        };
+        for expression in expressions {
+            self.expression(expression, lower_bounds, structural_subterms)?;
+        }
+        Ok(())
+    }
 }
 
 fn add_condition_lower_bounds(

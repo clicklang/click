@@ -33,17 +33,7 @@ impl Adapter<'_> {
         if core != "core" || option != "option" || method != "take" {
             return Ok(false);
         }
-        let parameter = |ty: &a::Ty| {
-            matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
-                if depth.index == 0 && id.index() == 0)
-        };
-        let option_of_parameter = |ty: &a::Ty| {
-            matches!(ty.kind(), a::TyKind::Adt(r) if r.builtin.is_none()
-                && self.krate.type_decls.get(r.id).is_some_and(|decl| {
-                    !decl.item_meta.is_local && decl.item_meta.lang_item == Some(LangItem::Option)
-                })
-                && matches!(r.generics.types.as_raw_slice(), [p] if parameter(p)))
-        };
+        let option_of_parameter = |ty: &a::Ty| self.option_of(ty, protocol::variable);
         if !d0.is_zero()
             || !d1.is_zero()
             || !d2.is_zero()
@@ -81,39 +71,13 @@ impl Adapter<'_> {
             if !self.option_take_call(call)? {
                 continue;
             }
-            let [a::Operand::Move(reference)] = call.args.as_slice() else {
-                return Err(unsupported("`Option::take` operand"));
-            };
-            let Some(reference) = reference.as_local() else {
-                return Err(unsupported("`Option::take` operand"));
-            };
-            // The borrow the call takes, `reference = &mut option`, in the
-            // call's own block.
-            let Some((borrow, option)) =
-                block
-                    .statements
-                    .iter()
-                    .enumerate()
-                    .find_map(|(position, statement)| match &statement.kind {
-                        u::StatementKind::Assign(
-                            target,
-                            a::Rvalue::Ref {
-                                place,
-                                kind: a::BorrowKind::Mut | a::BorrowKind::TwoPhaseMut,
-                                ..
-                            },
-                        ) if target.as_local() == Some(reference) => {
-                            Some((position, place.clone()))
-                        }
-                        _ => None,
-                    })
-            else {
-                return Err(unsupported(
-                    "`Option::take` of an option it does not borrow here",
-                ));
-            };
-            let boxed = self.option_box_payload(&option.ty).is_some();
-            if !boxed {
+            let (borrow, option) = call_borrow::CallBorrow::find(
+                block,
+                call,
+                "`Option::take`",
+                "`Option::take` of an option it does not borrow here",
+            )?;
+            if self.option_box_payload(&option.ty).is_none() {
                 // An option of a scalar calls the library's
                 // `Option::take<T>` through its reference.
                 if self.option_payload(&option.ty).is_none() {
@@ -124,56 +88,15 @@ impl Adapter<'_> {
             let a::TyKind::Adt(option_type) = option.ty.kind().clone() else {
                 unreachable!("an option is an ADT")
             };
-            // The borrow serves the call alone: no other statement or
-            // terminator mentions it.
-            let mentions = |item: &dyn Fn(&mut dyn FnMut(&a::LocalId))| {
-                let mut found = false;
-                item(&mut |local| found |= *local == reference);
-                found
-            };
-            for (other_index, other) in current.body.iter().enumerate() {
-                for (position, statement) in other.statements.iter().enumerate() {
-                    if (other_index == index && position == borrow)
-                        || matches!(statement.kind,
-                            u::StatementKind::StorageLive(l) | u::StatementKind::StorageDead(l)
-                                if l == reference)
-                    {
-                        continue;
-                    }
-                    if mentions(&|visit| statement.dyn_visit(|l: &a::LocalId| visit(l))) {
-                        return Err(unsupported("`Option::take` borrow used elsewhere"));
-                    }
-                }
-                if other_index != index
-                    && mentions(&|visit| other.terminator.dyn_visit(|l: &a::LocalId| visit(l)))
-                {
-                    return Err(unsupported("`Option::take` borrow used elsewhere"));
-                }
-            }
-            let mut rewritten = current.clone();
-            rewritten.locals.locals[reference].ty = a::Ty::mk_unit();
-            let block = &mut rewritten.body[u::BlockId::from_usize(index)];
-            let span = block.terminator.span;
-            let u::TerminatorKind::Call { call, .. } = &block.terminator.kind else {
-                unreachable!()
-            };
+            let target = *target;
             let destination = call.dest.clone();
-            block.statements = std::mem::take(&mut block.statements)
-                .into_iter()
-                .enumerate()
-                .filter(|(position, statement)| {
-                    *position != borrow
-                        && !matches!(statement.kind,
-                            u::StatementKind::StorageLive(l) | u::StatementKind::StorageDead(l)
-                                if l == reference)
-                })
-                .map(|(_, statement)| statement)
-                .collect();
-            let source = if boxed {
-                a::Operand::Move(option.clone())
-            } else {
-                a::Operand::Copy(option.clone())
-            };
+            let span = block.terminator.span;
+            let block = borrow.remove(
+                body_copy.get_or_insert_with(|| body.clone()),
+                index,
+                "`Option::take` borrow used elsewhere",
+            )?;
+            let source = a::Operand::Move(option.clone());
             block.statements.push(u::Statement::new(
                 span,
                 u::StatementKind::Assign(destination, a::Rvalue::Use(source, a::WithRetag::No)),
@@ -183,25 +106,12 @@ impl Adapter<'_> {
                 u::StatementKind::Assign(
                     option,
                     a::Rvalue::Aggregate(
-                        a::AggregateKind::Adt(
-                            option_type.clone(),
-                            Some(a::VariantId::from_usize(0)),
-                            None,
-                        ),
+                        a::AggregateKind::Adt(option_type, Some(a::VariantId::from_usize(0)), None),
                         Vec::new(),
                     ),
                 ),
             ));
-            block.terminator.kind = u::TerminatorKind::Goto { target: *target };
-            // Storage statements of the borrow elsewhere go too.
-            for other in rewritten.body.iter_mut() {
-                other.statements.retain(|statement| {
-                    !matches!(statement.kind,
-                        u::StatementKind::StorageLive(l) | u::StatementKind::StorageDead(l)
-                            if l == reference)
-                });
-            }
-            body_copy = Some(rewritten);
+            block.terminator.kind = u::TerminatorKind::Goto { target };
         }
         Ok(body_copy)
     }

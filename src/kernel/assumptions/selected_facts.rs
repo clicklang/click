@@ -4,12 +4,12 @@ use super::{Proposition, PureFactContext};
 /// contexts can enter this API only from a planner holding search permission.
 /// The private field and absence of DerefMut prevent checking from upgrading
 /// an ambient context or adding unselected facts.
-pub(crate) struct SelectedFacts<'a> {
+pub struct SelectedFacts<'a> {
     context: std::borrow::Cow<'a, PureFactContext>,
 }
 
 impl<'a> SelectedFacts<'a> {
-    pub(crate) fn from_propositions(propositions: &[Proposition]) -> Self {
+    pub fn from_propositions(propositions: &[Proposition]) -> Self {
         Self {
             context: std::borrow::Cow::Owned(propositions.iter().fold(
                 PureFactContext::new(),

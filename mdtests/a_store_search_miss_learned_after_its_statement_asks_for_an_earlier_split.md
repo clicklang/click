@@ -31,5 +31,5 @@ int32 read_back(int32 u) {
 ```
 
 ```expect
-fail: statement(2).region(1) may have overwritten `g[0]`; `u != 0` holds here but was not known before statement(2).region(1); split on it before statement(2).region(1), or prove the cell unchanged across statement(2).region(1) with `preserve`
+fail: statement(2).region(1) may have overwritten `g[0]`; `u != 0` holds here but was not known before statement(2).region(1); split on it before statement(2).region(1), or prove the cell unchanged across statement(2).region(1) with `close()`
 ```

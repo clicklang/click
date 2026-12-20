@@ -49,11 +49,10 @@ fn an_exact_read_is_named_by_its_own_state_not_the_version_point() {
         .clone()
         .with_memory(stored.memory().clone().store(other, int32(9)));
     let own_read = |state: &ExecutionState| {
-        int32(OldMachineTerm::read_named(
+        crate::kernel::test_terms::int32_read_value(
             state.program_point().for_exact_read(),
-            Box::new(cell.clone()),
-            LoadKind::Int32,
-        ))
+            cell.clone(),
+        )
     };
 
     assert_eq!(evaluate(&after, &ordinary), evaluate(&stored, &ordinary));

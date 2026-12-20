@@ -1,22 +1,26 @@
 use super::*;
 use crate::instrumentation::measure_deterministic_work;
 use crate::kernel::MachineBinaryOp;
+use crate::kernel::test_terms::{
+    int32_literal, int32_value, int32_var, read_root, scaled_int32_root,
+};
 
 #[test]
-fn algebraic_read_substitution_matches_legacy_selection_and_work() {
-    let rewrite = |legacy, replace| {
+fn algebraic_read_substitution_preserves_the_site_and_ignores_unrelated_cells() {
+    let rewrite = |unrelated, replace| {
         let _session = crate::kernel::VerificationSession::enter();
         let binder = Variable(44);
         let ty = crate::kernel::AlgebraicType::parameter("substitution::ReadModel".into());
         let kind = LoadKind::of_algebraic(&ty);
         let base = SymbolicMemory::global_pointer("algebraic_substitution");
-        let source = base.with_offset(AddressOffset::scaled_int32_node(
-            OldMachineTerm::var(binder),
-            8,
-        ));
+        let source = base.with_offset(scaled_int32_root(int32_var(binder), 8));
         let target = base.with_offset(AddressOffset::constant(24));
-        let state = ExecutionState::new()
-            .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 32));
+        let other = Address::symbolic(Variable(46));
+        let memory = (0..unrelated).fold(
+            SymbolicMemory::new().with_block(base.base.clone(), 32),
+            |memory, i| memory.store(other.offset_by_bytes(i * 4), int32_value(int32_var(binder))),
+        );
+        let state = ExecutionState::new().with_memory(memory);
         let point = state.program_point().for_exact_read();
         let cell = crate::kernel::eval::select_exact_scalar_cell(&point, &source, kind, 8);
         let read = cell.written_read(kind);
@@ -30,30 +34,22 @@ fn algebraic_read_substitution_matches_legacy_selection_and_work() {
         let stored = term.into();
         let replacement = KernelTerm::int32_literal(3);
         let from = if replace { binder } else { Variable(45) };
-        let substitution =
-            BitvectorSubstitution::from_operand(from, MachineOperandView::Shared(&replacement));
-        let (node, work) = measure_deterministic_work(|| {
-            if legacy {
-                let carrier = AlgebraicTermNode::memory_load_carrier(&point, &source, &ty);
-                let value = substitution.bitvector(&carrier);
-                let read = crate::kernel::WrittenMachineRead::from_word(value)
-                    .expect("legacy written read");
-                AlgebraicTermNode::from_written_memory_read(&read, &ty)
-                    .expect("legacy algebraic read result")
-            } else {
-                substitution.algebraic_read(&point, &source, &ty)
-            }
-        });
-        assert_eq!(substitution.algebraic_field(&stored).old_form().node, node);
-        let AlgebraicTermNode::MemoryLoad {
-            point: selected,
-            pointer,
-        } = node
-        else {
-            panic!("an algebraic read");
+        let substitution = BitvectorSubstitution::from_operand(from, &replacement);
+        let ((selected, pointer), work) =
+            measure_deterministic_work(|| substitution.algebraic_read(&point, &source, &ty));
+        let node = AlgebraicTermNode::MemoryLoad {
+            point: selected.clone(),
+            pointer: Box::new(pointer.clone()),
         };
+        assert_eq!(substitution.algebraic_field(&stored).old_form().node, node);
+        let root = KernelTerm::algebraic_read(ty.clone(), point.clone(), source.shared().clone());
+        let retained = crate::kernel::StoredAlgebraicTerm::from_root(root).unwrap();
+        let changed = substitution.algebraic_field(&retained);
         let expected = if replace { &target } else { &source };
-        assert_eq!(&*pointer, expected);
+        assert_eq!(&pointer, expected);
+        let expected_root =
+            KernelTerm::algebraic_read(ty.clone(), selected.clone(), expected.shared().clone());
+        assert_eq!(changed.root(), Some(&expected_root));
         assert!(selected.written_read_key() == point.written_read_key());
         assert!(selected.is_exact_read());
         let result = AlgebraicTermNode::written_memory_read(&selected, &pointer, &ty);
@@ -66,7 +62,15 @@ fn algebraic_read_substitution_matches_legacy_selection_and_work() {
         work
     };
     for replace in [false, true] {
-        assert_eq!(rewrite(false, replace), rewrite(true, replace));
+        let work = rewrite(0, replace);
+        assert!(work > 0);
+        for size in [16, 64, 256] {
+            assert_eq!(
+                rewrite(size, replace),
+                work,
+                "replace={replace}, size={size}"
+            );
+        }
     }
 }
 
@@ -75,20 +79,14 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
     let [binder, base, output_base] = [40, 41, 42].map(Variable);
     let format = MachineIntegerType::Int32;
     let base = Address::symbolic(base);
-    let source = base.with_offset(AddressOffset::scaled_int32_node(
-        OldMachineTerm::var(binder),
-        4,
-    ));
+    let source = base.with_offset(scaled_int32_root(int32_var(binder), 4));
     let unrelated_cells: Vec<_> = (0..unrelated)
         .map(|i| base.with_offset(AddressOffset::constant(100 + 4 * i as i64)))
         .collect();
     let memory = unrelated_cells
         .iter()
         .fold(SymbolicMemory::new(), |memory, at| {
-            memory.store(
-                at.clone(),
-                crate::kernel::int32(OldMachineTerm::var(binder)),
-            )
+            memory.store(at.clone(), int32_value(int32_var(binder)))
         });
     let point = ProgramPoint::starting_at(&memory).for_exact_read();
     let read = crate::kernel::eval::select_exact_scalar_cell(&point, &source, LoadKind::Int32, 8)
@@ -102,7 +100,7 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
         SharedMachineIntegerTerm::from_shared(format, index).unwrap(),
         4,
     ));
-    let replacement = OldMachineTerm::constant(3);
+    let replacement = int32_literal(3);
     let (rewritten, work) = measure_deterministic_work(|| {
         substitute_bitvector_variable_in_pointer(&pointer, binder, &replacement)
     });
@@ -119,10 +117,7 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
             panic!("shared arithmetic lost");
         };
         let (MachineOperandView::Shared(left_root), MachineOperandView::Shared(right_root)) =
-            (left, right)
-        else {
-            panic!("shared operands lost");
-        };
+            (left, right);
         assert_eq!(left_root, right_root);
         output = left;
     }
@@ -135,9 +130,7 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
         Some(8)
     );
     assert!(!read.has_cached_machine_leaf());
-    let MachineOperandView::Shared(output) = output else {
-        panic!("retained read lost");
-    };
+    let MachineOperandView::Shared(output) = output;
     assert!(!output.has_cached_machine_leaf());
 
     let unchanged = substitute_bitvector_variable_in_pointer(&rewritten, binder, &replacement);
@@ -166,7 +159,7 @@ fn inferred_cell_version_is_reselected_after_index_substitution() {
         let initial = SymbolicMemory::new()
             .with_block(cell.base.clone(), 8)
             .with_block(other.base.clone(), 4);
-        let stored = |value| crate::kernel::int32(OldMachineTerm::constant(value));
+        let stored = |value| int32_value(int32_literal(value));
         let state = ExecutionState::new().with_memory(initial.store(cell.clone(), stored(11)));
         let cell_version = state.program_point().point_for_read(&cell, kind).unwrap();
         let disjoint = if same_block {
@@ -182,10 +175,7 @@ fn inferred_cell_version_is_reselected_after_index_substitution() {
             state.with_memory(memory)
         });
         let after = after.program_point();
-        let source = cell.with_offset(AddressOffset::scaled_int32_node(
-            OldMachineTerm::var(binder),
-            4,
-        ));
+        let source = cell.with_offset(scaled_int32_root(int32_var(binder), 4));
         let inferred = after.point_for_read(&source, kind).unwrap();
         assert!(inferred.is_cell_version());
         assert_eq!(
@@ -196,21 +186,26 @@ fn inferred_cell_version_is_reselected_after_index_substitution() {
             assert_ne!(inferred, cell_version);
         }
 
-        let replacement = OldMachineTerm::constant(0);
+        let replacement = int32_literal(0);
         let rewrite = |point: &ProgramPoint| {
-            let read = crate::kernel::eval::select_exact_scalar_cell(point, &source, kind, 4)
-                .written_scalar(kind);
+            let cell = crate::kernel::eval::select_exact_scalar_cell(point, &source, kind, 4);
+            let written = cell.written_read(kind);
+            let (point, address, _) = written.written_read_parts();
+            let read = crate::kernel::test_terms::stored(read_root(
+                MachineIntegerType::Int32,
+                point.clone(),
+                address.clone(),
+                kind,
+            ));
             measure_deterministic_work(|| {
-                substitute_bitvector_variable(&read, binder, &replacement)
+                substitute_bitvector_variable_in_word(&read, binder, &replacement)
             })
         };
         let (result, work) = rewrite(&inferred);
         let exact = after.for_exact_read();
         let (explicit, _) = rewrite(&exact);
         for (value, expected) in [(result, cell_version), (explicit, exact)] {
-            let (selected, address, _) = MachineOperandView::Old(&value)
-                .written_read_parts()
-                .unwrap();
+            let (selected, address, _) = value.operand_view().written_read_parts().unwrap();
             assert_eq!(address, &cell);
             assert_eq!(selected, &expected);
         }
@@ -229,7 +224,7 @@ fn inferred_cell_version_is_reselected_after_index_substitution() {
 fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
     let _session = crate::kernel::VerificationSession::enter();
     let binder = Variable(43);
-    let replacement = OldMachineTerm::constant(1);
+    let replacement = int32_literal(1);
     let cell = SymbolicMemory::global_pointer("pointer_substitution");
     let other = SymbolicMemory::global_pointer("other_pointer_substitution");
     let state = ExecutionState::new().with_memory(
@@ -237,7 +232,7 @@ fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
             .with_block(cell.base.clone(), 32)
             .with_block(other.base.clone(), 4),
     );
-    let target = cell.with_offset(AddressOffset::scaled_int32_node(replacement.clone(), 8));
+    let target = cell.with_offset(scaled_int32_root(replacement.clone(), 8));
     let wrote_target = state.clone().with_memory(
         state
             .memory()
@@ -248,7 +243,7 @@ fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
         wrote_target
             .memory()
             .clone()
-            .store(other, crate::kernel::int32(OldMachineTerm::var(binder))),
+            .store(other, int32_value(int32_var(binder))),
     );
     let point = saw_sibling.program_point().for_exact_read();
     assert_eq!(
@@ -257,16 +252,10 @@ fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
     );
     assert_ne!(point.id(), wrote_target.program_point_id());
 
-    let indexed = cell.with_offset(AddressOffset::scaled_int32_node(
-        OldMachineTerm::var(binder),
-        8,
-    ));
+    let indexed = cell.with_offset(scaled_int32_root(int32_var(binder), 8));
     let pointer = crate::kernel::Load::at(point.clone(), &indexed)
         .address()
-        .with_offset(AddressOffset::scaled_int32_node(
-            OldMachineTerm::var(binder),
-            4,
-        ));
+        .with_offset(scaled_int32_root(int32_var(binder), 4));
     let result = substitute_bitvector_variable_in_pointer(&pointer, binder, &replacement);
     let read = result.as_loaded_value().expect("pointer read");
     assert_eq!(read.defining_address, target);

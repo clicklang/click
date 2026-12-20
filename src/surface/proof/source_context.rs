@@ -23,6 +23,16 @@ pub(in crate::surface::proof) enum SourceContext {
 }
 
 impl SourceContext {
+    /// Resource steps allowed in the proof of an impossible split arm.
+    pub(in crate::surface::proof) fn requires_outcome_resource(tactic: &ProofTactic) -> bool {
+        matches!(
+            tactic,
+            ProofTactic::UnfoldResource(_)
+                | ProofTactic::UnfoldWitnesses { .. }
+                | ProofTactic::DestroyResource(_)
+        )
+    }
+
     /// Whether this context runs `tactic` as one checked leaf step.
     fn admits_leaf(self, tactic: &ProofTactic) -> bool {
         // Point aliases resolve in the parser. The checked step only
@@ -47,13 +57,11 @@ impl SourceContext {
                     | ProofTactic::Reveal(_)
                     | ProofTactic::Witness(_)
                     | ProofTactic::LetSatisfy(_)
-                    | ProofTactic::Choose(_)
                     | ProofTactic::CheckTerminationLocal(_)
                     | ProofTactic::CheckTerminationComponent { .. }
                     | ProofTactic::CheckTerminationCallbacks
                     | ProofTactic::CloseByFact
                     | ProofTactic::ArithmeticUsing(_)
-                    | ProofTactic::Preserve(_)
                     | ProofTactic::Intro
                     | ProofTactic::IntroAs(_)
                     | ProofTactic::IntroBinder(_)
@@ -64,6 +72,7 @@ impl SourceContext {
             Self::ExecutionFrontier => matches!(
                 tactic,
                 ProofTactic::Step
+                    | ProofTactic::LetSatisfy(_)
                     | ProofTactic::StepContract(_)
                     | ProofTactic::StepBind(_)
                     | ProofTactic::StepCall(_)
@@ -93,7 +102,6 @@ impl SourceContext {
                     | ProofTactic::Reveal(_)
                     | ProofTactic::ApplyFactUsing { .. }
                     | ProofTactic::PlannedStep(_)
-                    | ProofTactic::Choose(_)
                     | ProofTactic::LetSatisfy(_)
                     | ProofTactic::Instantiate { .. }
                     | ProofTactic::Witness(_)
@@ -103,7 +111,6 @@ impl SourceContext {
                     | ProofTactic::CloseByFact
                     | ProofTactic::Enumerate
                     | ProofTactic::ArithmeticUsing(_)
-                    | ProofTactic::Preserve(_)
                     | ProofTactic::Rewrite(_)
             ),
         }
@@ -161,7 +168,6 @@ impl SourceContext {
             ProofTactic::CloseByFact
             | ProofTactic::ArithmeticUsing(_)
             | ProofTactic::Rewrite(_)
-            | ProofTactic::Preserve(_)
             | ProofTactic::Witness(_)
             | ProofTactic::Intro
             | ProofTactic::IntroAs(_)
@@ -187,8 +193,6 @@ impl SourceContext {
                     tactic,
                     ProofTactic::CloseInvariants
                         | ProofTactic::CloseInvariantsBy(_)
-                        | ProofTactic::Choose(_)
-                        | ProofTactic::LetSatisfy(_)
                         | ProofTactic::StepProved { .. }
                         | ProofTactic::ApplyFact(_)
                         | ProofTactic::ApplyTheorem(_)

@@ -32,7 +32,7 @@ impl<'a> ResourceFieldValue<'a> {
             _ => None,
         }
     }
-    pub(crate) fn into_native(self) -> AlgebraicValue {
+    pub fn into_native(self) -> AlgebraicValue {
         match self {
             Self::Program(value) => AlgebraicValue::Program(value.clone()),
             Self::Integer(value) => AlgebraicValue::Integer(value.clone()),
@@ -59,18 +59,23 @@ impl FieldKey {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum StoredResourceField {
+pub enum StoredResourceField {
     Input(AlgebraicValue),
     Program(RetainedProgramValue),
     Integer(KernelTerm),
     Algebraic(KernelTerm),
 }
 impl StoredResourceField {
-    pub(crate) fn from_minted(value: AlgebraicValue) -> Self {
+    /// A captured Integer kept as a native field input, so its field key and
+    /// identity stay the native ones until shared inputs carry their own.
+    // TODO (B): store the shared root once native-keyed inputs are gone.
+    pub fn integer_input(value: &SharedIntegerTerm) -> Self {
+        Self::Input(AlgebraicValue::Integer(value.as_ref().clone()))
+    }
+    pub fn from_minted(value: AlgebraicValue) -> Self {
         match value {
             AlgebraicValue::Program(value) => {
-                let root =
-                    KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
+                let root = KernelTermImport::default().program_value(&value);
                 Self::from_program(ExecutionValue::Shared(root))
             }
             AlgebraicValue::Integer(value) => {
@@ -81,7 +86,7 @@ impl StoredResourceField {
             }
         }
     }
-    pub(crate) fn from_program(value: ExecutionValue) -> Self {
+    pub fn from_program(value: ExecutionValue) -> Self {
         match StoredExecutionValue::from(value).into_value() {
             ExecutionValue::Native(value) => Self::Input(AlgebraicValue::Program(value)),
             value => Self::Program(value.into()),
@@ -99,8 +104,56 @@ impl StoredResourceField {
     }
 
     fn native(&self) -> ResourceFieldValue<'_> {
+        self.root().native()
+    }
+
+    fn root(&self) -> ResourceFieldRoot<'_> {
         match self {
-            Self::Input(value) => value.into(),
+            Self::Input(value) => ResourceFieldRoot::Input(value.into()),
+            Self::Program(value) => ResourceFieldRoot::Program(value),
+            Self::Integer(root) => ResourceFieldRoot::Integer(root),
+            Self::Algebraic(root) => ResourceFieldRoot::Algebraic(root),
+        }
+    }
+}
+
+/// One field as it is stored: a native input as written, or the root its
+/// producer retained. Reading it builds no native form.
+#[derive(Clone, Copy, Debug)]
+pub enum ResourceFieldRoot<'a> {
+    Input(ResourceFieldValue<'a>),
+    Program(&'a RetainedProgramValue),
+    Integer(&'a KernelTerm),
+    Algebraic(&'a KernelTerm),
+}
+
+impl<'a> ResourceFieldRoot<'a> {
+    /// Native algebraic inputs need their complete admission check.
+    /// Retained roots have already been checked, but their storage tag
+    /// must agree with the root even for a forged public input.
+    fn matches_type(self, expected: &KernelType) -> bool {
+        match self {
+            Self::Input(ResourceFieldValue::Integer(_)) => *expected == KernelType::Integer,
+            Self::Input(ResourceFieldValue::Program(value)) => {
+                *expected == KernelType::Program(value.program_type())
+            }
+            Self::Input(ResourceFieldValue::Algebraic(value)) => {
+                matches!(expected, KernelType::Algebraic(ty) if *ty == value.algebraic_type)
+                    && value.is_well_formed()
+            }
+            Self::Program(value) => *expected == KernelType::Program(value.program_type()),
+            Self::Integer(root) => *expected == KernelType::Integer && root.ty() == expected,
+            Self::Algebraic(root) => {
+                matches!(expected, KernelType::Algebraic(_)) && root.ty() == expected
+            }
+        }
+    }
+
+    /// The native view of this field, for a reader not yet moved to roots:
+    /// a retained field builds its native form.
+    pub(crate) fn native(self) -> ResourceFieldValue<'a> {
+        match self {
+            Self::Input(value) => value,
             Self::Program(value) => ResourceFieldValue::Program(value.old_form()),
             Self::Integer(root) => {
                 ResourceFieldValue::Integer(root.integer_native_compat().expect("Integer field"))
@@ -189,7 +242,20 @@ impl ResourceFieldValues {
             range: 0..self.len(),
         }
     }
-    pub(crate) fn program_value(&self, index: usize) -> Option<ExecutionValue> {
+    /// Field `index` as it is stored, borrowed; see [`ResourceFieldRoot`].
+    pub(crate) fn root(&self, index: usize) -> Option<ResourceFieldRoot<'_>> {
+        match &self.0.values {
+            FieldStorage::Input(values) => values
+                .get(index)
+                .map(|value| ResourceFieldRoot::Input(value.into())),
+            FieldStorage::Retained(values) => values.get(index).map(StoredResourceField::root),
+        }
+    }
+    /// Every field as it is stored, in order.
+    pub fn roots(&self) -> impl ExactSizeIterator<Item = ResourceFieldRoot<'_>> {
+        (0..self.len()).map(|index| self.root(index).expect("field index in range"))
+    }
+    pub fn program_value(&self, index: usize) -> Option<ExecutionValue> {
         match &self.0.values {
             FieldStorage::Retained(values) => match values.get(index)? {
                 StoredResourceField::Program(value) => Some(value.clone().into_value()),
@@ -204,7 +270,7 @@ impl ResourceFieldValues {
             },
         }
     }
-    pub(crate) fn stored_field(&self, index: usize) -> Option<StoredResourceField> {
+    pub fn stored_field(&self, index: usize) -> Option<StoredResourceField> {
         match &self.0.values {
             FieldStorage::Input(values) => {
                 values.get(index).cloned().map(StoredResourceField::Input)
@@ -212,7 +278,7 @@ impl ResourceFieldValues {
             FieldStorage::Retained(values) => values.get(index).cloned(),
         }
     }
-    pub(crate) fn from_stored(values: impl IntoIterator<Item = StoredResourceField>) -> Self {
+    pub fn from_stored(values: impl IntoIterator<Item = StoredResourceField>) -> Self {
         Self::new(FieldStorage::Retained(values.into_iter().collect()))
     }
     /// Values minted by the existing typed field producers. Native public
@@ -220,14 +286,14 @@ impl ResourceFieldValues {
     pub(crate) fn from_minted(values: Vec<AlgebraicValue>) -> Self {
         Self::from_stored(values.into_iter().map(StoredResourceField::from_minted))
     }
-    pub(crate) fn retained_program(&self, index: usize) -> Option<&ExecutionValue> {
+    pub fn retained_program(&self, index: usize) -> Option<&ExecutionValue> {
         self.retained_program_slot(index)
             .map(RetainedProgramValue::value)
     }
     /// The pointer in program field `index`, borrowed: a native pointer, or a
     /// retained handle that is its own written pointer. Only a retained
     /// pointer whose export builds a new handle reads the compatibility output.
-    pub(crate) fn pointer(&self, index: usize) -> Option<&Pointer> {
+    pub fn pointer(&self, index: usize) -> Option<&Pointer> {
         let value = match &self.0.values {
             FieldStorage::Input(values) => values.get(index)?,
             FieldStorage::Retained(values) => match values.get(index)? {
@@ -246,10 +312,10 @@ impl ResourceFieldValues {
         (0..self.len()).filter_map(|index| self.pointer(index))
     }
     /// The pointer of a one-field list.
-    pub(crate) fn only_pointer(&self) -> Option<&Pointer> {
+    pub fn only_pointer(&self) -> Option<&Pointer> {
         (self.len() == 1).then(|| self.pointer(0)).flatten()
     }
-    pub(crate) fn retained_program_slot(&self, index: usize) -> Option<&RetainedProgramValue> {
+    pub fn retained_program_slot(&self, index: usize) -> Option<&RetainedProgramValue> {
         match &self.0.values {
             FieldStorage::Retained(values) => match values.get(index)? {
                 StoredResourceField::Program(value) => Some(value),
@@ -335,34 +401,18 @@ impl ResourceFieldValues {
     }
     /// Whole-list native APIs pay only for their explicitly selected output.
     /// There is no parallel cached native list beside the retained fields.
-    pub(crate) fn native_values(&self) -> Cow<'_, [AlgebraicValue]> {
+    pub fn native_values(&self) -> Cow<'_, [AlgebraicValue]> {
         match &self.0.values {
             FieldStorage::Input(values) => Cow::Borrowed(values),
             FieldStorage::Retained(_) => Cow::Owned(self.to_vec()),
         }
     }
     pub(crate) fn matches_schema(&self, schema: &ResourceFieldSchema) -> bool {
-        if self.len() != schema.fields().len() {
-            return false;
-        }
-        schema.fields().iter().enumerate().all(|(index, (_, ty))| {
-            if let FieldStorage::Retained(values) = &self.0.values {
-                // Retained values come from the existing typed producers. Raw
-                // public inputs still take the native admission checks below.
-                match &values[index] {
-                    StoredResourceField::Program(value) => return matches!(ty, ResourceFieldType::Program(expected) if *expected == value.program_type()),
-                    StoredResourceField::Integer(root) => return *ty == ResourceFieldType::Integer && root.ty() == &KernelType::Integer,
-                    StoredResourceField::Algebraic(root) => return matches!((ty,root.ty()), (ResourceFieldType::Algebraic(expected),KernelType::Algebraic(actual)) if expected==actual),
-                    StoredResourceField::Input(_) => {},
-                }
-            }
-            match (ty, self.get(index).expect("field index")) {
-                (ResourceFieldType::Integer, ResourceFieldValue::Integer(_)) => true,
-                (ResourceFieldType::Program(ty), ResourceFieldValue::Program(value)) => *ty == value.program_type(),
-                (ResourceFieldType::Algebraic(ty), ResourceFieldValue::Algebraic(value)) => *ty == value.algebraic_type && value.is_well_formed(),
-                _ => false,
-            }
-        })
+        self.len() == schema.fields().len()
+            && self
+                .roots()
+                .zip(schema.fields())
+                .all(|(root, (_, ty))| root.matches_type(&ty.value_type()))
     }
     fn new(values: FieldStorage) -> Self {
         Self(Arc::new(FieldData {
@@ -378,7 +428,7 @@ impl ResourceFieldValues {
         })
     }
 
-    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+    pub fn shares_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
@@ -524,6 +574,7 @@ impl<'a> From<&ResourceFieldValue<'a>> for ResourceFieldValue<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
     use crate::kernel::{KernelType, MachineBinaryOp, MachineIntegerType, VerificationSession};
 
     fn schema(ty: ProgramType) -> ResourceFieldSchema {
@@ -549,34 +600,32 @@ mod tests {
     #[test]
     fn field_views_preserve_native_identity_order_hash_and_debug() {
         let _session = VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(10993302));
+        let word = roots::uint32_var(Variable(10993302));
         let call = |arg| {
-            AlgebraicValue::Program(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "field_input".into(),
-                        arguments: vec![arg],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                ),
-            ))
+            AlgebraicValue::Program(roots::uint32_value(roots::click_call(
+                "field_input",
+                vec![arg],
+                crate::kernel::DeclaredResultType::int32(),
+            )))
         };
         let values = vec![
-            call(PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+            call(PureFunctionArgument::from(roots::uint32_value(
+                word.clone(),
             ))),
-            call(PureFunctionArgument::SharedMachine(
-                SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
+            call(PureFunctionArgument::from(roots::shared_machine(
+                MachineIntegerType::UInt32,
+                word,
+            ))),
+            AlgebraicValue::Program(crate::kernel::test_terms::bool_literal_value(
+                crate::kernel::MachineIntegerType::UInt8,
+                2,
             )),
-            AlgebraicValue::Program(ProgramValue::from_written_bool(
-                OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+            AlgebraicValue::Program(crate::kernel::float32(
+                crate::kernel::FloatWord::uint32_bits(0x7fc00123),
             )),
-            AlgebraicValue::Program(crate::kernel::float32(OldMachineTerm::uint32_constant(
-                0x7fc00123,
-            ))),
-            AlgebraicValue::Program(crate::kernel::float64(OldMachineTerm::uint64_constant(
-                0x8000000000000000,
-            ))),
+            AlgebraicValue::Program(crate::kernel::float64(
+                crate::kernel::FloatWord::uint64_bits(0x8000000000000000),
+            )),
             AlgebraicValue::Integer(IntegerTerm::Variable(Variable(10993303))),
             AlgebraicValue::Program(ProgramValue::typed_pointer(
                 Address::symbolic(Variable(10993304)),
@@ -599,9 +648,7 @@ mod tests {
             }
         }
         let value = AlgebraicValue::Program(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
-                10993305,
-            ))),
+            crate::kernel::RetainedUInt32::variable(Variable(10993305)),
         ));
         let fields = ResourceFieldValues::from(vec![value.clone()]);
         let minted = ResourceFieldValues::from_minted(vec![value]);
@@ -613,9 +660,7 @@ mod tests {
     fn field_projection_retains_the_existing_program_producer() {
         let _session = VerificationSession::enter();
         let fields = ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(10993306)),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::variable(Variable(10993306))),
         )]);
         let root = fields.program_value(0).unwrap().shared().unwrap().clone();
         let value = instance(fields, ProgramType::UInt32);
@@ -659,18 +704,11 @@ mod tests {
             ProgramType::UInt32,
         ] {
             let _session = VerificationSession::enter();
-            let wrap = |bits| match ty {
-                ProgramType::Int8 => crate::kernel::int8(bits),
-                ProgramType::UInt8 => crate::kernel::uint8(bits),
-                ProgramType::Int16 => crate::kernel::int16(bits),
-                ProgramType::UInt16 => crate::kernel::uint16(bits),
-                ProgramType::Int32 => crate::kernel::int32(bits),
-                ProgramType::UInt32 => crate::kernel::uint32(bits),
-                _ => unreachable!(),
-            };
+            let format = MachineIntegerType::from_program_type(ty).unwrap();
+            let wrap = |root| roots::machine_value(format, root);
             let variable = Variable(10993307);
             let fields = ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(wrap(
-                OldMachineTerm::var(variable),
+                roots::machine_variable(format, variable),
             ))]);
             let root = fields.program_value(0).unwrap().shared().unwrap().clone();
             let proposition = Proposition::ResourceViewable {
@@ -679,13 +717,16 @@ mod tests {
                 resource: Box::new(Resource::Instance(instance(fields, ty))),
             };
             for (from, expected) in [
-                (Variable(10993308), wrap(OldMachineTerm::var(variable))),
-                (variable, wrap(OldMachineTerm::constant(7))),
+                (
+                    Variable(10993308),
+                    wrap(roots::machine_variable(format, variable)),
+                ),
+                (variable, wrap(roots::machine_literal(format, 7))),
             ] {
                 let mapped = crate::kernel::substitute_int32_variable_in_proposition(
                     &proposition,
                     from,
-                    OldMachineTerm::constant(7),
+                    roots::stored(roots::int32_literal(7)),
                 );
                 let Proposition::ResourceViewable { resource, .. } = mapped else {
                     unreachable!()
@@ -741,6 +782,131 @@ mod tests {
                     .is_some_and(|root| !root.has_cached_native_argument()),
                 "algebraic={algebraic}"
             );
+        }
+    }
+
+    /// One value has one field identity whichever form it arrives in: a
+    /// native input, the root its import retains, and the native list a
+    /// caller rebuilds from that root's export. Exact resource indexes and
+    /// framing look fields up by this identity, so two identities for one
+    /// value would turn an exact hit into a miss.
+    #[test]
+    fn a_field_value_has_one_identity_as_input_root_and_rebuilt_export() {
+        let _session = VerificationSession::enter();
+        let word = roots::uint32_var(Variable(10993401));
+        let call = |arg| {
+            AlgebraicValue::Program(roots::uint32_value(roots::click_call(
+                "field_identity",
+                vec![arg],
+                crate::kernel::DeclaredResultType::int32(),
+            )))
+        };
+        let values = vec![
+            (
+                "literal",
+                AlgebraicValue::Program(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::literal(7),
+                )),
+            ),
+            (
+                "variable",
+                AlgebraicValue::Program(roots::uint32_value(word.clone())),
+            ),
+            (
+                "pointer",
+                AlgebraicValue::Program(ProgramValue::typed_pointer(
+                    Address::symbolic(Variable(10993402)),
+                    ProgramType::Int32.ptr(),
+                )),
+            ),
+            (
+                "boolean",
+                AlgebraicValue::Program(ProgramValue::bool_constant(true)),
+            ),
+            (
+                "float",
+                AlgebraicValue::Program(crate::kernel::float32(
+                    crate::kernel::FloatWord::uint32_bits(0x3f800000),
+                )),
+            ),
+            (
+                "call result over a written word",
+                call(PureFunctionArgument::from(roots::uint32_value(
+                    word.clone(),
+                ))),
+            ),
+            (
+                "call result over a shared word",
+                call(PureFunctionArgument::from(roots::shared_machine(
+                    MachineIntegerType::UInt32,
+                    word,
+                ))),
+            ),
+            (
+                "integer",
+                AlgebraicValue::Integer(IntegerTerm::Add(
+                    IntegerTerm::var(Variable(10993403)).into(),
+                    IntegerTerm::constant_i64(1).into(),
+                )),
+            ),
+        ];
+        for (case, value) in values {
+            let input = ResourceFieldValues::from(vec![value.clone()]);
+            let root = ResourceFieldValues::from_minted(vec![value.clone()]);
+            let rebuilt = ResourceFieldValues::from(vec![root.get(0).unwrap().into_native()]);
+            for (form, other) in [("root", &root), ("rebuilt export", &rebuilt)] {
+                assert_eq!(&input, other, "{case}: input and {form}");
+                assert_eq!(hash(&input), hash(other), "{case}: input and {form} hash");
+                assert_eq!(
+                    input.cmp(other),
+                    std::cmp::Ordering::Equal,
+                    "{case}: input and {form} order"
+                );
+            }
+        }
+        // A call result as execution retains it: a machine `Call` root.
+        // `ProgramStorageKey::for_value` keys it by its captured
+        // application when it has one, else by its conversion leaf, while
+        // the native export a caller rebuilds is keyed by its written word.
+        let word = roots::shared_machine(
+            MachineIntegerType::UInt32,
+            roots::uint32_var(Variable(10993404)),
+        );
+        for (case, argument) in [
+            (
+                "captured call result",
+                crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(word.clone())),
+            ),
+            (
+                "written call result",
+                crate::kernel::ApplicationSlot::scalar_fixture(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::variable(Variable(10993404)),
+                )),
+            ),
+        ] {
+            let application =
+                SharedPureApplication::slot_fixture("field_identity_result".into(), &[argument]);
+            let root =
+                KernelTermImport::default().machine_call(MachineIntegerType::UInt32, &application);
+            assert!(matches!(root.node(), KernelTermNode::Call { .. }), "{case}");
+            assert_eq!(
+                root.captured_machine_application().is_some(),
+                case == "captured call result",
+                "{case}: the `for_value` branch under test"
+            );
+            let retained = ResourceFieldValues::from_stored([StoredResourceField::from_program(
+                ExecutionValue::Shared(root),
+            )]);
+            let exported = retained.get(0).unwrap().into_native();
+            let input = ResourceFieldValues::from(vec![exported.clone()]);
+            let rebuilt = ResourceFieldValues::from_minted(vec![exported]);
+            for (form, other) in [
+                ("retained root", &retained),
+                ("reimported export", &rebuilt),
+            ] {
+                assert_eq!(&input, other, "{case}: export and {form}");
+                assert_eq!(hash(&input), hash(other), "{case}: export and {form} hash");
+            }
         }
     }
 
@@ -802,7 +968,7 @@ mod pointer_view_tests {
                 AddressBase::Symbolic(Variable(1_099_402)),
                 AddressOffset::constant(8),
             )),
-            plain.with_element_count(OldMachineTerm::var(Variable(1_099_403))),
+            plain.with_element_count(crate::kernel::test_terms::uint64_var(Variable(1_099_403))),
         ]
     }
 
@@ -814,7 +980,7 @@ mod pointer_view_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let mut borrowed = 0;
         for pointer in pointers() {
-            let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(
+            let root = KernelTermImport::default().argument(&PureFunctionArgument::from(
                 ProgramValue::Pointer(pointer.clone()),
             ));
             let shared = root.pointer_payload().expect("retained pointer");
@@ -843,7 +1009,7 @@ mod pointer_view_tests {
         for pointer in pointers() {
             let native = ProgramValue::Pointer(pointer.clone());
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(native.clone()));
             let value = ExecutionValue::Shared(root.clone());
             let exported = value.clone().into_native();
             let ProgramValue::Pointer(expected) = &exported else {
@@ -878,7 +1044,7 @@ mod pointer_view_tests {
         for pointer in pointers() {
             let native = ProgramValue::Pointer(pointer.clone());
             let root =
-                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone()));
+                KernelTermImport::default().argument(&PureFunctionArgument::from(native.clone()));
             for fields in [
                 ResourceFieldValues::from(vec![AlgebraicValue::Program(native.clone())]),
                 ResourceFieldValues::from_stored([StoredResourceField::from_program(

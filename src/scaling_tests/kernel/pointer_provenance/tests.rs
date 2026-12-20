@@ -1,5 +1,6 @@
 // Deterministic scaling coverage for the independent provenance index.
 use super::*;
+use crate::kernel::test_terms::{int32_var, retained_uint64, root_condition, uint64_literal};
 use crate::kernel::*;
 
 #[test]
@@ -36,7 +37,12 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
             true,
         );
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            MemoryRange::from_pointer_value(&b, 0u32.into(), 1u32.into(), 4),
+            MemoryRange::from_pointer_value(
+                &b,
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(1),
+                4,
+            ),
         ));
         for index in 0..size {
             let unrelated = value(880_000 + index * 2);
@@ -48,7 +54,12 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
                 true,
             );
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::from_pointer_value(&unrelated, 0u32.into(), 1u32.into(), 4),
+                MemoryRange::from_pointer_value(
+                    &unrelated,
+                    &crate::kernel::test_terms::int32_literal(0),
+                    &crate::kernel::test_terms::int32_literal(1),
+                    4,
+                ),
             ));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -95,9 +106,9 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(Variable(993_000 + index)),
-                    OldMachineTerm::uint64_constant(index),
+                root_condition::uint64_equal(
+                    int32_var(Variable(993_000 + index)),
+                    uint64_literal(index),
                 ),
                 true,
             );
@@ -125,10 +136,7 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
         });
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -144,10 +152,8 @@ fn packed_word_contract_lookup_and_scope_ignore_unrelated_words() {
         )
     };
     let reconstructed = |id| {
-        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(id)),
-        ))
-        .complete_word(Address::symbolic(Variable(id + 1)));
+        let word = ProgramValue::UInt64(retained_uint64(int32_var(Variable(id))))
+            .complete_word(Address::symbolic(Variable(id + 1)));
         let value = crate::kernel::eval::cast_program_value_to_type(
             word,
             ProgramType::Int32.ptr(),

@@ -66,24 +66,25 @@ impl<K: Ord + Clone> PersistentComponents<K> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static NODE_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PERSISTENT_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn record_persistent_work(units: usize) {
     PERSISTENT_WORK.with(|work| work.set(work.get().saturating_add(units)));
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(crate) fn record_persistent_work(_units: usize) {}
 
-/// A persistent AVL map. Clones share the complete root; updating one key
-/// copies only the search path and any rotation nodes.
+/// A persistent AVL map. Clones share the complete root. Mutable updates
+/// reuse exclusive nodes and copy only the search path and rotation nodes
+/// where sharing requires it.
 #[derive(Clone)]
-pub(crate) struct PersistentMap<K, V> {
+pub struct PersistentMap<K, V> {
     root: Option<Arc<Node<K, V>>>,
     len: usize,
 }
@@ -94,6 +95,7 @@ struct Node<K, V> {
     left: Option<Arc<Node<K, V>>>,
     right: Option<Arc<Node<K, V>>>,
     height: u16,
+    #[cfg(any(test, feature = "test-support"))]
     subtree_len: usize,
 }
 
@@ -162,15 +164,15 @@ impl<K, V> Default for PersistentMap<K, V> {
 }
 
 impl<K: Ord, V> PersistentMap<K, V> {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.len
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
-    pub(crate) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
     {
@@ -182,7 +184,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
         self.get_key_value_by(compare).map(|(_, value)| value)
     }
 
-    pub(crate) fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    pub fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
     where
         K: Borrow<Q>,
     {
@@ -213,13 +215,14 @@ impl<K: Ord, V> PersistentMap<K, V> {
         found
     }
 
-    pub(crate) fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
     {
         self.get(key).is_some()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     /// Select by ordinal without enumerating the prefix.
     pub(crate) fn get_index(&self, mut index: usize) -> Option<(&K, &V)> {
         let mut node = self.root.as_deref();
@@ -239,7 +242,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
     }
 
     /// Greatest entry, found by the tree's right spine.
-    pub(crate) fn last(&self) -> Option<(&K, &V)> {
+    pub fn last(&self) -> Option<(&K, &V)> {
         let mut node = self.root.as_deref()?;
         loop {
             record_persistent_work(1);
@@ -268,7 +271,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
     }
 
     /// Returns the least entry whose key is strictly greater than `key`.
-    pub(crate) fn get_greater_than(&self, key: &K) -> Option<(&K, &V)> {
+    pub fn get_greater_than(&self, key: &K) -> Option<(&K, &V)> {
         let mut node = self.root.as_deref();
         let mut candidate = None;
         while let Some(current) = node {
@@ -284,7 +287,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
         candidate
     }
 
-    pub(crate) fn with_inserted(&self, key: K, value: V) -> Self {
+    pub fn with_inserted(&self, key: K, value: V) -> Self {
         let (root, inserted) = insert_node(self.root.as_ref(), Arc::new(key), Arc::new(value));
         Self {
             root: Some(root),
@@ -293,12 +296,16 @@ impl<K: Ord, V> PersistentMap<K, V> {
     }
 
     /// Update one binding while retaining structural sharing with cloned maps.
-    pub(crate) fn insert(&mut self, key: K, value: V) {
-        *self = self.with_inserted(key, value);
+    pub fn insert(&mut self, key: K, value: V) {
+        self.len += usize::from(Node::insert_mut(
+            &mut self.root,
+            Arc::new(key),
+            Arc::new(value),
+        ));
     }
 
-    pub(crate) fn remove(&mut self, key: &K) {
-        *self = self.without_key(key);
+    pub fn remove(&mut self, key: &K) {
+        self.len -= usize::from(Node::remove_mut(&mut self.root, key));
     }
 
     pub(crate) fn without_key(&self, key: &K) -> Self {
@@ -309,11 +316,11 @@ impl<K: Ord, V> PersistentMap<K, V> {
         }
     }
 
-    pub(crate) fn iter(&self) -> PersistentMapIter<'_, K, V> {
+    pub fn iter(&self) -> PersistentMapIter<'_, K, V> {
         PersistentMapIter::new(self.root.as_deref(), self.len)
     }
 
-    pub(crate) fn values(&self) -> impl DoubleEndedIterator<Item = &V> + ExactSizeIterator {
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> + ExactSizeIterator {
         self.iter().map(|(_, value)| value)
     }
 
@@ -321,8 +328,8 @@ impl<K: Ord, V> PersistentMap<K, V> {
         self.iter().map(|(key, _)| key)
     }
 
-    #[cfg(test)]
-    pub(crate) fn lookup_comparisons(&self, key: &K) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn lookup_comparisons(&self, key: &K) -> usize {
         let mut comparisons = 0;
         let mut node = self.root.as_ref();
         while let Some(current) = node {
@@ -336,7 +343,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
         comparisons
     }
 
-    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+    pub fn shares_root_with(&self, other: &Self) -> bool {
         match (&self.root, &other.root) {
             (Some(left), Some(right)) => Arc::ptr_eq(left, right),
             (None, None) => true,
@@ -351,7 +358,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
     /// Subtrees and values the two maps share are skipped by identity, so
     /// for maps derived from one another, or from one base, by `k` updates
     /// the walk is proportional to the `k` changed paths, not to the maps.
-    pub(crate) fn diff<'a>(
+    pub fn diff<'a>(
         &'a self,
         other: &'a Self,
     ) -> impl Iterator<Item = (&'a K, Option<&'a V>, Option<&'a V>)> + 'a
@@ -468,9 +475,9 @@ impl<'a, K: Ord, V> Iterator for PersistentMapDiff<'a, K, V> {
 
 impl<K: Ord, V> FromIterator<(K, V)> for PersistentMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        iter.into_iter().fold(Self::default(), |map, (key, value)| {
-            map.with_inserted(key, value)
-        })
+        let mut map = Self::default();
+        map.extend(iter);
+        map
     }
 }
 
@@ -538,7 +545,7 @@ impl<K: Ord + fmt::Debug, V: fmt::Debug> fmt::Debug for PersistentMap<K, V> {
     }
 }
 
-pub(crate) struct PersistentMapIter<'a, K, V> {
+pub struct PersistentMapIter<'a, K, V> {
     front: Vec<&'a Node<K, V>>,
     back: Vec<&'a Node<K, V>>,
     remaining: usize,
@@ -604,7 +611,7 @@ impl<'a, K, V> DoubleEndedIterator for PersistentMapIter<'a, K, V> {
 impl<K, V> ExactSizeIterator for PersistentMapIter<'_, K, V> {}
 
 #[derive(Clone)]
-pub(crate) struct PersistentSet<T> {
+pub struct PersistentSet<T> {
     map: PersistentMap<T, ()>,
 }
 
@@ -631,7 +638,7 @@ impl<T> Default for PersistentSet<T> {
 }
 
 impl<T: Ord> PersistentSet<T> {
-    pub(crate) fn with_value(&self, value: T) -> Self {
+    pub fn with_value(&self, value: T) -> Self {
         Self {
             map: self.map.with_inserted(value, ()),
         }
@@ -644,14 +651,14 @@ impl<T: Ord> PersistentSet<T> {
         self.map.get_key_value(value).map(|(key, ())| key)
     }
 
-    pub(crate) fn contains<Q: Ord + ?Sized>(&self, value: &Q) -> bool
+    pub fn contains<Q: Ord + ?Sized>(&self, value: &Q) -> bool
     where
         T: Borrow<Q>,
     {
         self.map.get(value).is_some()
     }
 
-    pub(crate) fn last(&self) -> Option<&T> {
+    pub fn last(&self) -> Option<&T> {
         self.map.last().map(|(key, ())| key)
     }
 
@@ -665,13 +672,13 @@ impl<T: Ord> PersistentSet<T> {
         self.map.get_greater_than(value).map(|(key, ())| key)
     }
 
-    pub(crate) fn without_value(&self, value: &T) -> Self {
+    pub fn without_value(&self, value: &T) -> Self {
         Self {
             map: self.map.without_key(value),
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
 
@@ -679,7 +686,7 @@ impl<T: Ord> PersistentSet<T> {
         self.map.len()
     }
 
-    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
         self.map.keys()
     }
 
@@ -691,12 +698,12 @@ impl<T: Ord> PersistentSet<T> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn lookup_comparisons(&self, value: &T) -> usize {
         self.map.lookup_comparisons(value)
     }
 
-    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+    pub fn shares_root_with(&self, other: &Self) -> bool {
         self.map.shares_root_with(&other.map)
     }
 
@@ -747,6 +754,14 @@ pub(crate) trait AvlNode: Sized {
         left: Option<Arc<Self>>,
         right: Option<Arc<Self>>,
     ) -> Arc<Self>;
+
+    fn with_children(
+        self: Arc<Self>,
+        left: Option<Arc<Self>>,
+        right: Option<Arc<Self>>,
+    ) -> Arc<Self> {
+        Self::make(self.key().clone(), self.value().clone(), left, right)
+    }
 }
 
 impl<K, V> AvlNode for Node<K, V> {
@@ -775,6 +790,21 @@ impl<K, V> AvlNode for Node<K, V> {
     ) -> Arc<Self> {
         make_node(key, value, left, right)
     }
+
+    fn with_children(
+        mut self: Arc<Self>,
+        left: Option<Arc<Self>>,
+        right: Option<Arc<Self>>,
+    ) -> Arc<Self> {
+        // A single rotation often promotes a node just built on the updated path.
+        // Reuse its allocation only when no snapshot or weak index refers to it.
+        if let Some(node) = Arc::get_mut(&mut self) {
+            record_persistent_work(1);
+            *node = build_node(node.key.clone(), node.value.clone(), left, right);
+            return self;
+        }
+        make_node(self.key.clone(), self.value.clone(), left, right)
+    }
 }
 
 pub(crate) fn node_height<N: AvlNode>(node: Option<&Arc<N>>) -> u16 {
@@ -790,15 +820,11 @@ pub(crate) fn balance_node<N: AvlNode>(
     let left_height = node_height(left.as_ref());
     let right_height = node_height(right.as_ref());
     if left_height > right_height + 1 {
-        let left_node = left.as_ref().expect("left-heavy node has a left child");
+        let left_node = left.expect("left-heavy node has a left child");
         if node_height(left_node.left().as_ref()) >= node_height(left_node.right().as_ref()) {
             let new_right = N::make(key, value, left_node.right().clone(), right);
-            return N::make(
-                left_node.key().clone(),
-                left_node.value().clone(),
-                left_node.left().clone(),
-                Some(new_right),
-            );
+            let outer = left_node.left().clone();
+            return left_node.with_children(outer, Some(new_right));
         }
         let middle = left_node
             .right()
@@ -819,15 +845,11 @@ pub(crate) fn balance_node<N: AvlNode>(
         );
     }
     if right_height > left_height + 1 {
-        let right_node = right.as_ref().expect("right-heavy node has a right child");
+        let right_node = right.expect("right-heavy node has a right child");
         if node_height(right_node.right().as_ref()) >= node_height(right_node.left().as_ref()) {
             let new_left = N::make(key, value, left, right_node.left().clone());
-            return N::make(
-                right_node.key().clone(),
-                right_node.value().clone(),
-                Some(new_left),
-                right_node.right().clone(),
-            );
+            let outer = right_node.right().clone();
+            return right_node.with_children(Some(new_left), outer);
         }
         let middle = right_node
             .left()
@@ -973,6 +995,156 @@ pub(crate) fn remove_node<N: AvlNode<Key: Ord>>(
     }
 }
 
+// A shared ancestor makes its entire subtree observable by another snapshot,
+// even when an individual child has a single strong reference. Descend only
+// through exclusive links. Arc::get_mut also protects weak memo identities.
+impl<K: Ord, V> Node<K, V> {
+    fn insert_mut(link: &mut Option<Arc<Self>>, key: Arc<K>, value: Arc<V>) -> bool {
+        let Some(node) = link.as_mut().and_then(Arc::get_mut) else {
+            let (root, inserted) = insert_node(link.as_ref(), key, value);
+            *link = Some(root);
+            return inserted;
+        };
+        record_persistent_work(1);
+        let inserted = match key.cmp(&node.key) {
+            Ordering::Less => Self::insert_mut(&mut node.left, key, value),
+            Ordering::Greater => Self::insert_mut(&mut node.right, key, value),
+            Ordering::Equal => {
+                node.key = key;
+                node.value = value;
+                false
+            }
+        };
+        if inserted {
+            node.rebalance();
+        }
+        inserted
+    }
+
+    fn remove_mut(link: &mut Option<Arc<Self>>, key: &K) -> bool {
+        let Some(node) = link.as_mut().and_then(Arc::get_mut) else {
+            let (root, removed) = remove_node(link.as_ref(), key);
+            if removed {
+                *link = root;
+            }
+            return removed;
+        };
+        record_persistent_work(1);
+        let removed = match key.cmp(&node.key) {
+            Ordering::Less => Self::remove_mut(&mut node.left, key),
+            Ordering::Greater => Self::remove_mut(&mut node.right, key),
+            Ordering::Equal => {
+                if node.left.is_none() || node.right.is_none() {
+                    *link = node.left.take().or_else(|| node.right.take());
+                    return true;
+                }
+                (node.key, node.value) = Self::pop_first(&mut node.right);
+                true
+            }
+        };
+        if removed {
+            node.rebalance();
+        }
+        removed
+    }
+
+    fn pop_first(link: &mut Option<Arc<Self>>) -> (Arc<K>, Arc<V>) {
+        let root = link.as_mut().expect("successor subtree");
+        let Some(node) = Arc::get_mut(root) else {
+            let (rest, key, value) = remove_leftmost(root);
+            *link = rest;
+            return (key, value);
+        };
+        record_persistent_work(1);
+        if node.left.is_none() {
+            let first = (node.key.clone(), node.value.clone());
+            *link = node.right.take();
+            return first;
+        }
+        let first = Self::pop_first(&mut node.left);
+        node.rebalance();
+        first
+    }
+}
+
+impl<K, V> Node<K, V> {
+    fn refresh(&mut self) {
+        record_persistent_work(1);
+        self.height = 1 + node_height(self.left.as_ref()).max(node_height(self.right.as_ref()));
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.subtree_len = 1
+                + self.left.as_ref().map_or(0, |n| n.subtree_len)
+                + self.right.as_ref().map_or(0, |n| n.subtree_len);
+        }
+    }
+
+    fn skew(&self) -> i32 {
+        i32::from(node_height(self.left.as_ref())) - i32::from(node_height(self.right.as_ref()))
+    }
+
+    fn rebalance(&mut self) {
+        let skew = self.skew();
+        if skew > 1 {
+            let left = self.left.as_mut().unwrap();
+            if left.skew() < 0 {
+                Self::rotation_node(left).rotate_left();
+            }
+            self.rotate_right();
+        } else if skew < -1 {
+            let right = self.right.as_mut().unwrap();
+            if right.skew() > 0 {
+                Self::rotation_node(right).rotate_right();
+            }
+            self.rotate_left();
+        } else {
+            self.refresh();
+        }
+    }
+
+    // Removal can promote a sibling shared with another snapshot. make_mut
+    // clones shared nodes and detaches weak memo entries on otherwise unique ones.
+    fn rotation_node(link: &mut Arc<Self>) -> &mut Self {
+        #[cfg(any(test, feature = "test-support"))]
+        if Arc::get_mut(link).is_none() {
+            NODE_ALLOCATIONS.with(|n| n.set(n.get() + 1));
+        }
+        Arc::make_mut(link)
+    }
+
+    fn rotate_left(&mut self) {
+        let mut right = self.right.take().unwrap();
+        let demoted = Self::rotation_node(&mut right);
+        std::mem::swap(self, demoted);
+        demoted.right = self.left.take();
+        demoted.refresh();
+        self.left = Some(right);
+        self.refresh();
+    }
+
+    fn rotate_right(&mut self) {
+        let mut left = self.left.take().unwrap();
+        let demoted = Self::rotation_node(&mut left);
+        std::mem::swap(self, demoted);
+        demoted.left = self.right.take();
+        demoted.refresh();
+        self.right = Some(left);
+        self.refresh();
+    }
+}
+
+// Rotations during removal may promote a sibling still in another snapshot.
+impl<K, V> Clone for Node<K, V> {
+    fn clone(&self) -> Self {
+        build_node(
+            self.key.clone(),
+            self.value.clone(),
+            self.left.clone(),
+            self.right.clone(),
+        )
+    }
+}
+
 fn make_node<K, V>(
     key: Arc<K>,
     value: Arc<V>,
@@ -980,27 +1152,37 @@ fn make_node<K, V>(
     right: Option<Arc<Node<K, V>>>,
 ) -> Arc<Node<K, V>> {
     record_persistent_work(1);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     NODE_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
-    Arc::new(Node {
+    Arc::new(build_node(key, value, left, right))
+}
+
+fn build_node<K, V>(
+    key: Arc<K>,
+    value: Arc<V>,
+    left: Option<Arc<Node<K, V>>>,
+    right: Option<Arc<Node<K, V>>>,
+) -> Node<K, V> {
+    Node {
         key,
         value,
         height: 1 + node_height(left.as_ref()).max(node_height(right.as_ref())),
+        #[cfg(any(test, feature = "test-support"))]
         subtree_len: 1
             + left.as_ref().map_or(0, |node| node.subtree_len)
             + right.as_ref().map_or(0, |node| node.subtree_len),
         left,
         right,
-    })
+    }
 }
 
-#[cfg(test)]
-pub(crate) fn persistent_node_allocations() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn persistent_node_allocations() -> usize {
     NODE_ALLOCATIONS.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
-pub(crate) fn measure_persistent_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn measure_persistent_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
     let before = PERSISTENT_WORK.with(std::cell::Cell::get);
     let result = operation();
     let after = PERSISTENT_WORK.with(std::cell::Cell::get);
@@ -1008,8 +1190,84 @@ pub(crate) fn measure_persistent_work<R>(operation: impl FnOnce() -> R) -> (R, u
 }
 
 #[cfg(test)]
+#[path = "scaling_tests/persistent.rs"]
+mod scaling_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_preserves_shared_and_memoized_siblings() {
+        let mut map: PersistentMap<_, _> = [(2, 100), (1, 1), (4, 4), (3, 3), (5, 5)]
+            .into_iter()
+            .collect();
+        let snapshot = map.clone();
+        let mut memo = PersistentMapMaxMemo::new(|v: &usize| Some(*v));
+        assert_eq!(memo.maximum(&map), Some(100));
+        // Copy the left path, then rotate through the untouched right sibling.
+        map.insert(1, 101);
+        assert_eq!(memo.maximum(&snapshot), Some(100));
+        map.remove(&1);
+        assert_eq!(memo.maximum(&map), Some(100));
+        assert_eq!(snapshot.get(&1), Some(&1));
+        assert_eq!(snapshot.len(), 5);
+
+        // With just weak memo entries left, a rotation must still detach
+        // the old sibling identity before changing its cached maximum.
+        let mut map = snapshot;
+        map.insert(1, 101);
+        map.remove(&1);
+        assert_eq!(memo.maximum(&map), Some(100));
+        map.insert(1, 101);
+        assert_eq!(memo.maximum(&map), Some(101));
+        map.remove(&1);
+        assert_eq!(memo.maximum(&map), Some(100));
+    }
+
+    #[test]
+    fn mutable_updates_agree_with_path_copying_across_forks() {
+        fn compare(a: Option<&Node<u32, u32>>, b: Option<&Node<u32, u32>>) {
+            match (a, b) {
+                (None, None) => (),
+                (Some(a), Some(b)) => {
+                    assert_eq!(
+                        (&a.key, &a.value, a.height, a.subtree_len),
+                        (&b.key, &b.value, b.height, b.subtree_len)
+                    );
+                    assert!(a.skew().abs() <= 1);
+                    compare(a.left.as_deref(), b.left.as_deref());
+                    compare(a.right.as_deref(), b.right.as_deref());
+                }
+                _ => panic!("different tree shapes"),
+            }
+        }
+        let mut actual = PersistentMap::default();
+        let mut expected = PersistentMap::default();
+        let mut seed = 17u32;
+        for round in 0..256 {
+            let snapshot = actual.clone();
+            let old = expected.clone();
+            for _ in 0..32 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let key = (seed >> 16) % 200;
+                if seed & 1 == 0 {
+                    actual.insert(key, seed);
+                    expected = expected.with_inserted(key, seed);
+                } else {
+                    actual.remove(&key);
+                    expected = expected.without_key(&key);
+                }
+                assert_eq!(actual.len(), expected.len());
+                compare(actual.root.as_deref(), expected.root.as_deref());
+            }
+            compare(snapshot.root.as_deref(), old.root.as_deref());
+            if round % 5 == 0 {
+                actual = snapshot;
+                expected = old;
+            }
+        }
+    }
 
     #[test]
     fn ordinal_lookup_tracks_rotations_removals_and_forks() {

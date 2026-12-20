@@ -53,10 +53,10 @@ fn guarded_walk(value: &mut i32, n: i32) -> i32 {
                 deduce(at(before_write, separate(memory(*slot), memory((&guard.saved)[0..1]))));
             }
             have guard.slot == at(before_write, guard.slot) by {
-                preserve(memory(guard.slot), region(31));
+                close();
             }
             have guard.saved == at(before_write, guard.saved) by {
-                preserve(memory((&guard.saved)[0..1]), region(31));
+                close();
             }
             have guard.slot == value by {
                 rewrite(guard.slot, at(before_write, guard.slot));

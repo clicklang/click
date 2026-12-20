@@ -178,13 +178,13 @@ void release_run(struct arena* arena, int32 start, int32 end) {
                 close();
             }
             have arena->data == at(opened, arena->data) by {
-                preserve(at(opened, memory(arena->data)), loop(0).statement(0));
+                close();
             }
             have at(opened, separate(loop(0).statement(0).footprint, memory(arena->occupied))) by {
                 close();
             }
             have arena->occupied == at(opened, arena->occupied) by {
-                preserve(at(opened, memory(arena->occupied)), loop(0).statement(0));
+                close();
             }
             have at(opened, separate(loop(0).statement(0).footprint, memory(arena->capacity))) by {
                 close();
@@ -221,13 +221,13 @@ void release_run(struct arena* arena, int32 start, int32 end) {
                                 close();
                             }
                             have at(loop(0).statement(0).exit, arena->occupied[k]) == at(opened, arena->occupied[k]) by {
-                                preserve(at(opened, memory(arena->occupied[k])), loop(0).statement(0));
+                                close();
                             }
                             have separate(loop(0).statement(1).footprint, memory(arena->occupied[k])) by {
                                 deduce();
                             }
                             have arena->occupied[k] == at(loop(0).statement(1).entry, arena->occupied[k]) by {
-                                preserve(memory(arena->occupied[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         } else {
@@ -268,13 +268,13 @@ void release_run(struct arena* arena, int32 start, int32 end) {
                             close();
                         }
                         have at(loop(0).statement(0).exit, arena->occupied[k]) == at(opened, arena->occupied[k]) by {
-                            preserve(at(opened, memory(arena->occupied[k])), loop(0).statement(0));
+                            close();
                         }
                         have separate(loop(0).statement(1).footprint, memory(arena->occupied[k])) by {
                             deduce();
                         }
                         have arena->occupied[k] == at(loop(0).statement(1).entry, arena->occupied[k]) by {
-                            preserve(memory(arena->occupied[k]), loop(0).statement(1));
+                            close();
                         }
                         close();
                     }
@@ -311,13 +311,13 @@ void release_run(struct arena* arena, int32 start, int32 end) {
                             close();
                         }
                         have at(loop(0).statement(0).exit, arena->occupied[k]) == at(opened, arena->occupied[k]) by {
-                            preserve(at(opened, memory(arena->occupied[k])), loop(0).statement(0));
+                            close();
                         }
                         have separate(loop(0).statement(1).footprint, memory(arena->occupied[k])) by {
                             deduce();
                         }
                         have arena->occupied[k] == at(loop(0).statement(1).entry, arena->occupied[k]) by {
-                            preserve(memory(arena->occupied[k]), loop(0).statement(1));
+                            close();
                         }
                         close();
                     }

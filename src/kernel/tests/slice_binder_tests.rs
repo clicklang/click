@@ -3,15 +3,16 @@
 //! `Address::symbolic(v)` and count `v.element_count()`, and closing, opening,
 //! renaming and substituting it carry `v` and its count together.
 use super::*;
-use crate::kernel::VerificationSession;
 use crate::kernel::quantifiers::{close_forall, open_quantifier, rename_quantified_variable};
+use crate::kernel::test_terms::*;
+use crate::kernel::{KernelTermExport, MachineBinaryOp, VerificationSession};
 
 fn bytes() -> ProgramType {
     ProgramType::UInt8.slice().ptr()
 }
 
 fn slice_sort() -> Sort {
-    Sort::ProgramPointer(bytes())
+    Sort::for_pointer(bytes(), None).unwrap()
 }
 
 /// The slice the variable `v` names.
@@ -22,8 +23,8 @@ fn named(variable: Variable) -> Pointer {
     pointer
 }
 
-fn count_of(variable: Variable) -> OldMachineTerm {
-    OldMachineTerm::var(variable.element_count())
+fn count_of(variable: Variable) -> KernelTerm {
+    int32_var(variable.element_count())
 }
 
 /// `s.len() == 7 && s == t`: one fact about the binder's count alone and one
@@ -31,12 +32,9 @@ fn count_of(variable: Variable) -> OldMachineTerm {
 fn body_over(slice: &Pointer, other: Variable) -> Proposition {
     Proposition::And(
         Box::new(Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
-                slice
-                    .written_element_count()
-                    .expect("a slice has a count")
-                    .clone(),
-                OldMachineTerm::uint64_constant(7),
+            root_condition::uint64_equal(
+                slice.element_count().expect("a slice has a count").clone(),
+                uint64_literal(7),
             ),
             true,
         )),
@@ -96,9 +94,9 @@ fn renaming_a_slice_binder_renames_its_count() {
     let renamed = rename_quantified_variable(&body, from, to, &slice_sort()).expect("renames");
     assert_eq!(renamed, body_over(&named(to), other));
 
-    let thin = Sort::ProgramPointer(ProgramType::UInt8.ptr());
+    let thin = Sort::for_pointer(ProgramType::UInt8.ptr(), None).unwrap();
     let count_only = Proposition::condition_is(
-        StoredConditionTerm::uint64_equal(count_of(from), OldMachineTerm::uint64_constant(7)),
+        root_condition::uint64_equal(count_of(from), uint64_literal(7)),
         true,
     );
     assert_eq!(
@@ -120,7 +118,7 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
         Address::symbolic(Variable(966_022)),
         ProgramType::UInt8.ptr(),
     )
-    .with_element_count(OldMachineTerm::var(Variable(966_023)));
+    .with_element_count(uint64_var(Variable(966_023)));
     let instantiated =
         crate::kernel::substitute_pointer_value_in_proposition(body, *var, &value).unwrap();
     assert_eq!(instantiated, body_over(&value, other));
@@ -136,7 +134,15 @@ fn a_slice_payload_replacement_takes_the_field_count() {
     let _session = VerificationSession::enter();
     let (binder, other) = (Variable(966_030), Variable(966_031));
     let body = body_over(&named(binder), other);
-    let field = named(Variable(966_032));
+    let count = KernelTerm::machine_binary_shared(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        [
+            uint64_var(Variable(966_032).element_count()),
+            uint64_literal(1),
+        ],
+    );
+    let field = named(Variable(966_032)).with_replaced_element_count(count);
     let program = std::collections::BTreeMap::from([(
         binder,
         crate::kernel::proof::term_rewrite::TypedProgramValueReplacement::Pointer(field.clone()),
@@ -145,7 +151,9 @@ fn a_slice_payload_replacement_takes_the_field_count() {
     let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_typed_variables(
         &program, &integer, &algebraic,
     );
+    let exports = KernelTermExport::machine_export_count();
     let replaced = rewrite.substitute_proposition(&body);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(rewrite.refusal().is_none());
     assert_eq!(replaced, body_over(&field, other));
 }
@@ -160,7 +168,7 @@ fn aligning_slice_binders_respects_their_counts() {
     let body = Proposition::And(
         Box::new(body_over(&named(binder), other)),
         Box::new(Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(count_of(target), OldMachineTerm::uint64_constant(3)),
+            root_condition::uint64_equal(count_of(target), uint64_literal(3)),
             true,
         )),
     );
@@ -199,7 +207,7 @@ fn aligning_slice_binders_respects_their_counts() {
     // which count the first conjunct names are not alpha-equivalent.
     let mismatched = Proposition::And(
         Box::new(Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(count_of(other), OldMachineTerm::uint64_constant(7)),
+            root_condition::uint64_equal(count_of(other), uint64_literal(7)),
             true,
         )),
         Box::new(Proposition::condition_is(

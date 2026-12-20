@@ -44,6 +44,14 @@ function checked_add(a: uint64, b: uint64) -> Option<uint64> {
     }
 }
 
+function checked_mul(a: uint64, b: uint64) -> Option<uint64> {
+    if to_integer(a) * to_integer(b) <= 18446744073709551615 {
+        Option<uint64>::Some(a * b)
+    } else {
+        Option<uint64>::None
+    }
+}
+
 function checked_sub(a: uint64, b: uint64) -> Option<uint64> {
     if b <= a { Option<uint64>::Some(a - b) } else { Option<uint64>::None }
 }

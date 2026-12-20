@@ -1,28 +1,26 @@
 mod ordinary;
-pub(crate) use ordinary::{
+pub use ordinary::{
     OrdinaryTerminationScope, TerminationAtomKind, TerminationCause, TerminationCheck,
     TerminationCheckReport, termination_predicate_spelling,
 };
 pub(in crate::kernel) mod descent_completion;
 mod execution;
 pub(in crate::kernel) mod inputs;
-pub(crate) use inputs::IndependentTerminationInputs;
+pub use inputs::IndependentTerminationInputs;
 pub(in crate::kernel) mod loop_evidence;
 mod recursion_authority;
 pub(crate) mod resource_descent;
-pub(crate) use loop_evidence::StatementProofInput;
+pub use loop_evidence::StatementProofInput;
 mod obligations;
 pub(in crate::kernel) use completion::ProgramBodyOwner;
 pub(in crate::kernel) mod completion;
-pub(crate) use completion::{
+pub use completion::{
     ProgramContractBodies, ProgramContractFailure, ProgramContractGoal, ProgramContractProof,
     ProgramTerminationInputs, ProgramTerminationProof, ProvedProgramContracts,
 };
 
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
-use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use std::sync::Arc;
 
 /// Charges `units` of termination work to the ambient deterministic-work
@@ -795,7 +793,13 @@ fn call_passes_witness_child(
             ProgramValue::typed_pointer(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::var(variable), 1),
+                    AddressOffset::int32_scaled(
+                        SharedAddressOffset::exact_index(&KernelTerm::variable(
+                            KernelType::Program(ProgramType::Int32),
+                            variable,
+                        )),
+                        1,
+                    ),
                 ),
                 parameter.program_type(),
             )
@@ -1251,164 +1255,24 @@ fn refined_lower_bound(
     direct.unwrap_or(current).max(current)
 }
 
-/// Whether `expression` takes the address of the local `name`.
+/// Record direct addresses of local variables, including nested address operations.
 fn expression_address_taken_locals(
     expression: &ProgramExpression,
     names: &mut BTreeSet<BindingName>,
 ) {
     use ProgramExpression::*;
-    let mut inner = |body: &ProgramExpression| expression_address_taken_locals(body, names);
-    match expression {
-        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => {}
-        Cast { expression, .. } => inner(expression),
-        Negate(expression)
-        | FloatNegate(expression)
-        | FloatClassification { expression, .. }
-        | EnumField {
-            value: expression, ..
-        }
-        | EnumIs {
-            value: expression, ..
-        }
-        | SliceLength(expression)
-        | SliceData(expression) => inner(expression),
-        EnumConstruct { fields, .. } => {
-            for field in fields {
-                inner(field);
-            }
-        }
-        Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            inner(condition);
-            inner(then_branch);
-            inner(else_branch);
-        }
-        AddressOf(body) | CheckedObjectAddress(_, body) => {
-            if let Variable(target) = body.as_ref() {
-                names.insert(target.clone());
-            } else {
-                inner(body);
-            }
-        }
-        PointerOffsetBytes { pointer, .. }
-        | Subobject { pointer, .. }
-        | TypedLoad { pointer, .. } => inner(pointer),
-        Not(body) | BitwiseNot(body) | Load(body) => inner(body),
-        LessThan(left, right)
-        | LessEqual(left, right)
-        | GreaterThan(left, right)
-        | GreaterEqual(left, right)
-        | Equal(left, right)
-        | NotEqual(left, right)
-        | And(left, right)
-        | Or(left, right)
-        | Add(left, right)
-        | Subtract(left, right)
-        | Multiply(left, right)
-        | Divide(left, right)
-        | Remainder(left, right)
-        | ShiftLeft(left, right)
-        | RustShiftLeft(left, right)
-        | RustShiftRight(left, right)
-        | ShiftRight(left, right)
-        | BitwiseAnd(left, right)
-        | BitwiseOr(left, right)
-        | BitwiseXor(left, right)
-        | Index(left, right)
-        | SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            inner(left);
-            inner(right);
-        }
+    if let AddressOf(body) | CheckedObjectAddress(_, body) = expression
+        && let Variable(target) = body.as_ref()
+    {
+        names.insert(target.clone());
+        return;
     }
+    crate::kernel::program_expression::for_each_child(expression, |child| {
+        expression_address_taken_locals(child, names)
+    });
 }
 
-pub(in crate::kernel) fn collect_program_expression_variables(
-    expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
-) {
-    use ProgramExpression::*;
-    match expression {
-        Variable(name) => {
-            names.insert(name.clone());
-        }
-        StepResult { .. } => {}
-        Cast { expression, .. }
-        | Negate(expression)
-        | FloatNegate(expression)
-        | FloatClassification { expression, .. }
-        | EnumField {
-            value: expression, ..
-        }
-        | EnumIs {
-            value: expression, ..
-        }
-        | SliceLength(expression)
-        | SliceData(expression)
-        | AddressOf(expression)
-        | CheckedObjectAddress(_, expression)
-        | PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | Subobject {
-            pointer: expression,
-            ..
-        }
-        | Not(expression)
-        | BitwiseNot(expression)
-        | Load(expression) => collect_program_expression_variables(expression, names),
-        EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_variables(field, names);
-            }
-        }
-        Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_variables(condition, names);
-            collect_program_expression_variables(then_branch, names);
-            collect_program_expression_variables(else_branch, names);
-        }
-        LessThan(left, right)
-        | LessEqual(left, right)
-        | GreaterThan(left, right)
-        | GreaterEqual(left, right)
-        | Equal(left, right)
-        | NotEqual(left, right)
-        | And(left, right)
-        | Or(left, right)
-        | Add(left, right)
-        | Subtract(left, right)
-        | Multiply(left, right)
-        | Divide(left, right)
-        | Remainder(left, right)
-        | ShiftLeft(left, right)
-        | RustShiftLeft(left, right)
-        | RustShiftRight(left, right)
-        | ShiftRight(left, right)
-        | BitwiseAnd(left, right)
-        | BitwiseOr(left, right)
-        | BitwiseXor(left, right)
-        | Index(left, right)
-        | SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_variables(left, names);
-            collect_program_expression_variables(right, names);
-        }
-        TypedLoad { pointer, .. } => collect_program_expression_variables(pointer, names),
-        StringLiteral(_) | Value(_) | FunctionAddress(_) => {}
-    }
-}
+pub(in crate::kernel) use crate::kernel::program_expression::collect_variables as collect_program_expression_variables;
 
 /// The locals whose address some expression in `statement` takes. A local's
 /// cell can be written through a pointer only if its address was taken
@@ -1418,121 +1282,26 @@ pub(in crate::kernel) fn collect_program_expression_variables(
 /// about.
 pub(super) fn address_taken_locals(statement: &ProgramStatement) -> BTreeSet<BindingName> {
     let mut names = BTreeSet::new();
-    collect_address_taken_locals(statement, &mut names);
+    visit_statement_expressions(statement, IndirectCallees::Include, &mut |expression| {
+        expression_address_taken_locals(expression, &mut names)
+    });
     names
 }
 
-fn collect_address_taken_locals(statement: &ProgramStatement, names: &mut BTreeSet<BindingName>) {
+fn visit_statement_expressions(
+    statement: &ProgramStatement,
+    callees: IndirectCallees,
+    visit: &mut impl FnMut(&ProgramExpression),
+) {
     charge_termination_work(1);
-    let mut escapes =
-        |expression: &ProgramExpression| expression_address_taken_locals(expression, names);
     match statement {
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                escapes(expression);
-            }
-        }
-        ProgramStatement::Assign { expression, .. }
-        | ProgramStatement::Return(expression)
-        | ProgramStatement::Throw(expression) => escapes(expression),
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. }
-        | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().for_each(escapes),
-        ProgramStatement::HeapAllocate { bytes, .. } => escapes(bytes),
-        ProgramStatement::HeapFree { pointer } => escapes(pointer),
-        ProgramStatement::Assert { condition, .. }
-        | ProgramStatement::LoopTest { condition, .. }
-        | ProgramStatement::StepValue {
-            expression: condition,
-            ..
-        } => escapes(condition),
-        ProgramStatement::Store { pointer, value }
-        | ProgramStatement::TypedStore { pointer, value, .. } => {
-            escapes(pointer);
-            escapes(value);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            escapes(target);
-            escapes(source);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            escapes(target);
-            escapes(operand);
-        }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                collect_address_taken_locals(statement, names);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_address_taken_locals(try_body, names);
-            collect_address_taken_locals(handler, names);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            escapes(condition);
-            collect_address_taken_locals(then_branch, names);
-            collect_address_taken_locals(else_branch, names);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                escapes(condition);
-            }
-            collect_address_taken_locals(body, names);
-            if let Some(test) = test {
-                collect_address_taken_locals(&test.statement, names);
-            }
-            if let Some(update) = update {
-                collect_address_taken_locals(update, names);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            escapes(expression);
-            for case in cases {
-                collect_address_taken_locals(&case.body, names);
-            }
-        }
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
+        ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
+        _ => visit_direct_expressions(statement, callees, visit),
     }
+    for_each_statement_child(statement, |child| {
+        visit_statement_expressions(child, callees, visit)
+    });
 }
 
 /// The ranking checkers below are syntactic over assignments by name, so a
@@ -1767,7 +1536,7 @@ fn collect_spec_program_variables(
 
 /// Virtual interface edges must remain distinct from edges to method bodies.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum CallDependency {
+pub enum CallDependency {
     Named(String),
     CppVirtual(String),
 }
@@ -1799,9 +1568,7 @@ pub fn program_function_callees(function: &ProgramFunction) -> BTreeSet<String> 
         .collect()
 }
 
-pub(crate) fn program_function_call_dependencies(
-    function: &ProgramFunction,
-) -> BTreeSet<CallDependency> {
+pub fn program_function_call_dependencies(function: &ProgramFunction) -> BTreeSet<CallDependency> {
     statement_callees(&function.source_body)
 }
 
@@ -1876,81 +1643,12 @@ fn statement_calls_visiting(
         calls.insert(dependency);
         return;
     }
-    match statement {
-        ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::CallConstruct { .. } => {}
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_calls_visiting(statement, calls, visit);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_calls_visiting(try_body, calls, visit);
-            statement_calls_visiting(handler, calls, visit);
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_calls_visiting(then_branch, calls, visit);
-            statement_calls_visiting(else_branch, calls, visit);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_calls_visiting(body, calls, visit);
-            if let Some(test) = test {
-                statement_calls_visiting(&test.statement, calls, visit);
-            }
-            if let Some(update) = update {
-                statement_calls_visiting(update, calls, visit);
-            }
-        }
-        ProgramStatement::Switch {
-            expression: _,
-            cases,
-        } => {
-            for case in cases {
-                statement_calls_visiting(&case.body, calls, visit);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => {}
+    if let ProgramStatement::Seq(items) = statement {
+        charge_seq_spine(items);
     }
+    for_each_statement_child(statement, |child| {
+        statement_calls_visiting(child, calls, visit)
+    });
 }
 
 /// Collects the names this body declares, so a call through one of them is
@@ -1970,12 +1668,7 @@ fn statement_declared_variables(statement: &ProgramStatement, names: &mut BTreeS
                 names.insert(spelling.to_owned());
             }
         }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_declared_variables(statement, names);
-            }
-        }
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
         ProgramStatement::TryCatchInt32 {
             try_body,
             binding,
@@ -1986,63 +1679,13 @@ fn statement_declared_variables(statement: &ProgramStatement, names: &mut BTreeS
             if let Some(name) = binding.source_spelling() {
                 names.insert(name.to_owned());
             }
-            statement_declared_variables(handler, names);
+            return statement_declared_variables(handler, names);
         }
-        ProgramStatement::UnwindCleanup { body, cleanup } => {
-            statement_declared_variables(body, names);
-            statement_declared_variables(cleanup, names);
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_declared_variables(then_branch, names);
-            statement_declared_variables(else_branch, names);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_declared_variables(body, names);
-            if let Some(test) = test {
-                statement_declared_variables(&test.statement, names);
-            }
-            if let Some(update) = update {
-                statement_declared_variables(update, names);
-            }
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                statement_declared_variables(&case.body, names);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::Update { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. } => {}
+        _ => {}
     }
+    for_each_statement_child(statement, |child| {
+        statement_declared_variables(child, names)
+    });
 }
 
 /// The names `function` binds as objects: its parameters and everything its
@@ -2648,17 +2291,20 @@ pub(super) fn ranking_measure_term(
 pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Proposition {
     Proposition::condition_is(
         match value {
-            RankingMeasureValue::Machine(term) => StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                term.old_form().clone(),
+            RankingMeasureValue::Machine(term) => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                crate::kernel::CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    term.operand_view(),
+                ],
             ),
             // A signed 64-bit reading owes its lower bound as an int32 does.
-            RankingMeasureValue::Signed64(term) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                    OldMachineTerm::int64_constant(0),
-                    term.old_form().clone(),
-                )
-            }
+            RankingMeasureValue::Signed64(term) => StoredConditionTerm::signed_word64_order_views(
+                crate::kernel::CompareRelation::LessEqual,
+                MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int64, 0)),
+                term.operand_view(),
+            ),
             RankingMeasureValue::Unsigned32(_) | RankingMeasureValue::Unsigned64(_) => {
                 crate::kernel::StoredConditionTerm::constant(true)
             }
@@ -2689,9 +2335,10 @@ pub(super) fn ranking_decrease_proposition(
     Ok(Proposition::condition_is(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre)) => {
-                StoredConditionTerm::signed_less_than(
-                    post.old_form().clone(),
-                    pre.old_form().clone(),
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::LessThan,
+                    [post.operand_view(), pre.operand_view()],
                 )
             }
             // Unsigned descent compares the two wrapped values C computes.
@@ -2699,9 +2346,10 @@ pub(super) fn ranking_decrease_proposition(
             // so a measure that wraps is still ranked soundly: a back edge
             // whose wrapped value grows simply fails this member.
             (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                StoredConditionTerm::unsigned_less_than(
-                    post.old_form().clone(),
-                    pre.old_form().clone(),
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::UInt32,
+                    crate::kernel::CompareRelation::LessThan,
+                    [post.operand_view(), pre.operand_view()],
                 )
             }
             (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
@@ -2715,9 +2363,10 @@ pub(super) fn ranking_decrease_proposition(
             // on the nonnegative int64 values is well founded, and the
             // bundle's `0 <= m` member keeps each reading among them.
             (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_than(
-                    post.old_form().clone(),
-                    pre.old_form().clone(),
+                StoredConditionTerm::signed_word64_order_views(
+                    crate::kernel::CompareRelation::LessThan,
+                    post.operand_view(),
+                    pre.operand_view(),
                 )
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
@@ -2740,13 +2389,22 @@ pub(super) fn ranking_tie_proposition(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre))
             | (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                StoredConditionTerm::int32_equal(post.old_form().clone(), pre.old_form().clone())
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::Equal,
+                    [post.operand_view(), pre.operand_view()],
+                )
             }
-            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
-                StoredConditionTerm::uint64_equal(post.old_form().clone(), pre.old_form().clone())
+            // An unchanged 64-bit reading ties without a comparison.
+            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre))
+            | (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre))
+                if post == pre =>
+            {
+                StoredConditionTerm::constant(true)
             }
-            (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
-                StoredConditionTerm::int64_equal(post.old_form().clone(), pre.old_form().clone())
+            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre))
+            | (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
+                StoredConditionTerm::word64_equal_views([post.operand_view(), pre.operand_view()])
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
                 crate::kernel::IntegerComparisonOperator::Equal.condition(post.clone(), pre.clone())
@@ -2854,16 +2512,7 @@ fn pure_ranking_measure_term(
 const RANKING_MEASURE_TYPE_MESSAGE: &str = "termination measures must be int32, int64 or \
      unsigned integer (uint8, uint16, uint32, uint64) expressions";
 
-/// The machine type C gives a measure subexpression after the integer
-/// promotions: every type narrower than `int` -- `_Bool`, `int8`, `int16`,
-/// `uint8`, `uint16` -- is an `int32`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RankingMachineType {
-    Int32,
-    UInt32,
-    Int64,
-    UInt64,
-}
+use crate::kernel::machine_integer::conversion::PromotedInteger;
 
 /// One measure subexpression's value and its promoted C type.
 ///
@@ -2872,8 +2521,9 @@ enum RankingMachineType {
 /// wrapped uint32 difference, and division, remainder, right shift, and
 /// comparison take the signedness of that common type.
 struct RankingMachineTerm {
-    machine_type: RankingMachineType,
-    term: OldMachineTerm,
+    machine_type: PromotedInteger,
+    /// The value's root, typed at `machine_type`'s format.
+    term: KernelTerm,
 }
 
 impl RankingMachineTerm {
@@ -2886,8 +2536,8 @@ impl RankingMachineTerm {
                     return None;
                 };
                 return Some(Self {
-                    machine_type: RankingMachineType::Int32,
-                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word.old_form()),
+                    machine_type: PromotedInteger::Int32,
+                    term: KernelTerm::boolean_cast(MachineIntegerType::Int32, word.truth()),
                 });
             }
             ProgramType::Int128 | ProgramType::UInt128 => return None,
@@ -2900,61 +2550,71 @@ impl RankingMachineTerm {
                 let written = match value {
                     ExecutionValue::Native(value) => value,
                     ExecutionValue::Shared(root) => match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => value,
+                        crate::kernel::program_argument!(value) => value,
                         _ => return None,
                     },
                 };
                 written.numeric_value().written_integer_operand()?.1
             }
         };
-        // The affine and C arithmetic readers consume written machine syntax.
-        let term = word.written_predicate_operand().into_owned();
-        let (machine_type, term) = match format {
-            MachineIntegerType::Int8
-            | MachineIntegerType::Int16
-            | MachineIntegerType::UInt8
-            | MachineIntegerType::UInt16 => (
-                RankingMachineType::Int32,
-                OldMachineTerm::machine_integer_cast(format, MachineIntegerType::Int32, term),
-            ),
-            MachineIntegerType::Int32 => (RankingMachineType::Int32, term),
-            MachineIntegerType::UInt32 => (RankingMachineType::UInt32, term),
-            MachineIntegerType::Int64 => (RankingMachineType::Int64, term),
-            MachineIntegerType::UInt64 => (RankingMachineType::UInt64, term),
-            MachineIntegerType::Int128 | MachineIntegerType::UInt128 => return None,
+        let machine_type = PromotedInteger::promote(format)?;
+        let term = if format == machine_type.format() {
+            KernelTerm::written_machine_operand_view(format, word)
+        } else {
+            KernelTerm::machine_cast_folded(
+                MachineCastSpelling::Generic,
+                format,
+                machine_type.format(),
+                word,
+            )
         };
         Some(Self { machine_type, term })
     }
 
     /// This value converted to `target`, as C converts an integer.
-    fn convert(self, target: RankingMachineType) -> OldMachineTerm {
-        use RankingMachineType::*;
+    fn convert(self, target: PromotedInteger) -> KernelTerm {
+        use MachineCastSpelling as E;
+        use PromotedInteger::*;
+        let source = self.machine_type.format();
+        let destination = target.format();
+        let cast = |encoding| {
+            KernelTerm::machine_cast_folded(
+                encoding,
+                source,
+                destination,
+                MachineOperandView::Shared(&self.term),
+            )
+        };
         match (self.machine_type, target) {
-            (Int32 | UInt32, Int32 | UInt32) | (UInt64, UInt64) | (Int64, Int64) => self.term,
-            (Int32, UInt64) => OldMachineTerm::uint64_from_int32(self.term),
-            (UInt32, UInt64) => OldMachineTerm::uint64_from_32(self.term),
+            (UInt64, UInt64) | (Int64, Int64) => self.term,
+            // The two 32-bit types share one wrapping word.
+            (Int32 | UInt32, Int32 | UInt32) => {
+                KernelTerm::written_machine_operand_view(destination, self.term_view())
+            }
+            (Int32, UInt64) => cast(E::UInt64FromInt32),
+            (UInt32, UInt64) => cast(E::UInt64From32),
             // Widening to the signed type keeps the value: a signed word is
             // sign-extended and an unsigned one zero-extended.
-            (Int32, Int64) => OldMachineTerm::int64_from_32(self.term),
-            (UInt32, Int64) => OldMachineTerm::int64_from_uint32(self.term),
+            (Int32, Int64) => cast(E::Int64From32),
+            (UInt32, Int64) => cast(E::Int64FromUInt32),
             // Between the two 64-bit types C keeps the bits.
-            (Int64, UInt64) => OldMachineTerm::uint64_from_int64(self.term),
-            (UInt64, Int64) => OldMachineTerm::int64_from_uint64_bits(self.term),
-            (UInt64 | Int64, Int32 | UInt32) => OldMachineTerm::uint32_from_64(self.term),
+            (Int64, UInt64) => cast(E::UInt64FromInt64),
+            // The signed reading of a `uint64` names the same word: a
+            // conversion from `int64` returns its operand.
+            (UInt64, Int64) => match self.term.node() {
+                KernelTermNode::MachineCast {
+                    encoding: E::UInt64FromInt64,
+                    operand,
+                    ..
+                } => operand.clone(),
+                _ => self.term.with_machine_observation_type(destination),
+            },
+            (UInt64 | Int64, Int32 | UInt32) => cast(E::UInt32From64),
         }
     }
 
-    /// The common type C's usual arithmetic conversions give two promoted
-    /// operands of the ranked types.
-    fn common_type(left: &Self, right: &Self) -> RankingMachineType {
-        use RankingMachineType::*;
-        match (left.machine_type, right.machine_type) {
-            (UInt64, _) | (_, UInt64) => UInt64,
-            // `long` holds every `int` and every `unsigned int`.
-            (Int64, _) | (_, Int64) => Int64,
-            (UInt32, _) | (_, UInt32) => UInt32,
-            (Int32, Int32) => Int32,
-        }
+    fn term_view(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(&self.term)
     }
 
     /// The carrier this value ranks in. A 32-bit value is read as one affine
@@ -2964,24 +2624,21 @@ impl RankingMachineTerm {
     /// modulo 2^32.
     fn folded_measure_value(self) -> RankingMeasureValue {
         match self.machine_type {
-            RankingMachineType::Int32 => RankingMeasureValue::Machine(StoredMachineTerm::new(
-                MachineIntegerType::Int32,
-                canonical_ranking_term(&self.term),
+            PromotedInteger::Int32 => RankingMeasureValue::Machine(stored_measure(
+                canonical_ranking_term(MachineIntegerType::Int32, &self.term),
             )),
-            RankingMachineType::UInt32 => RankingMeasureValue::Unsigned32(StoredMachineTerm::new(
-                MachineIntegerType::UInt32,
-                canonical_ranking_term(&self.term),
+            PromotedInteger::UInt32 => RankingMeasureValue::Unsigned32(stored_measure(
+                canonical_ranking_term(MachineIntegerType::UInt32, &self.term),
             )),
-            RankingMachineType::Int64 => RankingMeasureValue::Signed64(StoredMachineTerm::new(
-                MachineIntegerType::Int64,
-                self.term,
-            )),
-            RankingMachineType::UInt64 => RankingMeasureValue::Unsigned64(StoredMachineTerm::new(
-                MachineIntegerType::UInt64,
-                self.term,
-            )),
+            PromotedInteger::Int64 => RankingMeasureValue::Signed64(stored_measure(self.term)),
+            PromotedInteger::UInt64 => RankingMeasureValue::Unsigned64(stored_measure(self.term)),
         }
     }
+}
+
+/// A measure root is typed at a machine format by construction.
+fn stored_measure(root: KernelTerm) -> StoredMachineTerm {
+    StoredMachineTerm::from_root(root).expect("a ranking measure is a machine integer")
 }
 
 /// The value of one memory read inside a measure, at `state`.
@@ -3033,28 +2690,27 @@ fn ranking_measure_term_unfolded(
     reader: &mut RankingMeasureReader<'_>,
 ) -> Result<RankingMachineTerm, String> {
     use ProgramExpression::*;
-    use RankingMachineType::*;
-    type Operation = fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm;
-    /// One arithmetic operator, as C applies it at each common type.
+    use PromotedInteger::*;
+    /// One arithmetic operator, as C applies it at the common type, whose
+    /// signedness selects division, remainder and right shift.
     fn binary(
         left: &ProgramExpression,
         right: &ProgramExpression,
         state: &ExecutionState,
         reader: &mut RankingMeasureReader<'_>,
-        operations: (Operation, Operation, Operation, Operation),
+        operation: MachineBinaryOp,
     ) -> Result<RankingMachineTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
-        let machine_type = RankingMachineTerm::common_type(&left, &right);
-        let operation = match machine_type {
-            Int32 => operations.0,
-            UInt32 => operations.1,
-            UInt64 => operations.2,
-            Int64 => operations.3,
-        };
+        let machine_type = left.machine_type.common(right.machine_type);
         Ok(RankingMachineTerm {
             machine_type,
-            term: operation(left.convert(machine_type), right.convert(machine_type)),
+            term: KernelTerm::folded_word(
+                machine_type.format(),
+                operation,
+                &left.convert(machine_type),
+                &right.convert(machine_type),
+            ),
         })
     }
     /// A shift has its promoted left operand's type; the count is read as a
@@ -3064,21 +2720,22 @@ fn ranking_measure_term_unfolded(
         right: &ProgramExpression,
         state: &ExecutionState,
         reader: &mut RankingMeasureReader<'_>,
-        operations: (Operation, Operation),
+        operation: MachineBinaryOp,
     ) -> Result<RankingMachineTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
-        let operation = match left.machine_type {
-            Int32 => operations.0,
-            UInt32 => operations.1,
-            UInt64 | Int64 => {
-                return Err("termination measures may not shift a 64-bit value".into());
-            }
-        };
+        if matches!(left.machine_type, UInt64 | Int64) {
+            return Err("termination measures may not shift a 64-bit value".into());
+        }
         let machine_type = left.machine_type;
         Ok(RankingMachineTerm {
             machine_type,
-            term: operation(left.term, right.convert(UInt32)),
+            term: KernelTerm::folded_word(
+                machine_type.format(),
+                operation,
+                &left.term,
+                &right.convert(UInt32),
+            ),
         })
     }
     match expression {
@@ -3113,7 +2770,7 @@ fn ranking_measure_term_unfolded(
             target_type: target @ (ProgramType::UInt32 | ProgramType::UInt64 | ProgramType::Int64),
             ..
         } => {
-            let machine_type = match target {
+            let machine_type = match *target {
                 ProgramType::UInt32 => UInt32,
                 ProgramType::Int64 => Int64,
                 _ => UInt64,
@@ -3136,7 +2793,7 @@ fn ranking_measure_term_unfolded(
             let (condition, value) = ranking_measure_condition_term(condition, state, reader)?;
             let then_value = ranking_measure_term_unfolded(then_branch, state, reader)?;
             let else_value = ranking_measure_term_unfolded(else_branch, state, reader)?;
-            let machine_type = RankingMachineTerm::common_type(&then_value, &else_value);
+            let machine_type = then_value.machine_type.common(else_value.machine_type);
             if matches!(machine_type, UInt64 | Int64) {
                 return Err(
                     "termination measures may not choose between 64-bit values with `?:`".into(),
@@ -3155,147 +2812,38 @@ fn ranking_measure_term_unfolded(
             };
             Ok(RankingMachineTerm {
                 machine_type,
-                term: OldMachineTerm::If {
-                    condition,
-                    then_term: Box::new(then_term),
-                    else_term: Box::new(else_term),
-                },
+                term: KernelTerm::machine_if_shared(
+                    machine_type.format(),
+                    [condition.kernel_operand(), then_term, else_term],
+                ),
             })
         }
-        Add(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::add,
-                OldMachineTerm::add,
-                OldMachineTerm::uint64_add,
-                OldMachineTerm::int64_add,
-            ),
-        ),
+        Add(left, right) => binary(left, right, state, reader, MachineBinaryOp::Add),
         Negate(right) => binary(
             &crate::kernel::program_expression::int32_literal(0),
             right,
             state,
             reader,
-            (
-                OldMachineTerm::subtract,
-                OldMachineTerm::subtract,
-                OldMachineTerm::uint64_subtract,
-                OldMachineTerm::int64_subtract,
-            ),
+            MachineBinaryOp::Subtract,
         ),
-        Subtract(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::subtract,
-                OldMachineTerm::subtract,
-                OldMachineTerm::uint64_subtract,
-                OldMachineTerm::int64_subtract,
-            ),
-        ),
-        Multiply(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::multiply,
-                OldMachineTerm::multiply,
-                OldMachineTerm::uint64_multiply,
-                OldMachineTerm::int64_multiply,
-            ),
-        ),
-        Divide(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::divide,
-                OldMachineTerm::unsigned_divide,
-                OldMachineTerm::uint64_divide,
-                OldMachineTerm::int64_divide,
-            ),
-        ),
-        Remainder(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::remainder,
-                OldMachineTerm::unsigned_remainder,
-                OldMachineTerm::uint64_remainder,
-                OldMachineTerm::int64_remainder,
-            ),
-        ),
+        Subtract(left, right) => binary(left, right, state, reader, MachineBinaryOp::Subtract),
+        Multiply(left, right) => binary(left, right, state, reader, MachineBinaryOp::Multiply),
+        Divide(left, right) => binary(left, right, state, reader, MachineBinaryOp::Divide),
+        Remainder(left, right) => binary(left, right, state, reader, MachineBinaryOp::Remainder),
         RustShiftLeft(..) | RustShiftRight(..) => ranking_measure_read(expression, state, reader),
-        ShiftLeft(left, right) => shift(
-            left,
-            right,
-            state,
-            reader,
-            (OldMachineTerm::shift_left, OldMachineTerm::shift_left),
-        ),
-        ShiftRight(left, right) => shift(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::arithmetic_shift_right,
-                OldMachineTerm::logical_shift_right,
-            ),
-        ),
-        BitwiseAnd(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::bitwise_and,
-                OldMachineTerm::bitwise_and,
-                OldMachineTerm::uint64_bitwise_and,
-                OldMachineTerm::uint64_bitwise_and,
-            ),
-        ),
-        BitwiseOr(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::bitwise_or,
-                OldMachineTerm::bitwise_or,
-                OldMachineTerm::uint64_bitwise_or,
-                OldMachineTerm::uint64_bitwise_or,
-            ),
-        ),
-        BitwiseXor(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::bitwise_xor,
-                OldMachineTerm::bitwise_xor,
-                OldMachineTerm::uint64_bitwise_xor,
-                OldMachineTerm::uint64_bitwise_xor,
-            ),
-        ),
+        ShiftLeft(left, right) => shift(left, right, state, reader, MachineBinaryOp::ShiftLeft),
+        ShiftRight(left, right) => shift(left, right, state, reader, MachineBinaryOp::ShiftRight),
+        BitwiseAnd(left, right) => binary(left, right, state, reader, MachineBinaryOp::BitwiseAnd),
+        BitwiseOr(left, right) => binary(left, right, state, reader, MachineBinaryOp::BitwiseOr),
+        BitwiseXor(left, right) => binary(left, right, state, reader, MachineBinaryOp::BitwiseXor),
         BitwiseNot(value) => {
             let value = ranking_measure_term_unfolded(value, state, reader)?;
             let machine_type = value.machine_type;
-            let term = if matches!(machine_type, UInt64 | Int64) {
-                OldMachineTerm::uint64_bitwise_not(value.term)
-            } else {
-                OldMachineTerm::bitwise_not(value.term)
-            };
+            let term = KernelTerm::machine_unary_folded(
+                machine_type.format(),
+                MachineUnaryOp::BitwiseNot,
+                value.term_view(),
+            );
             Ok(RankingMachineTerm { machine_type, term })
         }
         Cast { .. }
@@ -3335,7 +2883,7 @@ fn ranking_measure_condition_term(
     reader: &mut RankingMeasureReader<'_>,
 ) -> Result<(crate::kernel::StoredConditionTerm, bool), String> {
     use ProgramExpression::*;
-    use RankingMachineType::*;
+    use PromotedInteger::*;
     /// The relation `left < right` (or `<=`, or `==`) at the operands' common
     /// type, so an unsigned pair compares as C compares it.
     #[derive(Clone, Copy)]
@@ -3355,40 +2903,63 @@ fn ranking_measure_condition_term(
     ) -> Result<crate::kernel::StoredConditionTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
-        let machine_type = RankingMachineTerm::common_type(&left, &right);
+        let machine_type = left.machine_type.common(right.machine_type);
         let (left, right) = (left.convert(machine_type), right.convert(machine_type));
+        let views = [
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+        ];
+        let [left_view, right_view] = views;
+        let mirrored = [right_view, left_view];
+        use crate::kernel::CompareRelation as R;
+        let word32 = StoredConditionTerm::word32_compare_views;
         Ok(match (machine_type, relation) {
-            (Int32, Relation::Less) => StoredConditionTerm::signed_less_than(left, right),
-            (Int32, Relation::LessEqual) => StoredConditionTerm::signed_less_equal(left, right),
-            (Int32, Relation::Greater) => StoredConditionTerm::signed_greater_than(left, right),
+            (Int32, Relation::Less) => word32(MachineIntegerType::Int32, R::LessThan, views),
+            (Int32, Relation::LessEqual) => word32(MachineIntegerType::Int32, R::LessEqual, views),
+            (Int32, Relation::Greater) => word32(MachineIntegerType::Int32, R::GreaterThan, views),
             (Int32, Relation::GreaterEqual) => {
-                StoredConditionTerm::signed_greater_equal(left, right)
+                word32(MachineIntegerType::Int32, R::GreaterEqual, views)
             }
-            (UInt32, Relation::Less) => StoredConditionTerm::unsigned_less_than(left, right),
-            (UInt32, Relation::LessEqual) => StoredConditionTerm::unsigned_less_equal(left, right),
-            (UInt32, Relation::Greater) => StoredConditionTerm::unsigned_less_than(right, left),
+            (UInt32, Relation::Less) => word32(MachineIntegerType::UInt32, R::LessThan, views),
+            (UInt32, Relation::LessEqual) => {
+                word32(MachineIntegerType::UInt32, R::LessEqual, views)
+            }
+            (UInt32, Relation::Greater) => {
+                word32(MachineIntegerType::UInt32, R::LessThan, mirrored)
+            }
             (UInt32, Relation::GreaterEqual) => {
-                StoredConditionTerm::unsigned_less_equal(right, left)
+                word32(MachineIntegerType::UInt32, R::LessEqual, mirrored)
             }
-            (Int32 | UInt32, Relation::Equal) => StoredConditionTerm::int32_equal(left, right),
-            (UInt64, Relation::Less) => StoredConditionTerm::uint64_less_than(left, right),
-            (UInt64, Relation::LessEqual) => StoredConditionTerm::uint64_less_equal(left, right),
-            (UInt64, Relation::Greater) => StoredConditionTerm::uint64_less_than(right, left),
-            (UInt64, Relation::GreaterEqual) => StoredConditionTerm::uint64_less_equal(right, left),
-            (UInt64, Relation::Equal) => StoredConditionTerm::uint64_equal(left, right),
+            (Int32 | UInt32, Relation::Equal) => word32(MachineIntegerType::Int32, R::Equal, views),
+            (UInt64, Relation::Less) => {
+                StoredConditionTerm::unsigned_word64_order_views(R::LessThan, left_view, right_view)
+            }
+            (UInt64, Relation::LessEqual) => StoredConditionTerm::unsigned_word64_order_views(
+                R::LessEqual,
+                left_view,
+                right_view,
+            ),
+            (UInt64, Relation::Greater) => {
+                StoredConditionTerm::unsigned_word64_order_views(R::LessThan, right_view, left_view)
+            }
+            (UInt64, Relation::GreaterEqual) => StoredConditionTerm::unsigned_word64_order_views(
+                R::LessEqual,
+                right_view,
+                left_view,
+            ),
+            (UInt64 | Int64, Relation::Equal) => StoredConditionTerm::word64_equal_views(views),
             (Int64, Relation::Less) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+                StoredConditionTerm::signed_word64_order_views(R::LessThan, left_view, right_view)
             }
             (Int64, Relation::LessEqual) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+                StoredConditionTerm::signed_word64_order_views(R::LessEqual, left_view, right_view)
             }
             (Int64, Relation::Greater) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_than(right, left)
+                StoredConditionTerm::signed_word64_order_views(R::LessThan, right_view, left_view)
             }
             (Int64, Relation::GreaterEqual) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_equal(right, left)
+                StoredConditionTerm::signed_word64_order_views(R::LessEqual, right_view, left_view)
             }
-            (Int64, Relation::Equal) => StoredConditionTerm::int64_equal(left, right),
         })
     }
     match expression {
@@ -3416,14 +2987,18 @@ fn ranking_measure_condition_term(
         }
         _ => {
             let value = ranking_measure_term_unfolded(expression, state, reader)?;
+            let format = value.machine_type.format();
+            let zero = KernelTerm::machine_word(format, 0);
+            let views = [value.term_view(), MachineOperandView::Shared(&zero)];
             Ok((
                 if matches!(value.machine_type, UInt64 | Int64) {
-                    StoredConditionTerm::uint64_equal(
-                        value.term,
-                        OldMachineTerm::uint64_constant(0),
-                    )
+                    StoredConditionTerm::word64_equal_views(views)
                 } else {
-                    StoredConditionTerm::int32_equal(value.term, OldMachineTerm::constant(0))
+                    StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::Equal,
+                        views,
+                    )
                 },
                 false,
             ))
@@ -3794,97 +3369,6 @@ fn join_measure_components(components: impl Iterator<Item = String>) -> String {
     }
 }
 
-/// The function's loops in the order `check_loops` numbers them: a loop
-/// before the loops in its body, then the rest in source order. One walk,
-/// so looking up every verified loop rule costs the function once.
-#[cfg(test)]
-fn loops_in_order(statement: &ProgramStatement) -> Vec<&ProgramStatement> {
-    let mut loops = Vec::new();
-    collect_loops_in_order(statement, &mut loops);
-    loops
-}
-
-#[cfg(test)]
-fn collect_loops_in_order<'a>(
-    statement: &'a ProgramStatement,
-    loops: &mut Vec<&'a ProgramStatement>,
-) {
-    charge_termination_work(1);
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            loops.push(statement);
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                collect_loops_in_order(region, loops);
-            }
-        }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                collect_loops_in_order(statement, loops);
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_loops_in_order(then_branch, loops);
-            collect_loops_in_order(else_branch, loops);
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                collect_loops_in_order(&case.body, loops);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_loops_in_order(try_body, loops);
-            collect_loops_in_order(handler, loops);
-        }
-
-        // Spelled out, as in `check_loops`: the two walks number the same
-        // loops only while they descend into the same statements, so a new
-        // statement kind must be placed in both.
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Update { .. } => {}
-    }
-}
-
 /// Compares two C statements while ignoring proof annotations. A verified
 /// frontier rule may carry nested invariant checks that the partial function
 /// used for contract certification intentionally omits; its executable shape
@@ -3892,8 +3376,11 @@ fn collect_loops_in_order<'a>(
 fn same_statement_shape(left: &ProgramStatement, right: &ProgramStatement) -> bool {
     match (left, right) {
         (ProgramStatement::Seq(left), ProgramStatement::Seq(right)) => {
-            same_statement_shape(left.first(), right.first())
-                && same_statement_shape(&left.rest(), &right.rest())
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right.iter())
+                    .all(|(left, right)| same_statement_shape(left, right))
         }
         (
             ProgramStatement::If {
@@ -3982,185 +3469,137 @@ fn verified_loop_ranking_measures(
     (certified, unranked)
 }
 
+/// A 32-bit measure as `sum(coefficient * atom) + constant`. Both 32-bit
+/// formats share wrapping arithmetic modulo 2^32, so either format's sums,
+/// differences and constant products are read.
 fn ranking_affine_form(
-    term: &OldMachineTerm,
+    format: MachineIntegerType,
+    term: MachineOperandView<'_>,
 ) -> (BTreeMap<crate::kernel::StoredMachineTerm, i64>, i64) {
-    match term {
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            (BTreeMap::new(), i64::from(constant_u32(*value) as i32))
-        }
-        binary_term!(Int32, Add, left, right) => {
-            let (mut terms, constant) = ranking_affine_form(left);
-            let (right_terms, right_constant) = ranking_affine_form(right);
-            let constant = constant.saturating_add(right_constant);
-            for (term, coefficient) in right_terms {
-                let updated = terms
-                    .get(&term)
-                    .copied()
-                    .unwrap_or_default()
-                    .saturating_add(coefficient);
-                if updated == 0 {
-                    terms.remove(&term);
-                } else {
-                    terms.insert(term, updated);
-                }
-            }
-            (terms, constant)
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            let (mut terms, constant) = ranking_affine_form(left);
-            let (right_terms, right_constant) = ranking_affine_form(right);
-            let constant = constant.saturating_sub(right_constant);
-            for (term, coefficient) in right_terms {
-                let updated = terms
-                    .get(&term)
-                    .copied()
-                    .unwrap_or_default()
-                    .saturating_sub(coefficient);
-                if updated == 0 {
-                    terms.remove(&term);
-                } else {
-                    terms.insert(term, updated);
-                }
-            }
-            (terms, constant)
-        }
-        binary_term!(Int32, Multiply, left, right) => {
-            let left_constant = left.as_const().map(|value| i64::from(value as i32));
-            let right_constant = right.as_const().map(|value| i64::from(value as i32));
-            if let Some(constant) = left_constant {
-                let (terms, right_constant) = ranking_affine_form(right);
-                (
-                    terms
-                        .into_iter()
-                        .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
-                        .filter(|(_, coefficient)| *coefficient != 0)
-                        .collect(),
-                    right_constant.saturating_mul(constant),
-                )
-            } else if let Some(constant) = right_constant {
-                let (terms, left_constant) = ranking_affine_form(left);
-                (
-                    terms
-                        .into_iter()
-                        .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
-                        .filter(|(_, coefficient)| *coefficient != 0)
-                        .collect(),
-                    left_constant.saturating_mul(constant),
-                )
+    let atom = |term| {
+        let mut atom = BTreeMap::new();
+        atom.insert(
+            stored_measure(KernelTerm::written_machine_operand_view(format, term)),
+            1,
+        );
+        (atom, 0)
+    };
+    let combine = |left, right, negate: bool| {
+        let (mut terms, constant): (BTreeMap<_, i64>, i64) = ranking_affine_form(format, left);
+        let (right_terms, right_constant) = ranking_affine_form(format, right);
+        let constant = if negate {
+            constant.saturating_sub(right_constant)
+        } else {
+            constant.saturating_add(right_constant)
+        };
+        for (term, coefficient) in right_terms {
+            let current = terms.get(&term).copied().unwrap_or_default();
+            let updated = if negate {
+                current.saturating_sub(coefficient)
             } else {
-                let mut atom = BTreeMap::new();
-                atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
-                (atom, 0)
+                current.saturating_add(coefficient)
+            };
+            if updated == 0 {
+                terms.remove(&term);
+            } else {
+                terms.insert(term, updated);
             }
         }
-        _ => {
-            let mut atom = BTreeMap::new();
-            atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
-            (atom, 0)
-        }
+        (terms, constant)
+    };
+    let scale = |term, constant: i64| {
+        let (terms, term_constant) = ranking_affine_form(format, term);
+        (
+            terms
+                .into_iter()
+                .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
+                .filter(|(_, coefficient)| *coefficient != 0)
+                .collect(),
+            term_constant.saturating_mul(constant),
+        )
+    };
+    if let Some(value) = term.written_word32() {
+        return (BTreeMap::new(), i64::from(value as i32));
+    }
+    let constant =
+        |view: MachineOperandView<'_>| view.word32_constant().map(|value| i64::from(value as i32));
+    match term.binary() {
+        Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+            [left, right],
+        )) => combine(left, right, op == MachineBinaryOp::Subtract),
+        Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            MachineBinaryOp::Multiply,
+            [left, right],
+        )) => match (constant(left), constant(right)) {
+            (Some(constant), _) => scale(right, constant),
+            (None, Some(constant)) => scale(left, constant),
+            (None, None) => atom(term),
+        },
+        _ => atom(term),
     }
 }
 
-fn canonical_ranking_term(term: &OldMachineTerm) -> OldMachineTerm {
-    let (terms, constant) = ranking_affine_form(term);
-    let mut result = OldMachineTerm::constant(0);
+/// The measure's affine form written back at `format` in one order: the
+/// atoms in the order of their stored keys, then the constant.
+fn canonical_ranking_term(format: MachineIntegerType, term: &KernelTerm) -> KernelTerm {
+    let (terms, constant) = ranking_affine_form(format, MachineOperandView::Shared(term));
+    let word = |value: u32| KernelTerm::machine_word(format, u128::from(value));
+    let mut result = word(0);
     for (term, coefficient) in terms {
         let magnitude = coefficient.unsigned_abs();
-        let term = term.old_form().clone();
         let factor = if magnitude == 1 {
-            term
+            KernelTerm::written_machine_operand_view(format, term.operand_view())
         } else {
-            OldMachineTerm::multiply(OldMachineTerm::constant(magnitude as u32), term)
+            KernelTerm::machine_binary_folded(
+                format,
+                MachineBinaryOp::Multiply,
+                [
+                    MachineOperandView::Shared(&word(magnitude as u32)),
+                    term.operand_view(),
+                ],
+            )
         };
-        result = if coefficient < 0 {
-            OldMachineTerm::subtract(result, factor)
+        let op = if coefficient < 0 {
+            MachineBinaryOp::Subtract
         } else {
-            OldMachineTerm::add(result, factor)
+            MachineBinaryOp::Add
         };
+        result = KernelTerm::folded_word(format, op, &result, &factor);
     }
     if constant < 0 {
-        OldMachineTerm::subtract(
-            result,
-            OldMachineTerm::constant(constant.unsigned_abs() as u32),
+        KernelTerm::folded_word(
+            format,
+            MachineBinaryOp::Subtract,
+            &result,
+            &word(constant.unsigned_abs() as u32),
         )
     } else {
-        OldMachineTerm::add(result, OldMachineTerm::constant(constant as u32))
+        KernelTerm::folded_word(
+            format,
+            MachineBinaryOp::Add,
+            &result,
+            &word(constant as u32),
+        )
     }
 }
 
 /// Every loop of `statement`, in the order `check_loops` numbers them.
-fn collect_loops<'a>(statement: &'a ProgramStatement, loops: &mut Vec<&'a ProgramStatement>) {
-    charge_termination_work(1);
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            loops.push(statement);
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                collect_loops(region, loops);
-            }
-        }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                collect_loops(statement, loops);
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_loops(then_branch, loops);
-            collect_loops(else_branch, loops);
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_loops(try_body, loops);
-            collect_loops(handler, loops);
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                collect_loops(&case.body, loops);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => {}
+fn collect_loops<'a>(
+    statement: &'a ProgramStatement,
+    loops: &mut Vec<&'a ProgramStatement>,
+    body_count: usize,
+) {
+    charge_termination_work(body_count);
+    if matches!(statement, ProgramStatement::Loop { .. }) {
+        loops.push(statement);
     }
+    if let ProgramStatement::Seq(items) = statement {
+        charge_termination_work(body_count * (items.len() - 2));
+    }
+    for_each_numbered_child(statement, |child| collect_loops(child, loops, body_count));
 }
 
 /// The loops of a certified function that certification executed to their
@@ -4188,22 +3627,26 @@ fn independent_loop_exit_evidence(
     loop_semantics: LoopSemantics,
     ruled_loops: &BTreeSet<usize>,
 ) -> Arc<loop_evidence::ConcreteLoopExits> {
-    let source_body = if contains_natural_control_loop(function.body()) {
-        function.body()
-    } else {
-        &function.source_body
-    };
-    let mut source_loops = Vec::new();
-    collect_loops(source_body, &mut source_loops);
     let mut certified_loops = Vec::new();
-    collect_loops(function.body(), &mut certified_loops);
-    if source_loops.len() != certified_loops.len()
-        || source_loops
-            .iter()
-            .zip(&certified_loops)
-            .any(|(source, certified)| !same_statement_shape(source, certified))
-    {
-        return loop_evidence::ConcreteLoopExits::independent(source_loops.len(), BTreeSet::new());
+    if contains_natural_control_loop(function.body()) {
+        // Natural cycles use the certified body as their source. Charge both
+        // logical bodies while collecting their common loop order once.
+        collect_loops(function.body(), &mut certified_loops, 2);
+    } else {
+        let mut source_loops = Vec::new();
+        collect_loops(&function.source_body, &mut source_loops, 1);
+        collect_loops(function.body(), &mut certified_loops, 1);
+        if source_loops.len() != certified_loops.len()
+            || source_loops
+                .iter()
+                .zip(&certified_loops)
+                .any(|(source, certified)| !same_statement_shape(source, certified))
+        {
+            return loop_evidence::ConcreteLoopExits::independent(
+                source_loops.len(),
+                BTreeSet::new(),
+            );
+        }
     }
     let concrete = certified_loops
         .iter()
@@ -4242,7 +3685,7 @@ fn independent_loop_exit_evidence(
         })
         .map(|(index, _)| index)
         .collect();
-    loop_evidence::ConcreteLoopExits::independent(source_loops.len(), concrete)
+    loop_evidence::ConcreteLoopExits::independent(certified_loops.len(), concrete)
 }
 
 /// Independent API inputs have no ordinary body owner. Adapt those inputs
@@ -4349,76 +3792,26 @@ fn visit_loop_obligations(
     visit: &mut impl FnMut(usize) -> Result<(), TerminationError>,
 ) -> Result<(), TerminationError> {
     charge_termination_work(1);
-    match statement {
-        ProgramStatement::Seq(statements) => {
-            visit_loop_obligations(statements.first(), next_index, visit)?;
-            visit_loop_obligations(&statements.rest(), next_index, visit)
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            visit_loop_obligations(then_branch, next_index, visit)?;
-            visit_loop_obligations(else_branch, next_index, visit)
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            visit_loop_obligations(try_body, next_index, visit)?;
-            visit_loop_obligations(handler, next_index, visit)
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            let index = *next_index;
-            *next_index += 1;
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                visit_loop_obligations(region, next_index, visit)?;
+    let index = matches!(statement, ProgramStatement::Loop { .. }).then(|| {
+        let index = *next_index;
+        *next_index += 1;
+        index
+    });
+    let mut child_index = 0;
+    try_for_each_statement_child(statement, StatementOrder::Source, |child| {
+        if let ProgramStatement::Seq(items) = statement {
+            // Only charge pairs reached before an obligation fails.
+            if child_index > 0 && child_index + 1 < items.len() {
+                charge_termination_work(1);
             }
-            visit(index)
+            child_index += 1;
         }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                visit_loop_obligations(&case.body, next_index, visit)?;
-            }
-            Ok(())
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => Ok(()),
+        visit_loop_obligations(child, next_index, visit)
+    })?;
+    if let Some(index) = index {
+        visit(index)?;
     }
+    Ok(())
 }
 
 /// Discharge one previously generated loop-ranking requirement.
@@ -4614,193 +4007,9 @@ fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTr
                 taken.insert(name.to_string());
             }
         }
-        Variable(_) | StepResult { .. } => {}
-        Cast { expression, .. }
-        | Negate(expression)
-        | FloatNegate(expression)
-        | FloatClassification { expression, .. }
-        | EnumField {
-            value: expression, ..
-        }
-        | EnumIs {
-            value: expression, ..
-        }
-        | SliceLength(expression)
-        | SliceData(expression)
-        | AddressOf(expression)
-        | CheckedObjectAddress(_, expression)
-        | PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | Subobject {
-            pointer: expression,
-            ..
-        }
-        | TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | Not(expression)
-        | BitwiseNot(expression)
-        | Load(expression) => expression_function_addresses(expression, taken),
-        EnumConstruct { fields, .. } => {
-            for field in fields {
-                expression_function_addresses(field, taken);
-            }
-        }
-        Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            expression_function_addresses(condition, taken);
-            expression_function_addresses(then_branch, taken);
-            expression_function_addresses(else_branch, taken);
-        }
-        LessThan(left, right)
-        | LessEqual(left, right)
-        | GreaterThan(left, right)
-        | GreaterEqual(left, right)
-        | Equal(left, right)
-        | NotEqual(left, right)
-        | And(left, right)
-        | Or(left, right)
-        | Add(left, right)
-        | Subtract(left, right)
-        | Multiply(left, right)
-        | Divide(left, right)
-        | Remainder(left, right)
-        | ShiftLeft(left, right)
-        | RustShiftLeft(left, right)
-        | RustShiftRight(left, right)
-        | ShiftRight(left, right)
-        | BitwiseAnd(left, right)
-        | BitwiseOr(left, right)
-        | BitwiseXor(left, right)
-        | Index(left, right)
-        | SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            expression_function_addresses(left, taken);
-            expression_function_addresses(right, taken);
-        }
-    }
-}
-
-fn statement_function_addresses(statement: &ProgramStatement, taken: &mut BTreeSet<String>) {
-    charge_termination_work(1);
-    let mut visit =
-        |expression: &ProgramExpression| expression_function_addresses(expression, taken);
-    match statement {
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                visit(expression);
-            }
-        }
-        ProgramStatement::Assign { expression, .. }
-        | ProgramStatement::Return(expression)
-        | ProgramStatement::Throw(expression) => visit(expression),
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. }
-        | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => {
-            arguments.iter().for_each(visit);
-        }
-        ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
-        ProgramStatement::HeapFree { pointer } => visit(pointer),
-        ProgramStatement::Assert { condition, .. }
-        | ProgramStatement::LoopTest { condition, .. }
-        | ProgramStatement::StepValue {
-            expression: condition,
-            ..
-        } => visit(condition),
-        ProgramStatement::Store { pointer, value }
-        | ProgramStatement::TypedStore { pointer, value, .. } => {
-            visit(pointer);
-            visit(value);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            visit(target);
-            visit(source);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            visit(target);
-            visit(operand);
-        }
-
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_function_addresses(statement, taken);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_function_addresses(try_body, taken);
-            statement_function_addresses(handler, taken);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit(condition);
-            statement_function_addresses(then_branch, taken);
-            statement_function_addresses(else_branch, taken);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                visit(condition);
-            }
-            statement_function_addresses(body, taken);
-            if let Some(test) = test {
-                statement_function_addresses(&test.statement, taken);
-            }
-            if let Some(update) = update {
-                statement_function_addresses(update, taken);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            visit(expression);
-            for case in cases {
-                statement_function_addresses(&case.body, taken);
-            }
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            expression_function_addresses(child, taken)
+        }),
     }
 }
 
@@ -4809,7 +4018,11 @@ fn statement_function_addresses(statement: &ProgramStatement, taken: &mut BTreeS
 /// callback table names its entries. These are all the ways a function in
 /// the verified set becomes the target of a function pointer.
 fn function_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<String>) {
-    statement_function_addresses(&function.source_body, taken);
+    visit_statement_expressions(
+        &function.source_body,
+        IndirectCallees::Skip,
+        &mut |expression| expression_function_addresses(expression, taken),
+    );
     let scalars = function
         .global_variables()
         .iter()
@@ -5036,18 +4249,7 @@ fn self_call_loop_indices(
     found: &mut BTreeSet<usize>,
 ) {
     charge_termination_work(1);
-    let mut descend = |statement: &ProgramStatement, next_index: &mut usize| {
-        self_call_loop_indices(statement, callee, next_index, enclosing, found);
-    };
     match statement {
-        ProgramStatement::Call {
-            dispatch: CallDispatch::CppVirtual,
-            ..
-        }
-        | ProgramStatement::CallResult {
-            dispatch: CallDispatch::CppVirtual,
-            ..
-        } => {}
         ProgramStatement::Call {
             function_name,
             dispatch: CallDispatch::Direct,
@@ -5063,77 +4265,18 @@ fn self_call_loop_indices(
                 found.extend(enclosing.iter().copied());
             }
         }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            let index = *next_index;
+        ProgramStatement::Loop { .. } => {
+            enclosing.push(*next_index);
             *next_index += 1;
-            enclosing.push(index);
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                self_call_loop_indices(region, callee, next_index, enclosing, found);
-            }
-            enclosing.pop();
         }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                descend(statement, next_index);
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            descend(then_branch, next_index);
-            descend(else_branch, next_index);
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            descend(try_body, next_index);
-            descend(handler, next_index);
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                descend(&case.body, next_index);
-            }
-        }
-
-        // Spelled out, as in `loop_at_index` and `check_loops`: these walks
-        // number the same loops only while they descend into the same
-        // statements, so a new statement kind must be placed in all of them.
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => {}
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
+        _ => {}
+    }
+    for_each_numbered_child(statement, |child| {
+        self_call_loop_indices(child, callee, next_index, enclosing, found);
+    });
+    if matches!(statement, ProgramStatement::Loop { .. }) {
+        enclosing.pop();
     }
 }
 
@@ -5411,6 +4554,15 @@ mod address_escape_tests {
     }
 
     #[test]
+    fn addressing_an_element_does_not_take_the_address_of_the_pointer_slot() {
+        let element = ProgramExpression::Index(Box::new(variable("p")), Box::new(variable("i")));
+        let body = ProgramStatement::Return(ProgramExpression::AddressOf(Box::new(element)));
+        assert!(address_taken_locals(&body).is_empty());
+        let body = ProgramStatement::Return(address_of("p"));
+        assert_eq!(address_taken_locals(&body), BTreeSet::from(["p".into()]));
+    }
+
+    #[test]
     fn store_through_escaped_address_is_detected() {
         // p = &i; *p = q;
         let escape = ProgramStatement::Assign {
@@ -5490,21 +4642,104 @@ mod address_escape_tests {
 mod ranking_member_tests {
     use super::*;
 
+    fn var(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id))
+    }
+
+    fn uint32_var(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(id))
+    }
+
+    fn lit(value: u32) -> KernelTerm {
+        KernelTerm::int32_literal(value)
+    }
+
+    fn word(format: MachineIntegerType, value: u32) -> KernelTerm {
+        KernelTerm::machine_word(format, u128::from(value))
+    }
+
+    fn minus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        KernelTerm::folded_word(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Subtract,
+            &left,
+            &right,
+        )
+    }
+
+    fn plus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        KernelTerm::folded_word(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            &left,
+            &right,
+        )
+    }
+
+    fn compare(
+        format: MachineIntegerType,
+        relation: crate::kernel::CompareRelation,
+        left: KernelTerm,
+        right: KernelTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            format,
+            relation,
+            [
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&right),
+            ],
+        )
+    }
+
+    fn le(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        compare(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::LessEqual,
+            left,
+            right,
+        )
+    }
+
+    fn lt(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        compare(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::LessThan,
+            left,
+            right,
+        )
+    }
+
+    fn eq(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        compare(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::Equal,
+            left,
+            right,
+        )
+    }
+
     #[test]
     fn structural_measure_argument_keeps_the_retained_match() {
         use crate::kernel::{KernelMatch, KernelTermExport};
 
         let _session = crate::kernel::VerificationSession::enter();
-        let term = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: OldMachineTerm::constant(5),
-            }],
-        };
-        let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, (&term).into());
+        let scrutinee = crate::kernel::KernelTermImport::default()
+            .algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let root = KernelMatch::fixture(
+            KernelType::Program(ProgramType::Int32),
+            scrutinee,
+            vec![(
+                crate::kernel::KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                lit(5),
+            )],
+        )
+        .unwrap()
+        .into_term();
         let mut state = ExecutionState::new();
         state.locals.set_retained_typed_with_all_qualifiers(
             "rank",
@@ -5530,13 +4765,17 @@ mod ranking_member_tests {
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
     }
 
-    fn scalar_state(bindings: &[(&str, OldMachineTerm)]) -> ExecutionState {
+    fn scalar_state(bindings: &[(&str, KernelTerm)]) -> ExecutionState {
         let mut state = ExecutionState::new();
         for (name, value) in bindings {
-            state.locals.set_typed(
-                (*name).to_string(),
-                crate::kernel::int32(value.clone()),
+            state.locals.set_retained_typed_with_all_qualifiers(
+                *name,
+                ExecutionValue::Shared(value.clone()),
                 ProgramType::Int32,
+                false,
+                false,
+                false,
+                false,
             );
         }
         state
@@ -5551,7 +4790,7 @@ mod ranking_member_tests {
     /// cannot be read from it, and the refusal says so.
     #[test]
     fn a_measure_may_not_read_a_volatile_object() {
-        let state = scalar_state(&[("i", OldMachineTerm::var(Variable(1)))]);
+        let state = scalar_state(&[("i", var(1))]);
         let volatile_read = ProgramExpression::TypedLoad {
             pointer: Box::new(ProgramExpression::Variable(("device".to_string()).into())),
             value_type: ProgramType::Int32,
@@ -5580,11 +4819,11 @@ mod ranking_member_tests {
 
     #[test]
     fn ranking_members_are_ordered_and_right_nested() {
-        let outer = OldMachineTerm::var(Variable(1));
-        let inner = OldMachineTerm::var(Variable(2));
+        let outer = var(1);
+        let inner = var(2);
         let entry = scalar_state(&[("i", outer.clone()), ("j", inner.clone())]);
-        let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
-        let post_inner = OldMachineTerm::add(inner.clone(), OldMachineTerm::constant(1));
+        let post_outer = minus(outer.clone(), lit(1));
+        let post_inner = plus(inner.clone(), lit(1));
         let back_edge = scalar_state(&[("i", post_outer.clone()), ("j", post_inner.clone())]);
         let measures = vec![
             RankingComponent::ProgramExpression(ProgramExpression::Variable(
@@ -5611,10 +4850,7 @@ mod ranking_member_tests {
         {
             assert_eq!(
                 obligation.proposition(),
-                &Proposition::condition_is(
-                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post),
-                    true,
-                )
+                &Proposition::condition_is(le(lit(0), post), true,)
             );
             assert!(
                 obligation
@@ -5625,19 +4861,10 @@ mod ranking_member_tests {
             );
         }
 
-        let pivot_first = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
-            true,
-        );
+        let pivot_first = Proposition::condition_is(lt(post_outer.clone(), outer.clone()), true);
         let pivot_second = Proposition::And(
-            Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(post_outer, outer),
-                true,
-            )),
-            Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(post_inner, inner),
-                true,
-            )),
+            Box::new(Proposition::condition_is(eq(post_outer, outer), true)),
+            Box::new(Proposition::condition_is(lt(post_inner, inner), true)),
         );
         assert_eq!(
             obligations[2].proposition(),
@@ -5649,9 +4876,9 @@ mod ranking_member_tests {
     /// and no equality prefix to choose between.
     #[test]
     fn one_component_takes_a_bare_decrease_member() {
-        let value = OldMachineTerm::var(Variable(7));
+        let value = var(7);
         let entry = scalar_state(&[("n", value.clone())]);
-        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
+        let post = minus(value.clone(), lit(1));
         let back_edge = scalar_state(&[("n", post.clone())]);
         let measures = vec![RankingComponent::ProgramExpression(
             ProgramExpression::Variable(("n".to_string()).into()),
@@ -5668,7 +4895,7 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 2);
         assert_eq!(
             obligations[1].proposition(),
-            &Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true)
+            &Proposition::condition_is(lt(post, value), true)
         );
     }
 
@@ -5700,13 +4927,15 @@ mod ranking_member_tests {
     #[test]
     fn a_pure_component_is_read_at_both_states() {
         let cell = int32_cell("counter");
-        let value = OldMachineTerm::var(Variable(11));
-        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
+        let value = var(11);
+        let post = minus(value.clone(), lit(1));
         let entry = ExecutionState::new().with_memory(
-            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(value.clone())),
+            SymbolicMemory::new()
+                .store_retained(cell.clone(), ExecutionValue::Shared(value.clone())),
         );
         let back_edge = ExecutionState::new().with_memory(
-            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(post.clone())),
+            SymbolicMemory::new()
+                .store_retained(cell.clone(), ExecutionValue::Shared(post.clone())),
         );
         let measures = vec![RankingComponent::Pure {
             source: "count(counter)".to_string(),
@@ -5731,15 +4960,12 @@ mod ranking_member_tests {
         };
         assert_eq!(
             resolved(obligations[0].proposition()),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post.clone()),
-                true,
-            ),
+            Proposition::condition_is(le(lit(0), post.clone()), true,),
             "the nonnegativity member reads the back-edge state"
         );
         assert_eq!(
             resolved(obligations[1].proposition()),
-            Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true),
+            Proposition::condition_is(lt(post, value), true),
             "the decrease member compares the back edge against the iteration entry"
         );
         // A pure component has no source spelling of its own once lowered, so
@@ -5759,11 +4985,11 @@ mod ranking_member_tests {
         )))
     }
 
-    fn observed_word(value: OldMachineTerm) -> SharedIntegerTerm {
-        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            value,
-        ))
+    fn observed_word(value: KernelTerm) -> SharedIntegerTerm {
+        IntegerTerm::Machine(
+            SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, value)
+                .expect("an int32 root is observable"),
+        )
         .into()
     }
 
@@ -5774,8 +5000,8 @@ mod ranking_member_tests {
     /// carrier in an Integer comparison.
     #[test]
     fn an_integer_component_builds_integer_members() {
-        let value = OldMachineTerm::var(Variable(13));
-        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
+        let value = var(13);
+        let post = minus(value.clone(), lit(1));
         let entry = scalar_state(&[("n", value.clone())]);
         let back_edge = scalar_state(&[("n", post.clone())]);
         let measures = vec![RankingComponent::PureInteger {
@@ -5797,10 +5023,8 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[0].proposition(),
             &Proposition::condition_is(
-                crate::kernel::IntegerComparisonOperator::LessEqual.written(
-                    observed_word(OldMachineTerm::constant(0)),
-                    observed_word(post.clone())
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(observed_word(lit(0)), observed_word(post.clone())),
                 true,
             ),
             "the nonnegativity member is the retained comparison at the back edge"
@@ -5829,10 +5053,10 @@ mod ranking_member_tests {
     /// int32 observation retains that carrier in an Integer comparison.
     #[test]
     fn a_mixed_tuple_builds_each_member_in_its_own_carrier() {
-        let outer = OldMachineTerm::var(Variable(17));
-        let inner = OldMachineTerm::var(Variable(19));
-        let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
-        let post_inner = OldMachineTerm::subtract(inner.clone(), OldMachineTerm::constant(1));
+        let outer = var(17);
+        let inner = var(19);
+        let post_outer = minus(outer.clone(), lit(1));
+        let post_inner = minus(inner.clone(), lit(1));
         let entry = scalar_state(&[("i", outer.clone()), ("n", inner.clone())]);
         let back_edge = scalar_state(&[("i", post_outer.clone()), ("n", post_inner.clone())]);
         let measures = vec![
@@ -5858,33 +5082,19 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 3);
         assert_eq!(
             obligations[0].proposition(),
-            &Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    post_outer.clone()
-                ),
-                true,
-            )
+            &Proposition::condition_is(le(lit(0), post_outer.clone()), true,)
         );
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                crate::kernel::IntegerComparisonOperator::LessEqual.written(
-                    observed_word(OldMachineTerm::constant(0)),
-                    observed_word(post_inner.clone())
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(observed_word(lit(0)), observed_word(post_inner.clone())),
                 true,
             )
         );
-        let pivot_first = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
-            true,
-        );
+        let pivot_first = Proposition::condition_is(lt(post_outer.clone(), outer.clone()), true);
         let pivot_second = Proposition::And(
-            Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(post_outer, outer),
-                true,
-            )),
+            Box::new(Proposition::condition_is(eq(post_outer, outer), true)),
             Box::new(Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan
                     .written(observed_word(post_inner), observed_word(inner)),
@@ -5962,10 +5172,12 @@ mod ranking_member_tests {
         })
     }
 
-    fn uint32_state(value: OldMachineTerm) -> ExecutionState {
+    fn uint32_state(value: KernelTerm) -> ExecutionState {
         typed_state(
             "x",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value)),
+            ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_exact_root(&value).expect("a uint32 root"),
+            ),
             ProgramType::UInt32,
         )
     }
@@ -5985,12 +5197,26 @@ mod ranking_member_tests {
     /// comparison of the two wrapped differences.
     #[test]
     fn an_unsigned_component_ranks_by_unsigned_order() {
-        let value = OldMachineTerm::var(Variable(21));
+        let value = uint32_var(21);
+        let uint32 = MachineIntegerType::UInt32;
         let entry = uint32_state(value.clone());
-        let back_edge = uint32_state(OldMachineTerm::add(
-            value.clone(),
-            OldMachineTerm::constant(1),
+        let back_edge = uint32_state(KernelTerm::folded_word(
+            uint32,
+            MachineBinaryOp::Add,
+            &value,
+            &word(uint32, 1),
         ));
+        let four_minus = |k: u32| {
+            canonical_ranking_term(
+                uint32,
+                &KernelTerm::folded_word(
+                    uint32,
+                    MachineBinaryOp::Subtract,
+                    &word(uint32, k),
+                    &value,
+                ),
+            )
+        };
         let members = ranking_members(&back_edge, &entry, four_minus_x())
             .expect("a uint32 measure reads at both ends");
         assert_eq!(
@@ -5998,15 +5224,11 @@ mod ranking_member_tests {
             vec![
                 Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 Proposition::condition_is(
-                    StoredConditionTerm::unsigned_less_than(
-                        canonical_ranking_term(&OldMachineTerm::subtract(
-                            OldMachineTerm::constant(3),
-                            value.clone(),
-                        )),
-                        canonical_ranking_term(&OldMachineTerm::subtract(
-                            OldMachineTerm::constant(4),
-                            value,
-                        )),
+                    compare(
+                        uint32,
+                        crate::kernel::CompareRelation::LessThan,
+                        four_minus(3),
+                        four_minus(4),
                     ),
                     true,
                 ),
@@ -6023,8 +5245,8 @@ mod ranking_member_tests {
     fn an_unsigned_component_that_wraps_upward_does_not_descend() {
         let decrease = |before: u32, after: u32| {
             ranking_members(
-                &uint32_state(OldMachineTerm::constant(after)),
-                &uint32_state(OldMachineTerm::constant(before)),
+                &uint32_state(word(MachineIntegerType::UInt32, after)),
+                &uint32_state(word(MachineIntegerType::UInt32, before)),
                 four_minus_x(),
             )
             .expect("a uint32 measure reads at both ends")
@@ -6073,14 +5295,8 @@ mod ranking_member_tests {
     /// widening and owes the signed members.
     #[test]
     fn a_narrow_unsigned_component_is_promoted_to_int32() {
-        let value = OldMachineTerm::var(Variable(22));
-        let state = typed_state(
-            "x",
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                value.clone(),
-            )),
-            ProgramType::UInt8,
-        );
+        let value = crate::kernel::RetainedUInt8::variable(Variable(22));
+        let state = typed_state("x", ProgramValue::UInt8(value.clone()), ProgramType::UInt8);
         let members = ranking_members(
             &state,
             &state,
@@ -6090,12 +5306,13 @@ mod ranking_member_tests {
         assert_eq!(
             members[0],
             Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::machine_integer_cast(
+                le(
+                    lit(0),
+                    KernelTerm::machine_cast_folded(
+                        MachineCastSpelling::Generic,
                         MachineIntegerType::UInt8,
                         MachineIntegerType::Int32,
-                        value
+                        value.operand_view(),
                     ),
                 ),
                 true,
@@ -6108,7 +5325,7 @@ mod ranking_member_tests {
     /// value read from a C expression does.
     #[test]
     fn a_pure_uint32_component_ranks_by_unsigned_order() {
-        let value = OldMachineTerm::var(Variable(23));
+        let value = uint32_var(23);
         let state = ExecutionState::new();
         let obligations = collect_loop_ranking_obligations(
             &state,
@@ -6117,7 +5334,7 @@ mod ranking_member_tests {
             &[RankingComponent::Pure {
                 source: "x".to_string(),
                 expression: SpecExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(value.clone()),
+                    crate::kernel::RetainedUInt32::from_exact_root(&value).expect("a uint32 root"),
                 )),
             }],
             &PureFactContext::default(),
@@ -6131,7 +5348,12 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                StoredConditionTerm::unsigned_less_than(value.clone(), value),
+                compare(
+                    MachineIntegerType::UInt32,
+                    crate::kernel::CompareRelation::LessThan,
+                    value.clone(),
+                    value,
+                ),
                 true
             )
         );
@@ -6166,20 +5388,8 @@ mod ranking_member_tests {
     /// used to accept here by selecting the arm.
     #[test]
     fn structural_path_refuses_an_obligation_no_exact_route_settles() {
-        let left = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(Variable(1)),
-            ),
-            true,
-        );
-        let right = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(Variable(2)),
-            ),
-            true,
-        );
+        let left = Proposition::condition_is(le(lit(0), var(1)), true);
+        let right = Proposition::condition_is(le(lit(0), var(2)), true);
         let mut assumptions = PureFactContext::new()
             .assume_proposition(left.clone())
             .assume_proposition(right.clone());
@@ -6506,6 +5716,28 @@ mod local_descent_tests {
         assert!(check_loops(&body, &planned, &certified, "f", &mut 0, &mut Vec::new()).is_err());
     }
 
+    #[test]
+    fn failed_loop_obligation_charges_only_the_sequence_prefix() {
+        let work = |tail| {
+            let skip = Arc::new(ProgramStatement::Skip);
+            let statements = [skip.clone(), Arc::new(summarized_loop(1))]
+                .into_iter()
+                .chain(std::iter::repeat_n(skip, tail));
+            let body = ProgramStatement::Seq(
+                ProgramStatementSequence::from_statements(statements).unwrap(),
+            );
+            let (result, charged) = crate::instrumentation::measure_deterministic_work(|| {
+                visit_loop_obligations(&body, &mut 0, &mut |_| Err(error("stop")))
+            });
+            assert!(result.is_err());
+            charged
+        };
+        // A loop in the final slot needs no extra pair. An unvisited
+        // suffix costs exactly one pair, regardless of its length.
+        assert_eq!(work(0) + 1, work(1));
+        assert_eq!(work(1), work(64));
+    }
+
     /// The loop lookup once had no arm for a try/catch, so it neither found a
     /// loop inside one nor counted past it, while `check_loops` numbers those
     /// loops. An index then named different source loops in the two walks.
@@ -6540,7 +5772,8 @@ mod local_descent_tests {
         .expect("an unranked body checks");
         assert_eq!(unranked, [0, 1, 2]);
 
-        let loops = loops_in_order(&body);
+        let mut loops = Vec::new();
+        collect_loops(&body, &mut loops, 1);
         for (index, condition) in [(0, 1), (1, 2), (2, 3)] {
             let found = *loops
                 .get(index)
@@ -6913,6 +6146,34 @@ mod local_descent_tests {
         assert!(
             loops_executed_to_exit(&function, LoopSemantics::ApplyVerifiedRules, &none).is_empty()
         );
+    }
+
+    #[test]
+    fn natural_loop_exits_keep_both_body_charges() {
+        let spin = crate::kernel::program_while(
+            crate::kernel::program_expression::int32_literal(0),
+            Vec::new(),
+            ProgramStatement::Skip,
+        );
+        let run = |first| {
+            let body = ProgramStatement::seq(
+                Arc::new(first),
+                Arc::new(ProgramStatement::seq(
+                    Arc::new(spin.clone()),
+                    Arc::new(spin.clone()),
+                )),
+            );
+            let function = ProgramFunction::new(ProgramType::Void, "f", Vec::new(), body);
+            crate::instrumentation::measure_deterministic_work(|| {
+                loops_executed_to_exit(&function, LoopSemantics::Verify, &BTreeSet::from([1]))
+            })
+        };
+        let ordinary = run(spin.clone());
+        let natural = run(spin
+            .clone()
+            .with_backedge_target(crate::kernel::ControlTargetId(0)));
+        assert_eq!(natural.0, BTreeSet::from([0, 2]));
+        assert_eq!(natural, ordinary);
     }
 
     /// The indices name source loops, so nothing is granted when the
@@ -7467,11 +6728,18 @@ mod local_descent_tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                let term = OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64);
+                let term = KernelTerm::from_owned_machine_read(
+                    MachineIntegerType::UInt64,
+                    WrittenMachineRead::named(
+                        selected,
+                        Box::new(address.clone()),
+                        LoadKind::Bits64,
+                    ),
+                );
                 let mut anchor = anchor_for("selected_measure");
                 anchor.measure = vec![
                     RankingMachineTerm {
-                        machine_type: RankingMachineType::UInt64,
+                        machine_type: PromotedInteger::UInt64,
                         term,
                     }
                     .folded_measure_value(),

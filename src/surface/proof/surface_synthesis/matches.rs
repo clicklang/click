@@ -21,7 +21,7 @@ pub(super) fn raise_match(
             bound_variables,
         )?;
         let arms = raise_arms(
-            &ty.name,
+            ty.name(),
             matched
                 .arms
                 .iter()
@@ -63,21 +63,7 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             KernelType::Integer => BindingCarrier::Integer,
             KernelType::Algebraic(_) => BindingCarrier::Algebraic,
             KernelType::Bool => BindingCarrier::Program,
-            KernelType::Program(
-                ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Int128
-                | ProgramType::UInt128
-                | ProgramType::Float32
-                | ProgramType::Float64,
-            ) => BindingCarrier::Program,
+            KernelType::Program(ty) if ty.is_bool_or_numeric() => BindingCarrier::Program,
             _ => return None,
         };
         return Some((carrier, *variable));
@@ -99,7 +85,7 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             }
         }
         // C's Boolean binder is the written conversion of one fresh word.
-        N::BoolIf { arguments }
+        N::If { arguments }
             if matches!(arguments[1].node(), N::BoolLiteral(false))
                 && matches!(arguments[2].node(), N::BoolLiteral(true)) =>
         {
@@ -122,9 +108,14 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             };
             *variable
         }
+        N::ImportedScalar(_)
+            if let Some(view) = crate::kernel::FloatOperandView::from_shared(term) =>
+        {
+            view.variable()?
+        }
         N::ImportedScalar(_) | N::NativeDescriptor(_) | N::ObservedArgument(_) => {
-            let value = term.program_value_native_compat()?;
-            crate::kernel::proof::term_rewrite::program_declaration_variable(value)?
+            let value = term.program_value_output()?;
+            crate::kernel::proof::term_rewrite::program_declaration_variable(value.as_ref())?
         }
         _ => return None,
     };
@@ -208,7 +199,8 @@ mod tests {
     fn shared_declarations_preserve_native_carriers_and_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(991951);
-        let word = OldMachineTerm::var(variable);
+        use crate::kernel::test_terms as t;
+        let word = t::int32_var(variable);
         let carrier = |value: Option<(BindingCarrier, Variable)>| {
             value.map(|(kind, variable)| {
                 (
@@ -222,45 +214,37 @@ mod tests {
             })
         };
         let mut values = vec![
-            crate::kernel::int32(word.clone()),
+            t::int32_value(word.clone()),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
-            crate::kernel::float32(word.clone()),
-            ProgramValue::from_written_bool(word.clone()),
+            crate::kernel::float32(variable),
+            ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable)),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32.ptr()),
             crate::kernel::test_terms::int32_literal_value(0),
         ];
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-            for zero in [
-                OldMachineTerm::constant(0),
-                OldMachineTerm::uint32_constant(0),
-            ] {
-                values.push(ProgramValue::from_written_bool(
-                    OldMachineTerm::bool_cast_stored(
-                        MachineIntegerType::UInt8,
-                        crate::kernel::StoredConditionTerm::written_machine_comparison(
-                            format,
-                            CompareRelation::Equal,
-                            [
-                                crate::kernel::MachineOperandView::Old(&word),
-                                crate::kernel::MachineOperandView::Old(&zero),
-                            ],
-                        )
-                        .negated(),
-                    ),
+            for zero in [t::int32_literal(0), t::uint32_literal(0)] {
+                values.push(ProgramValue::of_stored_bool(
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
+                        format,
+                        CompareRelation::Equal,
+                        [
+                            crate::kernel::MachineOperandView::Shared(&word),
+                            crate::kernel::MachineOperandView::Shared(&zero),
+                        ],
+                    )
+                    .negated(),
                 ));
             }
         }
         for width in [MachineIntegerType::UInt8, MachineIntegerType::UInt32] {
-            values.push(ProgramValue::from_written_bool(
-                OldMachineTerm::bool_cast_stored(
-                    width,
-                    crate::kernel::StoredConditionTerm::variable(variable),
-                ),
-            ));
+            values.push(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+                width,
+                &crate::kernel::StoredConditionTerm::variable(variable),
+            )));
         }
         for value in values {
             let native = crate::kernel::AlgebraicValue::Program(value.clone());
-            let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value));
+            let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value));
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             assert_eq!(
                 carrier(shared_declaration_variable(&root)),
@@ -291,41 +275,40 @@ mod tests {
         for (ty, value) in [
             (
                 AlgebraicValueType::Program(ProgramType::Bool),
-                PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                    OldMachineTerm::bool_cast_stored(
-                        MachineIntegerType::UInt8,
-                        crate::kernel::StoredConditionTerm::variable(variable),
+                PureFunctionArgument::from(ProgramValue::of_stored_bool(
+                    crate::kernel::StoredConditionTerm::variable(variable),
+                )),
+            ),
+            (
+                AlgebraicValueType::application("Payload".into(), vec![]),
+                PureFunctionArgument::from(ProgramValue::Parameter(Box::new(algebraic.clone()))),
+            ),
+            (
+                AlgebraicValueType::Program(ProgramType::Float32),
+                PureFunctionArgument::from(crate::kernel::float32(variable)),
+            ),
+            (
+                AlgebraicValueType::Program(ProgramType::Float64),
+                PureFunctionArgument::from(crate::kernel::float64(variable)),
+            ),
+            (
+                AlgebraicValueType::Program(ProgramType::Int32),
+                PureFunctionArgument::from(crate::kernel::int32(
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        variable,
                     ),
                 )),
             ),
             (
-                AlgebraicValueType::Algebraic {
-                    name: "Payload".into(),
-                    arguments: vec![],
-                },
-                PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(algebraic.clone()))),
-            ),
-            (
-                AlgebraicValueType::Program(ProgramType::Float32),
-                PureFunctionArgument::Value(crate::kernel::float32(OldMachineTerm::var(variable))),
-            ),
-            (
-                AlgebraicValueType::Program(ProgramType::Float64),
-                PureFunctionArgument::Value(crate::kernel::float64(OldMachineTerm::var(variable))),
-            ),
-            (
-                AlgebraicValueType::Program(ProgramType::Int32),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(variable))),
-            ),
-            (
                 AlgebraicValueType::Program(ProgramType::UInt64),
-                PureFunctionArgument::Value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(variable)),
+                PureFunctionArgument::from(crate::kernel::test_terms::uint64_value(
+                    crate::kernel::test_terms::uint64_var(variable),
                 )),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt128),
-                PureFunctionArgument::Value(
+                PureFunctionArgument::from(
                     crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable),
                 ),
             ),
@@ -334,10 +317,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::Variable(variable).into()),
             ),
             (
-                AlgebraicValueType::Algebraic {
-                    name: "Payload".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("Payload".into(), vec![]),
                 PureFunctionArgument::algebraic(algebraic),
             ),
         ] {
@@ -348,13 +328,13 @@ mod tests {
             };
             let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
             let declaration = import.argument(&value);
-            let body = match &value {
-                PureFunctionArgument::Value(ProgramValue::Parameter(value)) => {
+            let body = match value.program_input() {
+                Some(ProgramValue::Parameter(value)) => {
                     import.argument(&PureFunctionArgument::algebraic((**value).clone()))
                 }
                 _ => declaration.clone(),
             };
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 if body.ty() == &KernelType::Bool {
                     KernelType::Program(ProgramType::Bool)
                 } else {
@@ -380,11 +360,10 @@ mod tests {
             )
             .unwrap();
             if let KernelType::Program(ty) = &matched.result_type {
-                let value = ProgramValue::from_bitvector_term(
-                    *ty,
-                    matched.export_machine(&mut Default::default()).unwrap(),
-                )
-                .unwrap();
+                let value = crate::kernel::ExecutionValue::Shared(matched.clone().into_term())
+                    .try_into_native()
+                    .expect("retained scalar match");
+                assert_eq!(value.program_type(), *ty);
                 let source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(*ty)]);
                 let state = ExecutionState::new()
                     .with_local("payload", ProgramValue::Parameter(Box::new(source)));
@@ -430,22 +409,28 @@ mod tests {
             panic!()
         };
         let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
-        let c = import.argument(&PureFunctionArgument::Value(crate::kernel::int32(
-            OldMachineTerm::var(id),
+        let c = import.argument(&PureFunctionArgument::from(crate::kernel::int32(
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                id,
+            ),
         )));
         let integer = import.integer(&IntegerTerm::Variable(id).into());
         let body = IntegerTerm::Add(
             IntegerTerm::Add(
                 IntegerTerm::Variable(id).into(),
-                IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(id))
-                    .unwrap()
-                    .into(),
+                IntegerTerm::from_machine(
+                    MachineIntegerType::Int32,
+                    (&crate::kernel::test_terms::int32_var(id)).into(),
+                )
+                .unwrap()
+                .into(),
             )
             .into(),
             IntegerTerm::Variable(Variable(991961)).into(),
         );
         let body = import.integer(&body.into());
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Integer,
             scrutinee,
             vec![(

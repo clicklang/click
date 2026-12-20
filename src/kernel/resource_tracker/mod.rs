@@ -60,14 +60,13 @@
 pub(in crate::kernel) mod cell_source;
 pub(in crate::kernel) mod step_effect;
 
-use crate::kernel::IntegerNode;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::memory_history::with_extended_dag_bridging;
 pub(crate) use crate::kernel::primitives::ProgramPoint;
 #[cfg(test)]
 use crate::kernel::primitives::program_point::ProgramPointId;
 use crate::kernel::primitives::program_point::{ExactPointKey, PathLink};
 use crate::kernel::primitives::*;
-use crate::kernel::{MachineCastSpelling, cast_term};
 
 /// A state point for a resource that does not live in memory: a borrowed
 /// handle to the whole execution state the kernel already holds there — the
@@ -84,12 +83,12 @@ use crate::kernel::{MachineCastSpelling, cast_term};
 /// name embeds; a whole state is neither interned nor ordered, so it could not
 /// serve there.
 #[derive(Clone, Copy)]
-pub(crate) struct StatePoint<'a> {
+pub struct StatePoint<'a> {
     state: &'a ExecutionState,
 }
 
 impl<'a> StatePoint<'a> {
-    pub(crate) fn at(state: &'a ExecutionState) -> Self {
+    pub fn at(state: &'a ExecutionState) -> Self {
         Self { state }
     }
 
@@ -121,7 +120,7 @@ impl std::fmt::Debug for StatePoint<'_> {
 /// are added as variants here and in [`OwnedResource`]; callers that only
 /// build and pass a resource do not change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TrackedResource<'a> {
+pub enum TrackedResource<'a> {
     /// One memory cell: this many bytes, starting at this address.
     ///
     /// The width is part of the resource because separation is a question
@@ -209,7 +208,7 @@ impl TrackedResource<'_> {
 
 /// [`TrackedResource`] owned, for the answers a diagnostic keeps past the question.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum OwnedResource {
+pub enum OwnedResource {
     Cell {
         pointer: Address,
         bytes: AccessExtent,
@@ -225,7 +224,7 @@ pub(crate) enum OwnedResource {
 }
 
 impl OwnedResource {
-    pub(crate) fn as_resource(&self) -> TrackedResource<'_> {
+    pub fn as_resource(&self) -> TrackedResource<'_> {
         match self {
             Self::Cell { pointer, bytes } => TrackedResource::Cell {
                 pointer,
@@ -257,9 +256,9 @@ pub(crate) struct LastSame {
 
 /// What happened at the point a walk stopped at, and why it stopped there.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Stop {
-    pub(crate) change: Change,
-    pub(crate) reason: StopReason,
+pub struct Stop {
+    pub change: Change,
+    pub reason: StopReason,
 }
 
 impl Stop {
@@ -305,7 +304,7 @@ impl Stop {
 /// The state-changing step recorded at a program point, in the tracker's
 /// terms rather than the DAG's.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Change {
+pub enum Change {
     /// One address was assigned.
     Store { pointer: Address },
     /// A compact range of cell values was recorded. The edge does not
@@ -418,7 +417,7 @@ impl Change {
 
 /// Why a walk stopped where it did.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum StopReason {
+pub enum StopReason {
     /// The step acted on this resource itself: the store wrote this cell, the
     /// allocation created this object, the lifetime end retired it.
     Affected,
@@ -442,7 +441,7 @@ pub(crate) enum StopReason {
 /// The check that would have had to succeed for the walk to carry the
 /// resource across the step — and so, what a repair has to establish.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SeparationCheck {
+pub enum SeparationCheck {
     /// The written address had to be proven to address a different object,
     /// or a different offset in the same one.
     PointerDistinctness,
@@ -468,7 +467,7 @@ pub(crate) enum SeparationCheck {
 /// resource whose versions are values in two saved states: no recorded edge
 /// carries the change, so there is no point to name.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Sameness {
+pub enum Sameness {
     Same,
     /// A step between the two points wrote the resource.
     Changed {
@@ -485,7 +484,7 @@ pub(crate) enum Sameness {
 
 impl Sameness {
     /// The step that broke the chain, for the two answers that have one.
-    pub(crate) fn blocking_step(&self) -> Option<(Option<&ProgramPoint>, &Stop)> {
+    pub fn blocking_step(&self) -> Option<(Option<&ProgramPoint>, &Stop)> {
         match self {
             Self::Same => None,
             Self::Changed { at, by } => Some((at.as_ref(), by)),
@@ -501,26 +500,26 @@ const MAX_REPORTED_STEPS: usize = 64;
 /// refusal may say: the resource, the answer, and how many recorded steps
 /// the tracker crossed after the blocking one. Never the memory itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Explanation {
-    pub(crate) resource: OwnedResource,
+pub struct Explanation {
+    pub resource: OwnedResource,
     /// The point the question was asked at, for a resource that has one.
     /// Absent for the kinds whose points are saved states: a state is neither
     /// interned nor ordered, so it cannot be one of these.
     pub(crate) here: Option<ProgramPoint>,
     /// The other point, when the question had one.
     pub(crate) there: Option<ProgramPoint>,
-    pub(crate) outcome: Sameness,
+    pub outcome: Sameness,
     /// Recorded steps between the blocking step and `here`, capped at
     /// [`MAX_REPORTED_STEPS`]. The tracker crossed all of them, so a
     /// renderer may say they do not touch the resource.
-    pub(crate) crossed_after: usize,
+    pub crossed_after: usize,
 }
 
 impl Explanation {
     /// True when `there` is the earlier of the two points, which is the one a
     /// refusal says the resource may have changed *since*. False when the
     /// question had a single point, or when the two are not comparable.
-    pub(crate) fn there_is_earlier(&self) -> bool {
+    pub fn there_is_earlier(&self) -> bool {
         match (&self.here, &self.there) {
             (Some(here), Some(there)) => here.is_later_than(there),
             _ => false,
@@ -856,7 +855,7 @@ fn replacing_change(
 }
 
 /// [`same_at_states`], with the bounded context a refusal prints.
-pub(crate) fn explain_at_states(
+pub fn explain_at_states(
     resource: TrackedResource<'_>,
     here: StatePoint<'_>,
     there: StatePoint<'_>,
@@ -909,7 +908,7 @@ fn version_at_state(resource: TrackedResource<'_>, point: StatePoint<'_>) -> Opt
 
 /// [`same`], with the bounded context a refusal prints.
 #[track_caller]
-pub(crate) fn explain(
+pub fn explain(
     resource: TrackedResource<'_>,
     here: &ProgramPoint,
     there: &ProgramPoint,
@@ -923,7 +922,7 @@ pub(crate) fn explain(
 /// A resource nothing has touched since the beginning of the history
 /// answers [`Sameness::Same`].
 #[track_caller]
-pub(crate) fn explain_last_same(resource: TrackedResource<'_>, here: &ProgramPoint) -> Explanation {
+pub fn explain_last_same(resource: TrackedResource<'_>, here: &ProgramPoint) -> Explanation {
     let outcome = match last_same(resource, here) {
         Some(last) => match last.stopped_by.reason {
             StopReason::HistoryEnds => Sameness::Same,
@@ -1023,9 +1022,9 @@ thread_local! {
 /// One read of a resource by a term: which resource, and the program point
 /// the term reads it at.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ResourceRead {
-    pub(crate) resource: OwnedResource,
-    pub(crate) point: ProgramPoint,
+pub struct ResourceRead {
+    pub resource: OwnedResource,
+    pub point: ProgramPoint,
 }
 
 /// The resources a proposition reads, in traversal order.
@@ -1033,7 +1032,7 @@ pub(crate) struct ResourceRead {
 /// This is a diagnostic-only traversal of the shapes a memory-reading fact
 /// takes. A shape it does not know contributes no read, so a refusal built on
 /// it simply has nothing to say — it never says something false.
-pub(crate) fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
+pub fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
     let mut reads = Vec::new();
     collect_proposition_reads(fact, &mut reads);
     reads
@@ -1067,16 +1066,24 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
         Term::Condition(condition) => {
             collect_condition_operand_reads(condition.producer_view(), reads)
         }
-        Term::Bitvector32(term) => collect_bitvector_reads(term.old_form(), reads),
-        Term::Integer(term) => collect_integer_term_reads(term.old_form(), reads),
+        Term::Bitvector32(term) => collect_operand_reads(term.operand_view(), reads),
+        Term::Integer(term) => match term.root() {
+            Some(root) => collect_integer_reads(&SharedIntegerTerm::from_root(root.clone()), reads),
+            None => collect_integer_term_reads(term.old_form(), reads),
+        },
         Term::PointerOffset(offset) => {
             collect_shared_offset_reads(offset.root(), reads);
         }
         Term::Algebraic(term) => {
-            term.old_form()
-                .for_each_machine_operand(|term| collect_operand_reads(term, reads));
+            let operand = |root: &crate::kernel::KernelTerm| {
+                collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
+            };
+            match term.root() {
+                Some(root) => root.for_each_algebraic_operand_root(operand),
+                None => term.old_form().for_each_machine_operand(operand),
+            }
         }
-        Term::ProgramValue(value) => collect_value_reads(value.old_form(), reads),
+        Term::ProgramValue(value) => collect_retained_value_reads(value.retained(), reads),
         _ => {}
     }
 }
@@ -1087,7 +1094,7 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
 /// Both sides must read the same resources in the same order; a pair that
 /// differs in anything else is a different proposition, not another version
 /// of this one.
-pub(crate) fn version_mismatch(
+pub fn version_mismatch(
     left: &Proposition,
     right: &Proposition,
 ) -> Option<(OwnedResource, ProgramPoint, ProgramPoint)> {
@@ -1113,13 +1120,13 @@ pub(crate) fn version_mismatch(
 /// Whether a proposition reads any resource at all. A fact that reads none
 /// has no version to differ about, which is what lets a diagnostic rule out
 /// this whole class before looking at anything else.
-pub(crate) fn reads_any_resource(fact: &Proposition) -> bool {
+pub fn reads_any_resource(fact: &Proposition) -> bool {
     !reads_of_proposition(fact).is_empty()
 }
 
 /// The resource one proposition reads at two different program points — the
 /// shape an equation between a term and its own earlier value takes.
-pub(crate) fn internal_version_mismatch(
+pub fn internal_version_mismatch(
     fact: &Proposition,
 ) -> Option<(OwnedResource, ProgramPoint, ProgramPoint)> {
     let reads = reads_of_proposition(fact);
@@ -1186,13 +1193,15 @@ fn collect_condition_operand_reads(
             for operand in &operands {
                 collect_integer_reads(operand, reads);
             }
-        } else if let Some(sides) = leaf.written_algebraic_equality() {
+        } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
-                side.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+                side.for_each_algebraic_operand_root(|root| {
+                    collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
+                });
             }
-        } else if let Some(predicate) = leaf.float_predicate() {
-            for operand in predicate.operands() {
-                collect_bitvector_reads(operand.written_operand().expect("float operand"), reads);
+        } else if let Some(operands) = leaf.float_operand_roots() {
+            for root in operands {
+                collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads);
             }
         }
     });
@@ -1264,14 +1273,21 @@ fn collect_operand_reads(
     let mut pending = vec![root];
     let mut seen = std::collections::HashSet::new();
     while let Some(view) = pending.pop() {
-        if let V::Shared(node) = view {
+        {
+            let V::Shared(node) = view;
             if !seen.insert(node.id()) {
                 continue;
             }
             crate::instrumentation::record_deterministic_work(1);
         }
-        if let Some(leaf) = view.read_source() {
-            collect_bitvector_reads(&leaf, reads);
+        if let V::Shared(node) = view
+            && let Some(parts) = node.float_read_parts()
+        {
+            push_scalar_read(crate::kernel::eval::read_observation_at(parts), reads);
+        } else if view.has_read_source() {
+            if let Some(read) = crate::kernel::eval::scalar_read_observation(view) {
+                push_scalar_read(read, reads);
+            }
         } else if let Some((condition, arms)) = view.conditional_view() {
             collect_condition_operand_reads(condition, reads);
             pending.extend(arms.into_iter().rev());
@@ -1296,12 +1312,42 @@ fn collect_operand_reads(
     }
 }
 
+/// Match the written program-value policy. Pointer words contribute their
+/// numeric read, ordinary pointers their address. A logical Bool stored as
+/// a byte cast is opaque here, unlike a proposition's condition.
+fn collect_retained_value_reads(
+    value: &crate::kernel::RetainedProgramValue,
+    reads: &mut Vec<ResourceRead>,
+) {
+    use crate::kernel::{KernelType, MachineOperandView};
+    if let Some((numeric, _)) = value.written_pointer_integer_parts() {
+        collect_retained_value_reads(numeric, reads);
+    } else if let Some(native) = value.stored_native_value() {
+        collect_value_reads(native, reads);
+    } else {
+        let root = value.root().expect("stored program producer");
+        if let Some(producer) = root.written_scalar_slot() {
+            collect_retained_value_reads(producer, reads);
+        } else if let Some(argument) = root.written_argument() {
+            collect_argument_reads(argument, reads);
+        } else if let Some(pointer) = root.pointer_payload() {
+            let address = &pointer.node().address;
+            collect_address_base_reads(address.atom(), reads);
+            collect_shared_offset_reads(address.offset(), reads);
+        } else if matches!(root.ty(), KernelType::Program(_)) {
+            collect_operand_reads(MachineOperandView::Shared(root), reads);
+        }
+    }
+}
+
 fn collect_value_reads(value: &ProgramValue, reads: &mut Vec<ResourceRead>) {
     match value {
         ProgramValue::Pointer(pointer) => collect_pointer_reads(pointer.address(), reads),
         _ => {
-            if let Some(term) = crate::kernel::spec::program_value_bitvector_term(value) {
-                collect_bitvector_reads(&term, reads);
+            if let Some(operand) =
+                crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+            {
+                collect_operand_reads(operand, reads);
             }
         }
     }
@@ -1320,46 +1366,105 @@ fn collect_shared_integer_reads(
     reads: &mut Vec<ResourceRead>,
     seen: &mut std::collections::BTreeSet<u64>,
 ) {
-    if !seen.insert(term.id()) {
-        return;
+    use crate::kernel::primitives::structure::{
+        BindingStack, Head, Operation, Slot, Step, Visits, WalkError, WalkResult,
+    };
+    use crate::kernel::{KernelTerm, KernelType, MachineOperandView};
+    struct Reads<'a> {
+        reads: &'a mut Vec<ResourceRead>,
+        seen: &'a mut std::collections::BTreeSet<u64>,
     }
-    crate::instrumentation::record_deterministic_work(1);
-    match term.node() {
-        IntegerNode::Machine(machine) => collect_operand_reads(machine.operand_view(), reads),
-        IntegerNode::Negate(inner) => collect_shared_integer_reads(&inner, reads, seen),
-        IntegerNode::Binary(_, left, right) => {
-            collect_shared_integer_reads(&left, reads, seen);
-            collect_shared_integer_reads(&right, reads, seen);
+    impl Operation for Reads<'_> {
+        type Value = ();
+        fn visits(&self) -> Visits {
+            Visits::Intrinsic
         }
-        IntegerNode::Application(application) => {
-            for argument in application.arguments() {
-                match argument {
-                    PureFunctionArgument::Integer(term) => {
-                        collect_shared_integer_reads(term, reads, seen)
+        fn checkpoint(&mut self, _: usize) -> WalkResult<()> {
+            if crate::instrumentation::checked_collection_exhausted() {
+                Err(WalkError::Work)
+            } else {
+                Ok(())
+            }
+        }
+        fn input(&mut self, parent: &KernelTerm, slot: Slot<'_>) -> WalkResult<Option<()>> {
+            // A fixed-arity operator is charged once per distinct root.
+            // Calls can have arbitrarily many repeated arguments, so also
+            // charge their slots, including hits in the local memo.
+            if matches!(parent.node().layer().head, Head::Call(_)) {
+                crate::instrumentation::record_deterministic_work(1);
+                self.checkpoint(0)?;
+            }
+            // Resource diagnostics select the seed and body of an Integer
+            // fold. Endpoints and matches keep their existing opaque policy.
+            Ok(
+                (slot.index < 2 && matches!(parent.node().layer().head, Head::Fold(_)))
+                    .then_some(()),
+            )
+        }
+        fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<()>> {
+            crate::instrumentation::record_deterministic_work(1);
+            self.checkpoint(0)?;
+            let reads = &mut *self.reads;
+            let layer = term.node().layer();
+            if let Some(producer) = term.written_scalar_slot() {
+                collect_retained_value_reads(producer, reads);
+            } else if let Some(written) = term.written_argument() {
+                collect_argument_reads(written, reads);
+            } else if let Head::Array(point) = layer.head {
+                if let (Some(point), Some(value)) = (point, layer.children[0].pointer_payload()) {
+                    push_read(
+                        reads,
+                        OwnedResource::Block(value.node().address.atom().clone()),
+                        point.clone(),
+                    );
+                }
+            } else if let Some(pointer) = term.pointer_payload() {
+                let address = &pointer.node().address;
+                collect_address_base_reads(address.atom(), reads);
+                collect_shared_offset_reads(address.offset(), reads);
+            } else {
+                match term.ty() {
+                    KernelType::Integer => {
+                        if !self.seen.insert(term.id()) {
+                            return Ok(Step::Done(()));
+                        }
+                        match layer.head {
+                            Head::Observe(_) => {
+                                let machine = term
+                                    .exact_shared_integer_observation()
+                                    .ok_or(WalkError::Opaque)?;
+                                collect_operand_reads(machine.operand_view(), reads);
+                            }
+                            Head::Match(_) | Head::Atom | Head::Variable(_) => {}
+                            _ => return Ok(Step::Descend),
+                        }
                     }
-                    _ => collect_argument_reads(argument, reads),
+                    KernelType::Bool => {
+                        collect_condition_operand_reads(BooleanOperandView::Shared(term), reads)
+                    }
+                    KernelType::Algebraic(_) => term.for_each_algebraic_operand_root(|root| {
+                        collect_operand_reads(MachineOperandView::Shared(root), reads)
+                    }),
+                    KernelType::Program(ty) if ty.is_pointer() => {
+                        return Ok(Step::Descend);
+                    }
+                    KernelType::Program(_) => {
+                        collect_operand_reads(MachineOperandView::Shared(term), reads)
+                    }
+                    _ => return Ok(Step::Descend),
                 }
             }
+            Ok(Step::Done(()))
         }
-        IntegerNode::Fold(fold) => {
-            if let Ok(parts) = fold.integer_parts() {
-                collect_shared_integer_reads(&parts.initial, reads, seen);
-                collect_shared_integer_reads(&parts.body, reads, seen);
-            }
+        fn finish(&mut self, _: &KernelTerm, _: &BindingStack, _: Vec<()>) -> WalkResult<()> {
+            Ok(())
         }
-        IntegerNode::If {
-            guard,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_reads(
-                crate::kernel::BooleanOperandView::Shared(guard),
-                reads,
-            );
-            collect_shared_integer_reads(&then_term, reads, seen);
-            collect_shared_integer_reads(&else_term, reads, seen);
-        }
-        IntegerNode::Constant(_) | IntegerNode::Variable(_) | IntegerNode::Match(_) => {}
+    }
+    if let Err(err) = term.root().fold_scoped(&mut Reads { reads, seen }) {
+        assert!(
+            crate::instrumentation::checked_collection_exhausted(),
+            "unsupported read input: {err:?}"
+        );
     }
 }
 
@@ -1379,12 +1484,14 @@ fn collect_integer_node_reads(
             collect_shared_integer_reads(right, reads, seen);
         }
         IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
+            use crate::kernel::primitives::ApplicationArgumentView as Input;
+            for argument in application.argument_views() {
                 match argument {
-                    PureFunctionArgument::Integer(term) => {
+                    Input::Descriptor(PureFunctionArgument::Integer(term)) => {
                         collect_shared_integer_reads(term, reads, seen)
                     }
-                    _ => collect_argument_reads(argument, reads),
+                    Input::Descriptor(value) => collect_argument_reads(value, reads),
+                    Input::Scalar(value) => collect_retained_value_reads(value, reads),
                 }
             }
         }
@@ -1425,66 +1532,34 @@ fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<Resou
         }
         PureFunctionArgument::Integer(term) => collect_integer_reads(term, reads),
         PureFunctionArgument::Algebraic(term) => {
-            term.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+            term.for_each_machine_operand(|root| {
+                collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
+            });
         }
-        PureFunctionArgument::Value(value) => collect_value_reads(value, reads),
-        PureFunctionArgument::SharedMachine(value) => {
+        crate::kernel::program_argument!(value) => collect_value_reads(value, reads),
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             collect_operand_reads(value.operand_view(), reads)
         }
     }
 }
 
-fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>) {
-    match term {
-        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::RetainedVariable(_) => {
-            if let Some(read) = crate::kernel::eval::scalar_read_observation(
-                crate::kernel::MachineOperandView::Old(term),
-            ) {
-                let at = read.origin.unwrap_or(read.point);
-                let point = at
-                    .point_for_read(&read.pointer, read.kind)
-                    .unwrap_or_else(|| at.for_exact_read());
-                push_read(
-                    reads,
-                    OwnedResource::Cell {
-                        pointer: read.pointer,
-                        bytes: read.bytes.into(),
-                    },
-                    point,
-                );
-            }
-        }
-        crate::kernel::binary_bitvector32_term!(left, right) => {
-            collect_bitvector_reads(left, reads);
-            collect_bitvector_reads(right, reads);
-        }
-        OldMachineTerm::RetainedUnary(unary) if unary.parts().0.format().bits() == 32 => {
-            collect_bitvector_reads(unary.written_child(), reads)
-        }
-        cast_term!(Int64From32, inner)
-        | OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: inner,
-            ..
-        }
-        | cast_term!(UInt64From32, inner)
-        | cast_term!(UInt32From64, inner)
-        | cast_term!(Int64FromUInt32, inner)
-        | cast_term!(UInt64FromInt32, inner)
-        | cast_term!(UInt64FromInt64, inner) => collect_bitvector_reads(inner, reads),
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_reads(condition.producer_view(), reads);
-            collect_bitvector_reads(then_term, reads);
-            collect_bitvector_reads(else_term, reads);
-        }
-        // Every other shape either reads no memory or reaches it only
-        // through a form this bounded traversal does not enter.
-        _ => {}
-    }
+/// The cell a read leaf observes, at the point it reads.
+fn push_scalar_read(
+    read: crate::kernel::eval::ScalarReadObservation,
+    reads: &mut Vec<ResourceRead>,
+) {
+    let at = read.origin.unwrap_or(read.point);
+    let point = at
+        .point_for_read(&read.pointer, read.kind)
+        .unwrap_or_else(|| at.for_exact_read());
+    push_read(
+        reads,
+        OwnedResource::Cell {
+            pointer: read.pointer,
+            bytes: read.bytes.into(),
+        },
+        point,
+    );
 }
 
 #[cfg(test)]

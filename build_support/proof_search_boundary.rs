@@ -1,15 +1,30 @@
 //! Exact migration inventory for proof-operation dependencies on discovery.
 //! This is a source boundary, not a Rust complexity proof. Candidate-state
 //! access and inline loops still require the operation audit.
+use super::test_only;
 use std::collections::BTreeMap;
 use syn::visit::Visit;
 
 pub const MANIFEST: &str = include_str!("proof_search_edges.tsv");
 const NORMALIZE_EXPANSION_MANIFEST: &str = include_str!("normalize_expansion_edges.tsv");
 pub const OWNERSHIP_FALLBACK_MANIFEST: &str = include_str!("ownership_fallback_edges.tsv");
-pub const DRIVER_METHODS: &str = include_str!("proof_driver_methods.txt");
+const DRIVER_METHODS: &str = include_str!("proof_driver_methods.txt");
 pub const OWNERSHIP_FALLBACK_TARGETS: &str = include_str!("ownership_fallback_targets.txt");
 pub const TARGETS: &str = include_str!("proof_search_targets.txt");
+
+/// Keep the retired schedulers out of proof operations without
+/// authorizing their reintroduction on ProofDriver.
+pub fn is_driver_method(name: &str) -> bool {
+    DRIVER_METHODS.lines().any(|method| method == name)
+        || matches!(
+            name,
+            "apply_execution_steps_within"
+                | "apply_execution_if_within"
+                | "apply_execution_branch_within"
+                | "apply_focused_expanded_execution_arm"
+                | "apply_expanded_execution_if"
+        )
+}
 
 fn is_normalize_expansion_target(target: &str) -> bool {
     matches!(
@@ -22,14 +37,6 @@ fn is_normalize_expansion_target(target: &str) -> bool {
             | "apply_normalize_using"
             | "try_normalize_after_arithmetic_bounds"
     )
-}
-
-fn test_only(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("test")
-            || (a.path().is_ident("cfg")
-                && matches!(&a.meta, syn::Meta::List(m) if m.tokens.to_string() == "test"))
-    })
 }
 
 #[derive(Default)]
@@ -97,7 +104,7 @@ impl<'ast> Visit<'ast> for Inventory {
                 .push(format!("unclassified ProofDriver entry point: {name}"));
         }
         if matches!(self.owner.as_str(), "Proof" | "ProofScope" | "ProofObject")
-            && DRIVER_METHODS.lines().any(|n| n == name)
+            && is_driver_method(&name)
         {
             self.errors.push(format!(
                 "driver method must not return to {}: {name}",
@@ -275,8 +282,7 @@ pub fn inventory(path: &str, file: &syn::File) -> BTreeMap<String, usize> {
                     | "certified_transitions_from_execution"
                     | "capture_resource_field_initializer"
                     | "surface_branch_path_for_outcome"
-                    | "symbolic_segment_covers_index"
-                    | "symbolic_segment_covers_range"
+                    | "symbolic_segment_covers"
             ) {
                 "operation"
             } else if matches!(

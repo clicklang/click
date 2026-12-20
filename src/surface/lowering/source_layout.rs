@@ -301,55 +301,15 @@ pub(in crate::surface) enum SourceStatementKind {
     },
 }
 
-/// The operands `expression` evaluates, in evaluation order, each marked
-/// with whether its value is read (`false` for a place whose address is
-/// taken).
-fn expression_operands(expression: &ProgramExpression) -> Vec<(&ProgramExpression, bool)> {
-    match expression {
-        ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
-            vec![(pointer, true)]
-        }
-        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) => {
-            vec![(place, false)]
-        }
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression) => vec![(expression, true)],
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            fields.iter().map(|field| (field, true)).collect()
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => vec![(pointer, true)],
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => vec![
-            (condition.as_ref(), true),
-            (then_branch.as_ref(), true),
-            (else_branch.as_ref(), true),
-        ],
-        crate::kernel::binary_c_expression!(a, b)
-        | ProgramExpression::SliceFromRawParts { data: a, count: b } => {
-            vec![(a.as_ref(), true), (b.as_ref(), true)]
-        }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => Vec::new(),
-    }
+fn for_each_operand<'a>(
+    expression: &'a ProgramExpression,
+    mut visit: impl FnMut(&'a ProgramExpression, bool),
+) {
+    let value = !matches!(
+        expression,
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(..)
+    );
+    crate::kernel::program_expression::for_each_child(expression, |child| visit(child, value));
 }
 
 // Inspect only expressions owned by this statement, never descendant bodies.
@@ -369,7 +329,7 @@ fn expression_reads(expression: &ProgramExpression) -> bool {
         {
             return true;
         }
-        pending.extend(expression_operands(expression));
+        for_each_operand(expression, |child, value| pending.push((child, value)));
     }
     false
 }
@@ -399,12 +359,12 @@ fn volatile_load_types<'e>(
                 continue;
             }
             pending.push((expression, value, true));
-            pending.extend(
-                expression_operands(expression)
-                    .into_iter()
-                    .rev()
-                    .map(|(operand, value)| (operand, value, false)),
-            );
+            let first = pending.len();
+            for_each_operand(expression, |child, value| {
+                pending.push((child, value, false))
+            });
+            // Pop this node's operands in evaluation order.
+            pending[first..].reverse();
         }
     }
     types
@@ -654,6 +614,75 @@ fn finish_loop_phase_regions(data: &mut SourceExecutionLayoutData) {
     }
 }
 
+/// Redirect an arm's final statement to the enclosing continuation and
+/// record the region it exits. Nested arms that end at this same point
+/// must also exit the enclosing region.
+fn redirect_control_successor(
+    layout: &mut SourceExecutionLayoutData,
+    last_statement_index: usize,
+    exited_if_index: usize,
+    continuation_node: usize,
+) {
+    // A statement already redirected for this `if` was redirected,
+    // with everything it ends, by an earlier visit: an arm can be
+    // reached again through each nested `if` it closes, and
+    // revisiting it doubled the walk at every level of nesting.
+    if layout
+        .exited_branch_regions
+        .get(&last_statement_index)
+        .is_some_and(|exited| exited.contains(&exited_if_index))
+    {
+        return;
+    }
+    let Some(region) = layout.statements.get_mut(&last_statement_index) else {
+        return;
+    };
+    region.continuation_node = continuation_node;
+    let try_lasts = if let SourceStatementKind::Try {
+        after_try_statement_index,
+        try_last_statement_index,
+        handler_last_statement_index,
+        ..
+    } = &mut region.kind
+    {
+        *after_try_statement_index = continuation_node;
+        Some([*try_last_statement_index, *handler_last_statement_index])
+    } else {
+        None
+    };
+    layout
+        .exited_branch_regions
+        .entry(last_statement_index)
+        .or_default()
+        .push(exited_if_index);
+    layout
+        .arm_lasts_by_exited_region
+        .entry(exited_if_index)
+        .or_default()
+        .push(last_statement_index);
+    if let Some(lasts) = try_lasts {
+        for last in lasts {
+            redirect_control_successor(layout, last, exited_if_index, continuation_node);
+        }
+    } else if matches!(
+        region.kind,
+        SourceStatementKind::If { .. } | SourceStatementKind::Switch
+    ) {
+        // In statement order, each statement once: what the scan of
+        // every statement's list returned.
+        let mut arm_lasts: Vec<usize> = layout
+            .arm_lasts_by_exited_region
+            .get(&last_statement_index)
+            .cloned()
+            .unwrap_or_default();
+        arm_lasts.sort_unstable();
+        arm_lasts.dedup();
+        for arm_last in arm_lasts {
+            redirect_control_successor(layout, arm_last, exited_if_index, continuation_node);
+        }
+    }
+}
+
 impl SourceExecutionLayout {
     /// A refusal's note for a `call(function, j)` that names none of
     /// `regions` when some of them call an instance of `function` at type
@@ -755,74 +784,6 @@ impl SourceExecutionLayout {
             ..Default::default()
         };
         let mut next_statement_index = 0;
-
-        fn redirect_control_successor(
-            layout: &mut SourceExecutionLayoutData,
-            last_statement_index: usize,
-            exited_if_index: usize,
-            continuation_node: usize,
-        ) {
-            // A statement already redirected for this `if` was redirected,
-            // with everything it ends, by an earlier visit: an arm can be
-            // reached again through each nested `if` it closes, and
-            // revisiting it doubled the walk at every level of nesting.
-            if layout
-                .exited_branch_regions
-                .get(&last_statement_index)
-                .is_some_and(|exited| exited.contains(&exited_if_index))
-            {
-                return;
-            }
-            let Some(region) = layout.statements.get_mut(&last_statement_index) else {
-                return;
-            };
-            region.continuation_node = continuation_node;
-            let try_lasts = if let SourceStatementKind::Try {
-                after_try_statement_index,
-                try_last_statement_index,
-                handler_last_statement_index,
-                ..
-            } = &mut region.kind
-            {
-                *after_try_statement_index = continuation_node;
-                Some([*try_last_statement_index, *handler_last_statement_index])
-            } else {
-                None
-            };
-            layout
-                .exited_branch_regions
-                .entry(last_statement_index)
-                .or_default()
-                .push(exited_if_index);
-            layout
-                .arm_lasts_by_exited_region
-                .entry(exited_if_index)
-                .or_default()
-                .push(last_statement_index);
-            if let Some(lasts) = try_lasts {
-                for last in lasts {
-                    redirect_control_successor(layout, last, exited_if_index, continuation_node);
-                }
-            } else if let SourceStatementKind::If { .. } = region.kind {
-                // In statement order, each statement once: what the scan of
-                // every statement's list returned.
-                let mut arm_lasts: Vec<usize> = layout
-                    .arm_lasts_by_exited_region
-                    .get(&last_statement_index)
-                    .cloned()
-                    .unwrap_or_default();
-                arm_lasts.sort_unstable();
-                arm_lasts.dedup();
-                for arm_last in arm_lasts {
-                    redirect_control_successor(
-                        layout,
-                        arm_last,
-                        exited_if_index,
-                        continuation_node,
-                    );
-                }
-            }
-        }
 
         fn last_non_skip(statement: &ProgramStatement) -> Option<&ProgramStatement> {
             match statement {
@@ -1657,347 +1618,222 @@ impl SourceExecutionLayout {
             Some(site)
         }
 
-        /// Visits one subtree and returns the pre-order index of its last
-        /// top-level statement, so an enclosing `if` can redirect its arms'
-        /// control successors past the sibling arm to its own continuation.
-        /// `enclosing` is the site of the nearest enclosing statement.
-        fn visit(
-            statement: &syntax::CStatement,
-            next_statement_index: &mut usize,
-            next_loop_index: &mut usize,
-            layout: &mut SourceExecutionLayoutData,
-            enclosing: Option<&Site>,
-        ) -> usize {
-            match statement {
-                // A labeled statement is laid out as its body; the natural
-                // cycle layout below visits its labels' bodies itself.
-                syntax::CStatement::Label {
-                    statement: body, ..
-                } => visit(
-                    body,
-                    next_statement_index,
-                    next_loop_index,
-                    layout,
-                    enclosing,
-                ),
-                syntax::CStatement::Seq(first, second) => {
-                    visit(
-                        first,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        enclosing,
-                    );
-                    visit(
-                        second,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        enclosing,
-                    )
-                }
-                syntax::CStatement::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                } => {
-                    let statement_index = *next_statement_index;
-                    let own = record_site(layout, statement_index, statement, enclosing);
-                    *next_statement_index += 1;
-                    let then_statement_index = *next_statement_index;
-                    let then_last = visit(
-                        then_branch,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        own.as_ref(),
-                    );
-                    let else_statement_index = *next_statement_index;
-                    let else_last = visit(
-                        else_branch,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        own.as_ref(),
-                    );
-                    let continuation_node = *next_statement_index;
-                    layout.statements.insert(
-                        statement_index,
-                        SourceStatementRegion {
-                            continuation_node,
-                            kind: SourceStatementKind::If {
-                                then_statement_index,
-                                else_statement_index,
-                            },
-                        },
-                    );
-                    // Completing either arm's last statement completes this
-                    // `if` region and continues at this `if`'s continuation,
-                    // not at the next pre-order statement (the sibling arm).
-                    redirect_control_successor(
-                        layout,
-                        then_last,
-                        statement_index,
-                        continuation_node,
-                    );
-                    redirect_control_successor(
-                        layout,
-                        else_last,
-                        statement_index,
-                        continuation_node,
-                    );
-                    statement_index
-                }
-                syntax::CStatement::While { test, body, .. }
-                | syntax::CStatement::DoWhile { test, body, .. } => {
-                    let statement_index = *next_statement_index;
-                    let own = record_site(layout, statement_index, statement, enclosing);
-                    let loop_index = *next_loop_index;
-                    if let Some(path) = own.as_ref().and_then(|site| site.source_path()) {
-                        layout.loop_paths.insert(loop_index, path.to_vec());
-                    }
-                    *next_statement_index += 1;
-                    *next_loop_index += 1;
-                    layout.loop_bodies.insert(loop_index, *next_statement_index);
-                    let post_test = matches!(statement, syntax::CStatement::DoWhile { .. });
-                    if test.is_none() {
-                        layout.loop_test_phases.insert(
-                            loop_index,
-                            (
-                                if post_test {
-                                    crate::kernel::LoopTestPosition::AfterBody
-                                } else {
-                                    crate::kernel::LoopTestPosition::BeforeBody
-                                },
-                                usize::MAX,
-                                usize::MAX,
-                            ),
-                        );
-                    }
-                    if !post_test && let Some(test) = test {
-                        visit(
-                            test,
-                            next_statement_index,
-                            next_loop_index,
-                            layout,
-                            own.as_ref(),
-                        );
-                    }
-                    visit(
-                        body,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        own.as_ref(),
-                    );
-                    if post_test && let Some(test) = test {
-                        layout
-                            .loop_updates
-                            .insert(loop_index, *next_statement_index);
-                        visit(
-                            test,
-                            next_statement_index,
-                            next_loop_index,
-                            layout,
-                            own.as_ref(),
-                        );
-                    }
-                    if let Some((_, _, end)) = layout.loop_test_phases.get_mut(&loop_index) {
-                        *end = *next_statement_index;
-                    }
-                    layout.statements.insert(
-                        statement_index,
-                        SourceStatementRegion {
-                            continuation_node: *next_statement_index,
-                            kind: SourceStatementKind::Loop { loop_index },
-                        },
-                    );
-                    statement_index
-                }
-                syntax::CStatement::For {
-                    test,
-                    initializer,
-                    body,
-                    step,
-                    ..
-                } => {
-                    let for_site = statement.site().and_then(syntax::CSite::get).or(enclosing);
-                    visit(
-                        initializer,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        for_site,
-                    );
-                    let statement_index = *next_statement_index;
-                    let own = record_site(layout, statement_index, statement, enclosing);
-                    let loop_index = *next_loop_index;
-                    if let Some(path) = own.as_ref().and_then(|site| site.source_path()) {
-                        layout.loop_paths.insert(loop_index, path.to_vec());
-                    }
-                    *next_statement_index += 1;
-                    *next_loop_index += 1;
-                    layout.loop_bodies.insert(loop_index, *next_statement_index);
-                    if test.is_none() {
-                        layout.loop_test_phases.insert(
-                            loop_index,
-                            (
-                                crate::kernel::LoopTestPosition::BeforeBody,
-                                usize::MAX,
-                                usize::MAX,
-                            ),
-                        );
-                    }
-                    if let Some(test) = test {
-                        visit(
-                            test,
-                            next_statement_index,
-                            next_loop_index,
-                            layout,
-                            own.as_ref(),
-                        );
-                    }
-                    visit(
-                        body,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        own.as_ref(),
-                    );
-                    layout
-                        .loop_updates
-                        .insert(loop_index, *next_statement_index);
-                    visit(
-                        step,
-                        next_statement_index,
-                        next_loop_index,
-                        layout,
-                        own.as_ref(),
-                    );
-                    if let Some((_, _, end)) = layout.loop_test_phases.get_mut(&loop_index) {
-                        *end = *next_statement_index;
-                    }
-                    layout.statements.insert(
-                        statement_index,
-                        SourceStatementRegion {
-                            continuation_node: *next_statement_index,
-                            kind: SourceStatementKind::Loop { loop_index },
-                        },
-                    );
-                    statement_index
-                }
-                syntax::CStatement::Switch { cases, .. } => {
-                    let header = *next_statement_index;
-                    let site = record_site(layout, header, statement, enclosing);
-                    *next_statement_index += 1;
-                    let mut entries = Vec::with_capacity(cases.len());
-                    let mut last = None;
-                    for case in cases {
-                        entries.push(*next_statement_index);
-                        last = Some(visit(
-                            case.body(),
-                            next_statement_index,
-                            next_loop_index,
-                            layout,
-                            site.as_ref(),
-                        ));
-                    }
-                    if let Some(last) = last {
-                        redirect_control_successor(layout, last, header, *next_statement_index);
-                    }
-                    layout.switch_cases.insert(header, entries);
-                    layout.statements.insert(
-                        header,
-                        SourceStatementRegion {
-                            continuation_node: *next_statement_index,
-                            kind: SourceStatementKind::Switch,
-                        },
-                    );
-                    header
-                }
-                _ => {
-                    let statement_index = *next_statement_index;
-                    record_site(layout, statement_index, statement, enclosing);
-                    if let syntax::CStatement::Assign { name, .. }
-                    | syntax::CStatement::AggregateCopy {
-                        target: syntax::CExpression::Variable(name),
-                        ..
-                    }
-                    | syntax::CStatement::Update {
-                        target: syntax::CExpression::Variable(name),
-                        ..
-                    } = statement
-                    {
-                        record_assignment(layout, name, statement_index);
-                    }
-                    *next_statement_index += 1;
-                    layout.statements.insert(
-                        statement_index,
-                        SourceStatementRegion {
-                            continuation_node: *next_statement_index,
-                            kind: SourceStatementKind::Plain,
-                        },
-                    );
-                    statement_index
-                }
-            }
+        struct LayoutBuilder<'a> {
+            next_statement_index: usize,
+            next_loop_index: usize,
+            layout: &'a mut SourceExecutionLayoutData,
         }
-
-        /// Redirects the control successor of an arm's last statement to the
-        /// enclosing `if`'s continuation and records the completed branch
-        /// region. When that last statement is itself an `if`, its own arms'
-        /// tails complete both branch regions at once, recursively.
-        fn redirect_control_successor(
-            layout: &mut SourceExecutionLayoutData,
-            last_statement_index: usize,
-            exited_if_index: usize,
-            continuation_node: usize,
-        ) {
-            // A statement already redirected for this `if` was redirected,
-            // with everything it ends, by an earlier visit: an arm can be
-            // reached again through each nested `if` it closes, and
-            // revisiting it doubled the walk at every level of nesting.
-            if layout
-                .exited_branch_regions
-                .get(&last_statement_index)
-                .is_some_and(|exited| exited.contains(&exited_if_index))
-            {
-                return;
-            }
-            let Some(region) = layout.statements.get_mut(&last_statement_index) else {
-                return;
-            };
-            region.continuation_node = continuation_node;
-            layout
-                .exited_branch_regions
-                .entry(last_statement_index)
-                .or_default()
-                .push(exited_if_index);
-            layout
-                .arm_lasts_by_exited_region
-                .entry(exited_if_index)
-                .or_default()
-                .push(last_statement_index);
-            if matches!(
-                region.kind,
-                SourceStatementKind::If { .. } | SourceStatementKind::Switch
-            ) {
-                // In statement order, each statement once: what the scan of
-                // every statement's list returned.
-                let mut arm_lasts: Vec<usize> = layout
-                    .arm_lasts_by_exited_region
-                    .get(&last_statement_index)
-                    .cloned()
-                    .unwrap_or_default();
-                arm_lasts.sort_unstable();
-                arm_lasts.dedup();
-                for arm_last in arm_lasts {
-                    redirect_control_successor(
-                        layout,
-                        arm_last,
-                        exited_if_index,
-                        continuation_node,
-                    );
+        impl LayoutBuilder<'_> {
+            /// Visits one subtree and returns the pre-order index of its last
+            /// top-level statement, so an enclosing `if` can redirect its arms'
+            /// control successors past the sibling arm to its own continuation.
+            /// `enclosing` is the site of the nearest enclosing statement.
+            fn visit(&mut self, statement: &syntax::CStatement, enclosing: Option<&Site>) -> usize {
+                match statement {
+                    // A labeled statement is laid out as its body; the natural
+                    // cycle layout below visits its labels' bodies itself.
+                    syntax::CStatement::Label {
+                        statement: body, ..
+                    } => self.visit(body, enclosing),
+                    syntax::CStatement::Seq(first, second) => {
+                        self.visit(first, enclosing);
+                        self.visit(second, enclosing)
+                    }
+                    syntax::CStatement::If {
+                        then_branch,
+                        else_branch,
+                        ..
+                    } => {
+                        let statement_index = self.next_statement_index;
+                        let own = record_site(self.layout, statement_index, statement, enclosing);
+                        self.next_statement_index += 1;
+                        let then_statement_index = self.next_statement_index;
+                        let then_last = self.visit(then_branch, own.as_ref());
+                        let else_statement_index = self.next_statement_index;
+                        let else_last = self.visit(else_branch, own.as_ref());
+                        let continuation_node = self.next_statement_index;
+                        self.layout.statements.insert(
+                            statement_index,
+                            SourceStatementRegion {
+                                continuation_node,
+                                kind: SourceStatementKind::If {
+                                    then_statement_index,
+                                    else_statement_index,
+                                },
+                            },
+                        );
+                        // Completing either arm's last statement completes this
+                        // `if` region and continues at this `if`'s continuation,
+                        // not at the next pre-order statement (the sibling arm).
+                        redirect_control_successor(
+                            self.layout,
+                            then_last,
+                            statement_index,
+                            continuation_node,
+                        );
+                        redirect_control_successor(
+                            self.layout,
+                            else_last,
+                            statement_index,
+                            continuation_node,
+                        );
+                        statement_index
+                    }
+                    syntax::CStatement::While { test, body, .. }
+                    | syntax::CStatement::DoWhile { test, body, .. } => {
+                        let statement_index = self.next_statement_index;
+                        let own = record_site(self.layout, statement_index, statement, enclosing);
+                        let loop_index = self.next_loop_index;
+                        if let Some(path) = own.as_ref().and_then(|site| site.source_path()) {
+                            self.layout.loop_paths.insert(loop_index, path.to_vec());
+                        }
+                        self.next_statement_index += 1;
+                        self.next_loop_index += 1;
+                        self.layout
+                            .loop_bodies
+                            .insert(loop_index, self.next_statement_index);
+                        let post_test = matches!(statement, syntax::CStatement::DoWhile { .. });
+                        if test.is_none() {
+                            self.layout.loop_test_phases.insert(
+                                loop_index,
+                                (
+                                    if post_test {
+                                        crate::kernel::LoopTestPosition::AfterBody
+                                    } else {
+                                        crate::kernel::LoopTestPosition::BeforeBody
+                                    },
+                                    usize::MAX,
+                                    usize::MAX,
+                                ),
+                            );
+                        }
+                        if !post_test && let Some(test) = test {
+                            self.visit(test, own.as_ref());
+                        }
+                        self.visit(body, own.as_ref());
+                        if post_test && let Some(test) = test {
+                            self.layout
+                                .loop_updates
+                                .insert(loop_index, self.next_statement_index);
+                            self.visit(test, own.as_ref());
+                        }
+                        if let Some((_, _, end)) = self.layout.loop_test_phases.get_mut(&loop_index)
+                        {
+                            *end = self.next_statement_index;
+                        }
+                        self.layout.statements.insert(
+                            statement_index,
+                            SourceStatementRegion {
+                                continuation_node: self.next_statement_index,
+                                kind: SourceStatementKind::Loop { loop_index },
+                            },
+                        );
+                        statement_index
+                    }
+                    syntax::CStatement::For {
+                        test,
+                        initializer,
+                        body,
+                        step,
+                        ..
+                    } => {
+                        let for_site = statement.site().and_then(syntax::CSite::get).or(enclosing);
+                        self.visit(initializer, for_site);
+                        let statement_index = self.next_statement_index;
+                        let own = record_site(self.layout, statement_index, statement, enclosing);
+                        let loop_index = self.next_loop_index;
+                        if let Some(path) = own.as_ref().and_then(|site| site.source_path()) {
+                            self.layout.loop_paths.insert(loop_index, path.to_vec());
+                        }
+                        self.next_statement_index += 1;
+                        self.next_loop_index += 1;
+                        self.layout
+                            .loop_bodies
+                            .insert(loop_index, self.next_statement_index);
+                        if test.is_none() {
+                            self.layout.loop_test_phases.insert(
+                                loop_index,
+                                (
+                                    crate::kernel::LoopTestPosition::BeforeBody,
+                                    usize::MAX,
+                                    usize::MAX,
+                                ),
+                            );
+                        }
+                        if let Some(test) = test {
+                            self.visit(test, own.as_ref());
+                        }
+                        self.visit(body, own.as_ref());
+                        self.layout
+                            .loop_updates
+                            .insert(loop_index, self.next_statement_index);
+                        self.visit(step, own.as_ref());
+                        if let Some((_, _, end)) = self.layout.loop_test_phases.get_mut(&loop_index)
+                        {
+                            *end = self.next_statement_index;
+                        }
+                        self.layout.statements.insert(
+                            statement_index,
+                            SourceStatementRegion {
+                                continuation_node: self.next_statement_index,
+                                kind: SourceStatementKind::Loop { loop_index },
+                            },
+                        );
+                        statement_index
+                    }
+                    syntax::CStatement::Switch { cases, .. } => {
+                        let header = self.next_statement_index;
+                        let site = record_site(self.layout, header, statement, enclosing);
+                        self.next_statement_index += 1;
+                        let mut entries = Vec::with_capacity(cases.len());
+                        let mut last = None;
+                        for case in cases {
+                            entries.push(self.next_statement_index);
+                            last = Some(self.visit(case.body(), site.as_ref()));
+                        }
+                        if let Some(last) = last {
+                            redirect_control_successor(
+                                self.layout,
+                                last,
+                                header,
+                                self.next_statement_index,
+                            );
+                        }
+                        self.layout.switch_cases.insert(header, entries);
+                        self.layout.statements.insert(
+                            header,
+                            SourceStatementRegion {
+                                continuation_node: self.next_statement_index,
+                                kind: SourceStatementKind::Switch,
+                            },
+                        );
+                        header
+                    }
+                    _ => {
+                        let statement_index = self.next_statement_index;
+                        record_site(self.layout, statement_index, statement, enclosing);
+                        if let syntax::CStatement::Assign { name, .. }
+                        | syntax::CStatement::AggregateCopy {
+                            target: syntax::CExpression::Variable(name),
+                            ..
+                        }
+                        | syntax::CStatement::Update {
+                            target: syntax::CExpression::Variable(name),
+                            ..
+                        } = statement
+                        {
+                            record_assignment(self.layout, name, statement_index);
+                        }
+                        self.next_statement_index += 1;
+                        self.layout.statements.insert(
+                            statement_index,
+                            SourceStatementRegion {
+                                continuation_node: self.next_statement_index,
+                                kind: SourceStatementKind::Plain,
+                            },
+                        );
+                        statement_index
+                    }
                 }
             }
         }
@@ -2008,10 +1844,19 @@ impl SourceExecutionLayout {
             flatten_direct_c_statements(statement, &mut statements);
             let loop_index = 0;
             let statement_index = 0;
-            let mut next_statement_index = 1;
-            let mut next_loop_index = 1;
-            data.loop_bodies.insert(loop_index, next_statement_index);
-            data.natural_loop_targets.insert(loop_index, target);
+            let mut builder = LayoutBuilder {
+                next_statement_index: 1,
+                next_loop_index: 1,
+                layout: &mut data,
+            };
+            builder
+                .layout
+                .loop_bodies
+                .insert(loop_index, builder.next_statement_index);
+            builder
+                .layout
+                .natural_loop_targets
+                .insert(loop_index, target);
             let exit_label_index = natural_exit_label.and_then(|name| {
                 statements.iter().position(|statement| {
                     matches!(
@@ -2021,51 +1866,43 @@ impl SourceExecutionLayout {
                 })
             });
             if let Some(syntax::CStatement::Label { statement, .. }) = statements.first() {
-                visit(
-                    statement,
-                    &mut next_statement_index,
-                    &mut next_loop_index,
-                    &mut data,
-                    None,
-                );
+                builder.visit(statement, None);
             }
             let cycle_tail = exit_label_index.unwrap_or(statements.len());
             for statement in statements.iter().skip(1).take(cycle_tail.saturating_sub(1)) {
-                visit(
-                    statement,
-                    &mut next_statement_index,
-                    &mut next_loop_index,
-                    &mut data,
-                    None,
-                );
+                builder.visit(statement, None);
             }
             if let (Some(exit_target), Some(exit_label_index)) =
                 (natural_exit_target, exit_label_index)
             {
-                data.natural_exit_targets.insert(loop_index, exit_target);
-                data.natural_exit_statement_indices
-                    .insert(loop_index, next_statement_index);
+                builder
+                    .layout
+                    .natural_exit_targets
+                    .insert(loop_index, exit_target);
+                builder
+                    .layout
+                    .natural_exit_statement_indices
+                    .insert(loop_index, builder.next_statement_index);
                 let syntax::CStatement::Label { statement, .. } = statements[exit_label_index]
                 else {
                     unreachable!("natural exit target points to a label");
                 };
-                visit(
-                    statement,
-                    &mut next_statement_index,
-                    &mut next_loop_index,
-                    &mut data,
-                    None,
-                );
+                builder.visit(statement, None);
             }
-            data.statements.insert(
+            builder.layout.statements.insert(
                 statement_index,
                 SourceStatementRegion {
-                    continuation_node: next_statement_index,
+                    continuation_node: builder.next_statement_index,
                     kind: SourceStatementKind::Loop { loop_index },
                 },
             );
         } else {
-            visit(statement, &mut 0, &mut 0, &mut data, None);
+            LayoutBuilder {
+                next_statement_index: 0,
+                next_loop_index: 0,
+                layout: &mut data,
+            }
+            .visit(statement, None);
         }
         collect_automatic_exits(statement, &mut data);
         finish_loop_phase_regions(&mut data);
@@ -3006,60 +2843,9 @@ pub(in crate::surface) fn collect_program_expression_referenced_bindings<N: Refe
                 names.insert(name);
             }
         }
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_referenced_bindings(condition, names);
-            collect_program_expression_referenced_bindings(then_branch, names);
-            collect_program_expression_referenced_bindings(else_branch, names);
-        }
-        ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_referenced_bindings(field, names);
-            }
-        }
-        ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(_, expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_program_expression_referenced_bindings(pointer, names);
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_program_expression_referenced_bindings(pointer, names);
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_referenced_bindings(left, names);
-            collect_program_expression_referenced_bindings(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_program_expression_referenced_bindings(child, names)
+        }),
     }
 }
 
@@ -3598,7 +3384,7 @@ mod source_execution_layout_tests {
         let function = syntax::parse_function("void f() { int32* p; p = malloc(4); }").unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         let source = SourceExecutionLayout::for_function(&function).unwrap();
         let native = SourceExecutionLayout::for_function(&typed).unwrap();
         assert_eq!(source.data.allocation_regions.len(), 1);
@@ -3616,7 +3402,7 @@ mod source_execution_layout_tests {
                 .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         let source = SourceExecutionLayout::for_function(&function).unwrap();
         let native = SourceExecutionLayout::for_function(&typed).unwrap();
         assert_eq!(source.data.call_numbers.len(), 2);
@@ -3641,7 +3427,7 @@ mod source_execution_layout_tests {
             let function = syntax::parse_function(source).unwrap();
             let typed = function
                 .clone()
-                .with_prelowered_kernel_function(function.to_kernel_function());
+                .with_test_body(function.to_kernel_function());
             let c = SourceExecutionLayout::for_function(&function).unwrap();
             let native = SourceExecutionLayout::for_function(&typed).unwrap();
             assert!(!native.data.automatic_exits.is_empty());
@@ -3678,7 +3464,7 @@ mod source_execution_layout_tests {
         let function = syntax::parse_function(&source).unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let lists = &layout.data.exited_branch_regions;
@@ -3813,7 +3599,7 @@ mod source_execution_layout_tests {
         .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             assert_eq!(layout.data.reads.len(), 3);
@@ -3829,7 +3615,7 @@ mod source_execution_layout_tests {
     fn assignment_frontiers_index_static_stores_in_both_layouts() {
         let function = syntax::parse_function("int32 f(int32 n) { int32 x; x=0; if(n==0) {x=1;} else {x=2;} while(x<3) {x=3;} x+=1; x++; return x; }").unwrap();
         let kernel = function.to_kernel_function();
-        let typed = function.clone().with_prelowered_kernel_function(kernel);
+        let typed = function.clone().with_test_body(kernel);
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let indices: Vec<_> = (0..6)
@@ -3959,12 +3745,7 @@ mod source_execution_layout_tests {
         );
         syntax::parse_function("int32 source() { return 0; }")
             .unwrap()
-            .with_prelowered_kernel_function(program_function(
-                ProgramType::Int32,
-                "source",
-                vec![],
-                body,
-            ))
+            .with_test_body(program_function(ProgramType::Int32, "source", vec![], body))
     }
 
     fn record_parameter_return_function(
@@ -4002,7 +3783,7 @@ mod source_execution_layout_tests {
         };
         syntax::parse_function("void* source() { return 0; }")
             .unwrap()
-            .with_prelowered_kernel_function(function)
+            .with_test_body(function)
     }
 
     #[test]
@@ -4075,7 +3856,7 @@ mod loop_phase_source_tests {
                 .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             assert_eq!(layout.loop_body_entry(0), Some(1));
@@ -4122,7 +3903,7 @@ mod loop_phase_source_tests {
         .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let outer = layout.loop_test_phase_entry(0).unwrap();
@@ -4139,7 +3920,7 @@ mod loop_phase_source_tests {
         let function = syntax::parse_function("int32 f(int32 n) { if(n > 0) { do { n = 0; } while(n > 0); } else { n = 1; } return n; }").unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let test = layout.loop_test_phase_entry(0).unwrap();

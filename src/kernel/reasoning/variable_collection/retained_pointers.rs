@@ -1,6 +1,6 @@
-//! Prepared readers for shared pointer components. Each mode retains the
+//! Readers for shared pointer components. Each mode retains the
 //! native distinction between syntax, connections, capture and bound variables.
-use super::retained_folds::{FoldVariableRead, collect_argument, common_variables};
+use super::retained_folds::{FoldVariableRead, collect_argument_view, common_variables};
 use super::*;
 use crate::kernel::{KernelAddressOffset, SharedAddress, SharedAddressOffset, SharedPointer};
 
@@ -78,6 +78,15 @@ fn visit_equality_inputs(root: &KernelTerm, mut visit: impl FnMut(EqualityInput<
                 visit(EqualityInput::Index(index));
             }
         }),
+        _ if let Some(value) = root.pointer_payload() => {
+            visit_components(value.addresses(), &mut address_component);
+            if let Some(count) = value
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+            {
+                visit(EqualityInput::Count(count));
+            }
+        }
         KernelTermNode::PointerEqual(pair) => {
             visit_components(
                 pair.arguments().iter().flat_map(SharedPointer::addresses),
@@ -86,7 +95,8 @@ fn visit_equality_inputs(root: &KernelTerm, mut visit: impl FnMut(EqualityInput<
             for count in pair
                 .arguments()
                 .iter()
-                .filter_map(SharedPointer::element_count_operand)
+                .filter_map(SharedPointer::element_count_root)
+                .map(crate::kernel::MachineOperandView::Shared)
             {
                 if checked_collection_checkpoint() {
                     return;
@@ -113,9 +123,6 @@ pub(super) fn collect_equality_capture_variables(
             variables,
             seen,
         ),
-        EqualityInput::Count(MachineOperandView::Old(word)) => {
-            collect_bitvector_capture_variables_seen(word, variables, seen)
-        }
         EqualityInput::Count(MachineOperandView::Shared(root)) => variables.extend(
             common_variables(
                 root,
@@ -159,7 +166,7 @@ pub(super) fn collect_offset_variables_with_summaries(
     offsets: &[SharedAddressOffset; 2],
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
-    summaries: &mut std::collections::HashMap<u64, crate::persistent::PersistentSet<Variable>>,
+    summaries: &mut crate::id_hash::U64Map<crate::persistent::PersistentSet<Variable>>,
 ) {
     visit_offsets(offsets, |node| match node {
         KernelAddressOffset::Variable(variable)
@@ -177,6 +184,7 @@ pub(super) fn collect_offset_variables_with_summaries(
     });
 }
 
+#[cfg(test)]
 pub(crate) fn collect_address_variables(
     address: &SharedAddress,
     mode: FoldVariableRead,
@@ -185,6 +193,7 @@ pub(crate) fn collect_address_variables(
     collect_addresses(std::iter::once(address), mode, variables);
 }
 
+#[cfg(test)]
 pub(crate) fn collect_pointer_variables(
     pointer: &SharedPointer,
     mode: FoldVariableRead,
@@ -211,7 +220,7 @@ pub(super) fn collect_address_variables_with_summaries(
     address: &SharedAddress,
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
-    summaries: &mut std::collections::HashMap<u64, crate::persistent::PersistentSet<Variable>>,
+    summaries: &mut crate::id_hash::U64Map<crate::persistent::PersistentSet<Variable>>,
 ) {
     collect_addresses_with_summaries(std::iter::once(address), mode, variables, summaries);
 }
@@ -220,7 +229,7 @@ pub(super) fn collect_addresses_with_summaries<'a>(
     addresses: impl IntoIterator<Item = &'a SharedAddress>,
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
-    summaries: &mut std::collections::HashMap<u64, crate::persistent::PersistentSet<Variable>>,
+    summaries: &mut crate::id_hash::U64Map<crate::persistent::PersistentSet<Variable>>,
 ) {
     let mut native_seen = SeenTerms::default();
     visit_components(addresses, |component| match component {
@@ -229,8 +238,8 @@ pub(super) fn collect_addresses_with_summaries<'a>(
         }
         Component::Block(AddressBase::PureFunctionApplication(application)) => {
             if native_seen.pointers.insert(application.id()) {
-                for argument in application.arguments() {
-                    collect_argument(argument, mode, variables, &mut native_seen);
+                for argument in application.argument_views() {
+                    collect_argument_view(argument, mode, variables, &mut native_seen);
                 }
             }
         }
@@ -261,6 +270,7 @@ pub(crate) fn address_scope_summary(
 ) -> IntegerScopeSummary {
     addresses_scope_summary(std::iter::once(address), summaries)
 }
+#[cfg(test)]
 pub(crate) fn pointer_scope_summary(
     pointer: &SharedPointer,
     summaries: &mut ScopeSummaries,
@@ -288,7 +298,9 @@ pub(super) fn collect_pointer_bound_identities(
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
-    // This distinct native query visits only opaque pointer-call arguments.
+    use crate::kernel::primitives::ApplicationArgumentView as Argument;
+    // Freshness reserves calls on each address and the element count.
+    // The address coordinates and bounds width have their own policy.
     for address in pointer.addresses() {
         if checked_collection_checkpoint() {
             return;
@@ -296,16 +308,27 @@ pub(super) fn collect_pointer_bound_identities(
         if let AddressBase::PureFunctionApplication(application) = address.atom()
             && seen.pointers.insert(application.id())
         {
-            for argument in application.arguments() {
-                collect_pure_argument_bound_identities(argument, variables, seen);
+            for argument in application.argument_views() {
+                match argument {
+                    Argument::Descriptor(value) => {
+                        collect_pure_argument_bound_identities(value, variables, seen)
+                    }
+                    Argument::Scalar(value) => {
+                        collect_retained_bound_identities(value, variables, seen)
+                    }
+                }
             }
         }
+    }
+    if let Some(count) = pointer.element_count_root() {
+        collect_bitvector_integer_variables(MachineOperandView::Shared(count), variables);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as terms;
     pub(super) fn native_variables(
         pointer: &Address,
         mode: FoldVariableRead,
@@ -325,7 +348,12 @@ mod tests {
             FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
                 let mut integers = BTreeSet::new();
                 let mut machines = BTreeSet::new();
-                collect_pointer_binder_variables(pointer, &mut integers, &mut machines, &mut seen);
+                BinderVariables {
+                    integers: &mut integers,
+                    machines: &mut machines,
+                    seen: &mut seen,
+                }
+                .pointer(pointer);
                 result = if mode == FoldVariableRead::IntegerBinders {
                     integers
                 } else {
@@ -349,7 +377,7 @@ mod tests {
         let cases = [
             Address::new(
                 AddressBase::Symbolic(Variable(1001001)),
-                AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(1001002)), 8, true),
+                terms::scaled_int64_node(terms::int32_var(Variable(1001002)), 8, true),
             ),
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
@@ -397,11 +425,8 @@ mod tests {
                 "fold_pointer".into(),
                 vec![PureFunctionArgument::Integer(fold.clone())],
             )),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::IntegerToMachine {
-                    value: fold,
-                    destination: MachineIntegerType::Int32,
-                },
+            terms::scaled_int32_node(
+                terms::integer_to_machine(MachineIntegerType::Int32, fold),
                 4,
             ),
         );
@@ -436,7 +461,7 @@ mod tests {
         .with_bounds_owner(Some(Address::symbolic(Variable(1001012))))
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(1001013)),
-            OldMachineTerm::var(Variable(1001014)),
+            &terms::int32_var(Variable(1001014)),
         )));
         let shared = source.shared().clone();
         for mode in MODES {

@@ -158,7 +158,7 @@ use std::collections::VecDeque;
 thread_local! {
     static RESOURCE_DEPENDENCY_CAPTURE: std::cell::RefCell<Option<Vec<ResourceFact>>> =
         const { std::cell::RefCell::new(None) };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     static RESOURCE_CLAUSE_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -204,7 +204,7 @@ pub(crate) fn measure_resource_clause_attempts<T>(operation: impl FnOnce() -> T)
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn record_resource_clause_attempt() {
     RESOURCE_CLAUSE_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
 }
@@ -752,7 +752,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                 .iter()
                 .any(|child| matches!(child.term(), ResourceTerm::PopulationAuthority { .. }))
         {
-            let (children, _) = validation_state
+            let children = validation_state
                 .checked_authority_wrapper_body(fact, definition, assumptions)
                 .map_err(|reason| {
                     RuntimeError::FunctionContract(format!(
@@ -841,7 +841,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                         to_events,
                         &description,
                         false,
-                        quantity.old_form(),
+                        quantity.operand_view(),
                         assumptions,
                     )
                     .map_err(|refusal| {
@@ -883,7 +883,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                 to_events,
                 &description,
                 authority_fact,
-                quantity.old_form(),
+                quantity.operand_view(),
                 assumptions,
             )
             .map_err(|refusal| {
@@ -1262,10 +1262,22 @@ fn recover_candidate_stable_view_resources(
         (recovered_resources, recovered_bindings) =
             install_returned_view_hold(recovered_resources, recovered_bindings, escaped)?;
     }
+    // Planning the first loan creates a temporary caller ledger and participant.
+    // When recovery returns that exact predecessor, keep the checked call
+    // evidence but restore the caller's original (possibly absent) authority.
+    // Escapes and hold changes produce a different ledger identity.
+    let (ledger, participant) = if &recovered_ledger == plan.caller_ledger() {
+        (
+            caller_state.borrow_ledger().cloned(),
+            caller_state.borrow_participant(),
+        )
+    } else {
+        (Some(recovered_ledger), Some(plan.caller_participant()))
+    };
     Ok((
         recovered_resources,
-        Some(recovered_ledger),
-        Some(plan.caller_participant()),
+        ledger,
+        participant,
         recovered_bindings,
         Some(borrow_evidence),
     ))
@@ -1274,7 +1286,7 @@ fn recover_candidate_stable_view_resources(
 /// Check the coverage of the named input at a function's own return. The
 /// output expression has already been lowered and the input index is fixed by
 /// the contract. The check never consults other candidate view resources.
-pub(crate) fn check_produced_view_source(
+pub fn check_produced_view_source(
     function: &ProgramFunction,
     key: &FunctionContractClaimKey,
     entry: &ExecutionState,
@@ -1477,7 +1489,7 @@ fn install_returned_view_hold(
 /// an owned fact can be borrowed at the contract boundary, and an instance
 /// can retain entry identity while its fields are checked at post state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CheckedResourceFact {
+pub struct CheckedResourceFact {
     pub(crate) fact: ResourceFact,
     pub(crate) role: ResourceTransferRole,
     pub(crate) state_source: ResourceStateSource,
@@ -1490,6 +1502,17 @@ pub(crate) struct CheckedResourceFact {
     pub(crate) selected_mutex_source: Option<std::sync::Arc<(MutexAuthorityId, ResourceFact)>>,
     /// Byte extent formed from the evaluated mutex pointer at clause entry.
     pub(crate) mutex_storage: Option<Arc<MemoryRange>>,
+}
+
+impl CheckedResourceFact {
+    /// Associate a checked memory clause with its source without allowing
+    /// callers to replace the fact or change its position in the section.
+    pub fn memory_section(&self) -> Option<(usize, &MemoryRange)> {
+        let Resource::Memory(range) = self.fact.resource() else {
+            return None;
+        };
+        Some((self.section_index?, range))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1681,7 +1704,7 @@ fn candidate_memory_ranges_relation_by_bounds(
     if left.base() == right.base() {
         // One base, so the element indexes scaled to bytes place both ranges
         // in the same coordinates. The indexes are the *signed* numbers
-        // `memory_range_byte_count` scales, which is the reading
+        // `MemoryRange::loadable_byte_count` scales, which is the reading
         // `resources_structurally_separate` takes on the same comparison:
         // zero-extended, `a[-1..2]`'s start landed four gigabytes above
         // `a[0..1]`'s end and the two shared cells were reported `Disjoint`.
@@ -1775,20 +1798,42 @@ fn canonical_memory_range(range: MemoryRange) -> MemoryRange {
     // stored form rather than canonicalizing its written word.
     let format = range.bound_format();
     let canonical = |bound: &StoredMachineTerm| {
-        if bound
-            .root()
-            .is_some_and(|root| matches!(root.node(), KernelTermNode::MachineLiteral(_)))
-        {
-            bound.clone()
-        } else {
-            StoredMachineTerm::new(
-                format,
-                crate::kernel::eval::canonical_term(bound.old_form()),
-            )
+        let root = bound.operand_root();
+        if matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
+            return bound.clone();
         }
+        StoredMachineTerm::new(format, crate::kernel::eval::canonical_root(root))
     };
     let (start, end) = range.retained_bounds();
     range.with_stored_bounds(base, canonical(start), canonical(end))
+}
+
+#[test]
+fn canonical_range_bounds_resolve_a_held_read_and_keep_the_element_width() {
+    use crate::kernel::test_terms::{int32_literal, int32_literal_value, int32_width_range};
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = SymbolicMemory::global_pointer("range-bound");
+    let memory = SymbolicMemory::new()
+        .with_block("range-bound", 4)
+        .store(cell.clone(), int32_literal_value(13));
+    let point = ProgramPoint::starting_at(&memory).for_exact_read();
+    let read = crate::kernel::WrittenMachineRead::named(point, Box::new(cell), LoadKind::Int32);
+    let root = KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read);
+    let start = int32_literal(3);
+    let base = Address::symbolic(Variable(928154));
+    let range = int32_width_range(base.clone(), start.clone(), root.clone(), 8);
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let canonical = canonical_memory_range(range);
+    assert_eq!(canonical.base(), &base);
+    assert_eq!(canonical.element_width(), 8);
+    let (lo, hi) = canonical.retained_bounds();
+    assert_eq!(lo.operand_root(), &start);
+    assert_eq!(hi.operand_view().written_word32(), Some(13));
+    assert!(!root.has_cached_machine_leaf());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
 }
 
 fn function_needs_outcome_resource_transfer(function: &ProgramFunction) -> bool {
@@ -1983,7 +2028,7 @@ fn refresh_returned_local_bindings_from_stores(
 }
 
 /// `ProgramFunctionVerifies` for `function` applied to `arguments`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn execute_program_function_verification_paths(
     state: &ExecutionState,
     function: &ProgramFunction,
@@ -2087,52 +2132,22 @@ fn execute_function_paths(
             &arguments_path.facts,
             &arguments_path.obligations,
         );
-        let native_arguments = arguments_path
-            .values
-            .iter()
-            .map(|value| value.native().into_owned())
-            .collect::<Vec<_>>();
-        if let Some(undefined_behavior) = freed_pointer_argument_conversion(
-            state,
-            function.contract_interface(),
-            &native_arguments,
-            &path_assumptions,
-        ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::UndefinedBehavior(undefined_behavior),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        if let Some(refusal) = incompatible_pointer_argument(
+        let (argument_values, mut argument_obligations) = match coerce_native_arguments(
             state,
             function.name(),
             function.contract_interface(),
-            &native_arguments,
+            &arguments_path,
             &path_assumptions,
         ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(refusal),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        let Some((argument_values, mut argument_obligations)) = coerce_program_function_arguments(
-            function,
-            &native_arguments,
-            &arguments_path.obligations,
-            &path_assumptions,
-        ) else {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    argument_binding_error(function, &native_arguments).to_string(),
-                )),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
+            Ok(arguments) => arguments,
+            Err(outcome) => {
+                paths.push(FunctionPath::new(
+                    outcome,
+                    arguments_path.facts,
+                    arguments_path.obligations,
+                ));
+                continue;
+            }
         };
         let Some(callee_state) = bind_program_function_arguments_retained(
             state,
@@ -2298,6 +2313,7 @@ fn execute_function_paths(
                         resource_transfer,
                         &argument_values,
                         true,
+                        None,
                         budget,
                     )?
                 } else if function_changes_declared_resource_quantities(function) {
@@ -2445,8 +2461,8 @@ pub(super) fn execute_program_function_call_paths(
             .as_ref()
             .is_some_and(|transport| transport.names_call_to(function.name()))
     {
-        return Ok(vec![resource_call_failure(
-            "a binder map cannot select a contract for a `static inline` helper that has none: its body executes at the call site on the caller's resources; give the helper a Click contract, or step the call with `step()`",
+        return Ok(vec![call_selection_failure(
+            CallSelectionRequired::BinderMapOnInlineHelper,
         )]);
     }
     // Every other callee is opaque: its verified rule is the call. Bodies
@@ -2511,52 +2527,22 @@ pub(super) fn execute_program_function_call_paths(
             &arguments_path.facts,
             &arguments_path.obligations,
         );
-        let native_arguments = arguments_path
-            .values
-            .iter()
-            .map(|value| value.native().into_owned())
-            .collect::<Vec<_>>();
-        if let Some(undefined_behavior) = freed_pointer_argument_conversion(
-            caller_state,
-            function.contract_interface(),
-            &native_arguments,
-            &path_assumptions,
-        ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::UndefinedBehavior(undefined_behavior),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        if let Some(refusal) = incompatible_pointer_argument(
+        let (argument_values, mut argument_obligations) = match coerce_native_arguments(
             caller_state,
             function.name(),
             function.contract_interface(),
-            &native_arguments,
+            &arguments_path,
             &path_assumptions,
         ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(refusal),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        let Some((argument_values, mut argument_obligations)) = coerce_program_function_arguments(
-            function,
-            &native_arguments,
-            &arguments_path.obligations,
-            &path_assumptions,
-        ) else {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    argument_binding_error(function, &native_arguments).to_string(),
-                )),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
+            Ok(arguments) => arguments,
+            Err(outcome) => {
+                paths.push(FunctionPath::new(
+                    outcome,
+                    arguments_path.facts,
+                    arguments_path.obligations,
+                ));
+                continue;
+            }
         };
         if let Some(outcome) = aggregate_argument_read_refusal(
             caller_state,
@@ -2593,14 +2579,14 @@ pub(super) fn execute_program_function_call_paths(
             &arguments_path.facts,
             &argument_obligations,
         );
-        // An inline body is call-site code: it runs on the caller's own
-        // resources and leaves the caller whatever it did not consume.
+        // Argument binding starts from the caller's resources and adds
+        // owners for private parameter slots. Keep these until the inline
+        // frame retires them, alongside its other automatic objects.
         // There is no contract boundary to transfer across. Under stable
         // views that includes the caller's borrow ledger: the body's stores
         // are checked against the caller's active borrows, its own view
         // clauses lend nothing, and any call it makes plans from and
         // recovers to the caller's ledger, whose evidence the path keeps.
-        let callee_state = callee_state.with_resource_context(caller_state.resources().clone());
         let previous_inline_call = budget.inline_call_name.replace(function.name().to_string());
         let body_paths = execute_program_function_body_paths(
             &callee_state,
@@ -2723,8 +2709,12 @@ fn body_runs_no_code(body: &ProgramStatement) -> bool {
             true
         }
         ProgramStatement::Seq(statements) => {
-            matches!(statements.first().as_ref(), ProgramStatement::Skip)
-                && body_runs_no_code(&statements.rest())
+            let mut prefix = statements.iter();
+            let last = prefix
+                .next_back()
+                .expect("a sequence has at least two statements");
+            prefix.all(|statement| matches!(statement.as_ref(), ProgramStatement::Skip))
+                && body_runs_no_code(last)
         }
         _ => false,
     }
@@ -2825,8 +2815,8 @@ fn execute_verified_function_rule(
     let environment = execution_context.environment;
     let statement_free = execution_context.semantics.statement_free_application;
     // A call step's binder map names exactly this call.
-    // The map is the whole binding: every instance binder the callee declares
-    // is looked up once, and nothing else is consulted.
+    // Resolve omitted inputs by the same unique-instance rule for C calls
+    // and statement-free tactic applications.
     let binder_application = match selected_call_binder_application(
         rule.function.name(),
         None,
@@ -3261,14 +3251,10 @@ pub(crate) fn exit_with_unheld_produced_binders_adopted(
     let FunctionOutcome::Return { value, state } = outcome else {
         return outcome;
     };
-    let binders = function
-        .resource_requires()
-        .iter()
-        .chain(function.resource_ensures())
-        .filter_map(ResourceSpec::instance_identity)
-        .collect::<BTreeSet<_>>();
+    let rule = &function.contract_interface().resource_transfer_rule;
     let mut state = *state;
-    for produced in function.resource_ensures() {
+    for &index in &rule.unique_instance_outputs {
+        let produced = &function.resource_ensures()[index];
         crate::instrumentation::record_deterministic_work(1);
         let Some(identity) = produced.instance_identity() else {
             continue;
@@ -3279,21 +3265,12 @@ pub(crate) fn exit_with_unheld_produced_binders_adopted(
         let Some(shape) = instance_binder_shape(produced) else {
             continue;
         };
-        if function
-            .resource_ensures()
-            .iter()
-            .filter(|other| instance_binder_shape(other) == Some(shape))
-            .count()
-            != 1
-        {
-            continue;
-        }
         let [only] = state
             .resources()
             .owned_instances_of_shape(shape.0, shape.1)
             .into_iter()
             .filter(|instance| {
-                !binders.contains(&instance.identity())
+                !rule.binders.contains(&instance.identity())
                     && instance.identity().created_by_execution()
             })
             .collect::<Vec<_>>()[..]
@@ -3737,7 +3714,7 @@ fn execute_verified_function_applications_with_suspension(
     // Every named instance the callee declares must be bound by the selected
     // application. The check is one map lookup per declared binder, so an
     // unbound binder is refused here rather than transported silently.
-    if let Some((unbound_function, unbound_binder)) =
+    if let Some((unbound, unbound_binder)) =
         applications
             .iter()
             .enumerate()
@@ -3773,20 +3750,15 @@ fn execute_verified_function_applications_with_suspension(
                             !bindings.is_some_and(|bindings| bindings.contains(identity))
                         })
                     })
-                    .map(|resource| {
-                        (
-                            application.name.to_string(),
-                            resource.binding_name().unwrap_or("<unnamed>").to_string(),
-                        )
-                    })
+                    .map(|resource| (application, resource.binding_name().unwrap_or("<unnamed>")))
             })
     {
-        return Ok(vec![FunctionPath::new(
-            FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
-                "calls with named resource instances require checked binder transport: `{unbound_function}` has an unbound instance binder `{unbound_binder}`; bind it in `step(..., {{ {unbound_binder}: instance }})`"
-            ))),
-            vec![].into(),
-            vec![],
+        return Ok(vec![call_selection_failure(
+            CallSelectionRequired::UnboundInstanceBinder {
+                contract: unbound.name.to_string(),
+                binder: unbound_binder.to_string(),
+                statement_free: unbound.statement_free,
+            },
         )]);
     }
     budget.consume_function_call()?;
@@ -3903,10 +3875,9 @@ fn execute_verified_function_applications_with_suspension(
             })
         {
             paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    "ambiguous callback resource transition; use step(Contract) to select one"
-                        .to_string(),
-                )),
+                FunctionOutcome::RuntimeError(RuntimeError::CallSelectionRequired(Box::new(
+                    CallSelectionRequired::AmbiguousCallbackTransition,
+                ))),
                 arguments_path.facts,
                 arguments_path.obligations,
             ));
@@ -4049,11 +4020,11 @@ fn execute_verified_function_applications_with_suspension(
                     Resource::MutexLive(identity) => &identity.mutex,
                     _ => unreachable!("checked use call source"),
                 };
-                MemoryRange::new_with_element_width(
+                MemoryRange::object(
                     mutex.clone(),
-                    0u32.into(),
-                    crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
-                    1,
+                    crate::kernel::LayoutSize::Bytes(
+                        crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
+                    ),
                 )
             })
             .collect::<std::collections::BTreeSet<_>>()
@@ -4063,11 +4034,11 @@ fn execute_verified_function_applications_with_suspension(
             let Resource::MutexUse(usage) = helper.required.resource() else {
                 unreachable!()
             };
-            let range = MemoryRange::new_with_element_width(
+            let range = MemoryRange::object(
                 usage.mutex.clone(),
-                0u32.into(),
-                crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
-                1,
+                crate::kernel::LayoutSize::Bytes(
+                    crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
+                ),
             );
             if !mutex_storage_effects.contains(&range) {
                 mutex_storage_effects.push(range);
@@ -4278,15 +4249,10 @@ fn execute_verified_function_applications_with_suspension(
                 })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
-                let arguments = argument_values
-                    .native_values()
-                    .unwrap_or_default()
-                    .iter()
-                    .cloned()
-                    .map(PureFunctionArgument::Value)
-                    .collect::<Vec<_>>();
-                let (all_null, evidence) =
-                    super::spec::pure_pointer_result_class(application.pointer_result, &arguments);
+                let (all_null, evidence) = super::spec::pure_pointer_result_class_from(
+                    application.pointer_result,
+                    |index| argument_values.native_values()?.get(index),
+                );
                 if all_null {
                     pointer.replace_pointer(Address::null());
                 }
@@ -4300,10 +4266,11 @@ fn execute_verified_function_applications_with_suspension(
         // allocation effects then reach its exit.
         let mut post_state = entry_state.clone();
         post_state.stage_memory(memory);
+        // The interface alone describes a fallible allocation. A callback
+        // has no callee storage, but its result gets the same null check.
         let pending_allocation = if applications.len() == 1
             && suspended.is_none()
             && evidence.is_none()
-            && storage.is_some()
             && !application.statement_free
             && application.pointer_result.is_none()
             && application.representation_copy.is_none()
@@ -4903,23 +4870,26 @@ fn execute_verified_function_applications_with_suspension(
             };
             // Entry field expressions can denote an empty batch even though
             // the resource planner has already omitted its zero member rights.
+            let zero = KernelTerm::int32_literal(0);
             let exchange_quantity = if !events.owns_imported_population_member(&description)
-                && crate::kernel::quantity_comparison_holds(
+                && crate::kernel::quantity_comparison_holds_views(
                     &effective_assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    quantity.old_form(),
-                    &OldMachineTerm::constant(0),
+                    [
+                        quantity.operand_view(),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    ],
                 ) {
-                OldMachineTerm::constant(0)
+                MachineOperandView::Shared(&zero)
             } else {
-                quantity.old_form().clone()
+                quantity.operand_view()
             };
             let (spent, _) = match events.checked_member_exchange_quantity(
                 &pointer.address().base,
                 &description,
                 false,
-                &exchange_quantity,
+                exchange_quantity,
                 &effective_assumptions,
             ) {
                 Ok(exchange) => exchange,
@@ -4954,7 +4924,7 @@ fn execute_verified_function_applications_with_suspension(
                 ));
                 continue;
             };
-            let (children, _) = match entry_contract_state.checked_authority_wrapper_body(
+            let children = match entry_contract_state.checked_authority_wrapper_body(
                 control,
                 definition,
                 &effective_assumptions,
@@ -5116,7 +5086,10 @@ fn execute_verified_function_applications_with_suspension(
                     }
                     *output = ResourceFact::own_quantity(
                         input.fact.resource().clone(),
-                        output.owned_quantity_term().expect("owned output").clone(),
+                        output
+                            .owned_quantity_stored()
+                            .expect("owned output")
+                            .clone(),
                     );
                 }
                 let consumed_member = if produce {
@@ -5189,7 +5162,7 @@ fn execute_verified_function_applications_with_suspension(
                         &anchor.base,
                         &description,
                         produce,
-                        quantity.old_form(),
+                        quantity.operand_view(),
                         &effective_assumptions,
                     )
                 } else {
@@ -5197,7 +5170,7 @@ fn execute_verified_function_applications_with_suspension(
                         &anchor.base,
                         &description,
                         produce,
-                        quantity.old_form(),
+                        quantity.operand_view(),
                         &effective_assumptions,
                     )
                 };
@@ -5888,12 +5861,13 @@ fn execute_verified_function_applications_with_suspension(
                 .creation
                 .as_ref()
                 .expect("checked population call has a ledger")
-                .finish_call(
+                .finish_rule_application(
                     caller_state
                         .population_effects
                         .creation
                         .as_ref()
                         .expect("checked population caller has a ledger"),
+                    application.statement_free,
                 );
             match finished {
                 Ok(events) => {
@@ -6399,12 +6373,6 @@ fn source_load_state_for_proposition(
                 }
             }
             Work::Machine(operand) => {
-                let operand = match operand {
-                    Operand::Shared(root) => {
-                        root.written_machine_input().map_or(operand, Operand::Old)
-                    }
-                    Operand::Old(_) => operand,
-                };
                 let identity = if let Some(variable) = operand.variable() {
                     if !crate::kernel::is_load_variable(variable) {
                         continue;
@@ -6415,14 +6383,11 @@ fn source_load_state_for_proposition(
                         return Ok(None);
                     };
                     MemoryStateIdentity::of(origin.seen_memory().memory())
-                } else if operand.read_point().is_some() {
+                } else if let Some(parts) = operand.read_point() {
                     // This source classifier uses the origin of the written
                     // read descriptor, even when a shared read has another
                     // observation attached to its root.
-                    let descriptor = operand.read_source().expect("structural read descriptor");
-                    let read =
-                        crate::kernel::eval::scalar_read_observation(Operand::Old(&descriptor))
-                            .expect("structural read observation");
+                    let read = crate::kernel::eval::read_observation_at(parts);
                     MemoryStateIdentity::of(
                         read.origin.unwrap_or(read.point).seen_memory().memory(),
                     )
@@ -6518,7 +6483,7 @@ fn checked_contract_control_read_state(
             // An entry checker may already have exposed this control body.
             continue;
         };
-        let (children, _) = state
+        let children = state
             .checked_authority_wrapper_body(&owned, definition, assumptions)
             .map_err(RuntimeError::FunctionContract)?;
         let without_head = resources
@@ -6537,13 +6502,13 @@ fn checked_contract_control_read_state(
     Ok(state.clone().with_resource_context(resources))
 }
 
-fn prepare_native_contract_arguments(
+fn coerce_native_arguments(
     caller_state: &ExecutionState,
     name: &str,
     interface: &FunctionContractInterface,
     arguments_path: &ArgumentsPath<ExecutionValue>,
     assumptions: &PureFactContext,
-) -> Result<(VerifiedCallArguments, Vec<ProofObligation>), FunctionPath> {
+) -> Result<(Vec<ProgramValue>, Vec<ProofObligation>), FunctionOutcome> {
     let native_arguments = arguments_path
         .values
         .iter()
@@ -6552,11 +6517,7 @@ fn prepare_native_contract_arguments(
     if let Some(undefined_behavior) =
         freed_pointer_argument_conversion(caller_state, interface, &native_arguments, assumptions)
     {
-        return Err(FunctionPath::new(
-            FunctionOutcome::UndefinedBehavior(undefined_behavior),
-            arguments_path.facts.clone(),
-            arguments_path.obligations.clone(),
-        ));
+        return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
@@ -6565,26 +6526,37 @@ fn prepare_native_contract_arguments(
         &native_arguments,
         assumptions,
     ) {
-        return Err(FunctionPath::new(
-            FunctionOutcome::RuntimeError(refusal),
-            arguments_path.facts.clone(),
-            arguments_path.obligations.clone(),
-        ));
+        return Err(FunctionOutcome::RuntimeError(refusal));
     }
-    let Some((mut argument_values, argument_obligations)) = coerce_contract_arguments(
+    coerce_contract_arguments(
         interface,
         &native_arguments,
         &arguments_path.obligations,
         assumptions,
-    ) else {
-        return Err(FunctionPath::new(
-            FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                contract_argument_binding_error(interface, name, &native_arguments),
-            )),
-            arguments_path.facts.clone(),
-            arguments_path.obligations.clone(),
-        ));
-    };
+    )
+    .ok_or_else(|| {
+        FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
+            contract_argument_binding_error(interface, name, &native_arguments),
+        ))
+    })
+}
+
+fn prepare_native_contract_arguments(
+    caller_state: &ExecutionState,
+    name: &str,
+    interface: &FunctionContractInterface,
+    arguments_path: &ArgumentsPath<ExecutionValue>,
+    assumptions: &PureFactContext,
+) -> Result<(VerifiedCallArguments, Vec<ProofObligation>), FunctionPath> {
+    let (mut argument_values, argument_obligations) =
+        coerce_native_arguments(caller_state, name, interface, arguments_path, assumptions)
+            .map_err(|outcome| {
+                FunctionPath::new(
+                    outcome,
+                    arguments_path.facts.clone(),
+                    arguments_path.obligations.clone(),
+                )
+            })?;
     if let Some(outcome) = aggregate_argument_read_refusal(
         caller_state,
         interface.parameters(),
@@ -6758,9 +6730,9 @@ fn prepare_verified_function_call<'a>(
             budget,
         )? {
             Ok(values) => values,
-            Err(message) => {
+            Err(error) => {
                 return Ok(Err(FunctionPath::new(
-                    FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(message)),
+                    FunctionOutcome::RuntimeError(error),
                     arguments_path.facts,
                     argument_obligations,
                 )));
@@ -6973,7 +6945,7 @@ fn prepare_verified_function_call<'a>(
             }
             let member = Resource::Composite {
                 name: description.family().to_owned(),
-                arguments: description.arguments().to_vec().into(),
+                arguments: description.arguments().clone(),
             };
             let Some(owned) = caller_state
                 .resources
@@ -7000,7 +6972,7 @@ fn prepare_verified_function_call<'a>(
                             caller_events,
                             description,
                             false,
-                            &OldMachineTerm::constant(owned),
+                            &KernelTerm::int32_literal(owned),
                             &path_assumptions,
                         )
                     }
@@ -7185,7 +7157,7 @@ fn prepare_verified_function_call<'a>(
     // Reuse an existing caller partition only for exact entry borrows.
     // Exposed callee pieces do not trigger another ownership inference here.
     {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast =
             crate::kernel::search::FastOperationScope::enter("call entry composition retention");
         let _timing = crate::instrumentation::OperationTiming::new(
@@ -7530,9 +7502,11 @@ fn prepare_verified_function_call<'a>(
                 start,
                 end,
             ),
-            None => {
-                StoredConditionTerm::signed_less_equal(range.start().clone(), range.end().clone())
-            }
+            None => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [range.start_operand(), range.end_operand()],
+            ),
         };
         match guard_context.decide_boolean_operand(order.producer_view()) {
             Some(true) => {}
@@ -8097,7 +8071,20 @@ fn prepare_verified_function_call<'a>(
         }
     }
     transfer.memory_effects = mutable_ranges.clone();
-    transfer.written_write_bounds = written_write_bounds;
+    // A consumed owner can carry the very view protected by the ledger.
+    // Asking for separation of the whole owner from that view would
+    // include the read-only child itself. Check each projected write
+    // against the ledger instead when the entire write set is named.
+    transfer.written_write_bounds = if transfer
+        .stable_view_plan
+        .as_ref()
+        .is_some_and(|plan| !plan.transferred_holds.is_empty())
+        && !mutable_ranges.iter().any(MemoryRange::is_unnamed_footprint)
+    {
+        None
+    } else {
+        written_write_bounds
+    };
     // A resource-derived call is authorized by exactly these checked inputs,
     // borrowed and consumed alike: its write set is projected from them
     // above and from nothing else, so they bound its footprint. A produced
@@ -8476,7 +8463,7 @@ fn call_value_arguments(
     environment: &ExecutionEnvironment,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Result<Vec<StoredProgramValue>, String>> {
+) -> ExecutionResult<Result<Vec<StoredProgramValue>, RuntimeError>> {
     let parameters = interface.value_parameters();
     let selected = environment
         .selected_call_value_arguments
@@ -8503,12 +8490,12 @@ fn call_value_arguments(
             .find(|(written, _)| written == parameter.name())
         {
             if value.program_type() != parameter.program_type() {
-                return Ok(Err(format!(
+                return Ok(Err(RuntimeError::FunctionContract(format!(
                     "call to `{function}`: the call map gives `{}` a `{}` value; it takes a `{}`",
                     parameter.name(),
                     named_contract_refinement::program_type_spelling(value.program_type()),
                     named_contract_refinement::program_type_spelling(parameter.program_type())
-                )));
+                ))));
             }
             values.push(value.clone());
             continue;
@@ -8538,10 +8525,10 @@ fn call_value_arguments(
         let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
             clause
         else {
-            return Ok(Err(format!(
+            return Ok(Err(RuntimeError::FunctionContract(format!(
                 "call to `{function}` needs a value for `{}`, which no resource clause selects",
                 parameter.name()
-            )));
+            ))));
         };
         let probe = match evaluate_function_declared_resource_spec(
             &probe_state,
@@ -8559,10 +8546,10 @@ fn call_value_arguments(
         )? {
             Ok(fact) => fact,
             Err(_) => {
-                return Ok(Err(format!(
+                return Ok(Err(RuntimeError::FunctionContract(format!(
                     "call to `{function}` could not evaluate the `{name}` clause that selects `{}`",
                     parameter.name()
-                )));
+                ))));
             }
         };
         let Resource::Composite {
@@ -8639,27 +8626,29 @@ fn call_value_arguments(
                 budget,
             )?;
         }
-        // The step that gives the value names the function as the sidecar
-        // writes it: the unqualified spelling of the C function.
-        let written = crate::languages::c::function_names::source_spelling(function);
         match found.as_slice() {
             [value] => values.push(value.clone()),
-            [] => {
-                return Ok(Err(format!(
-                    "call to `{function}` needs a held `{name}` instance to give `{0}` its value; the caller holds none that matches its other arguments; or give the value with `step({written}, {{ {0}: value }})`",
-                    parameter.name()
-                )));
-            }
             _ => {
-                return Ok(Err(format!(
-                    "call to `{function}` cannot choose `{0}`: the caller holds {1} `{name}` instances that match; give the value with `step({written}, {{ {0}: value }})`",
-                    parameter.name(),
-                    found.len()
-                )));
+                return Ok(Err(RuntimeError::CallSelectionRequired(Box::new(
+                    CallSelectionRequired::ValueParameter {
+                        function: function.to_string(),
+                        parameter: parameter.name().to_string(),
+                        resource: name.to_string(),
+                        held: found.len(),
+                    },
+                ))));
             }
         }
     }
     Ok(Ok(values))
+}
+
+fn call_selection_failure(required: CallSelectionRequired) -> FunctionPath {
+    FunctionPath::new(
+        FunctionOutcome::RuntimeError(RuntimeError::CallSelectionRequired(Box::new(required))),
+        vec![].into(),
+        vec![],
+    )
 }
 
 fn resource_call_failure(message: &str) -> FunctionPath {
@@ -8850,13 +8839,13 @@ fn function_contract_requirement_is_proven(
 }
 
 mod named_contract_refinement;
-pub(crate) use named_contract_refinement::*;
+pub use named_contract_refinement::*;
 
 /// One write to file-scope or static storage that no owned range covers: a
 /// store of `bytes` at `pointer`, or a summarized range a callee may write.
 /// The surface spells it in source terms.
 #[derive(Clone, Debug)]
-pub(crate) enum StorageWriteOutsideFootprint {
+pub enum StorageWriteOutsideFootprint {
     Write { pointer: Address, bytes: u32 },
     Range(MemoryRange),
 }
@@ -8966,11 +8955,15 @@ fn storage_write_within_owned_footprint(
     owned: &[MemoryRange],
     assumptions: &PureFactContext,
 ) -> bool {
-    let write = MemoryRange::new_with_element_width(
+    let write = MemoryRange::from_bound_operands(
         pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(write_bytes),
+        StoredMachineTerm::new(MachineIntegerType::Int32, KernelTerm::int32_literal(0)),
+        StoredMachineTerm::new(
+            MachineIntegerType::Int32,
+            KernelTerm::int32_literal(write_bytes),
+        ),
         1,
+        crate::kernel::RangeIndexKind::Int32,
     );
     owned.iter().any(|range| {
         // A wide range has no 32-bit byte footprint; it is read in its own
@@ -9034,13 +9027,19 @@ fn storage_write_within_owned_elements(
             if (start == 0
                 || holds(crate::kernel::assumptions::wide_index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+                    MachineOperandView::Shared(&KernelTerm::written_machine_literal(
+                        MachineIntegerType::UInt64,
+                        u128::from(start),
+                    )),
                     index.operand_view(),
                 )))
                 && holds(crate::kernel::assumptions::wide_index_comparison(
                     CompareRelation::LessThan,
                     index.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
+                    MachineOperandView::Shared(&KernelTerm::written_machine_literal(
+                        MachineIntegerType::UInt64,
+                        u128::from(end),
+                    )),
                 ))
             {
                 return true;
@@ -9065,7 +9064,7 @@ fn storage_write_within_owned_elements(
     let index_at_least = |bound: i64| match i32::try_from(bound) {
         Ok(bound) => holds(crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&OldMachineTerm::constant(bound as u32)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(bound as u32)),
             index.operand_view(),
         )),
         Err(_) => bound < i64::from(i32::MIN),
@@ -9074,7 +9073,7 @@ fn storage_write_within_owned_elements(
         Ok(bound) => holds(crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::constant(bound as u32)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(bound as u32)),
         )),
         Err(_) => bound > i64::from(i32::MAX),
     };
@@ -9110,12 +9109,12 @@ fn storage_write_within_owned_elements(
             ))
         }
         None if delta.constant == 0 => {
-            let last = OldMachineTerm::constant((elements - 1) as u32);
+            let last = KernelTerm::int32_literal((elements - 1) as u32);
             assumptions.decide_overflow_query(
                 &crate::kernel::machine_integer::definedness::OverflowQueryView::from_operands(
                     MachineIntegerType::Int32,
                     crate::kernel::machine_integer::Operation::Add,
-                    [index.operand_view(), MachineOperandView::Old(&last)],
+                    [index.operand_view(), MachineOperandView::Shared(&last)],
                 )
                 .expect("int32 addition"),
             ) == Some(false)
@@ -9124,7 +9123,7 @@ fn storage_write_within_owned_elements(
                     crate::kernel::assumptions::index_binary(
                         MachineBinaryOp::Add,
                         index.operand_view(),
-                        MachineOperandView::Old(&last),
+                        MachineOperandView::Shared(&last),
                     )
                     .operand_view(),
                     range.end_operand(),
@@ -9230,7 +9229,7 @@ pub(super) fn assumed_mutex_input_reservations(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Option<super::mutexes::MutexInputReservations> {
-    let bytes = crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES;
+    let bytes = crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES;
     let mut ranges = Vec::new();
     let mut guard_ranges = Vec::new();
     for fact in state.resources.facts() {
@@ -9855,32 +9854,26 @@ impl<'a> OwnedFootprintDerivation<'a> {
             Resource::Token { .. } => {}
             Resource::MutexUse(identity) if !self.mutex_guard_only => {
                 if let Some(bytes) = self.mutex_storage_bytes {
-                    self.ranges.push(MemoryRange::new_with_element_width(
+                    self.ranges.push(MemoryRange::object(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(bytes),
                     ));
                 }
             }
             Resource::ConditionalMutexGuard(_) => {}
             Resource::MutexGuard(identity) => {
                 if let Some(bytes) = self.mutex_storage_bytes {
-                    self.ranges.push(MemoryRange::new_with_element_width(
+                    self.ranges.push(MemoryRange::object(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(bytes),
                     ));
                 }
             }
             Resource::MutexLive(identity) if !self.mutex_guard_only => {
                 if let Some(bytes) = self.mutex_storage_bytes {
-                    self.ranges.push(MemoryRange::new_with_element_width(
+                    self.ranges.push(MemoryRange::object(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
-                        1,
+                        crate::kernel::LayoutSize::Bytes(bytes),
                     ));
                 }
             }
@@ -10355,7 +10348,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
 /// The source segments remain attached for diagnostics, but loop execution
 /// consumes these fixed ranges thereafter. In particular, a pointer field
 /// changed by the body cannot retarget an inherited frame on a back edge.
-pub(crate) fn establish_resource_derived_loop_frames(
+pub fn establish_resource_derived_loop_frames(
     function: ProgramFunction,
     entry: &ExecutionState,
     assumptions: &PureFactContext,
@@ -10581,14 +10574,14 @@ fn evaluate_decided_contract_mutable_ranges_for_interface(
 }
 
 mod contract_refinement;
-pub(crate) use contract_refinement::ContractRefinementPreparationError;
+pub use contract_refinement::ContractRefinementPreparationError;
 use contract_refinement::*;
 
 #[cfg(test)]
 mod guarded_mutable_refinement_tests;
 
 mod refinement_side_conditions;
-pub(crate) use refinement_side_conditions::*;
+pub use refinement_side_conditions::*;
 
 #[cfg(test)]
 fn add_verified_function_ensure_facts(
@@ -11316,7 +11309,7 @@ fn apply_verified_heap_allocation_delta(
         }
         // A zero-byte allocation holds no block: giving up its token is the
         // whole free.
-        if bytes.bytes().as_const() == Some(0) {
+        if bytes.constant_bytes() == Some(0) {
             continue;
         }
         let allocation_range = bytes.byte_range(base.clone());
@@ -11422,7 +11415,7 @@ struct VerifiedAllocationDelta {
 }
 
 mod call_arguments;
-pub(crate) use call_arguments::*;
+pub use call_arguments::*;
 
 /// Installs the stable global and static-local bindings needed by a function's
 /// entry and contract states. Existing memory is preserved so nested calls
@@ -11432,7 +11425,7 @@ pub(crate) use call_arguments::*;
 /// startup-only storage constructor passes `true` to materialize initializers.
 /// Static locals use a function-qualified block identity and are therefore
 /// initialized once for the whole symbolic execution, not once per call frame.
-pub(crate) fn initialize_program_function_globals(
+pub fn initialize_program_function_globals(
     state: &ExecutionState,
     function: &ProgramFunction,
 ) -> ExecutionState {
@@ -11446,7 +11439,7 @@ pub(crate) fn initialize_program_function_globals(
 /// whether those seeded cells alias it. Function entry leaves static storage
 /// without contents, so nothing else caches the read. Other names, and a cell
 /// already held, leave `memory` unchanged.
-pub(crate) fn with_static_pointer_read_cached(
+pub fn with_static_pointer_read_cached(
     state: &ExecutionState,
     memory: SymbolicMemory,
     name: impl Into<BindingName>,
@@ -11477,7 +11470,7 @@ pub(crate) fn with_static_pointer_read_cached(
 /// its per-object, per-element, and per-range loops is a cooperative
 /// checkpoint. `None` means a run limit stopped construction; the partial
 /// state is dropped and the caller reports the limit.
-pub(crate) fn initialize_program_program_storage(
+pub fn initialize_program_program_storage(
     functions: impl IntoIterator<Item = ProgramFunction>,
 ) -> Option<ExecutionState> {
     let mut state = ExecutionState::new();
@@ -11528,7 +11521,7 @@ fn periodic_struct_array_blocks(
             memory
                 .blocks
                 .get(block)
-                .and_then(|block| block.size().as_const())
+                .and_then(|block| block.constant_size())
                 == Some(bytes)
         });
         if !strided || !aligned || !fills_block {
@@ -11639,7 +11632,7 @@ fn initial_static_resources(
         if visit() {
             return None;
         }
-        let size = block.size().as_const().expect("static block size");
+        let size = block.constant_size().expect("static block size");
         let mut ranges = Vec::<(u32, u32, u32)>::new();
         let mut cursor = 0;
         for &(offset, span_end, width) in spans_by_block.get(identity).into_iter().flatten() {
@@ -11667,11 +11660,15 @@ fn initial_static_resources(
             if visit() {
                 return None;
             }
-            let range = MemoryRange::new_with_element_width(
+            let range = MemoryRange::from_bound_operands(
                 Address::new(identity.clone(), AddressOffset::constant(i64::from(start))),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant((end - start) / width),
+                StoredMachineTerm::new(MachineIntegerType::Int32, KernelTerm::int32_literal(0)),
+                StoredMachineTerm::new(
+                    MachineIntegerType::Int32,
+                    KernelTerm::int32_literal((end - start) / width),
+                ),
                 width,
+                crate::kernel::RangeIndexKind::Int32,
             );
             resources = resources.unchecked_with_fact(if block.is_read_only() {
                 ResourceFact::view_memory(range)
@@ -11738,18 +11735,12 @@ fn evaluate_resource_population_body_resources(
             ))));
         }
         let mut population_state = callee_state.clone();
-        for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let Some(argument) = argument.as_program_value() else {
-                return Ok(Err(RuntimeError::TypeMismatch));
-            };
-            if parameter.program_type() != argument.program_type() {
-                return Ok(Err(RuntimeError::TypeMismatch));
-            }
-            population_state.locals.set_typed(
-                parameter.binding_name().clone(),
-                argument.clone(),
-                parameter.program_type(),
-            );
+        if population_state
+            .locals
+            .bind_resource_parameters(definition.parameters(), arguments)
+            .is_err()
+        {
+            return Ok(Err(RuntimeError::TypeMismatch));
         }
         let Some(body_active) = evaluate_composite_resource_body_condition(
             definition,
@@ -11826,7 +11817,7 @@ fn prepare_function_resource_transfer(
     )
 }
 
-pub(crate) mod call_supplier_selection;
+pub mod call_supplier_selection;
 
 /// Unfolds exactly the folded composite owners a call's own requirements
 /// need, and nothing else.
@@ -11885,14 +11876,11 @@ fn candidate_planning_resources(
                         definition.name() == name && !definition.is_recursive()
                     }))
             })
-            .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
             .find_map(|composite| {
                 crate::instrumentation::record_deterministic_work(1);
-                expand_composite_resource_fact(&resources, &composite, definitions, at, assumptions)
+                expand_composite_resource_fact(&resources, composite, definitions, at, assumptions)
                     .filter(|expanded| supported(expanded, requirement))
-                    .map(|expanded| (expanded, composite))
+                    .map(|expanded| (expanded, composite.clone()))
             });
         if let Some((opened, selected)) = opened {
             call_supplier_selection::record(selected);
@@ -12372,11 +12360,18 @@ fn string_literal_instance_constant(
     let value = u32::try_from(value).ok()?;
     Some(match program_type {
         ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
-        ProgramType::Int64 => crate::kernel::wrap_exact_machine_value(
-            MachineIntegerType::Int64,
-            OldMachineTerm::uint64_constant(u64::from(value)),
-        )?,
-        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
+        // The string bound is written as an unsigned length even at a
+        // signed use. Preserve that literal's carrier.
+        ProgramType::Int64 => ProgramValue::Int64(
+            crate::kernel::RetainedInt64::from_operator_result(
+                crate::kernel::KernelTerm::written_machine_literal(
+                    MachineIntegerType::UInt64,
+                    u128::from(value),
+                ),
+            )
+            .ok()?,
+        ),
+        ProgramType::UInt32 => crate::kernel::uint32(value),
         ProgramType::Int32 => ProgramValue::int32_literal(value),
         _ => return None,
     })
@@ -12535,14 +12530,14 @@ const STRING_LITERAL_FACT_BYTES: i64 = 4096;
 /// address of a read inside them still names.
 fn string_literal_fact_holds(
     proposition: &Proposition,
-    bindings: &mut Vec<(Variable, OldMachineTerm)>,
+    bindings: &mut Vec<(Variable, KernelTerm)>,
 ) -> bool {
     string_literal_fact_value(proposition, bindings) == Some(true)
 }
 
 fn string_literal_fact_value(
     proposition: &Proposition,
-    bindings: &mut Vec<(Variable, OldMachineTerm)>,
+    bindings: &mut Vec<(Variable, KernelTerm)>,
 ) -> Option<bool> {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
@@ -12640,7 +12635,7 @@ fn string_literal_fact_value(
 
 fn string_literal_pointer_with_bindings(
     pointer: &Address,
-    bindings: &[(Variable, OldMachineTerm)],
+    bindings: &[(Variable, KernelTerm)],
 ) -> Address {
     let mut pointer = pointer.clone();
     for (bound, value) in bindings {
@@ -12655,7 +12650,7 @@ fn string_literal_pointer_with_bindings(
 /// replaced by the byte there, or `None` when a read is of anything else.
 fn string_literal_reads_resolved(
     leaf: &Proposition,
-    bindings: &[(Variable, OldMachineTerm)],
+    bindings: &[(Variable, KernelTerm)],
 ) -> Option<Proposition> {
     let mut variables = BTreeSet::new();
     crate::kernel::reasoning::variable_collection::collect_proposition_bitvector_variables(
@@ -12676,11 +12671,11 @@ fn string_literal_reads_resolved(
         let offset = pointer.offset.as_const()?;
         let byte = *bytes.get(usize::try_from(offset).ok()?)?;
         let value = match kind {
-            LoadKind::UInt8 => OldMachineTerm::narrow_constant(
+            LoadKind::UInt8 => KernelTerm::written_machine_literal(
                 crate::kernel::MachineIntegerType::UInt8,
                 u128::from(byte),
             ),
-            LoadKind::Int8 => OldMachineTerm::narrow_constant(
+            LoadKind::Int8 => KernelTerm::written_machine_literal(
                 crate::kernel::MachineIntegerType::Int8,
                 u128::from(byte),
             ),
@@ -12744,9 +12739,7 @@ pub(crate) fn preserves_mutex_protocols(interface: &FunctionContractInterface) -
         .any(|spec| spec_contains_mutex_authority(interface, spec))
 }
 
-pub(crate) fn guard_contract_refusal(
-    interface: &FunctionContractInterface,
-) -> Option<&'static str> {
+pub fn guard_contract_refusal(interface: &FunctionContractInterface) -> Option<&'static str> {
     match super::mutexes::helper_contracts::classify(interface) {
         Ok(Some(_)) => return None,
         Err(message) => return Some(message),
@@ -12775,7 +12768,7 @@ fn private_aggregate_storage_owner(slot: Address, layout: &AggregateLayout) -> R
     ResourceFact::own_memory(MemoryRange::object(slot, layout.size()))
 }
 
-fn with_private_aggregate_parameter_owners(
+fn with_private_parameter_owners(
     mut resources: ResourceContext,
     callee: &ExecutionState,
     interface: &FunctionContractInterface,
@@ -12786,7 +12779,18 @@ fn with_private_aggregate_parameter_owners(
     // explicitly selected by the resource interface.
     for parameter in interface.parameters() {
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(layout) = parameter.aggregate_layout()
+        if let Some(LocalBinding::Object {
+            storage_declared: true,
+            program_type,
+            slot,
+            ..
+        }) = callee.locals.binding(parameter.binding_name())
+        {
+            let owner = ResourceFact::own_automatic_scalar(slot.clone(), *program_type);
+            if resources.exact_count(&owner) == 0 {
+                resources = resources.unchecked_with_fact(owner);
+            }
+        } else if let Some(layout) = parameter.aggregate_layout()
             && let Some(LocalBinding::AggregateObject {
                 slot,
                 proof_input_for,
@@ -12958,7 +12962,7 @@ fn prepare_contract_resource_transfer_unexplained(
             canonical_borrowed_owners: Vec::new(),
             consumed_cell_returns: ConsumedCellReturns::default(),
             allocation_creator: checked_allocation_creator(caller_state, callee_state),
-            callee_resources: with_private_aggregate_parameter_owners(
+            callee_resources: with_private_parameter_owners(
                 ResourceContext::new_with_equalities(assumptions),
                 callee_state,
                 interface,
@@ -14141,11 +14145,7 @@ fn prepare_contract_resource_transfer_unexplained(
         canonical_borrowed_owners,
         consumed_cell_returns,
         allocation_creator: checked_allocation_creator(caller_state, callee_state),
-        callee_resources: with_private_aggregate_parameter_owners(
-            callee_resources,
-            callee_state,
-            interface,
-        ),
+        callee_resources: with_private_parameter_owners(callee_resources, callee_state, interface),
         caller_resources_after_requirements: return_resources,
         memory_effects: Vec::new(),
         written_write_bounds: None,
@@ -14531,7 +14531,7 @@ fn evaluate_contract_return_resource_context(
             if !resources.contains_exact_representation(&checked.fact) {
                 continue;
             }
-            let (children, _) = match entry_state_for_argument_reads.checked_authority_wrapper_body(
+            let children = match entry_state_for_argument_reads.checked_authority_wrapper_body(
                 &checked.fact,
                 definition,
                 assumptions,
@@ -14709,7 +14709,7 @@ fn evaluate_contract_return_resource_context(
             ResourceFact::own_quantity(
                 population.clone(),
                 evaluated
-                    .owned_quantity_term()
+                    .owned_quantity_stored()
                     .expect("owned output")
                     .clone(),
             )
@@ -14931,6 +14931,7 @@ fn evaluate_function_return_resources(
     post_state: &ExecutionState,
     body_state: &ExecutionState,
     function: &ProgramFunction,
+    prepared_outputs: &[Option<ResourceFact>],
     allocation_creator: Option<&CreationEvents>,
     consumed_returns: &ConsumedCellReturns,
     assumptions: &PureFactContext,
@@ -14946,7 +14947,7 @@ fn evaluate_function_return_resources(
         post_state,
         function.name(),
         function.contract_interface(),
-        &[],
+        prepared_outputs,
         ReturnResourceComposition::BodyReturn {
             state: body_state,
             frame: caller_resources_after_requirements,
@@ -15111,7 +15112,7 @@ fn evaluate_contract_return_resources(
         });
         if let Some(source) = borrow_source {
             output_borrow_sources.insert(occurrence.source, source);
-        } else if let Some(fact) = ensured_resources.view_fact_at_occurrence(occurrence.source) {
+        } else if let Some(fact) = ensured_resources.view_fact_for_occurrence(occurrence.source) {
             ensured_views.push(fact.clone());
         }
     }
@@ -15159,7 +15160,7 @@ fn evaluate_contract_return_resources(
         .iter()
         .filter_map(|transfer| {
             let &source = output_borrow_sources.get(&transfer.source)?;
-            let fact = ensured_resources.view_fact_at_occurrence(transfer.source)?;
+            let fact = ensured_resources.view_fact_for_occurrence(transfer.source)?;
             Some(ProducedBorrowingPiece {
                 head: fact.clone(),
                 destination: transfer.destination,
@@ -15473,7 +15474,7 @@ pub(super) fn bind_composite_witnesses_with_held(
 pub(super) struct AnonymousResourceWitness {
     pub(super) name: String,
     pub(super) variable: Variable,
-    pub(super) program_type: ProgramType,
+    pub(super) sort: crate::kernel::Sort,
 }
 
 impl AnonymousResourceWitness {
@@ -15481,10 +15482,11 @@ impl AnonymousResourceWitness {
         let AddressBase::Symbolic(variable) = &pointer.base else {
             return None;
         };
+        let sort = crate::kernel::Sort::for_pointer(program_type, None)?;
         (variable.producer() == Some(crate::kernel::Producer::ResourceWitness)).then(|| Self {
             name: name.to_owned(),
             variable: *variable,
-            program_type,
+            sort,
         })
     }
 }
@@ -15527,29 +15529,26 @@ fn bind_composite_witness_values(
             };
             // A complete pointer-sized record is not a scalar witness.
             // The tag recognizer and canonical witness name consume written words.
-            let value = path.value.native();
-            let (format, _) = value.written_integer_operand()?;
+            let (format, operand) = path.value.written_machine()?;
             if !matches!(
                 format,
                 MachineIntegerType::Int64 | MachineIntegerType::UInt64
             ) {
                 return None;
             }
-            super::spec::program_value_bitvector_term(&value)
+            Some(KernelTerm::written_machine_operand_view(format, operand))
         });
         let origin = word
             .as_ref()
             .and_then(|term| {
-                if term.uint64_as_const() == Some(0) {
+                let view = MachineOperandView::Shared(term);
+                if view.uint64_constant() == Some(0) {
                     return Some(Address::null());
                 }
                 let mut used = super::eval::pointer_tags::UsedFacts::new();
-                super::eval::pointer_tags::tagged_address_form(term, assumptions, &mut used)
+                super::eval::pointer_tags::tagged_address_form_view(view, assumptions, &mut used)
                     .map(|form| form.pointer)
             })
-            // Explicit folds retain the legacy held-child inference when a
-            // word supplies no origin. Return construction passes None and
-            // never searches a retained frame or constructed sibling here.
             .or_else(|| {
                 held.and_then(|held| {
                     held_child_witness(definition, witness.name(), arguments, held, assumptions)
@@ -15577,7 +15576,7 @@ fn bind_composite_witness_values(
             // the state it was read from, so the key is the same before
             // and after the body's cells are materialized.
             word.as_ref()
-                .map(super::eval::canonical_term)
+                .map(|root| super::eval::canonical_root(root).scalar_storage_key())
                 .hash(&mut hasher);
             let variable =
                 Variable::produced(crate::kernel::Producer::ResourceWitness, hasher.finish());
@@ -15741,6 +15740,14 @@ pub enum ResourceRewriteRefusal {
         count: usize,
         proposition: Box<Proposition>,
     },
+    /// `tactic` (`fold`, `create`, `unfold`) was not given `definition`'s
+    /// named child `child`: an unfold binds it, the others take it in their
+    /// input map. The surface spells how.
+    NamedChildUnselected {
+        tactic: &'static str,
+        definition: String,
+        child: String,
+    },
 }
 
 impl ResourceRewriteRefusal {
@@ -15748,13 +15755,25 @@ impl ResourceRewriteRefusal {
         self.describe_for("fold")
     }
 
-    pub(crate) fn describe_for(&self, operation: &str) -> String {
+    pub fn describe_for(&self, operation: &str) -> String {
         match self {
             ResourceRewriteRefusal::Message(message) => (*message).to_string(),
             ResourceRewriteRefusal::OwnedMessage(message) => message.clone(),
             ResourceRewriteRefusal::BodyResourceMissing(_) => {
                 format!("{operation} requires ownership of the complete instance body")
             }
+            ResourceRewriteRefusal::NamedChildUnselected {
+                tactic: "unfold",
+                definition,
+                child,
+            } => format!("unfold of `{definition}` must bind its named child `{child}`"),
+            ResourceRewriteRefusal::NamedChildUnselected {
+                tactic,
+                definition,
+                child,
+            } => format!(
+                "{tactic} of `{definition}` must supply its named child `{child}` in its input map"
+            ),
             ResourceRewriteRefusal::ChildArgumentNotEstablished { child, index, .. } => format!(
                 "child `{child}` is not proven to have the arguments the parent body gives it: argument {} equality is not established",
                 index + 1
@@ -15808,6 +15827,9 @@ impl From<ResourceRewriteRefusal> for &'static str {
         match refusal {
             ResourceRewriteRefusal::Message(message) => message,
             ResourceRewriteRefusal::OwnedMessage(_) => "resource rewrite refused",
+            ResourceRewriteRefusal::NamedChildUnselected { .. } => {
+                "resource rewrite did not select a named child"
+            }
             ResourceRewriteRefusal::BodyResourceMissing(_) => {
                 "fold requires ownership of the complete instance body"
             }
@@ -15828,29 +15850,29 @@ impl From<ResourceRewriteRefusal> for &'static str {
 /// a fact-store delta: a clause remains here when its proposition was already
 /// known, so presentation can retain its exact binder and source ordinal.
 #[derive(Clone, Debug)]
-pub(crate) struct ResourceBodyClauseRecord {
-    pub(crate) arm: Option<String>,
-    pub(crate) ordinal: usize,
-    pub(crate) proposition: Proposition,
-    pub(crate) introductions: LoweringIntroductions,
+pub struct ResourceBodyClauseRecord {
+    pub arm: Option<String>,
+    pub ordinal: usize,
+    pub proposition: Proposition,
+    pub introductions: LoweringIntroductions,
 }
 
 impl ResourceBodyClauseRecord {
-    pub(crate) fn obligation(&self) -> ProofObligation {
+    pub fn obligation(&self) -> ProofObligation {
         ProofObligation::verification_condition(self.proposition.clone())
             .with_introductions(self.introductions.clone())
     }
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ResourceInstanceRewriteResult {
-    pub(crate) state: ExecutionState,
+pub struct ResourceInstanceRewriteResult {
+    pub state: ExecutionState,
     /// Justified consequences to admit; either rewrite may return facts the caller
     /// already holds. Ordinary fact insertion handles those duplicates.
-    pub(crate) semantic_facts: Vec<Proposition>,
-    pub(crate) body_clauses: Vec<ResourceBodyClauseRecord>,
+    pub semantic_facts: Vec<Proposition>,
+    pub body_clauses: Vec<ResourceBodyClauseRecord>,
     /// The active body's witness values, in definition order.
-    pub(crate) witness_values: Vec<ProgramValue>,
+    pub witness_values: Vec<ProgramValue>,
 }
 
 /// Whether an undischarged proposition only says that an arithmetic
@@ -16045,7 +16067,7 @@ fn composite_view_body_fact_is_established(
     established: &PureFactContext,
     proposition: &Proposition,
 ) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _fast = crate::kernel::search::FastOperationScope::enter("composite view body fact");
     established.settles_exactly(proposition)
         || required_obligation_is_exactly_discharged(established, proposition)
@@ -16070,41 +16092,62 @@ fn resource_body_fact_is_established(
     // endpoints and captured variables, using checked equality substitution. A
     // candidate must still be established by the original context.
     if let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right], true)) =
-        proposition.written_machine_comparison()
+        proposition.machine_comparison_operands()
     {
         let mut variables = std::collections::BTreeSet::new();
         crate::kernel::reasoning::variable_collection::collect_proposition_capture_variables(
             proposition,
             &mut variables,
         );
-        let endpoints = [left.clone(), right.clone()]
-            .into_iter()
-            .chain(variables.into_iter().map(OldMachineTerm::var));
-        for endpoint in endpoints {
-            for (alias, evidence) in established
-                .exact_uint64_equalities(crate::kernel::MachineOperandView::Old(&endpoint))
-            {
+        use crate::kernel::proof::equality_rewrite::rewrite_proposition_by_exact_equality;
+        use crate::kernel::{MachineOperandView, eval};
+
+        let established_at = |endpoint: MachineOperandView<'_>| {
+            // Look up a registered name by the read in the numeric index.
+            // The rewrite must still cite the exact name in the proposition.
+            let read = endpoint
+                .variable()
+                .filter(|name| eval::is_load_variable(name))
+                .and_then(|name| {
+                    eval::registered_scalar_read_term(name, MachineIntegerType::UInt64)
+                });
+            let query = read
+                .as_ref()
+                .map(MachineOperandView::Shared)
+                .unwrap_or(endpoint);
+            for (alias, evidence) in established.exact_uint64_equalities(query) {
                 crate::instrumentation::record_deterministic_work(1);
                 let equality = Proposition::condition_is(
-                    StoredConditionTerm::written_machine_comparison(
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int64,
                         CompareRelation::Equal,
-                        [crate::kernel::MachineOperandView::Old(&endpoint), alias],
+                        [endpoint, alias],
                     ),
                     true,
                 );
-                if let Ok(candidate) =
-                    crate::kernel::proof::equality_rewrite::rewrite_proposition_by_exact_equality(
-                        proposition,
-                        &equality,
-                        std::slice::from_ref(evidence),
-                    )
-                    && candidate != *proposition
+                if let Ok(candidate) = rewrite_proposition_by_exact_equality(
+                    proposition,
+                    &equality,
+                    std::slice::from_ref(evidence),
+                ) && candidate != *proposition
                     && required_obligation_is_exactly_discharged(established, &candidate)
                 {
                     return true;
                 }
             }
+            false
+        };
+        if established_at(left)
+            || established_at(right)
+            || variables.into_iter().any(|variable| {
+                let root = crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(ProgramType::Int64),
+                    variable,
+                );
+                established_at(MachineOperandView::Shared(&root))
+            })
+        {
+            return true;
         }
     }
     // A model binding can select an equal address spelling while the
@@ -16232,7 +16275,7 @@ pub(in crate::kernel) fn child_composite_definition<'a>(
 /// its fresh binding equal to this payload. Only variables representable by
 /// Surface's algebraic binder encoding are returned. This reads one field,
 /// never follows model children or searches the premise context.
-pub(crate) fn arm_algebraic_payload_spelling<'a>(
+pub fn arm_algebraic_payload_spelling<'a>(
     scrutinee: &'a AlgebraicTerm,
     variant: &str,
     field_index: usize,
@@ -16309,9 +16352,9 @@ fn check_instance_resource_arguments(
             || description.arguments().len() != arguments.len()
             || !description
                 .arguments()
-                .iter()
-                .zip(arguments.iter())
-                .all(|(a, b)| crate::kernel::resource_field_values_proven_equal(a, b, assumptions))
+                .roots()
+                .zip(arguments.roots())
+                .all(|(a, b)| crate::kernel::resource_field_roots_proven_equal(a, b, assumptions))
         {
             let binder = formal.binding_name().unwrap_or("resource");
             let spelling = formal
@@ -16432,7 +16475,7 @@ enum InstanceBodyOperation {
 }
 
 /// Unfold at a live frontier, naming the cells later C reads can select.
-pub(crate) fn unfold_resource_instance_naming_cells(
+pub fn unfold_resource_instance_naming_cells(
     state: &ExecutionState,
     instance: &ResourceInstance,
     definition: &CompositeResourceDefinition,
@@ -16598,7 +16641,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                         return Err("resource match Integer bindings reuse an identity".into());
                     }
                 }
-                (AlgebraicValueType::Algebraic { .. }, None, AlgebraicValue::Algebraic(value)) => {
+                (AlgebraicValueType::Application(_), None, AlgebraicValue::Algebraic(value)) => {
                     algebraic_bindings.insert(name.clone().into(), value.clone());
                 }
                 _ => return Err("resource match constructor binding type mismatch".into()),
@@ -16739,29 +16782,18 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         .iter()
         .find(|child| !explicit_children.contains_key(child.name.as_str()))
     {
-        return Err(ResourceRewriteRefusal::OwnedMessage(
-            if matches!(operation, InstanceBodyOperation::Destroy) {
-                format!(
-                    "destroy of `{}` could not select its named child `{}`",
-                    definition.name(),
-                    child.name
-                )
-            } else if unfold {
-                format!(
-                    "unfold of `{}` must bind its named child `{}`: `let {{ {}: name }} = unfold(...)`",
-                    definition.name(),
-                    child.name,
-                    child.name
-                )
-            } else {
-                format!(
-                    "{tactic} of `{}` must supply its named child `{}` in its input map: `{{ {}: name }}`",
-                    definition.name(),
-                    child.name,
-                    child.name
-                )
-            },
-        ));
+        if matches!(operation, InstanceBodyOperation::Destroy) {
+            return Err(ResourceRewriteRefusal::OwnedMessage(format!(
+                "destroy of `{}` could not select its named child `{}`",
+                definition.name(),
+                child.name
+            )));
+        }
+        return Err(ResourceRewriteRefusal::NamedChildUnselected {
+            tactic,
+            definition: definition.name().to_string(),
+            child: child.name.clone(),
+        });
     }
     if let Some(extra) = explicit_children.keys().find(|name| {
         !body_children
@@ -17132,31 +17164,27 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             if let Some((index, (a, b))) = actual
                 .arguments
-                .iter()
-                .zip(child_instance.arguments.iter())
+                .roots()
+                .zip(child_instance.arguments.roots())
                 .enumerate()
                 .find(|(_, (a, b))| {
-                    !crate::kernel::instance_field_values_proven_equal(
-                        (a).into(),
-                        (b).into(),
-                        assumptions,
-                    )
+                    !crate::kernel::instance_field_roots_proven_equal(*a, *b, assumptions)
                 })
             {
                 return Err(ResourceRewriteRefusal::ChildArgumentNotEstablished {
                     child: child.name.clone(),
                     index,
-                    actual: Box::new(a.into_native()),
-                    required: Box::new(b.into_native()),
+                    actual: Box::new(a.native().into_native()),
+                    required: Box::new(b.native().into_native()),
                 });
             }
             if let Some(((field, _), _)) = actual
                 .schema
                 .fields()
                 .iter()
-                .zip(actual.fields.iter().zip(child_instance.fields.iter()))
+                .zip(actual.fields.roots().zip(child_instance.fields.roots()))
                 .find(|(_, (a, b))| {
-                    !crate::kernel::resource_field_values_proven_equal(*a, *b, assumptions)
+                    !crate::kernel::resource_field_roots_proven_equal(*a, *b, assumptions)
                 })
             {
                 return Err(ResourceRewriteRefusal::OwnedMessage(format!(
@@ -17671,7 +17699,7 @@ pub(super) fn expand_composite_resource_fact(
 /// The expansion runs over the head alone, so the admissible children come
 /// from the definition and the current memory, never from the caller's
 /// ambient resource context or its own list of exposed facts (D2 law 10).
-pub(crate) fn checked_composite_projection_evidence(
+pub fn checked_composite_projection_evidence(
     viewed: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
@@ -17899,19 +17927,15 @@ fn construct_composite_resource_body_with_source(
     let mut state = at
         .map_or_else(ExecutionState::stateless, ExecutionState::at_point)
         .with_resource_context(expansion_base.clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument
-            .as_program_value()
-            .ok_or_else(|| internal("an argument is not a program value"))?;
-        if parameter.program_type() != argument.program_type() {
-            return Err(internal("an argument has the wrong type"));
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
-    }
+    state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .map_err(|refusal| match refusal {
+            ResourceParameterRefusal::NotProgramValue => {
+                internal("an argument is not a program value")
+            }
+            ResourceParameterRefusal::WrongType(_) => internal("an argument has the wrong type"),
+        })?;
     let held = selected.is_none().then(|| state.resources.clone());
     let mut anonymous_witnesses = Vec::new();
     let witnesses = bind_composite_witness_values(
@@ -18117,7 +18141,7 @@ pub(super) fn evaluate_guarded_contract_condition(
     evaluate_guarded_contract_condition_with_loop_entry(condition, state, None, assumptions, budget)
 }
 
-pub(crate) fn evaluate_guarded_contract_condition_with_loop_entry(
+pub fn evaluate_guarded_contract_condition_with_loop_entry(
     condition: &SpecProposition,
     state: &ExecutionState,
     loop_entry_state: Option<&ExecutionState>,
@@ -18337,7 +18361,7 @@ fn expand_checked_authority_controls(
         {
             continue;
         }
-        let (children, _) = state
+        let children = state
             .checked_authority_wrapper_body(fact, definition, assumptions)
             .map_err(|reason| {
                 ContractEntryRefusal::Internal(format!(
@@ -18468,7 +18492,7 @@ pub(super) fn expose_composite_resource_fact(
 }
 
 mod composite_expansion;
-pub(crate) use composite_expansion::*;
+pub use composite_expansion::*;
 
 /// The facts-independent argument bindings used by the return resource check.
 pub(crate) struct ReturnResourceEntry {
@@ -18600,7 +18624,7 @@ pub(super) fn function_return_resources_definitionally_established(
     ) || !matches!(
         check_acquired_control_member_effects(
             &entry.resource_view,
-            return_state,
+            &post_state,
             function.contract_interface(),
             &assumptions,
             &mut budget,
@@ -18706,12 +18730,14 @@ fn consume_returned_resource_unit(
     // definition's body.
     interface.composite_resource_definition(name)?;
 
-    let unit = quantity_comparison_holds(
+    let unit = quantity_comparison_holds_views(
         assumptions,
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        quantity.old_form(),
-        &OldMachineTerm::constant(1),
+        [
+            quantity.operand_view(),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+        ],
     );
     if !active.insert(required.clone()) {
         return None;
@@ -18918,18 +18944,12 @@ pub(super) fn assembled_composite_body_facts_hold(
         return false;
     }
     let mut state = ExecutionState::at_point(at).with_resource_context(resources.clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let Some(argument) = argument.as_program_value() else {
-            return false;
-        };
-        if parameter.program_type() != argument.program_type() {
-            return false;
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
+    if state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .is_err()
+    {
+        return false;
     }
     if bind_composite_witnesses(
         definition,
@@ -18988,7 +19008,7 @@ fn view_range_concretely_loadable(memory: &SymbolicMemory, range: &MemoryRange) 
     (start..end).all(|index| {
         let pointer = range.base().with_offset(AddressOffset::add(
             range.base().offset.clone(),
-            AddressOffset::scale_int32(OldMachineTerm::constant(index), i64::from(width)),
+            AddressOffset::constant(i64::from(index as i32) * i64::from(width)),
         ));
         memory.is_loadable_concretely(&pointer, width)
     })
@@ -19176,13 +19196,13 @@ pub(crate) fn evaluate_function_resource_context(
 }
 
 mod entry_partition;
-pub(crate) use entry_partition::admit_declared_entry_resources;
+pub use entry_partition::admit_declared_entry_resources;
 
 /// Evaluate a resource section once and retain the source metadata alongside
 /// each checked fact.  The ordinary context API below is a compatibility view
 /// for callers that only need algebraic containment; transition/effect code
 /// must use this metadata-bearing result.
-pub(crate) fn evaluate_function_resource_context_with_metadata(
+pub fn evaluate_function_resource_context_with_metadata(
     state: &ExecutionState,
     resources: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
@@ -19378,9 +19398,7 @@ fn evaluate_function_resource_context_with_entry_and_normalization(
 /// lands in has to walk (`memory_range_covers`,
 /// `memory_ranges_proven_overlapping`), so recording an answer those queries
 /// reach anyway buys nothing and is paid for on every query.
-pub(crate) fn contract_entry_partition_facts(
-    entry_clauses: &[CheckedResourceFact],
-) -> Vec<Proposition> {
+pub fn contract_entry_partition_facts(entry_clauses: &[CheckedResourceFact]) -> Vec<Proposition> {
     let transferred = entry_clauses
         .iter()
         .filter_map(|clause| clause.fact.memory_own_range())
@@ -19838,7 +19856,7 @@ fn evaluate_resource_clause_with_dependencies(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(Result<ResourceFact, RuntimeError>, Vec<ResourceFact>)> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_resource_clause_attempt();
     let (result, dependencies) = capture_resource_dependencies(|| {
         evaluate_function_resource_spec_with_entry_and_selected_loads(
@@ -19956,7 +19974,7 @@ pub(in crate::kernel) fn resource_clause_section_supply(
 /// decided arm owns, or the cells every surviving arm agrees on. `arm_facts`
 /// are the decided arm's own facts that name no constructor binding.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ArmPublication {
+pub struct ArmPublication {
     pub model_facts: Vec<Proposition>,
     pub views: Vec<ResourceFact>,
     pub arm_facts: Vec<Proposition>,
@@ -19982,7 +20000,7 @@ pub(crate) struct ArmPublication {
 /// Bounded exactly as its parts are: one pass over the instances this context
 /// holds, and per instance one evaluation of its own body and one of each of
 /// its own arms. Nothing project-wide or path-wide is scanned.
-pub(crate) fn publish_instance_arms(
+pub fn publish_instance_arms(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -20161,7 +20179,7 @@ pub(super) fn instance_arm_read_authority(
 /// instance's own memory clauses, with no composite definitions in scope, so
 /// a body never re-enters this publication and nothing outside the instance
 /// is visited.
-pub(crate) fn unmatched_instance_body_views(
+pub fn unmatched_instance_body_views(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -20366,7 +20384,7 @@ fn instance_arm_refutation_facts(
     // two readings of "every other arm" the same.
     let variants = model
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| variant.name.as_str())
         .collect::<BTreeSet<_>>();
@@ -20615,11 +20633,14 @@ fn matched_argument_classes(
         }
     }
     let is_null = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => match value.value().written_machine() {
-            Some((_, word)) => word.word32_constant() == Some(0),
-            None => crate::kernel::spec::program_value_bitvector_term(value.old_form())
-                .is_some_and(|term| term.as_const() == Some(0)),
-        },
+        SpecExpression::Value(value) => value
+            .value()
+            .written_machine()
+            .map(|(_, word)| word)
+            .or_else(|| {
+                crate::kernel::spec::program_value_bitvector_input(value.old_form().numeric_value())
+            })
+            .is_some_and(|word| word.word32_constant() == Some(0)),
         _ => false,
     };
     definition
@@ -20869,14 +20890,14 @@ fn resource_clause_supply_with_fact(
 /// authority over, and this evaluator refuses a clause whose base it cannot
 /// read at all. They are one defect, so they identify the clause with one
 /// wording, formatted here and in [`resource_clause_stall_note`].
-pub(crate) fn resource_clause_position_note(index: usize, total: usize) -> String {
+pub fn resource_clause_position_note(index: usize, total: usize) -> String {
     format!("resource clause {} of {total}", index + 1)
 }
 
 /// Names two clauses that no order addresses. Clause order does not decide a
 /// section, so reporting only the first position would send the user to a
 /// clause that is fine on its own.
-pub(crate) fn resource_clause_stall_note(index: usize, other: usize) -> String {
+pub fn resource_clause_stall_note(index: usize, other: usize) -> String {
     format!(
         "resource clauses {} and {} cannot be evaluated in any order: each needs a cell no \
          clause evaluated before it supplies",
@@ -21181,7 +21202,7 @@ fn resolve_retained_aggregate_fields(
         && let Some((parameter, pointer)) = projection(pointer)
         && let Some(LocalBinding::AggregateObject { slot, .. }) = entry.locals.binding(parameter)
         && !state.memory().has_block(&slot.base)
-        && !matches!(value_type, ProgramType::Array(..))
+        && value_type.is_value()
     {
         let field = SpecExpression::AggregateFieldValue {
             parameter: parameter.clone(),
@@ -21202,73 +21223,26 @@ fn resolve_retained_aggregate_fields(
             return Ok(());
         }
     }
+    let mut resolve = |child: &mut ProgramExpression, value| {
+        resolve_retained_aggregate_fields(entry, state, child, value, assumptions, budget)
+    };
     match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::AddressOf(inner) | ProgramExpression::CheckedObjectAddress(_, inner) => {
-            resolve_retained_aggregate_fields(entry, state, inner, false, assumptions, budget)?
-        }
-        ProgramExpression::Cast {
-            expression: inner, ..
-        }
-        | ProgramExpression::FloatClassification {
-            expression: inner, ..
-        }
-        | ProgramExpression::Negate(inner)
-        | ProgramExpression::FloatNegate(inner)
-        | ProgramExpression::EnumField { value: inner, .. }
-        | ProgramExpression::EnumIs { value: inner, .. }
-        | ProgramExpression::SliceLength(inner)
-        | ProgramExpression::SliceData(inner)
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::BitwiseNot(inner)
-        | ProgramExpression::Load(inner)
-        | ProgramExpression::TypedLoad { pointer: inner, .. }
-        | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
-        | ProgramExpression::Subobject { pointer: inner, .. } => {
-            resolve_retained_aggregate_fields(entry, state, inner, true, assumptions, budget)?
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                resolve_retained_aggregate_fields(entry, state, field, true, assumptions, budget)?;
-            }
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(_, place) => {
+            resolve(place, false)
         }
         ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
         } => {
-            resolve_retained_aggregate_fields(entry, state, condition, true, assumptions, budget)?;
-            resolve_retained_aggregate_fields(
-                entry,
-                state,
-                then_branch,
-                as_value,
-                assumptions,
-                budget,
-            )?;
-            resolve_retained_aggregate_fields(
-                entry,
-                state,
-                else_branch,
-                as_value,
-                assumptions,
-                budget,
-            )?;
+            resolve(condition, true)?;
+            resolve(then_branch, as_value)?;
+            resolve(else_branch, as_value)
         }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            resolve_retained_aggregate_fields(entry, state, left, true, assumptions, budget)?;
-            resolve_retained_aggregate_fields(entry, state, right, true, assumptions, budget)?;
-        }
+        _ => crate::kernel::program_expression::try_for_each_child_mut(expression, |child| {
+            resolve(child, true)
+        }),
     }
-    Ok(())
 }
 
 pub(super) fn evaluate_function_resource_spec_with_entry(
@@ -21478,7 +21452,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
             }
             *mutex_storage = Some(Arc::new(super::mutexes::storage_write_range(
                 &pointer,
-                crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
+                crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
             )));
             Ok(Ok(fact))
         }
@@ -21588,15 +21562,11 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
             } else {
                 instance
                     .arguments()
-                    .iter()
-                    .zip(arguments.iter())
+                    .roots()
+                    .zip(arguments.roots())
                     .enumerate()
                     .find(|(_, (a, b))| {
-                        !crate::kernel::instance_field_values_proven_equal(
-                            (a).into(),
-                            (b).into(),
-                            assumptions,
-                        )
+                        !crate::kernel::instance_field_roots_proven_equal(*a, *b, assumptions)
                     })
                     .map(|(index, _)| {
                         format!(
@@ -21740,12 +21710,14 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     Ok(quantity) => quantity,
                     Err(error) => return Ok(Err(error)),
                 };
-                if !quantity_comparison_holds(
+                if !quantity_comparison_holds_views(
                     assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterEqual,
-                    quantity.old_form(),
-                    &OldMachineTerm::constant(0),
+                    [
+                        quantity.operand_view(),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    ],
                 ) {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "declared resource quantity is not known nonnegative; state that the \
@@ -21759,7 +21731,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                         "declared resource quantity did not lower to owned authority".to_string(),
                     )));
                 };
-                fact = ResourceFact::own_quantity_stored(inner, quantity);
+                fact = ResourceFact::own_quantity(inner, quantity);
             }
             Ok(Ok(fact))
         }
@@ -21917,7 +21889,7 @@ fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposit
             CompareRelation::GreaterEqual,
             [
                 quantity,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             ],
         ),
         true,
@@ -21928,7 +21900,7 @@ fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposit
 /// requirements. A function may assume these at its own entry just as it may
 /// assume its ordinary `requires`; call sites still use
 /// `evaluate_function_resource_spec` and must prove every condition.
-pub(crate) fn quantified_resource_requirement_assumptions(
+pub fn quantified_resource_requirement_assumptions(
     state: &ExecutionState,
     resources: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
@@ -22137,7 +22109,7 @@ fn evaluate_function_declared_resource_spec(
         // heap cell was materialized after the modular call. A cached cell,
         // when present, follows the ordinary evaluator instead.
         let value = if let Some(value) = selected_value {
-            value.clone().into_native()
+            value.clone().into_value()
         } else if let Some(element_count) = allocation_element_count {
             let count = match evaluate_loop_effect_segment_value(
                 argument_state,
@@ -22153,18 +22125,14 @@ fn evaluate_function_declared_resource_spec(
                     ))));
                 }
             };
-            let Some(count) = count.export_written_word() else {
-                return Ok(Err(RuntimeError::FunctionContract(format!(
-                    "resource `{name}` has an invalid allocation element count"
-                ))));
-            };
-            int32(OldMachineTerm::multiply(
-                count,
-                OldMachineTerm::constant(ProgramType::Int32.byte_width()),
+            let width = KernelTerm::int32_literal(ProgramType::Int32.byte_width());
+            ExecutionValue::Shared(KernelTerm::machine_multiply_folded32(
+                MachineIntegerType::Int32,
+                [count.operand_view(), MachineOperandView::Shared(&width)],
             ))
         } else {
             let mut diagnostic = None;
-            let mut evaluated = super::loops::evaluate_resource_argument_value(
+            let mut evaluated = super::loops::evaluate_resource_argument_value_retained(
                 argument_state,
                 argument,
                 assumptions,
@@ -22191,7 +22159,7 @@ fn evaluate_function_declared_resource_spec(
                     budget,
                 )?;
                 let mut entry_diagnostic = None;
-                let retried = super::loops::evaluate_resource_argument_value(
+                let retried = super::loops::evaluate_resource_argument_value_retained(
                     entry_state,
                     &at_entry,
                     assumptions,
@@ -22245,25 +22213,32 @@ fn evaluate_function_declared_resource_spec(
         };
         let accepts_allocation_pointer = name == ResourceFact::ALLOCATION_RESOURCE_NAME
             && index == 0
-            && matches!(&value, ProgramValue::Pointer(pointer) if pointer.program_type().pointee_type().is_some());
-        let value = if name == ResourceFact::ALLOCATION_RESOURCE_NAME
-            && index == 1
-            && matches!(value.numeric_value(), ProgramValue::UInt64(_))
-        {
-            match uint64_allocation_size_argument(value.numeric_value(), assumptions) {
-                Ok(value) => value,
-                Err(error) => return Ok(Err(error)),
-            }
+            && value
+                .pointer()
+                .is_some_and(|pointer| pointer.program_type().pointee_type().is_some());
+        // The `allocation` byte count is read as its written value.
+        let value = if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
+            let native = value.into_native();
+            ExecutionValue::Native(
+                if matches!(native.numeric_value(), ProgramValue::UInt64(_)) {
+                    match uint64_allocation_size_argument(native.numeric_value(), assumptions) {
+                        Ok(value) => value,
+                        Err(error) => return Ok(Err(error)),
+                    }
+                } else {
+                    native
+                },
+            )
         } else {
             value
         };
         // A 64-bit `allocation` byte count is a `uint64` size (D4).
         let accepts_allocation_size = name == ResourceFact::ALLOCATION_RESOURCE_NAME
             && index == 1
-            && matches!(&value, ProgramValue::UInt64(_));
+            && matches!(&value, ExecutionValue::Native(ProgramValue::UInt64(_)));
         if !accepts_allocation_pointer
             && !accepts_allocation_size
-            && !parameter_type.accepts(&value)
+            && !parameter_type.accepts_value(&value)
         {
             return Ok(Err(RuntimeError::FunctionContract(format!(
                 "resource `{name}` argument {index} has the wrong type"
@@ -22272,7 +22247,9 @@ fn evaluate_function_declared_resource_spec(
         // Logical resource indices observe numbers; they do not store C
         // representation records or carry those records through loop models.
         values.push(match value.resource_argument_at_type(*parameter_type) {
-            ProgramValue::PointerInteger(word) => *word.numeric,
+            ExecutionValue::Native(ProgramValue::PointerInteger(word)) => {
+                ExecutionValue::Native(*word.numeric)
+            }
             value => value,
         });
     }
@@ -22284,11 +22261,15 @@ fn evaluate_function_declared_resource_spec(
         }
         ResourceFamily::Composite => Resource::Composite {
             name: name.to_string(),
-            arguments: values.into_iter().map(AlgebraicValue::Program).collect(),
+            arguments: ResourceFieldValues::from_stored(
+                values.into_iter().map(StoredResourceField::from_program),
+            ),
         },
         ResourceFamily::Token => Resource::Token {
             name: name.to_string(),
-            arguments: values.into_iter().map(AlgebraicValue::Program).collect(),
+            arguments: ResourceFieldValues::from_stored(
+                values.into_iter().map(StoredResourceField::from_program),
+            ),
         },
         ResourceFamily::PopulationAuthority
         | ResourceFamily::Memory
@@ -23106,6 +23087,11 @@ fn function_outcome_from_body_changing_quantities(
     ))
 }
 
+struct ContractPopulationExit<'a> {
+    entry: &'a ExecutionState,
+    produced_members: &'a [&'a ResourceSpec],
+}
+
 #[allow(clippy::too_many_arguments)]
 fn function_outcome_from_body_with_resource_transfer(
     caller_state: &ExecutionState,
@@ -23116,6 +23102,7 @@ fn function_outcome_from_body_with_resource_transfer(
     transfer: &FunctionResourceTransfer,
     argument_values: &[impl ContractArgumentValue],
     reestablish_population_invariants: bool,
+    population_exit: Option<ContractPopulationExit<'_>>,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(
     FunctionOutcome,
@@ -23292,6 +23279,61 @@ fn function_outcome_from_body_with_resource_transfer(
     let output_resource_state = with_contract_argument_views(&state, function, argument_values);
     let entry_resource_state =
         with_contract_argument_views(caller_state, function, argument_values);
+    if !exceptional
+        && let Some(check) = &population_exit
+        && let Err(error) = check_acquired_control_member_effects(
+            check.entry,
+            &output_resource_state,
+            function.contract_interface(),
+            assumptions,
+            budget,
+        )?
+    {
+        return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
+    }
+    let produced_members = population_exit.map_or(&[][..], |check| check.produced_members);
+    // Share the exact checked occurrence with return construction. In
+    // particular old(...) reads entry memory while result and current
+    // expressions use the published return and contract argument views.
+    let mut prepared_outputs = Vec::new();
+    if !produced_members.is_empty() {
+        prepared_outputs.resize(function.resource_ensures().len(), None);
+        for member in produced_members {
+            let index = function
+                .resource_ensures()
+                .iter()
+                .position(|spec| std::ptr::eq(spec, *member))
+                .expect("produced member is an output clause");
+            let fact = match evaluate_function_resource_spec_with_entry(
+                &entry_resource_state,
+                &output_resource_state,
+                member,
+                assumptions,
+                budget,
+            )? {
+                Ok(fact) => fact,
+                Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, None)),
+            };
+            if !matches_member_exchange(
+                &entry_resource_state,
+                &state,
+                &fact,
+                true,
+                false,
+                assumptions,
+            ) {
+                return Ok((
+                    FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
+                        "Requires produces {}",
+                        population_member_requirement(member)
+                    ))),
+                    obligations,
+                    None,
+                ));
+            }
+            prepared_outputs[index] = Some(fact);
+        }
+    }
     let mut transfer = transfer.clone();
     let ContractReturnResources {
         output_resources,
@@ -23315,6 +23357,7 @@ fn function_outcome_from_body_with_resource_transfer(
                 &output_resource_state,
                 &state,
                 function,
+                &prepared_outputs,
                 transfer.allocation_creator.as_ref(),
                 &transfer.consumed_cell_returns,
                 assumptions,
@@ -23497,74 +23540,65 @@ pub(crate) fn check_acquired_control_member_effects(
         return Ok(Ok(()));
     };
     let acquired = after.opaque_imports_since(before);
-    // The caller lends exactly the declared members' populations. Each must be
-    // one whose control this body acquired, never an unrelated anchor.
-    let declared_members = if authority_mutex_member_helper_contract(interface) {
-        locked_helper_member_effects(interface).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    for (_, member) in declared_members {
+    // Check each declared occurrence against the same contract views as
+    // ordinary return resources. In particular, only outputs can use result.
+    let locked_helper = authority_mutex_member_helper_contract(interface);
+    let mut declarations = Vec::new();
+    for spec in interface
+        .resource_requires()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Consume)
+        .chain(
+            interface
+                .resource_ensures()
+                .iter()
+                .filter(|spec| spec.role() == ResourceTransferRole::Produce),
+        )
+    {
+        let ResourceTerm::Composite { name, .. } = spec.term() else {
+            continue;
+        };
+        if !locked_helper
+            && !acquired
+                .iter()
+                .any(|description| description.family() == name)
+        {
+            continue;
+        }
+        let produce = spec.role() == ResourceTransferRole::Produce;
         let fact = match evaluate_function_resource_spec_with_entry(
             entry,
-            entry,
-            member,
+            if produce { exit } else { entry },
+            spec,
             assumptions,
             budget,
         )? {
             Ok(fact) => fact,
             Err(error) => return Ok(Err(error)),
         };
-        let governed = match fact.resource() {
-            Resource::Composite { name, arguments } => acquired.iter().any(|description| {
-                description.family() == name && description.arguments() == arguments
-            }),
-            _ => false,
-        };
-        if !governed {
+        if locked_helper
+            && !matches!(fact.resource(), Resource::Composite { name, arguments }
+            if acquired.iter().any(|description| description.family() == name && description.arguments() == arguments))
+        {
             return Ok(Err(RuntimeError::FunctionContract(
                 "a locked helper's member must belong to the population whose control it acquires"
                     .into(),
             )));
         }
+        declarations.push((produce, fact));
     }
     for description in acquired {
         let mut declared = None;
-        for (produce, spec) in interface
-            .resource_requires()
-            .iter()
-            .filter(|spec| spec.role() == ResourceTransferRole::Consume)
-            .map(|spec| (false, spec))
-            .chain(
-                interface
-                    .resource_ensures()
-                    .iter()
-                    .filter(|spec| spec.role() == ResourceTransferRole::Produce)
-                    .map(|spec| (true, spec)),
-            )
-        {
-            let ResourceTerm::Composite { name, .. } = spec.term() else {
+        for (produce, fact) in &declarations {
+            let Resource::Composite { name, arguments } = fact.resource() else {
                 continue;
             };
             if name != description.family() {
                 continue;
             }
-            let fact = match evaluate_function_resource_spec_with_entry(
-                entry,
-                entry,
-                spec,
-                assumptions,
-                budget,
-            )? {
-                Ok(fact) => fact,
-                Err(error) => return Ok(Err(error)),
-            };
-            let Resource::Composite { arguments, .. } = fact.resource() else {
-                continue;
-            };
             if arguments != description.arguments()
                 || fact.owned_quantity() != Some(1)
-                || declared.replace(produce).is_some()
+                || declared.replace(*produce).is_some()
             {
                 return Ok(Err(RuntimeError::FunctionContract(format!(
                     "a helper that acquires the control of {}(...) supports one produced or consumed member",
@@ -23595,6 +23629,84 @@ pub(crate) fn check_acquired_control_member_effects(
         }
     }
     Ok(Ok(()))
+}
+
+fn matches_member_exchange(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    expected_member: &ResourceFact,
+    produce: bool,
+    final_release: bool,
+    assumptions: &PureFactContext,
+) -> bool {
+    let expected_quantity = expected_member.owned_quantity_stored();
+    let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
+    let quantity_equals = |actual: &StoredMachineTerm, expected: MachineOperandView<'_>| {
+        crate::kernel::quantity_comparison_holds_views(
+            assumptions,
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [actual.operand_view(), expected],
+        )
+    };
+    let expected_description = match expected_member.resource() {
+        Resource::Composite { name, arguments } => Some(ResourceDescription::new(
+            name.clone(),
+            arguments.clone(),
+            ResourceFieldSchema::new(vec![]).expect("empty schema"),
+        )),
+        _ => None,
+    };
+    entry
+        .population_effects
+        .creation
+        .as_ref()
+        .zip(exit.population_effects.creation.as_ref())
+        .is_some_and(|(before, after)| {
+            if final_release {
+                expected_description.as_ref().is_some_and(|description| {
+                    // The spend identifies the exact member, while retirement
+                    // identifies the population that governed it. A wildcard
+                    // population's total alone cannot prove which key was spent.
+                    let Some(scope) = after.governing_authority(description) else {
+                        return false;
+                    };
+                    let consumed = if scope == *description
+                        && expected_quantity
+                            .and_then(|quantity| quantity.operand_view().written_word32())
+                            == Some(1)
+                    {
+                        after.spent_imported_member_since(before, description)
+                    } else {
+                        expected_quantity.is_some_and(|expected| {
+                            after
+                                .imported_member_delta_since_entry(description)
+                                .is_some_and(|(produce, actual)| {
+                                    (!produce
+                                        || quantity_equals(
+                                            &actual,
+                                            MachineOperandView::Shared(&zero),
+                                        ))
+                                        && quantity_equals(&actual, expected.operand_view())
+                                })
+                        })
+                    };
+                    consumed && after.retired_imported_authority_since(before, &scope)
+                })
+            } else if let (Some(description), Some(expected_quantity)) =
+                (expected_description.as_ref(), expected_quantity)
+            {
+                after
+                    .imported_member_delta_since_entry(description)
+                    .is_some_and(|(actual_produce, actual_quantity)| {
+                        (actual_produce == produce
+                            || quantity_equals(&actual_quantity, MachineOperandView::Shared(&zero)))
+                            && quantity_equals(&actual_quantity, expected_quantity.operand_view())
+                    })
+            } else {
+                false
+            }
+        })
 }
 
 fn contract_exit_outcome_with_boundary_transfer(
@@ -23663,6 +23775,7 @@ fn contract_exit_outcome_with_boundary_transfer(
         };
         callee
     };
+    let mut produced_members = Vec::new();
     if authority_consumes_member_contract(function.contract_interface())
         || authority_produces_member_contract(function.contract_interface())
         || authority_final_release_contract(function.contract_interface())
@@ -23759,22 +23872,24 @@ fn contract_exit_outcome_with_boundary_transfer(
                 .into_iter()
                 .filter(|_| !quantity_exchange)
         {
-            let checked_member = if !produce {
-                checked_transfer.and_then(|receipt| {
-                    let index = function
-                        .resource_requires()
-                        .iter()
-                        .position(|spec| std::ptr::eq(spec, member_spec))?;
-                    receipt
-                        .transfer
-                        .consumed_inputs
-                        .iter()
-                        .find(|checked| checked.section_index == Some(index))
-                        .map(|checked| checked.fact.clone())
-                })
-            } else {
-                None
-            };
+            // A produced member can mention the converted return value.
+            // Check it with the ordinary return resources once that value is bound.
+            if produce {
+                produced_members.push(member_spec);
+                continue;
+            }
+            let checked_member = checked_transfer.and_then(|receipt| {
+                let index = function
+                    .resource_requires()
+                    .iter()
+                    .position(|spec| std::ptr::eq(spec, member_spec))?;
+                receipt
+                    .transfer
+                    .consumed_inputs
+                    .iter()
+                    .find(|checked| checked.section_index == Some(index))
+                    .map(|checked| checked.fact.clone())
+            });
             let expected_member = if let Some(member) = checked_member {
                 member
             } else {
@@ -23789,88 +23904,29 @@ fn contract_exit_outcome_with_boundary_transfer(
                     Err(error) => return Ok(Err(error)),
                 }
             };
-            let expected_quantity = expected_member.owned_quantity_term().cloned();
-            let expected_description = match expected_member.resource() {
-                Resource::Composite { name, arguments } => Some(ResourceDescription::new(
-                    name.clone(),
-                    arguments.clone(),
-                    ResourceFieldSchema::new(vec![]).expect("empty schema"),
-                )),
-                _ => None,
-            };
-            let exchanged = callee_state
-                .population_effects
-                .creation
-                .as_ref()
-                .zip(state.population_effects.creation.as_ref())
-                .is_some_and(|(before, after)| {
-                    if final_release {
-                        expected_description.as_ref().is_some_and(|description| {
-                            let consumed = if expected_quantity.as_ref().and_then(|q| q.as_const())
-                                == Some(1)
-                            {
-                                after.spent_imported_member_since(before, description)
-                            } else {
-                                expected_quantity.as_ref().is_some_and(|expected| {
-                                    after
-                                        .imported_member_delta_since_entry(description)
-                                        .is_some_and(|(produce, actual)| {
-                                            (!produce
-                                                || crate::kernel::quantity_comparison_holds(
-                                                    assumptions,
-                                                    MachineIntegerType::Int32,
-                                                    CompareRelation::Equal,
-                                                    &actual,
-                                                    &OldMachineTerm::constant(0),
-                                                ))
-                                                && crate::kernel::quantity_comparison_holds(
-                                                    assumptions,
-                                                    MachineIntegerType::Int32,
-                                                    CompareRelation::Equal,
-                                                    &actual,
-                                                    expected,
-                                                )
-                                        })
-                                })
-                            };
-                            consumed && after.retired_imported_authority_since(before, description)
-                        })
-                    } else if let (Some(description), Some(expected_quantity)) =
-                        (expected_description.as_ref(), expected_quantity.as_ref())
-                    {
-                        after
-                            .imported_member_delta_since_entry(description)
-                            .is_some_and(|(actual_produce, actual_quantity)| {
-                                (actual_produce == produce
-                                    || crate::kernel::quantity_comparison_holds(
-                                        assumptions,
-                                        MachineIntegerType::Int32,
-                                        CompareRelation::Equal,
-                                        &actual_quantity,
-                                        &OldMachineTerm::constant(0),
-                                    ))
-                                    && crate::kernel::quantity_comparison_holds(
-                                        assumptions,
-                                        MachineIntegerType::Int32,
-                                        CompareRelation::Equal,
-                                        &actual_quantity,
-                                        expected_quantity,
-                                    )
-                            })
-                    } else {
-                        false
-                    }
-                });
-            if !exchanged {
-                let requirement = population_member_requirement(member_spec);
+            if !matches_member_exchange(
+                &callee_state,
+                state,
+                &expected_member,
+                false,
+                final_release,
+                assumptions,
+            ) {
                 return Ok(Err(RuntimeError::FunctionContract(format!(
-                    "Requires {} {requirement}",
-                    if produce { "produces" } else { "consumes" }
+                    "Requires consumes {}",
+                    population_member_requirement(member_spec)
                 ))));
             }
         }
     }
-    if let StatementOutcome::Return { state, .. } = &outcome
+    let transfer_at_return = !produced_members.is_empty()
+        || function_needs_outcome_resource_transfer(function)
+        || function_changes_declared_resource_quantities(function)
+            && contract_reaches_population(function.contract_interface());
+    // Even a body without an output transfer must account for changes
+    // under acquired control. There are no produced members to bind here.
+    if !transfer_at_return
+        && let StatementOutcome::Return { state, .. } = &outcome
         && let Err(error) = check_acquired_control_member_effects(
             &callee_state,
             state,
@@ -23902,10 +23958,7 @@ fn contract_exit_outcome_with_boundary_transfer(
     // A quantity change that reaches a population
     // crosses the checked resource transfer; any other contract keeps the
     // ordinary exit, which returns the body's own resources.
-    if function_needs_outcome_resource_transfer(function)
-        || function_changes_declared_resource_quantities(function)
-            && contract_reaches_population(function.contract_interface())
-    {
+    if transfer_at_return {
         function_outcome_from_body_with_resource_transfer(
             caller_state,
             function,
@@ -23915,6 +23968,10 @@ fn contract_exit_outcome_with_boundary_transfer(
             transfer,
             &argument_values,
             true,
+            Some(ContractPopulationExit {
+                entry: &callee_state,
+                produced_members: &produced_members,
+            }),
             budget,
         )
         .map(Ok)
@@ -24130,6 +24187,7 @@ pub(super) fn apply_verified_contract_resource_transition(
                 &transfer,
                 &argument_values,
                 false,
+                None,
                 budget,
             )
         },
@@ -24148,6 +24206,91 @@ pub(super) fn function_outcome_from_body(
     assumptions: &PureFactContext,
     return_resources: Option<&ResourceContext>,
 ) -> (FunctionOutcome, Vec<ProofObligation>) {
+    let restore_caller = |state: Box<ExecutionState>,
+                          returned: Option<&StoredExecutionValue>|
+     -> Result<ExecutionState, RuntimeError> {
+        let original_creation = caller_state.population_effects.creation.clone();
+        let incoming_memory = caller_state.memory();
+        let retirement = if function.has_inline_body() {
+            end_inline_frame_automatic_lifetimes(&state)
+        } else {
+            end_function_body_automatic_lifetimes(
+                &state,
+                function,
+                caller_state.memory(),
+                returned.and_then(|value| value.native_payload()),
+            )
+        };
+        let AutomaticLifetimeEnd {
+            memory,
+            retired_local_blocks,
+        } = retirement?;
+        let resources = return_resources
+            .cloned()
+            .unwrap_or_else(|| state.resources.clone());
+        let mut caller_state = caller_state
+            .clone()
+            .with_memory_and_resources_continuing(&state, memory, resources);
+        let retired_creation =
+            state.retired_population_creation_for_blocks(&retired_local_blocks)?;
+        // Throws restore thread and mutex state before inline local synchronization.
+        let restore_ledgers = |caller_state: &mut ExecutionState| {
+            caller_state.thread_ledger = state.thread_ledger.clone();
+            caller_state.mutex_ledger = state.mutex_ledger.clone();
+            caller_state.mutex_input_reservations = state.mutex_input_reservations.clone();
+            caller_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
+            caller_state.named_mutex_authorities = state.named_mutex_authorities.clone();
+        };
+        if returned.is_none() {
+            restore_ledgers(&mut caller_state);
+        }
+        if function.has_inline_body() {
+            // Inline bodies execute with a parameter-only local
+            // environment, so pointer stores into caller locals cannot
+            // synchronize their named bindings during body execution.
+            // Reconcile those bindings from the shared caller memory
+            // before the caller resumes evaluating its next statement.
+            caller_state.sync_changed_scalar_locals(incoming_memory);
+        }
+        // The body ran on its entry ledger and may have projected viewed
+        // composite children into it (or, for an inline body, made calls
+        // on the caller's ledger); the return state carries the body's
+        // ledger. A modular call's recovery replaces it afterwards.
+        caller_state = caller_state
+            .with_borrow_ledger(state.borrow_ledger().cloned())
+            .with_borrow_participant(state.borrow_participant());
+        if returned.is_some() {
+            restore_ledgers(&mut caller_state);
+        }
+        if return_resources.is_none() {
+            caller_state.instance_field_scope = state.instance_field_scope;
+        }
+        for block in &retired_local_blocks {
+            let Some(bytes) = state
+                .at
+                .as_ref()
+                .expect("a returning state has memory")
+                .memory
+                .block_allocation_size(block)
+            else {
+                continue;
+            };
+            crate::kernel::eval::retire_automatic_storage_owner(
+                &mut caller_state,
+                &bytes.local_storage_range(Address::new(block.clone(), AddressOffset::constant(0))),
+            );
+        }
+        caller_state.population_access = state.population_access.clone();
+        caller_state.observed_population_families = state.observed_population_families;
+
+        caller_state.restore_population_creation_after_call(
+            original_creation.as_ref(),
+            retired_creation.as_ref(),
+        );
+        caller_state.next_local_frame = state.next_local_frame;
+        caller_state.next_local_lifetime = state.next_local_lifetime;
+        Ok(caller_state)
+    };
     match outcome {
         StatementOutcome::Return { value, mut state } => {
             if let Some(error) =
@@ -24207,89 +24350,10 @@ pub(super) fn function_outcome_from_body(
                 value
             };
 
-            let original_creation = caller_state.population_effects.creation.clone();
-            let incoming_memory = caller_state.memory();
-            let retirement = if function.has_inline_body() {
-                end_inline_frame_automatic_lifetimes(&state)
-            } else {
-                end_function_body_automatic_lifetimes(
-                    &state,
-                    function,
-                    caller_state.memory(),
-                    value.native_payload(),
-                )
-            };
-            let AutomaticLifetimeEnd {
-                memory,
-                retired_local_blocks,
-            } = match retirement {
-                Ok(retirement) => retirement,
+            let caller_state = match restore_caller(state, Some(&value)) {
+                Ok(state) => state,
                 Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
             };
-            let resources = return_resources
-                .cloned()
-                .unwrap_or_else(|| state.resources.clone());
-            let mut caller_state = caller_state
-                .clone()
-                .with_memory_and_resources_continuing(&state, memory, resources);
-            let retired_creation =
-                match state.retired_population_creation_for_blocks(&retired_local_blocks) {
-                    Ok(creation) => creation,
-                    Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
-                };
-            if function.has_inline_body() {
-                // Inline bodies execute with a parameter-only local
-                // environment, so pointer stores into caller locals cannot
-                // synchronize their named bindings during body execution.
-                // Reconcile those bindings from the shared caller memory
-                // before the caller resumes evaluating its next statement.
-                caller_state.sync_changed_scalar_locals(incoming_memory);
-            }
-            // The body ran on its entry ledger and may have projected viewed
-            // composite children into it (or, for an inline body, made calls
-            // on the caller's ledger); the return state carries the body's
-            // ledger. A modular call's recovery replaces it afterwards.
-            caller_state = caller_state
-                .with_borrow_ledger(state.borrow_ledger().cloned())
-                .with_borrow_participant(state.borrow_participant());
-            caller_state.thread_ledger = state.thread_ledger.clone();
-            caller_state.mutex_ledger = state.mutex_ledger.clone();
-            caller_state.mutex_input_reservations = state.mutex_input_reservations.clone();
-            caller_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
-            caller_state.named_mutex_authorities = state.named_mutex_authorities.clone();
-            if return_resources.is_none() {
-                caller_state.instance_field_scope = state.instance_field_scope;
-            }
-            for block in &retired_local_blocks {
-                let Some(bytes) = state
-                    .at
-                    .as_ref()
-                    .expect("a returning state has memory")
-                    .memory
-                    .block_size(block)
-                    .cloned()
-                else {
-                    continue;
-                };
-                crate::kernel::eval::retire_automatic_storage_owner(
-                    &mut caller_state,
-                    &MemoryRange::new_with_element_width(
-                        Address::new(block.clone(), AddressOffset::constant(0)),
-                        0.into(),
-                        bytes,
-                        1,
-                    ),
-                );
-            }
-            caller_state.population_access = state.population_access.clone();
-            caller_state.observed_population_families = state.observed_population_families;
-
-            caller_state.restore_population_creation_after_call(
-                original_creation.as_ref(),
-                retired_creation.as_ref(),
-            );
-            caller_state.next_local_frame = state.next_local_frame;
-            caller_state.next_local_lifetime = state.next_local_lifetime;
             (
                 FunctionOutcome::Return {
                     value,
@@ -24311,75 +24375,10 @@ pub(super) fn function_outcome_from_body(
                     obligations,
                 );
             }
-            let original_creation = caller_state.population_effects.creation.clone();
-            let incoming_memory = caller_state.memory();
-            let retirement = if function.has_inline_body() {
-                end_inline_frame_automatic_lifetimes(&state)
-            } else {
-                end_function_body_automatic_lifetimes(&state, function, caller_state.memory(), None)
-            };
-            let AutomaticLifetimeEnd {
-                memory,
-                retired_local_blocks,
-            } = match retirement {
-                Ok(retirement) => retirement,
+            let caller_state = match restore_caller(state, None) {
+                Ok(state) => state,
                 Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
             };
-            let resources = return_resources
-                .cloned()
-                .unwrap_or_else(|| state.resources.clone());
-            let mut caller_state = caller_state
-                .clone()
-                .with_memory_and_resources_continuing(&state, memory, resources);
-            let retired_creation =
-                match state.retired_population_creation_for_blocks(&retired_local_blocks) {
-                    Ok(creation) => creation,
-                    Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
-                };
-            caller_state.thread_ledger = state.thread_ledger.clone();
-            caller_state.mutex_ledger = state.mutex_ledger.clone();
-            caller_state.mutex_input_reservations = state.mutex_input_reservations.clone();
-            caller_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
-            caller_state.named_mutex_authorities = state.named_mutex_authorities.clone();
-            if function.has_inline_body() {
-                caller_state.sync_changed_scalar_locals(incoming_memory);
-            }
-            caller_state = caller_state
-                .with_borrow_ledger(state.borrow_ledger().cloned())
-                .with_borrow_participant(state.borrow_participant());
-            if return_resources.is_none() {
-                caller_state.instance_field_scope = state.instance_field_scope;
-            }
-            for block in &retired_local_blocks {
-                let Some(bytes) = state
-                    .at
-                    .as_ref()
-                    .expect("a returning state has memory")
-                    .memory
-                    .block_size(block)
-                    .cloned()
-                else {
-                    continue;
-                };
-                crate::kernel::eval::retire_automatic_storage_owner(
-                    &mut caller_state,
-                    &MemoryRange::new_with_element_width(
-                        Address::new(block.clone(), AddressOffset::constant(0)),
-                        0.into(),
-                        bytes,
-                        1,
-                    ),
-                );
-            }
-            caller_state.population_access = state.population_access.clone();
-            caller_state.observed_population_families = state.observed_population_families;
-
-            caller_state.restore_population_creation_after_call(
-                original_creation.as_ref(),
-                retired_creation.as_ref(),
-            );
-            caller_state.next_local_frame = state.next_local_frame;
-            caller_state.next_local_lifetime = state.next_local_lifetime;
             (
                 FunctionOutcome::Throw {
                     value,
@@ -24430,12 +24429,6 @@ fn exceptional_outcome_declaration_error(
     })
 }
 
-impl From<u32> for OldMachineTerm {
-    fn from(value: u32) -> Self {
-        Self::constant(value)
-    }
-}
-
 impl From<bool> for StoredConditionTerm {
     fn from(value: bool) -> Self {
         Self::constant(value)
@@ -24459,7 +24452,7 @@ mod reference_binding_holds_tests;
 mod call_initialization;
 #[cfg(test)]
 mod verified_call_initialization_tests;
-pub(crate) use call_initialization::memory_range_is_initialized;
+pub use call_initialization::memory_range_is_initialized;
 
 #[cfg(test)]
 mod integer_parameter_read_tests;

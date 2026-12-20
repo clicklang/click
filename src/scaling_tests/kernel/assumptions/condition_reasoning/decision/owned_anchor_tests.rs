@@ -47,12 +47,9 @@ fn explicit_separation_decides_pointers_without_composition_discovery() {
             None
         );
         let cell = |pointer| {
-            Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-                pointer,
-                0u32.into(),
-                1u32.into(),
-                8,
-            )))
+            Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_width_range(pointer, 0, 1, 8),
+            ))
         };
         let facts = facts.assume_proposition(Proposition::ResourceSeparate {
             left: cell(left.clone()),

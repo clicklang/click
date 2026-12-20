@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
@@ -86,9 +87,9 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
         let mut assumptions = PureFactContext::new().assume_condition_field(guard.clone(), true);
         for index in 0..size as u32 {
             assumptions = assumptions.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(u64::from(500_000 + index))),
-                    OldMachineTerm::constant(index),
+                root_condition::int32_equal(
+                    int32_var(Variable(u64::from(500_000 + index))),
+                    int32_literal(index),
                 ),
                 true,
             );
@@ -111,6 +112,76 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
     }
 }
 
+fn ordered_invariant_bounds(size: usize) -> Vec<LoopInvariantCheck> {
+    (0..size)
+        .map(|index| {
+            LoopInvariantCheck::new(
+                SpecProposition::Comparison {
+                    left: SpecExpression::ProgramExpression(
+                        crate::kernel::program_expression::variable("i"),
+                    ),
+                    operator: ComparisonOperator::LessEqual,
+                    right: SpecExpression::value(int32(1000 + index as u32)),
+                },
+                None,
+                Some(format!("member {index}")),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn loop_entry_joint_goal_scales_with_declarations_and_ignores_ambient_facts() {
+    let state = ExecutionState::new().with_local(
+        "i",
+        crate::kernel::test_terms::int32_variable_value(912_346),
+    );
+    let mut ambient = PureFactContext::new();
+    for index in 0..512 {
+        ambient = ambient.assume_proposition(Proposition::Predicate {
+            name: format!("unrelated_{index}"),
+            arguments: vec![],
+        });
+    }
+
+    let mut samples = Vec::new();
+    for size in [8usize, 16, 32, 64] {
+        let checks = ordered_invariant_bounds(size);
+        let work = [&PureFactContext::new(), &ambient].map(|assumptions| {
+            crate::kernel::clear_machine_observation_memo();
+            let before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
+            let (goal, work) = crate::instrumentation::measure_deterministic_work(|| {
+                loop_entry_goals(&state, &checks, assumptions)
+                    .unwrap()
+                    .proposition()
+            });
+            let entries = crate::kernel::reasoning::path_facts::context_rebuild_entries() - before;
+            assert_eq!(entries, size);
+            // A distinct comparison per declaration, with no prefixes of
+            // earlier guards. Check the actual output size and depth too.
+            let mut stack = vec![(&goal, 0)];
+            let mut leaves = 0;
+            while let Some((node, depth)) = stack.pop() {
+                if let Proposition::And(left, right) = node {
+                    stack.push((left, depth + 1));
+                    stack.push((right, depth + 1));
+                } else {
+                    assert!(node.machine_comparison_kind().is_some());
+                    assert_eq!(depth, size.ilog2());
+                    leaves += 1;
+                }
+            }
+            assert_eq!(leaves, size);
+            work
+        });
+        assert!(work[0] > 0 && work[1] <= work[0] + 64, "{size}: {work:?}");
+        samples.push(work[0]);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 2 * pair[0] + pair[0] / 2 + 64, "{samples:?}");
+    }
+}
+
 // The back-edge closer must extend its checked assumptions once per member,
 // rather than rebuilding the growing guard prefix for every declaration.
 #[test]
@@ -121,21 +192,7 @@ fn invariant_back_edge_context_extension_scales_with_members_not_ambient_facts()
     );
     let mut samples = Vec::new();
     for size in [8usize, 16, 32] {
-        let checks = (0..size)
-            .map(|index| {
-                LoopInvariantCheck::new(
-                    SpecProposition::Comparison {
-                        left: SpecExpression::ProgramExpression(
-                            crate::kernel::program_expression::variable("i"),
-                        ),
-                        operator: ComparisonOperator::LessEqual,
-                        right: SpecExpression::value(int32(1000 + index as u32)),
-                    },
-                    None,
-                    Some(format!("member {index}")),
-                )
-            })
-            .collect::<Vec<_>>();
+        let checks = ordered_invariant_bounds(size);
         let mut ambient_samples = Vec::new();
         for ambient in [0usize, 128, 512] {
             // Keep term-bridge imports cold at every sample size.
@@ -255,8 +312,8 @@ fn a_zero_filled_automatic_array_costs_the_same_whatever_its_length() {
 /// A statement theorem names its own path facts and obligations, not the
 /// context it executed under: that context is recorded beside it. Copying
 /// every context fact into the theorem as a premise made each step clone the
-/// path's whole context and the recorder look each one up again
-/// (`roadmap/scaling.md` cause 4), so the theorem's size must not grow with
+/// path's whole context and the recorder look each one up again,
+/// so the theorem's size must not grow with
 /// unrelated facts in scope.
 #[test]
 fn statement_theorems_do_not_list_the_context_they_executed_under() {
@@ -273,9 +330,9 @@ fn statement_theorems_do_not_list_the_context_they_executed_under() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1_910_000 + u64::from(index))),
-                    OldMachineTerm::constant(index),
+                root_condition::int32_equal(
+                    int32_var(Variable(1_910_000 + u64::from(index))),
+                    int32_literal(index),
                 ),
                 true,
             );
@@ -421,7 +478,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
             // execution does between loop checks.
             state = state.with_local("i", int32(1));
             let ((head, (exit, rule)), events) = collect(|| {
-                let head = crate::kernel::api::loop_phase_preservation_contexts(
+                let head = crate::kernel::api::loop_phase_preservation_context(
                     &state,
                     Some(&condition),
                     &[],
@@ -432,8 +489,9 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     &assumptions,
                     size,
                 )
-                .expect("preservation context");
-                let mut budget = ExecutionBudget::continuing_from(head[0].next_kernel_variable());
+                .expect("preservation context")
+                .expect("reachable body");
+                let mut budget = ExecutionBudget::continuing_from(head.next_kernel_variable());
                 let exit =
                     crate::kernel::api::prove_symbolic_loop_exit_with_proven_phases_using_budget(
                         state,
@@ -452,10 +510,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
                     );
                 (head, exit)
             });
-            assert_eq!(
-                head[0].iterations(),
-                &IntegerTerm::var(Variable(base + size))
-            );
+            assert_eq!(head.iterations(), &IntegerTerm::var(Variable(base + size)));
             assert!(!exit.paths().is_empty());
             assert!(rule.is_some());
             let reservations = events
@@ -480,4 +535,53 @@ fn loop_freshness_ignores_unrelated_live_state() {
             );
         }
     }
+}
+
+#[test]
+fn maintenance_join_ignores_ambient_facts() {
+    use crate::kernel::program_expression::{int32_literal, less_than, or, variable};
+    let state = ExecutionState::new()
+        .with_local("a", crate::kernel::test_terms::int32_variable_value(12))
+        .with_local("b", crate::kernel::test_terms::int32_variable_value(13))
+        .with_local("i", int32(0));
+    let condition = or(
+        less_than(variable("a"), int32_literal(1)),
+        less_than(variable("b"), int32_literal(1)),
+    );
+    let body = program_assign("i", int32_literal(1));
+    let work = [0, 64, 512].map(|count| {
+        let mut assumptions = PureFactContext::new();
+        for i in 0..count {
+            assumptions = assumptions.assume_proposition(Proposition::Predicate {
+                name: format!("unrelated_{i}"),
+                arguments: vec![],
+            });
+        }
+        crate::kernel::clear_machine_observation_memo();
+        let (head, work) = crate::instrumentation::measure_deterministic_work(|| {
+            loop_preservation_context(
+                &state,
+                &condition,
+                &[],
+                &[],
+                &[],
+                &[],
+                &body,
+                &assumptions,
+                0,
+            )
+            .expect("valid reads")
+            .expect("reachable body")
+        });
+        assert!(
+            head.pure_facts()
+                .iter()
+                .any(|fact| matches!(fact, Proposition::Or(..)))
+        );
+        work
+    });
+    assert!(
+        work[0] > 0 && work[1..].iter().all(|w| *w <= work[0] + 64),
+        "{work:?}"
+    );
 }

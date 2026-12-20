@@ -1,15 +1,71 @@
 //! Trusted separation rules. Constructors retain exactly the written premises;
 //! they do not search the fact store or inspect memory history.
 use super::prelude::*;
+use crate::kernel::proof::term_rewrite::TermRewrite;
+
+fn distinct_indices(
+    format: MachineIntegerType,
+    i: MachineOperandView<'_>,
+    j: MachineOperandView<'_>,
+) -> Proposition {
+    // The 64-bit equality constructor folds identical written indices.
+    let equal = if format != MachineIntegerType::Int32
+        && crate::kernel::machine_operand_syntax_cmp(i, j).is_eq()
+    {
+        StoredConditionTerm::constant(true)
+    } else {
+        StoredConditionTerm::machine_compare(format, CompareRelation::Equal, [i, j])
+    };
+    Proposition::condition_is(equal, false)
+}
+
+fn interval(
+    base: &Pointer,
+    width: u32,
+    format: MachineIntegerType,
+    start: &KernelTerm,
+    end: &KernelTerm,
+) -> MemoryRange {
+    match format {
+        MachineIntegerType::Int32 => MemoryRange::from_pointer_value(base, start, end, width),
+        MachineIntegerType::UInt64 => MemoryRange::from_pointer_value_wide(base, start, end, width),
+        _ => unreachable!("interval laws use int32 or uint64 bounds"),
+    }
+}
+
+fn under_ordered_bounds<'a, const N: usize>(
+    format: MachineIntegerType,
+    bounds: [(&'a KernelTerm, &'a KernelTerm); N],
+    conclusion: Proposition,
+) -> Theorem {
+    Theorem::new(
+        bounds
+            .into_iter()
+            .rev()
+            .fold(conclusion, |body, (left, right)| {
+                Proposition::Implies(
+                    Box::new(Proposition::condition_is(
+                        StoredConditionTerm::machine_compare(
+                            format,
+                            CompareRelation::LessEqual,
+                            [left, right].map(MachineOperandView::Shared),
+                        ),
+                        true,
+                    )),
+                    Box::new(body),
+                )
+            }),
+    )
+}
 
 /// Distinct indices of one typed array describe disjoint complete elements.
 /// Pointer offsets use exact scaled coordinates, not modular byte arithmetic.
-pub(crate) fn prove_separation_elements(
+pub fn prove_separation_elements(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    i: OldMachineTerm,
-    j: OldMachineTerm,
+    i: MachineOperandView<'_>,
+    j: MachineOperandView<'_>,
 ) -> Theorem {
     assert!(width > 0, "elements require a nonzero storage width");
     let (unsigned, wide) = match format {
@@ -19,26 +75,19 @@ pub(crate) fn prove_separation_elements(
         _ => panic!("elements indices require int32, int64, or uint64"),
     };
     crate::instrumentation::record_deterministic_work(1);
-    let element = |index: OldMachineTerm| {
+    let element = |index: MachineOperandView<'_>| {
         let address = base
             .address()
             .offset_by_typed_elements(index, width, unsigned, wide);
         Resource::Memory(MemoryRange::from_pointer_value(
             &base.clone().with_address(address),
-            0u32.into(),
-            1u32.into(),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(1),
             width,
         ))
     };
     Theorem::new(Proposition::Implies(
-        Box::new(Proposition::condition_is(
-            if wide {
-                StoredConditionTerm::int64_equal(i.clone(), j.clone())
-            } else {
-                StoredConditionTerm::int32_equal(i.clone(), j.clone())
-            },
-            false,
-        )),
+        Box::new(distinct_indices(format, i, j)),
         Box::new(Proposition::ResourceSeparate {
             left: Box::new(element(i)),
             right: Box::new(element(j)),
@@ -52,12 +101,12 @@ pub(crate) fn prove_separation_elements(
 /// which are equal exactly when the indices are (memory resolution reads
 /// scaled offsets the same way), and the premise is the index disequality in
 /// the index format.
-pub(crate) fn prove_separation_distinct_elements(
+pub fn prove_separation_distinct_elements(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    i: OldMachineTerm,
-    j: OldMachineTerm,
+    i: MachineOperandView<'_>,
+    j: MachineOperandView<'_>,
 ) -> Theorem {
     assert!(
         width > 0,
@@ -70,19 +119,12 @@ pub(crate) fn prove_separation_distinct_elements(
         _ => panic!("element addresses require int32, int64, or uint64 indices"),
     };
     crate::instrumentation::record_deterministic_work(1);
-    let address = |index: OldMachineTerm| {
+    let address = |index: MachineOperandView<'_>| {
         base.address()
             .offset_by_typed_elements(index, width, unsigned, wide)
     };
     Theorem::new(Proposition::Implies(
-        Box::new(Proposition::condition_is(
-            if wide {
-                StoredConditionTerm::int64_equal(i.clone(), j.clone())
-            } else {
-                StoredConditionTerm::int32_equal(i.clone(), j.clone())
-            },
-            false,
-        )),
+        Box::new(distinct_indices(format, i, j)),
         Box::new(Proposition::condition_is(
             StoredConditionTerm::address_equal(&address(i), &address(j)),
             false,
@@ -90,7 +132,7 @@ pub(crate) fn prove_separation_distinct_elements(
     ))
 }
 
-pub(crate) fn prove_separation_restrict(
+pub fn prove_separation_restrict(
     left: Resource,
     right: Resource,
     left_part: Resource,
@@ -121,66 +163,41 @@ pub(crate) fn prove_separation_restrict(
 
 /// A nested element interval denotes a contained resource. Both ranges are
 /// constructed with one base and width; no facts or memory are inspected.
-pub(crate) fn prove_separation_subrange(
+pub fn prove_separation_subrange(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: OldMachineTerm,
-    hi: OldMachineTerm,
-    inner_lo: OldMachineTerm,
-    inner_hi: OldMachineTerm,
+    lo: &KernelTerm,
+    hi: &KernelTerm,
+    inner_lo: &KernelTerm,
+    inner_hi: &KernelTerm,
 ) -> Theorem {
     assert!(matches!(
         format,
         MachineIntegerType::Int32 | MachineIntegerType::UInt64
     ));
     crate::instrumentation::record_deterministic_work(1);
-    let premises = [
-        (lo.clone(), inner_lo.clone()),
-        (inner_lo.clone(), inner_hi.clone()),
-        (inner_hi.clone(), hi.clone()),
-    ];
-    let range = |start, end| match format {
-        MachineIntegerType::Int32 => MemoryRange::from_pointer_value(&base, start, end, width),
-        MachineIntegerType::UInt64 => {
-            MemoryRange::from_pointer_value_wide(&base, start, end, width)
-        }
-        _ => unreachable!(),
-    };
+    let range = |start, end| interval(&base, width, format, start, end);
     let conclusion = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(range(lo, hi))),
         child: Box::new(Resource::Memory(range(inner_lo, inner_hi))),
     };
-    Theorem::new(
-        premises
-            .into_iter()
-            .rev()
-            .fold(conclusion, |body, (left, right)| {
-                Proposition::Implies(
-                    Box::new(Proposition::condition_is(
-                        StoredConditionTerm::machine_compare(
-                            format,
-                            CompareRelation::LessEqual,
-                            left,
-                            right,
-                        ),
-                        true,
-                    )),
-                    Box::new(body),
-                )
-            }),
+    under_ordered_bounds(
+        format,
+        [(lo, inner_lo), (inner_lo, inner_hi), (inner_hi, hi)],
+        conclusion,
     )
 }
 
 /// Adjacent ordered intervals are disjoint and cover their concatenation. Exact coordinates avoid
 /// endpoint subtraction and wrapping; the constructor inspects no proof state.
-pub(crate) fn prove_separation_adjacent_ranges(
+pub fn prove_separation_adjacent_ranges(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: OldMachineTerm,
-    mid: OldMachineTerm,
-    hi: OldMachineTerm,
+    lo: &KernelTerm,
+    mid: &KernelTerm,
+    hi: &KernelTerm,
     join: bool,
 ) -> Theorem {
     assert!(width > 0);
@@ -189,16 +206,9 @@ pub(crate) fn prove_separation_adjacent_ranges(
         MachineIntegerType::Int32 | MachineIntegerType::UInt64
     ));
     crate::instrumentation::record_deterministic_work(1);
-    let premises = [(lo.clone(), mid.clone()), (mid.clone(), hi.clone())];
-    let range = |start, end| match format {
-        MachineIntegerType::Int32 => MemoryRange::from_pointer_value(&base, start, end, width),
-        MachineIntegerType::UInt64 => {
-            MemoryRange::from_pointer_value_wide(&base, start, end, width)
-        }
-        _ => unreachable!(),
-    };
-    let first = Resource::Memory(range(lo.clone(), mid.clone()));
-    let second = Resource::Memory(range(mid, hi.clone()));
+    let range = |start, end| interval(&base, width, format, start, end);
+    let first = Resource::Memory(range(lo, mid));
+    let second = Resource::Memory(range(mid, hi));
     let conclusion = if join {
         Proposition::ResourceContains {
             parent: Box::new(Resource::star(first, second)),
@@ -210,36 +220,18 @@ pub(crate) fn prove_separation_adjacent_ranges(
             right: Box::new(second),
         }
     };
-    Theorem::new(
-        premises
-            .into_iter()
-            .rev()
-            .fold(conclusion, |body, (left, right)| {
-                Proposition::Implies(
-                    Box::new(Proposition::condition_is(
-                        StoredConditionTerm::machine_compare(
-                            format,
-                            CompareRelation::LessEqual,
-                            left,
-                            right,
-                        ),
-                        true,
-                    )),
-                    Box::new(body),
-                )
-            }),
-    )
+    under_ordered_bounds(format, [(lo, mid), (mid, hi)], conclusion)
 }
 
 /// Rebase the same interval to its first element. The explicit nonnegative
 /// ordered bounds make the subtraction exact in both admitted formats.
 /// This constructs descriptors; it neither grants ownership nor reads facts.
-pub(crate) fn prove_separation_rebase(
+pub fn prove_separation_rebase(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: OldMachineTerm,
-    hi: OldMachineTerm,
+    lo: &KernelTerm,
+    hi: &KernelTerm,
 ) -> Theorem {
     assert!(width > 0);
     assert!(matches!(
@@ -248,42 +240,37 @@ pub(crate) fn prove_separation_rebase(
     ));
     crate::instrumentation::record_deterministic_work(1);
     let wide = format == MachineIntegerType::UInt64;
-    let zero = if wide {
-        OldMachineTerm::uint64_constant(0)
-    } else {
-        OldMachineTerm::constant(0)
-    };
-    let length = if wide {
-        OldMachineTerm::uint64_subtract(hi.clone(), lo.clone())
-    } else {
-        OldMachineTerm::subtract(hi.clone(), lo.clone())
-    };
+    let zero = KernelTerm::machine_word(format, 0);
+    let length = TermRewrite::machine_binary_reading(
+        format,
+        MachineBinaryOp::Subtract,
+        hi.with_machine_observation_type(format),
+        lo.with_machine_observation_type(format),
+    );
     let shifted = base
         .clone()
         .with_address(
             base.address()
-                .offset_by_typed_elements(lo.clone(), width, wide, wide),
+                .offset_by_typed_elements(lo.into(), width, wide, wide),
         );
-    let range = |pointer: &Pointer, start, end| {
-        if wide {
-            MemoryRange::from_pointer_value_wide(pointer, start, end, width)
-        } else {
-            MemoryRange::from_pointer_value(pointer, start, end, width)
-        }
-    };
     let conclusion = Proposition::ResourceContains {
-        parent: Box::new(Resource::Memory(range(&base, lo.clone(), hi.clone()))),
-        child: Box::new(Resource::Memory(range(&shifted, zero.clone(), length))),
+        parent: Box::new(Resource::Memory(interval(&base, width, format, lo, hi))),
+        child: Box::new(Resource::Memory(interval(
+            &shifted, width, format, &zero, &length,
+        ))),
     };
-    // Retain the declaration's exact observation premise even for unsigned
-    // indices, where a native zero comparison would simplify to `true`.
-    let nonnegative = crate::kernel::IntegerComparisonOperator::LessEqual.written_lookup(
+    let nonnegative = IntegerComparisonOperator::LessEqual.written_lookup(
         &IntegerTerm::constant_i64(0).into(),
-        &IntegerTerm::from_machine(format, lo.clone())
+        &MachineOperandView::Shared(lo)
+            .observe(format)
             .expect("rebase admits machine integer bounds")
             .into(),
     );
-    let ordered = StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, lo, hi);
+    let ordered = StoredConditionTerm::machine_compare(
+        format,
+        CompareRelation::LessEqual,
+        [lo, hi].map(MachineOperandView::Shared),
+    );
     Theorem::new(
         [nonnegative, ordered]
             .into_iter()
@@ -299,13 +286,13 @@ pub(crate) fn prove_separation_rebase(
 
 /// An explicitly bounded index denotes one complete element of its interval.
 /// Offset construction is exact; no wrapping `i + 1` endpoint is introduced.
-pub(crate) fn prove_separation_contains_element(
+pub fn prove_separation_contains_element(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
-    lo: OldMachineTerm,
-    hi: OldMachineTerm,
-    index: OldMachineTerm,
+    lo: &KernelTerm,
+    hi: &KernelTerm,
+    index: &KernelTerm,
 ) -> Theorem {
     assert!(width > 0);
     assert!(matches!(
@@ -314,18 +301,14 @@ pub(crate) fn prove_separation_contains_element(
     ));
     crate::instrumentation::record_deterministic_work(1);
     let wide = format == MachineIntegerType::UInt64;
-    let parent = if wide {
-        MemoryRange::from_pointer_value_wide(&base, lo.clone(), hi.clone(), width)
-    } else {
-        MemoryRange::from_pointer_value(&base, lo.clone(), hi.clone(), width)
-    };
+    let parent = interval(&base, width, format, lo, hi);
     let address = base
         .address()
-        .offset_by_typed_elements(index.clone(), width, wide, wide);
+        .offset_by_typed_elements(index.into(), width, wide, wide);
     let child = MemoryRange::from_pointer_value(
         &base.with_address(address),
-        0u32.into(),
-        1u32.into(),
+        &KernelTerm::int32_literal(0),
+        &KernelTerm::int32_literal(1),
         width,
     );
     let conclusion = Proposition::ResourceContains {
@@ -334,7 +317,7 @@ pub(crate) fn prove_separation_contains_element(
     };
     Theorem::new(
         [
-            (CompareRelation::LessEqual, lo, index.clone()),
+            (CompareRelation::LessEqual, lo, index),
             (CompareRelation::LessThan, index, hi),
         ]
         .into_iter()
@@ -342,7 +325,11 @@ pub(crate) fn prove_separation_contains_element(
         .fold(conclusion, |body, (relation, left, right)| {
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::machine_compare(format, relation, left, right),
+                    StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        [left, right].map(MachineOperandView::Shared),
+                    ),
                     true,
                 )),
                 Box::new(body),
@@ -353,7 +340,7 @@ pub(crate) fn prove_separation_contains_element(
 
 /// Resource laws construct only the explicitly supplied proposition tree.
 /// They neither inspect ownership nor discover containment paths.
-pub(crate) fn prove_resource_law(name: &str, args: &[Resource]) -> Option<Theorem> {
+pub fn prove_resource_law(name: &str, args: &[Resource]) -> Option<Theorem> {
     let contains = |a: &Resource, b: &Resource| Proposition::ResourceContains {
         parent: Box::new(a.clone()),
         child: Box::new(b.clone()),
@@ -409,7 +396,7 @@ pub(crate) fn resource_viewable(
     }
 }
 
-pub(crate) fn prove_viewable_restrict(
+pub fn prove_viewable_restrict(
     memory: &SymbolicMemory,
     point: crate::kernel::program_point::PathLink,
     parent: Resource,
@@ -431,7 +418,7 @@ pub(crate) fn prove_viewable_restrict(
 /// Pure viewability of two resources at one point gives viewability of
 /// their separating conjunction. It claims nothing about disjointness: the
 /// conjunction only names both regions, and each is viewable on its own.
-pub(crate) fn prove_viewable_star(
+pub fn prove_viewable_star(
     memory: &SymbolicMemory,
     point: crate::kernel::program_point::PathLink,
     left: Resource,
@@ -453,7 +440,7 @@ pub(crate) fn prove_viewable_star(
 
 /// Observe the live storage named by one exact held permission. This says
 /// nothing about initialization or the value stored in any cell.
-pub(crate) fn observe_memory_view(state: &ExecutionState, range: &MemoryRange) -> Option<Theorem> {
+pub fn observe_memory_view(state: &ExecutionState, range: &MemoryRange) -> Option<Theorem> {
     crate::instrumentation::record_deterministic_work(1);
     let resource = Resource::Memory(range.clone());
     if !state
@@ -468,6 +455,92 @@ pub(crate) fn observe_memory_view(state: &ExecutionState, range: &MemoryRange) -
     Some(Theorem::new(
         range.loadable_fact(state.memory(), state.memory_point()),
     ))
+}
+
+#[test]
+fn subrange_preserves_the_three_ordered_premises_and_selected_read() {
+    use crate::kernel::test_terms as t;
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ExecutionState::new().program_point().for_exact_read();
+    let address = Address::symbolic(Variable(8_390_154));
+    let base = Pointer::new(
+        Address::symbolic(Variable(8_390_155)),
+        ProgramType::Int32.ptr(),
+    );
+    for (format, kind) in [
+        (MachineIntegerType::Int32, LoadKind::Int32),
+        (MachineIntegerType::UInt64, LoadKind::Bits64),
+    ] {
+        let lo = KernelTerm::machine_word(format, 0);
+        let start = t::read_root(format, point.clone(), address.clone(), kind);
+        let end = t::machine_variable(format, Variable(8_390_156));
+        let hi = KernelTerm::machine_word(format, 23);
+        let expected = [(&lo, &start), (&start, &end), (&end, &hi)].map(|(l, r)| {
+            let condition = if format == MachineIntegerType::Int32 {
+                t::root_condition::signed_less_equal(l.clone(), r.clone())
+            } else {
+                t::root_condition::uint64_less_equal(l.clone(), r.clone())
+            };
+            Proposition::condition_is(condition, true)
+        });
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let law = prove_separation_subrange(base.clone(), 4, format, &lo, &hi, &start, &end);
+        let mut result = law.proposition();
+        for premise in expected {
+            let Proposition::Implies(required, body) = result else {
+                panic!("missing subrange premise")
+            };
+            assert_eq!(required.as_ref(), &premise);
+            result = body;
+        }
+        let Proposition::ResourceContains { parent, child } = result else {
+            panic!("expected interval containment")
+        };
+        for (region, left, right) in [(parent, &lo, &hi), (child, &start, &end)] {
+            let Resource::Memory(range) = region.as_ref() else {
+                panic!("expected memory interval")
+            };
+            let [a, b] = range.stored_bounds();
+            assert_eq!(a.operand_root(), left);
+            assert_eq!(b.operand_root(), right);
+            assert!(!a.has_written_output() && !b.has_written_output());
+        }
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
+}
+
+#[test]
+fn rebasing_keeps_the_full_unsigned_length_and_the_shifted_base() {
+    use crate::kernel::test_terms as t;
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Pointer::new(
+        Address::symbolic(Variable(8_390_160)),
+        ProgramType::Int32.ptr(),
+    );
+    let lo = t::uint64_literal(3);
+    let hi = t::uint64_literal(u64::MAX);
+    let law = prove_separation_rebase(base.clone(), 4, MachineIntegerType::UInt64, &lo, &hi);
+    let Proposition::Implies(_, ordered) = law.proposition() else {
+        panic!("nonnegative lower bound")
+    };
+    let Proposition::Implies(_, conclusion) = ordered.as_ref() else {
+        panic!("ordered bounds")
+    };
+    let Proposition::ResourceContains { child, .. } = conclusion.as_ref() else {
+        panic!("expected containment")
+    };
+    let Resource::Memory(range) = child.as_ref() else {
+        panic!("expected a rebased range")
+    };
+    assert_eq!(range.base(), &base.address().offset_by_bytes(12));
+    assert_eq!(range.kind(), RangeIndexKind::UInt64);
+    let [start, end] = range.stored_bounds();
+    assert_eq!(start.operand_view().uint64_constant(), Some(0));
+    assert_eq!(end.operand_view().uint64_constant(), Some(u64::MAX - 3));
+    assert!(!end.has_written_output());
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ impl ResourceContext {
                     &held.base().base,
                 )
             {
-                // Distinct equal-content literals are shared read-only storage,
+                // Possibly overlapping literals are shared read-only storage,
                 // rather than competing mutable owners. Select a singleton
                 // frame by its cached footprint; do not enumerate literals.
                 return Clear;
@@ -284,14 +284,10 @@ impl ResourceContext {
         if intervals.len() == 0 {
             return Clear;
         }
-        if let (Some((first, last)), Some((start, end))) =
-            (intervals.bounding_span(), range.int32_bounds())
+        if let (Some((first, last)), Some([start, end])) =
+            (intervals.bounding_span(), range.int32_stored_bounds())
         {
-            let bound = |term: &OldMachineTerm| {
-                term.as_const()
-                    .map(|n| (i64::from(n as i32), i64::from(n as i32)))
-                    .or_else(|| assumptions.indexed_constant_interval(term))
-            };
+            let bound = |term: &StoredMachineTerm| int32_bound_interval(term, assumptions);
             let at = |value: i64| {
                 coordinate.checked_add(&AffineOffset::constant(
                     i128::from(value) * i128::from(range.element_width()),
@@ -339,15 +335,9 @@ impl ResourceContext {
 }
 
 fn enclosing_bounds(range: &MemoryRange, facts: &PureFactContext) -> Option<(i128, i128)> {
-    let (start, end) = range.int32_bounds()?;
-    let lower = start
-        .as_const()
-        .map(|value| i64::from(value as i32))
-        .or_else(|| facts.indexed_constant_interval(start).map(|(lo, _)| lo))?;
-    let upper = end
-        .as_const()
-        .map(|value| i64::from(value as i32))
-        .or_else(|| facts.indexed_constant_interval(end).map(|(_, hi)| hi))?;
+    let [start, end] = range.int32_stored_bounds()?;
+    let (lower, _) = int32_bound_interval(start, facts)?;
+    let (_, upper) = int32_bound_interval(end, facts)?;
     (lower <= upper).then_some((
         i128::from(lower) * i128::from(range.element_width()),
         i128::from(upper) * i128::from(range.element_width()),
@@ -385,8 +375,8 @@ fn checked_pair(
             return None;
         }
     }
-    let ((as_, ae), (bs, be)) = (a.int32_bounds()?, b.int32_bounds()?);
-    let le = |a: &OldMachineTerm, b: &OldMachineTerm| direct_endpoint_separation(a, b, facts);
+    let ([as_, ae], [bs, be]) = (a.int32_stored_bounds()?, b.int32_stored_bounds()?);
+    let le = |a: &StoredMachineTerm, b: &StoredMachineTerm| direct_endpoint_separation(a, b, facts);
     if le(ae, as_) || le(be, bs) || le(ae, bs) || le(be, as_) {
         return Some(true);
     }
@@ -397,19 +387,16 @@ fn checked_pair(
     }) {
         return None;
     }
-    let lt = |a: &OldMachineTerm, b: &OldMachineTerm| {
-        if facts.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
-            a.clone(),
-            b.clone(),
+    let lt = |a: &StoredMachineTerm, b: &StoredMachineTerm| {
+        if facts.exact_written_condition_value(&StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [a.operand_view(), b.operand_view()],
         )) == Some(true)
         {
             return true;
         }
-        let bound = |term: &OldMachineTerm| {
-            term.as_const()
-                .map(|value| (i64::from(value as i32), i64::from(value as i32)))
-                .or_else(|| facts.indexed_constant_interval(term))
-        };
+        let bound = |term: &StoredMachineTerm| int32_bound_interval(term, facts);
         matches!((bound(a), bound(b)), (Some((_, upper)), Some((lower, _))) if upper < lower)
     };
     (lt(as_, ae) && lt(bs, be) && lt(as_, be) && lt(bs, ae)).then_some(false)

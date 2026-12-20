@@ -82,11 +82,11 @@ void erase_discarded(struct node* node, struct node* parent,
         step();
         have contains(memory(parent->left), statement(0).footprint) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->propagate)));
-        have augment->propagate == at(before_propagate, augment->propagate) by { preserve(memory(augment->propagate), statement(0)); }
+        have augment->propagate == at(before_propagate, augment->propagate) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->copy)));
-        have augment->copy == at(before_propagate, augment->copy) by { preserve(memory(augment->copy), statement(0)); }
+        have augment->copy == at(before_propagate, augment->copy) by { close(); }
         apply(separation::separate_restrict(memory(parent->left), memory(*augment), statement(0).footprint, memory(augment->rotate)));
-        have augment->rotate == at(before_propagate, augment->rotate) by { preserve(memory(augment->rotate), statement(0)); }
+        have augment->rotate == at(before_propagate, augment->rotate) by { close(); }
     }
     step();
     step();

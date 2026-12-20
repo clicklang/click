@@ -43,7 +43,10 @@ fn version_manager_help_succeeds_without_installation_or_project_changes() {
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[test]
 fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_version() {
     use flate2::{Compression, write::GzEncoder};
@@ -51,8 +54,18 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     use std::{io::Write, os::unix::fs::PermissionsExt};
     let t = tempfile::tempdir().unwrap();
     let version = env!("CARGO_PKG_VERSION");
+    let (host, wrong_host) = if cfg!(target_os = "macos") {
+        ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+    } else {
+        ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
+    };
     let staged = t.path().join("staged");
-    for name in ["bin/charon", "bin/charon-driver", "runtime/bin/rustc"] {
+    for name in [
+        "bin/charon",
+        "bin/charon-driver",
+        "runtime/bin/rustc",
+        "bin/cargo-click",
+    ] {
         fs::create_dir_all(staged.join(name).parent().unwrap()).unwrap();
         fs::write(staged.join(name), b"frontend fixture").unwrap();
     }
@@ -60,7 +73,7 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     fs::write(
         staged.join("frontend.json"),
         serde_json::json!({
-            "schema": 1, "click_version": version, "host": "x86_64-unknown-linux-gnu",
+            "schema": 1, "click_version": version, "host": host,
         "extractor_version": "fixture-version", "extractor_revision": "fixture-revision", "compiler_commit": "fixture-compiler",
             "charon": "bin/charon", "driver": "bin/charon-driver",
             "rustc": "runtime/bin/rustc", "sysroot": "runtime"
@@ -74,7 +87,7 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     let archive = tar.into_inner().unwrap().finish().unwrap();
     let assets = t.path().join("assets");
     fs::create_dir(&assets).unwrap();
-    let name = "click-rust-frontend-x86_64-unknown-linux-gnu.tar.gz";
+    let name = &format!("click-rust-frontend-{host}.tar.gz");
     fs::write(assets.join(name), &archive).unwrap();
     let checksum = format!("{:x}  {name}\n", Sha256::digest(&archive));
     fs::write(assets.join(format!("{name}.sha256")), &checksum).unwrap();
@@ -103,6 +116,10 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     let result = run(&["add", "rust"]);
     assert!(result.status.success(), "{result:?}");
     assert!(installed.join("frontends/rust/runtime/bin/rustc").is_file());
+    assert_eq!(
+        fs::read(home.join("bin/cargo-click")).unwrap(),
+        b"frontend fixture"
+    );
     assert!(
         String::from_utf8_lossy(&run(&["version", "list"]).stdout)
             .contains("Rust frontend: Charon fixture-version")
@@ -110,6 +127,14 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     // Repeated installs use the existing bundle without downloading it again.
     fs::remove_file(assets.join(name)).unwrap();
     assert!(run(&["add", "rust"]).status.success());
+    let manifest = installed.join("frontends/rust/frontend.json");
+    let mut fields: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    fields["host"] = wrong_host.into();
+    fs::write(&manifest, fields.to_string()).unwrap();
+    let wrong = run(&["add", "rust"]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("does not match Click"));
     fs::remove_dir_all(installed.join("frontends")).unwrap();
     fs::write(assets.join(name), archive).unwrap();
     fs::write(assets.join(format!("{name}.sha256")), "0".repeat(64)).unwrap();
@@ -296,4 +321,88 @@ fn version_remove_refuses_the_selected_version() {
         assert!(!output.status.success(), "{old}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("unknown command"));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn project_execution_boundary_for_tool_selection() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let home = root.join("install");
+    let marker = root.join("ran");
+    let tool = root.join("tool");
+    fs::write(&tool, "#!/bin/sh\necho ran > ran\nexit 1\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&tool, root.join("curl")).unwrap();
+    let run = |args: &[&str], key: &str, value: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(root)
+            .args(args)
+            .env("CLICK_HOME", &home)
+            .env("PATH", ".")
+            .env(key, value)
+            .output()
+            .unwrap();
+        assert!(
+            !marker.exists() && !out.status.success(),
+            "{args:?} {out:?}"
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let error = run(&["version", "add", "1.2.3"], "CLICK_HOME", "install");
+    assert!(error.contains("absolute"), "{error}");
+    let error = run(&["version", "add", "1.2.3"], "PATH", ".");
+    assert!(error.contains("absolute PATH"), "{error}");
+
+    for (language, name, key) in [
+        ("rust", "lib.rs", "CLICK_CHARON"),
+        ("c++", "lib.cpp", "CLICK_CPP_EXPORTER"),
+    ] {
+        fs::write(root.join(name), "").unwrap();
+        let source = if language == "c++" {
+            serde_json::json!({"functions":["value"]})
+        } else {
+            serde_json::json!({})
+        };
+        fs::write(
+            root.join("click.project.json"),
+            serde_json::json!({"units":{"app":{"language":language,"sources":{(name):source}}}})
+                .to_string(),
+        )
+        .unwrap();
+        let error = run(&["capture"], key, "tool");
+        assert!(error.contains("absolute"), "{language} {error}");
+    }
+    // Validate both levels of C++ arguments before even querying tool identity.
+    for (unit_args, source_args) in [
+        (vec!["-include", "@options"], vec![]),
+        (vec![], vec!["--sysroot", "-other"]),
+    ] {
+        let project = serde_json::json!({"units":{"app":{"language":"c++","args":unit_args,"sources":{"lib.cpp":{"functions":["value"],"args":source_args}}}}});
+        fs::write(root.join("click.project.json"), project.to_string()).unwrap();
+        let error = run(&["capture"], "CLICK_CPP_EXPORTER", tool.to_str().unwrap());
+        assert!(error.contains("operand"), "{error}");
+    }
+    // Use a relocated launcher so the development-binary dispatch exemption
+    // does not hide version selection.
+    let launcher = root.join("launcher");
+    fs::copy(env!("CARGO_BIN_EXE_click"), &launcher).unwrap();
+    let bin = home.join("versions/1.2.3/bin");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(&tool, bin.join("click")).unwrap();
+    fs::write(root.join(".click-version"), "1.2.3").unwrap();
+    let output = Command::new(launcher)
+        .arg("--help")
+        .current_dir(root)
+        .env("CLICK_HOME", &home)
+        .env_remove("CLICK_NO_VERSION_DISPATCH")
+        .output()
+        .unwrap();
+    assert!(
+        !marker.exists()
+            && !output.status.success()
+            && String::from_utf8_lossy(&output.stderr).contains("dispatch"),
+        "{output:?}"
+    );
 }

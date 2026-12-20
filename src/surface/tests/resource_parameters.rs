@@ -21,12 +21,11 @@ theorem restrict_again(A: Resource, B: Resource, a: Resource, b: Resource) {
 )]
 fn resource_parameters_apply_explicit_axiom_and_expand() {
     without_implicit_solve(|| verify_click_theorems(ABSTRACT_PROOF)).unwrap();
-    let expanded = expand_c_claim_source_by_label(
+    let expanded = crate::surface::claim_labels::expand_claim(
         ABSTRACT_PROOF,
         &[],
-        &crate::surface::claim_labels::claim(ABSTRACT_PROOF, &[], "ensures separate(a, b) by {"),
-    )
-    .unwrap();
+        "ensures separate(a, b) by {",
+    );
     assert!(expanded.contains("Resource"));
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
 }
@@ -66,10 +65,7 @@ fn resource_parameters_refuse_numeric_arguments() {
 )]
 fn resource_parameters_prove_field_separation_without_search() {
     let (source, sources) = mdtest_sources("mdtests/resource_theorem_parameters.md");
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&sources);
     without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
 }
 
@@ -160,12 +156,7 @@ fn generic_pointer_parameters_subrange_and_expansion() {
         "bytes(p: uint8*, lo: int32, hi: int32, a: int32, b: int32) {\n    requires lo <= a;\n    requires a <= b;\n    requires b <= hi;\n    ‸ensures",
         "ensures p == p by { apply(pointer_identity(p)); close(); }",
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], label),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], label);
         without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
     }
     let (definitions, callers) = source.split_once("theorem integers").unwrap();
@@ -208,21 +199,13 @@ fn generic_pointer_parameters_require_consistent_element_types() {
 )]
 fn generic_pointer_struct_parameters_apply_and_expand() {
     let (source, sources) = mdtest_sources("mdtests/generic_pointer_struct_parameters.md");
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&sources);
     without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
     for label in [
         "have p == p by { apply(identity(p)); close(); }",
         "ensures contains(memory(p[0..4]), memory(p[1..3])) by {",
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, label),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, label);
         without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
     }
     let context = crate::surface::verification::ProgramSourceContext::bundle(&sources);
@@ -304,18 +287,10 @@ fn elements_separation_applies_and_expands_without_implicit_search() {
         ),
     ] {
         let (source, sources) = mdtest_sources(fixture);
-        let sources = sources
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let sources = crate::source::source_refs(&sources);
         without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
         for label in labels {
-            let expanded = expand_c_claim_source_by_label(
-                &source,
-                &sources,
-                &crate::surface::claim_labels::claim(&source, &sources, label),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, label);
             without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
         }
     }
@@ -350,10 +325,7 @@ fn elements_separation_requires_distinct_indices() {
 #[ignore = "nightly: 6.8s in the parallel gate"]
 fn equal_array_base_separation_restricts_and_replays_without_search() {
     let (source, sources) = mdtest_sources("mdtests/separation_restricts_equal_array_bases.md");
-    let sources = sources
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let sources = crate::source::source_refs(&sources);
     without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
     let expanded = expand_c_claim_source_by_label(
         &source,
@@ -399,22 +371,14 @@ fn elements_separation_does_not_widen_byte_cells() {
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn separating_conjunction_laws_expand_without_implicit_search() {
     let (source, inputs) = mdtest_sources("mdtests/separation_conjunction.md");
-    let inputs = inputs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
+    let inputs = crate::source::source_refs(&inputs);
     without_implicit_solve(|| verify_c_sources(&source, &inputs)).unwrap();
     for claim in [
         "ensures separate(E, C) by {",
         "ensures contains((A * B) * C, B) by {",
         "ensures separate(A, separation::emp) by {",
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &inputs,
-            &crate::surface::claim_labels::claim(&source, &inputs, claim),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &inputs, claim);
         without_implicit_solve(|| verify_c_sources(&expanded, &inputs)).unwrap();
     }
 }
@@ -454,10 +418,7 @@ fn recursive_call_resource_bound_is_explicit_and_replays() {
         "recursive_call_result_footprint_containment",
     ] {
         let (source, inputs) = mdtest_sources(&format!("mdtests/{fixture}.md"));
-        let inputs = inputs
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect::<Vec<_>>();
+        let inputs = crate::source::source_refs(&inputs);
         with_proof_trace("caller", || {
             let verified = verify_c_sources(&source, &inputs).unwrap_or_else(|error| {
                 panic!(
@@ -513,12 +474,7 @@ fn element_containment_expands_without_implicit_solve() {
         "signed(p: int32*, lo: int32, hi: int32, i: int32) {\n    requires lo <= i;\n    requires i < hi;\n    ‸ensures",
         "wide(p: uint64*, lo: uint64, hi: uint64, i: uint64) {\n    requires lo <= i;\n    requires i < hi;\n    ‸ensures",
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], label),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], label);
         without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
     }
     for premise in ["requires lo <= i;", "requires i < hi;"] {
@@ -540,12 +496,7 @@ fn rebased_intervals_apply_and_replay_without_search() {
         "ensures contains(memory(p[lo..hi]), memory((p + lo)[0..hi-lo])) by {",
         "ensures contains(memory(p[lo..hi]), memory((p + lo)[0u64..hi-lo])) by {",
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], label),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], label);
         without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
     }
     for premise in ["requires 0 <= lo;", "requires lo <= hi;"] {
@@ -569,12 +520,7 @@ fn adjacent_ranges_apply_and_replay_without_search() {
         "wide(p: uint8*, lo: uint64, mid: uint64, hi: uint64) {\n    requires lo <= mid;\n    requires mid <= hi;\n    ‸ensures",
         "ensures separate(memory(p[i..i]), memory(p[i..i])) by {",
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], label),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], label);
         without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
     }
     for premise in ["requires lo <= mid;", "requires mid <= hi;"] {

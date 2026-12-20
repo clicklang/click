@@ -1,6 +1,7 @@
 //! Copy-return compatibility and checked construction-destination oracles.
 //! C++ source admission is tested separately from these shared operations.
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn node_layout() -> AggregateLayout {
@@ -218,10 +219,10 @@ fn construction_binding_retains_the_full_destination_borrow_requirement() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = allocate_destination(&ExecutionState::new(), "node");
     let destination = state.locals.slot("node").unwrap().clone();
-    let view = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+    let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(
         destination.clone(),
-        0u32.into(),
-        8u32.into(),
+        0,
+        8,
         1,
     ));
     let (_, occurrences) =
@@ -253,8 +254,7 @@ fn construction_binding_retains_the_full_destination_borrow_requirement() {
     };
     assert!(obligation.requires_statement_entry());
     let bytes = node_layout().size_bytes();
-    let range =
-        MemoryRange::new_with_element_width(destination.clone(), 0u32.into(), bytes.into(), 1);
+    let range = crate::kernel::test_terms::int32_width_range(destination.clone(), 0, bytes, 1);
     assert_eq!(
         obligation.proposition(),
         &ledger.memory_access_requirement(&range).unwrap(),
@@ -303,10 +303,10 @@ fn direct_native_construction_distinguishes_fields_from_padding() {
     // The 16-byte layout writes an 8-byte pointer and a 4-byte scalar.
     // A borrow at byte 12 covers only padding. A borrow at byte 8 covers a field.
     for (borrow_offset, separates) in [(12, true), (8, false)] {
-        let view = ResourceFact::view_memory(MemoryRange::new_with_element_width(
+        let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_width_range(
             destination.offset_by_bytes(borrow_offset),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
             1,
         ));
         let (_, occurrences) =
@@ -777,7 +777,13 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
     };
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("live", crate::kernel::int32(OldMachineTerm::var(reserved)));
+        .with_local(
+            "live",
+            crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                reserved,
+            )),
+        );
     let mut budget = ExecutionBudget::for_new_execution();
     let paths = execute_verified_function_applications_with_suspension(
         &caller,
@@ -812,7 +818,8 @@ fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
     let input = SymbolicMemory::local_pointer("input-byte");
     let before = SymbolicMemory::new().with_block(input.base.clone(), 1);
     let read = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
+        roots::read_root(
+            MachineIntegerType::Int32,
             ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
             Box::new(input.clone()),
             LoadKind::UInt8,
@@ -820,10 +827,10 @@ fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
     };
     let equality = |memory: &SymbolicMemory| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&read(memory), &read(&before)],
+                [roots::view(&read(memory)), roots::view(&read(&before))],
             ),
             true,
         )
@@ -998,9 +1005,7 @@ fn symbolic_construction_storage_respects_known_aliases() {
                 if written {
                     memory = memory.store(
                         alias.clone(),
-                        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                            37u32.into(),
-                        )),
+                        crate::kernel::test_terms::int32_literal_value(37),
                     );
                 }
                 if forgotten {
@@ -1066,9 +1071,7 @@ fn naming_symbolic_construction_storage_does_not_initialize_it() {
     for address in [source.clone(), Address::symbolic(Variable(870_008))] {
         let named = raw.clone().materialize_named_cell(
             address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         );
         assert_eq!(named, raw);
         assert!(!named.has_initialized_bytes_at(&address, 4));
@@ -1084,15 +1087,11 @@ fn symbolic_construction_initialization_survives_havoc_and_intersects_at_join() 
     let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 8);
     let partial = raw.clone().store(
         source.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            37u32.into(),
-        )),
+        crate::kernel::test_terms::int32_literal_value(37),
     );
     let full = partial.clone().store(
         source.offset_by_bytes(4),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            42u32.into(),
-        )),
+        crate::kernel::test_terms::int32_literal_value(42),
     );
     let forgotten = full.with_loop_memory_havoc_preserving_borrows(
         Variable(870_010),
@@ -1146,7 +1145,7 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
     let destination = Address::new(
         "local:variable-container".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(offset_variable), 4),
+        crate::kernel::test_terms::int32_var_offset(offset_variable, 4),
     );
     let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_memory(
         &raw,
@@ -1163,9 +1162,7 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     assert_eq!(cached, whole);
     let after = crate::kernel::intern_memory(mapped.store(
         SymbolicMemory::frame_local_pointer(22, "unrelated"),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-            37u32.into(),
-        )),
+        crate::kernel::test_terms::int32_literal_value(37),
     ));
     let mut updated = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(&after, &mut updated);
@@ -1200,9 +1197,7 @@ fn forgotten_construction_writes_keep_their_address_variables_reserved() {
         .with_uninitialized_block(source.base.clone(), 4)
         .store(
             alias.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         );
     let before = crate::kernel::intern_memory(written.clone());
     let mut variables = BTreeSet::new();
@@ -1359,7 +1354,10 @@ fn raw_object_footprint_does_not_resize_or_initialize_parent_storage() {
     let memory = SymbolicMemory::new()
         .with_block(at.base.clone(), 32)
         .with_uninitialized_object(at.offset_by_bytes(8), 8);
-    assert_eq!(memory.block_size(&at.base), Some(&32u32.into()));
+    assert_eq!(
+        memory.block_allocation_size(&at.base),
+        Some(&crate::kernel::AllocationSize::int32(32u32))
+    );
     assert!(memory.may_read_uninitialized_object(&at.offset_by_bytes(8), 8));
     assert!(!memory.may_read_uninitialized_object(&at, 8));
     assert!(!memory.may_read_uninitialized_object(&at.offset_by_bytes(16), 8));

@@ -5,6 +5,40 @@
 use super::*;
 
 #[test]
+fn restoring_an_owners_read_observation_visits_only_the_changed_resources() {
+    let range = crate::kernel::test_terms::int32_literal_range(
+        Address::new("owner".into(), AddressOffset::constant(0)),
+        0,
+        1,
+    );
+    let support = ResourceFact::own_memory(range.clone());
+    let view = ResourceFact::view_memory(range);
+    let costs = [4, 32, 256].map(|width| {
+        let mut frame = ResourceContext::new().unchecked_with_fact(support.clone());
+        for i in 0..width {
+            frame = frame
+                .unchecked_with_fact(ResourceFact::own_token(format!("frame_{i}"), Vec::new()));
+        }
+        let observed = frame
+            .clone()
+            .unchecked_with_supported_facts(&support, [view.clone()])
+            .with_cached_supported_expansion(&support, vec![support.clone()]);
+        assert!(observed.contains_exact_representation(&view));
+        assert!(!observed.same_exchange_from(&frame, &frame));
+        let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
+            observed.restores_exchange(&frame)
+        });
+        assert!(restored);
+        assert!(!frame.restores_exchange(&observed));
+        work
+    });
+    assert!(
+        costs[0] > 0 && costs.iter().all(|cost| *cost == costs[0]),
+        "{costs:?}"
+    );
+}
+
+#[test]
 fn frame_exchange_preserves_occurrences_and_does_not_scan_unrelated_frame() {
     let assumptions = PureFactContext::new();
     let before = ResourceFact::own_composite("before".into(), Vec::new());
@@ -112,36 +146,36 @@ fn a_resource_delta_refusal_does_not_walk_the_shared_past() {
 
 #[test]
 fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
+    use crate::kernel::test_terms as t;
     let mut samples = Vec::new();
     for size in [4_u64, 16, 64, 256] {
         let base = Address::symbolic(Variable(987_400));
-        let index = OldMachineTerm::var(Variable(987_401));
-        let middle = OldMachineTerm::add(index.clone(), 1u32.into());
-        let end = OldMachineTerm::add(index.clone(), 2u32.into());
-        let range = |base, start, end| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(base, start, end, 4))
-        };
+        let index = t::int32_variable(987_401);
+        let middle = t::int32_sum(index.clone(), t::int32_literal(1));
+        let end = t::int32_sum(index.clone(), t::int32_literal(2));
+        let range =
+            |base, start, end| ResourceFact::own_memory(t::int32_width_range(base, start, end, 4));
         let facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
+                t::root_condition::signed_less_equal(t::int32_literal(0), index.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(index.clone(), 100u32.into()),
+                t::root_condition::signed_less_than(index.clone(), t::int32_literal(100)),
                 true,
             );
         let mut resources = ResourceContext::new_with_equalities(&facts);
         for item in 0..size {
             resources = resources.unchecked_with_fact(range(
                 Address::symbolic(Variable(988_000 + item)),
-                0u32.into(),
-                2u32.into(),
+                t::int32_literal(0),
+                t::int32_literal(2),
             ));
         }
         let cell = range(
-            base.offset_by_elements(index.clone(), 4),
-            0u32.into(),
-            1u32.into(),
+            base.offset_by_elements(t::view(&index), 4),
+            t::int32_literal(0),
+            t::int32_literal(1),
         );
         let remainder = range(base.clone(), middle, end.clone());
         resources = resources
@@ -168,9 +202,7 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
 
 #[test]
 fn shared_pointer_load_footprints_keep_depth_refusal_without_tree_expansion() {
-    use crate::kernel::{
-        KernelTerm, KernelTermExport, MachineOperandView as V, SharedMachineIntegerTerm as S,
-    };
+    use crate::kernel::{KernelTerm, KernelTermExport, SharedMachineIntegerTerm as S};
     let mut costs = Vec::new();
     for depth in [8, 16, 32, 65] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -178,13 +210,8 @@ fn shared_pointer_load_footprints_keep_depth_refusal_without_tree_expansion() {
         let memory = crate::kernel::intern_memory(
             SymbolicMemory::new().store(address.clone(), crate::kernel::int32(7)),
         );
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(address.clone()),
-            crate::kernel::LoadKind::Int32,
-        );
         let mut root =
-            KernelTerm::retained_machine_operand(MachineIntegerType::Int32, V::Old(&load));
+            crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address.clone());
         for _ in 0..depth {
             root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,

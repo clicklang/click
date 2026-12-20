@@ -73,6 +73,13 @@ void pool_init(struct pool* pool, int32 capacity) {
     unfold(pool_storage(pool));
     step(); step();
     create(capacity of pool_slot(pool));
+    have pool->checked_out == 0 by { close(); }
+    have pool->capacity == capacity by { close(); }
+    have count(pool_slot(pool)) == capacity by { close(); }
+    have to_integer(pool->capacity) == to_integer(pool->checked_out + count(pool_slot(pool))) by {
+        rewrite(pool->checked_out, 0);
+        close();
+    }
     fold(pool_control(pool));
     step_until(function.exit); reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)))); close();
 }

@@ -491,15 +491,6 @@ impl<'a> Proof<'a> {
                     "contract closing for `{label}` path {index}: unexpected returned resource claim {key:?}"
                 ));
             }
-            #[cfg(test)]
-            Refusal::Pending(kind) => {
-                return self
-                    .step_error(format!(
-                        "`{label}` path {index} still needs to prove {}",
-                        kind.description()
-                    ))
-                    .with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof);
-            }
             Refusal::Incomplete(reason) => {
                 return self
                     .step_error(format!(
@@ -709,7 +700,16 @@ impl<'a> Proof<'a> {
             .ok_or_else(|| self.step_error("outcome lost its execution"))?;
         let mut facts = self.facts().clone();
         let outcome = self.focused_outcome_state()?;
-        for case in &execution.presentation.case_assumptions {
+        // A private exit was checked under its own case hypotheses. A
+        // later split on the surviving frontier cannot constrain that exit.
+        let cases = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => execution
+                .departure(goal.path_index)
+                .and_then(|outcome| outcome.departure_tactics.as_ref())
+                .map(|departure| &departure.cases),
+            _ => None,
+        };
+        for case in cases.unwrap_or(&execution.presentation.case_assumptions) {
             if case.is_match_continuation() {
                 continue;
             }
@@ -922,19 +922,40 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_function_outcomes(
         &self,
     ) -> Result<(Self, Vec<BranchId>, BTreeMap<usize, BranchId>), ClickError> {
-        self.split_published_function_outcomes(None)
+        self.split_published_function_outcomes(None, None)
     }
 
     pub(in crate::surface::proof) fn split_checked_function_outcomes(
         &self,
         execution: &CheckedFunctionExecution,
     ) -> Result<(Self, Vec<BranchId>, BTreeMap<usize, BranchId>), ClickError> {
-        self.split_published_function_outcomes(Some(execution))
+        self.split_published_function_outcomes(Some(execution), None)
+    }
+
+    pub(in crate::surface::proof) fn last_return_tactic(&self) -> Option<&str> {
+        let Obligation::FunctionOutcome(goal) = self.focused_obligation()? else {
+            return None;
+        };
+        self.execution()?.core.last_return_tactic(goal.path_index)
+    }
+
+    /// Open only the common successor. Private departures have their own
+    /// contract proofs and cannot contribute assumptions to this sequence.
+    pub(in crate::surface::proof) fn open_continuing_outcome(
+        &self,
+        index: usize,
+    ) -> Result<Self, ClickError> {
+        let (opened, _, ids) = self.split_published_function_outcomes(None, Some(index))?;
+        let id = ids
+            .get(&index)
+            .ok_or_else(|| self.step_error("missing continuing return outcome"))?;
+        opened.focus_branch(*id)?.project_outcome_resources()
     }
 
     fn split_published_function_outcomes(
         &self,
         publication: Option<&CheckedFunctionExecution>,
+        selected: Option<usize>,
     ) -> Result<(Self, Vec<BranchId>, BTreeMap<usize, BranchId>), ClickError> {
         if !matches!(self.focused_obligation(), Some(Obligation::Frontier(_))) {
             return Err(self.step_error("outcome goals require an open execution frontier"));
@@ -960,7 +981,10 @@ impl<'a> Proof<'a> {
             .and_then(|root| self.facts().introduced_since(root));
         let mut goals = Vec::new();
         let mut path_indices = Vec::new();
-        for (path_index, path) in checked.paths().iter().enumerate() {
+        let paths = checked.paths();
+        let indices = selected.map_or(0..paths.len(), |i| i..i + 1);
+        for path_index in indices {
+            let path = &paths[path_index];
             let outcome_evidence = execution.evidence_for_outcome(path_index);
             let guard = outcome_evidence
                 .loop_return
@@ -1018,9 +1042,8 @@ impl<'a> Proof<'a> {
             {
                 continue;
             }
-            let (result, state, is_exceptional) = match path.outcome() {
-                FunctionOutcome::Return { value, state } => (value.clone(), state.clone(), false),
-                FunctionOutcome::Throw { value, state } => (value.clone(), state.clone(), true),
+            match path.outcome() {
+                FunctionOutcome::Return { .. } | FunctionOutcome::Throw { .. } => {}
                 // A path proved non-returning owes no outcome judgment.
                 FunctionOutcome::VerificationDiverges => continue,
                 FunctionOutcome::UndefinedBehavior(_) | FunctionOutcome::RuntimeError(_) => {
@@ -1044,18 +1067,8 @@ impl<'a> Proof<'a> {
                 Some(publication) => publication
                     .open_outcome(path_index)
                     .expect("a returning checked candidate owns its outcome publication"),
-                None => OutcomeProofCore {
-                    publication: None,
-                    identity: crate::kernel::proof::OutcomeIdentity::fresh(),
-                    store_consequences_available: false,
-                    result,
-                    state: (*state).into(),
-                    is_exceptional,
-                    effect_facts: crate::kernel::proof::OutcomeExecutionFacts::merging(
-                        path.facts().clone(),
-                        path.effect_facts().clone(),
-                    ),
-                },
+                None => OutcomeProofCore::continuing(path_index, path)
+                    .expect("a returning or throwing candidate owns a pending outcome"),
             };
             let execution_facts = outcome_core.effect_facts.clone();
             // A leaf that holds its path's effects imports nothing more.
@@ -1372,9 +1385,8 @@ pub(in crate::surface::proof) fn frontier_premise_anchor(
                 .presentation
                 .recorded_states
                 .keys_newest_first()
-                .find_map(|selector| match selector {
-                    ProgramPointSelector::ProgramPoint(point) => Some(point.clone()),
-                })
+                .next()
+                .map(|ProgramPointSelector::ProgramPoint(point)| point.clone())
         })?;
     // A loop's exit state is the state the loop rule's paths are stated
     // over: the head's fresh identities for everything the body writes. Its

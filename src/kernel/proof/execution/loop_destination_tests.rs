@@ -394,7 +394,7 @@ fn loop_phase_entry_retains_the_original_loop_and_records_no_skip() {
         assert_eq!(events.len(), 1);
         assert!(matches!(
             events.last(),
-            Some(CheckedExecutionEvent::LoopEntry { .. })
+            Some(CheckedExecutionEvent::LoopEntry)
         ));
         assert!(
             !events

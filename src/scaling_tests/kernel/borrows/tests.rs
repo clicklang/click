@@ -975,8 +975,8 @@ fn borrow_certificate_recheck_scales_with_explicit_transition_delta() {
 fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
     use crate::kernel::{Address, AddressOffset, StoredConditionTerm};
     let p = Address::new("overlap".into(), AddressOffset::constant(0));
-    let q = p.with_offset(AddressOffset::scale_int32(
-        OldMachineTerm::var(Variable(600)),
+    let q = p.with_offset(crate::kernel::test_terms::int32_var_offset(
+        Variable(600),
         1,
     ));
     let protected = crate::kernel::test_terms::int32_literal_range(p.clone(), 0, 1);
@@ -986,9 +986,9 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1000 + index)),
-                    OldMachineTerm::constant(0),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(1000 + index)),
+                    crate::kernel::test_terms::int32_literal(0),
                 ),
                 true,
             );
@@ -1006,12 +1006,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
             let context = assumptions
                 .clone()
                 .assume_condition_field(equality.clone(), true);
-            let query = MemoryRange::new_with_element_width(
-                q.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-                width,
-            );
+            let query = crate::kernel::test_terms::int32_width_range(q.clone(), 0, 1, width);
             let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
                 protected_range_proven_overlapping(&query, &protected, &context)
             });
@@ -1049,9 +1044,9 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn joint_fragment_reservation_does_not_scan_ambient_memory_with_scalar_equalities() {
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(944_023)),
-            OldMachineTerm::constant(7),
+        crate::kernel::test_terms::root_condition::int32_equal(
+            crate::kernel::test_terms::int32_var(Variable(944_023)),
+            crate::kernel::test_terms::int32_literal(7),
         ),
         true,
     );
@@ -1132,10 +1127,10 @@ fn active_memory_witness_ignores_unrelated_live_borrows() {
 fn mixed_width_view_backing_joins_only_its_own_pieces() {
     let (ledger, caller, callee) = participants();
     let piece = |start: u32, end: u32, width: u32| {
-        ResourceFact::own_memory(crate::kernel::MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
             Address::new("buffer".into(), AddressOffset::constant(0)),
-            crate::kernel::OldMachineTerm::constant(start),
-            crate::kernel::OldMachineTerm::constant(end),
+            start,
+            end,
             width,
         ))
     };
@@ -1436,11 +1431,11 @@ fn writes_without_active_memory_borrows_do_not_walk_pointer_aliases() {
                     );
                 }
                 let end = if symbolic_bound {
-                    OldMachineTerm::var(Variable(981_000))
+                    t::int32_variable(981_000)
                 } else {
-                    OldMachineTerm::constant(1)
+                    t::int32_literal(1)
                 };
-                let range = MemoryRange::new_with_element_width(base, 0u32.into(), end, 4);
+                let range = t::int32_range(base, t::int32_literal(0), end);
                 for repeat in 0..3 {
                     let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                         ledger.permits_memory_access_with_assumptions(&range, &facts)
@@ -1766,10 +1761,7 @@ fn releasing_one_produced_view_ignores_unrelated_resources() {
         );
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -1833,10 +1825,7 @@ fn releasing_one_produced_view_ignores_other_pieces_sharing_its_hold() {
         assert!(state.resources().contains_exact_representation(&view));
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -1896,10 +1885,7 @@ fn consuming_a_borrowing_composite_ignores_unrelated_resources() {
         assert!(!recovered.ledger.has_active_memory_borrows());
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -1954,8 +1940,5 @@ fn folding_a_held_view_ignores_equal_owner_observations() {
         assert_eq!(selected.unwrap(), Some((Some(occurrence), binding.clone())));
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

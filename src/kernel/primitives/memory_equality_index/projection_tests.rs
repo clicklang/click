@@ -127,9 +127,9 @@ fn fixture() -> (
         .store(slot.clone(), int32(2u32));
     let sibling = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(882_000)),
-                OldMachineTerm::var(Variable(882_001)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(Variable(882_000)),
+                crate::kernel::test_terms::int32_var(Variable(882_001)),
             ),
             true,
         )
@@ -342,16 +342,19 @@ fn resource_satisfaction_uses_transitive_addresses_without_restoring_consumed_ow
     assert!(!residual.satisfies_fact(&coverage_piece(881_002, 1, 4), &facts));
     let alias = Address::symbolic(Variable(881_002));
     let shifted = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-        alias.offset_by_elements(OldMachineTerm::constant(1), 4),
+        alias.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+            4,
+        ),
         0,
         2,
     ));
     assert!(residual.satisfies_fact(&shifted, &facts));
     let bytes = |end| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
             alias.clone(),
-            OldMachineTerm::constant(4),
-            OldMachineTerm::constant(end),
+            KernelTerm::int32_literal(4),
+            KernelTerm::int32_literal(end),
             1,
         ))
     };
@@ -473,8 +476,8 @@ fn checked_composite_projection_keeps_the_point_of_a_bound_read() {
     .expect("the viewed body expands at the recorded point");
     assert!(children.iter().any(|child| {
         child.memory_range().is_some_and(|range| {
-            matches!(range.end(), OldMachineTerm::MemoryLoad(at, address, LoadKind::Int32)
-                if **address == slot && at.read_version_id() == point.id())
+            matches!(range.end_operand().written_read_parts(), Some((at, address, LoadKind::Int32))
+                if *address == slot && at.read_version_id() == point.id())
         })
     }));
     let expected = CompositeProjectionEvidence::from_checked_expansion(head.clone(), children)

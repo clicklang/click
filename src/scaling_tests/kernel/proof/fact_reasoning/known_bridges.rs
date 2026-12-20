@@ -8,29 +8,24 @@ fn exact_float_bounds_check_only_the_input_endpoint() {
     let other = KernelTerm::variable(ty, Variable(995729));
     let narrow = KernelFloatType::Float32;
     let wide = KernelFloatType::Float64;
-    let upper = |format, operand, endpoint: OldMachineTerm, operator| {
-        let literal = KernelTermImport::default().float(format, &endpoint);
+    let upper = |format: KernelFloatType, operand, endpoint: u64, operator| {
+        let literal = format.literal_from_bits(endpoint);
         let condition = KernelTerm::float_compare(format, operator, [operand, literal]).unwrap();
         Proposition::condition_is(StoredConditionTerm::from_root(condition).unwrap(), true)
     };
     let widened = KernelTerm::float_convert(wide, ProgramType::Float32, input.clone()).unwrap();
     let less_than = ComparisonOperator::LessThan;
-    let widened_goal = upper(
-        wide,
-        widened,
-        OldMachineTerm::uint64_constant(1.0f64.to_bits()),
-        less_than,
-    );
+    let widened_goal = upper(wide, widened, 1.0f64.to_bits(), less_than);
     let adjacent_goal = upper(
         narrow,
         input.clone(),
-        OldMachineTerm::constant(1.0f32.to_bits() - 1),
+        u64::from(1.0f32.to_bits() - 1),
         ComparisonOperator::LessEqual,
     );
     let required = upper(
         narrow,
         input.clone(),
-        OldMachineTerm::constant(1.0f32.to_bits()),
+        u64::from(1.0f32.to_bits()),
         less_than,
     );
     for goal in [widened_goal, adjacent_goal] {
@@ -46,7 +41,7 @@ fn exact_float_bounds_check_only_the_input_endpoint() {
                             } else {
                                 other.clone()
                             },
-                            OldMachineTerm::constant((index as f32 + 2.0).to_bits()),
+                            u64::from((index as f32 + 2.0).to_bits()),
                             less_than,
                         )
                     })
@@ -74,7 +69,13 @@ fn exact_float_bounds_check_only_the_input_endpoint() {
 fn signed_product_bound_checks_only_the_exact_guards() {
     let _session = VerificationSession::enter();
     let ty = MachineIntegerType::Int32;
-    let observed = |id| IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(id))).unwrap();
+    let observed = |id| {
+        crate::kernel::test_terms::integer_observation(
+            ty,
+            crate::kernel::test_terms::int32_var(Variable(id)),
+        )
+        .unwrap()
+    };
     let x = observed(995725);
     let y = observed(995726);
     let maximum = IntegerTerm::constant_i64(i64::from(i32::MAX));
@@ -118,22 +119,25 @@ fn signed_product_bound_checks_only_the_exact_guards() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
-    use crate::kernel::machine_integer::{
-        comparison::condition_for_operand_views, range::constant_word,
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    use crate::kernel::test_terms::{
+        binary, integer_observation, machine_literal, machine_variable,
+    };
+    let constant_word = |ty: MachineIntegerType, value: &BigInt| {
+        let value = i128::try_from(value).unwrap();
+        Some(machine_literal(ty, value as u128 & ty.mask()))
     };
     for (signed, unsigned) in [
         (MachineIntegerType::Int32, MachineIntegerType::UInt32),
         (MachineIntegerType::Int64, MachineIntegerType::UInt64),
     ] {
         let _session = VerificationSession::enter();
-        let count = OldMachineTerm::var(Variable(995760));
-        let other = OldMachineTerm::var(Variable(995761));
-        let width = unsigned.format().bits();
-        let maximum = signed.format().bounds().1;
-        let observe = |ty, op, left, right| {
-            IntegerTerm::from_machine(ty, OldMachineTerm::written_binary(ty, op, left, right))
-                .unwrap()
-        };
+        let count = machine_variable(unsigned, Variable(995760));
+        let other = machine_variable(unsigned, Variable(995761));
+        let width = unsigned.bits();
+        let maximum = signed.bounds().1;
+        let observe =
+            |ty, op, left, right| integer_observation(ty, binary(ty, op, left, right)).unwrap();
         let masked = observe(
             unsigned,
             MachineBinaryOp::BitwiseAnd,
@@ -142,7 +146,7 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
         );
         let mask_goal = equality(
             masked,
-            IntegerTerm::from_machine(unsigned, count.clone()).unwrap(),
+            integer_observation(unsigned, count.clone()).unwrap(),
         );
         let shift = |ty, d| {
             observe(
@@ -166,15 +170,15 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
                 .written(shifted_one.into(), IntegerTerm::constant_i64(0).into()),
             true,
         );
-        let bound = |d, endpoint: u32| {
+        let bound = |d: &KernelTerm, endpoint: u32| {
             let endpoint = constant_word(unsigned, &endpoint.into()).unwrap();
             Proposition::condition_is(
                 condition_for_operand_views(
                     unsigned,
                     CompareRelation::LessThan,
                     [
-                        MachineOperandView::Old(d),
-                        MachineOperandView::Old(&endpoint),
+                        MachineOperandView::Shared(d),
+                        MachineOperandView::Shared(&endpoint),
                     ],
                 ),
                 true,
@@ -363,10 +367,7 @@ fn neutral_bitwise_leaves_keep_large_operands_shared_without_fact_queries() {
         }
         let operand =
             IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap());
-        let zero = KernelTerm::retained_machine_operand(
-            ty,
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-        );
+        let zero = crate::kernel::test_terms::uint64_literal(0);
         let mut goals = Vec::new();
         for op in [MachineBinaryOp::BitwiseAnd, MachineBinaryOp::BitwiseOr] {
             for parts in [[root.clone(), zero.clone()], [zero.clone(), root.clone()]] {
@@ -400,24 +401,20 @@ fn neutral_bitwise_leaves_keep_large_operands_shared_without_fact_queries() {
 #[test]
 fn finite_float_reflexivity_uses_one_exact_classification() {
     let _session = VerificationSession::enter();
+    let float = |id| KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(id));
     let finite = |id| {
-        Proposition::condition_is(
-            crate::kernel::KernelFloatType::Float32.classification(
-                OldMachineTerm::var(Variable(id)),
-                FloatClassification::Finite,
-            ),
-            true,
-        )
+        let root = FloatOperandView::Shared(&float(id))
+            .evaluated_classification(FloatClassification::Finite);
+        Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), true)
     };
-    let operand = OldMachineTerm::var(Variable(996800));
-    let goal = Proposition::condition_is(
-        crate::kernel::KernelFloatType::Float32.comparison(
-            operand.clone(),
-            operand,
+    let operand = float(996800);
+    let comparison = FloatOperandView::Shared(&operand)
+        .program_comparison(
             ComparisonOperator::Equal,
-        ),
-        true,
-    );
+            FloatOperandView::Shared(&operand),
+        )
+        .unwrap();
+    let goal = Proposition::condition_is(StoredConditionTerm::from_root(comparison).unwrap(), true);
     let mut costs = Vec::new();
     for size in [8, 32, 128, 512] {
         let mut premises = (0..size).map(|i| finite(997000 + i)).collect::<Vec<_>>();
@@ -464,19 +461,8 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
         })
         .collect::<Vec<_>>()
         .into();
-    let key = AlgebraicValueType::Algebraic {
-        name: "ConditionalTest".into(),
-        arguments: vec![],
-    };
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "ConditionalTest".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            key, variants,
-        )]))),
-    };
+    let key = AlgebraicValueType::application("ConditionalTest".into(), vec![]);
+    let ty = AlgebraicType::test_definition(key, variants);
     let constructor = |name: &str| AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Constructor {
@@ -530,25 +516,29 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
 fn odd_wrapping_product_reads_only_the_operand_disequality() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt32;
-    let word = |id| OldMachineTerm::var(Variable(id));
+    let word = |id| crate::kernel::test_terms::machine_variable(format, Variable(id));
     let x = word(996901);
-    let differs = |operand, literal| {
+    let differs = |operand: KernelTerm, literal: u32| {
         Proposition::condition_is(
             StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                operand,
-                OldMachineTerm::constant(literal),
+                [
+                    crate::kernel::MachineOperandView::Shared(&operand),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::uint32_literal(literal),
+                    ),
+                ],
             ),
             false,
         )
     };
     let product = |factor| {
-        OldMachineTerm::machine_binary(
+        crate::kernel::test_terms::machine_arithmetic(
             format,
             MachineBinaryOp::Multiply,
             x.clone(),
-            OldMachineTerm::constant(factor),
+            crate::kernel::test_terms::uint32_literal(factor),
         )
     };
     let odd = differs(product(3), 0);

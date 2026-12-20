@@ -17,7 +17,7 @@ void keep(int *p) {
         deduce(separate(memory(*p), m));
     }
     have m.value == at(statement(0).entry, m.value) by {
-        preserve(m, statement(0));
+        close();
     }
     step();
     close(); close();

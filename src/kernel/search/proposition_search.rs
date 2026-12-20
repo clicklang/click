@@ -51,7 +51,7 @@ thread_local! {
 /// Keys use the selected context's identity and logical-read generation,
 /// scoped reasoning modes, and fixed-size operands or interned Integer ids.
 /// No ambient context or term tree is hashed.
-pub(crate) fn with_solve_atomic_reduction_cache<T>(body: impl FnOnce() -> T) -> T {
+pub fn with_solve_atomic_reduction_cache<T>(body: impl FnOnce() -> T) -> T {
     let root = SOLVE_ATOMIC_REDUCTIONS.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.is_some() {
@@ -154,11 +154,58 @@ fn connected_trial(
 
 /// Logical proposition discovery over the supplied kernel fact context.
 impl super::ProofSearch<PureFactContext> {
-    pub(crate) fn signed_order_chain_premises(
+    /// Extend a retained literal lower bound by one written int32 edge.
+    /// Searching forward from the literal would visit every earlier bound
+    /// each time a statement asks about the next index.
+    pub fn signed_lower_bound_extension(
         context: &PureFactContext,
         goal: &Proposition,
     ) -> Option<Vec<Proposition>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
+        crate::kernel::search::record_discovery("signed_lower_bound_extension");
+        use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
+        let Proposition::ConditionIs(condition, true) = goal else {
+            return None;
+        };
+        let (MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, upper]) =
+            condition.producer_view().comparison()?
+        else {
+            return None;
+        };
+        lower.word32_constant()?;
+        let key = ScalarOperandKey::for_format(MachineIntegerType::Int32, upper);
+        for edge in context.order_facts_by_lower.written_to(&key) {
+            if crate::instrumentation::deadline_exceeded() {
+                return None;
+            }
+            let Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [middle, _])) =
+                edge.producer_view().comparison()
+            else {
+                continue;
+            };
+            if context.condition_facts.stored_value(edge) != Some(true) {
+                continue;
+            }
+            let prefix = Proposition::condition_is(
+                StoredConditionTerm::signed_word32_comparison_views(
+                    CompareRelation::LessEqual,
+                    lower,
+                    middle,
+                ),
+                true,
+            );
+            if context.contains_assumed_exact(&prefix) {
+                return Some(vec![prefix, Proposition::condition_is(edge.clone(), true)]);
+            }
+        }
+        None
+    }
+
+    pub fn signed_order_chain_premises(
+        context: &PureFactContext,
+        goal: &Proposition,
+    ) -> Option<Vec<Proposition>> {
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("signed_order_chain_premises");
         let Proposition::ConditionIs(condition, truth) = goal else {
             return None;
@@ -181,8 +228,8 @@ impl super::ProofSearch<PureFactContext> {
             })
     }
 
-    pub(crate) fn proves(context: &PureFactContext, proposition: &Proposition) -> bool {
-        #[cfg(test)]
+    pub fn proves(context: &PureFactContext, proposition: &Proposition) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("proves");
         if crate::instrumentation::replay_forbids_discovery("proposition search")
             || reasoning_interrupted()
@@ -233,7 +280,7 @@ impl super::ProofSearch<PureFactContext> {
                 context.decide_boolean_operand(view) == Some(*value)
                     || *value
                         && view
-                            .comparison()
+                            .comparison_roots()
                             .is_some_and(|(format, relation, operands)| {
                                 if !matches!(
                                     format,
@@ -242,21 +289,9 @@ impl super::ProofSearch<PureFactContext> {
                                 {
                                     return false;
                                 }
-                                let [left, right] = operands;
-                                let atomic = borrowed_atomic_load_equality(left, right);
-                                if atomic == Some(true) {
-                                    return true;
-                                }
-                                let [left, right] = operands.map(
-                                    crate::kernel::MachineOperandView::written_predicate_operand,
-                                );
-                                atomic.unwrap_or_else(|| {
-                                    atomic_loads_equal_along_memory_derivations(
-                                        (&*left).into(),
-                                        (&*right).into(),
-                                    )
-                                }) || canonicalize_atomic_loads(&left)
-                                    == canonicalize_atomic_loads(&right)
+                                let [left, right] = operands.map(crate::kernel::MachineOperandView::Shared);
+                                borrowed_atomic_load_equality(left, right).unwrap_or_else(|| atomic_loads_equal_along_memory_derivations(left, right))
+                                    || crate::kernel::memory_history::structurally_equal_word32_operands(operands)
                             })
                     || context.proves_condition_from_facts(SearchPermission::new(), view, *value)
             }
@@ -278,7 +313,7 @@ impl super::ProofSearch<PureFactContext> {
             }
             Proposition::ForAll {
                 var,
-                sort: Sort::ProgramInt32,
+                sort: Sort::INT32,
                 body,
                 ..
             } => {
@@ -292,36 +327,11 @@ impl super::ProofSearch<PureFactContext> {
                     )
                     .is_some_and(|rule| proposition_derivation(proposition, rule).check(context))
             }
-            Proposition::MemoryReadDefined {
-                memory,
-                point,
-                pointer,
-                value_type,
-                ..
-            } => context.proves_memory_read_defined(memory, point, pointer, *value_type),
-            Proposition::MemoryLoadable {
-                memory,
-                point,
-                base,
-                bytes,
-                wide: true,
-                ..
-            } => context.proves_native_memory_loadable(memory, point, base, bytes.old_form()),
-            Proposition::MemoryLoadable {
-                memory,
-                point,
-                base,
-                bytes,
-                wide: false,
-                ..
-            } => context.proves_memory_loadable(memory, point, base, bytes.old_form()),
-            Proposition::MemoryCanStore {
-                memory,
-                point,
-                pointer,
-                byte_width,
-                ..
-            } => context.proves_memory_access(memory, point, pointer, *byte_width),
+            Proposition::MemoryReadDefined { .. }
+            | Proposition::MemoryLoadable { .. }
+            | Proposition::MemoryCanStore { .. } => {
+                context.proves_atomic_memory_or_resource(proposition)
+            }
             Proposition::ResourceSeparate { left, right } => {
                 context.contains_proposition_fact(proposition)
                     || context.proves_resource_separate(left, right)
@@ -362,21 +372,21 @@ impl super::ProofSearch<PureFactContext> {
     /// leaves retain the complete context used to check them; minimizing that
     /// context would require repeated arithmetic calls and is not part of proof
     /// correctness.
-    pub(crate) fn derive_proposition(
+    pub fn derive_proposition(
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> Option<PropositionDerivation> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_proposition");
         crate::kernel::search::ProofSearch::derive_proposition_using(context, proposition, false)
             .map(|derivation| *derivation)
     }
 
-    pub(crate) fn derive_solve_proposition(
+    pub fn derive_solve_proposition(
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> Option<PropositionDerivation> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_solve_proposition");
         crate::kernel::search::ProofSearch::derive_proposition_using(context, proposition, true)
             .map(|derivation| *derivation)
@@ -386,11 +396,11 @@ impl super::ProofSearch<PureFactContext> {
     /// ambient fact as a premise. Keep the ambient graph intact: dropping a
     /// fact from it would rebuild its equality closure just to avoid the
     /// circular `close()` candidate.
-    pub(crate) fn derive_solve_proposition_without_exact_goal(
+    pub fn derive_solve_proposition_without_exact_goal(
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> Option<PropositionDerivation> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_solve_proposition_without_exact_goal");
         if let Some(derivation) =
             crate::kernel::search::ProofSearch::derive_solve_proposition(context, proposition)
@@ -420,11 +430,11 @@ impl super::ProofSearch<PureFactContext> {
 
     /// Choose one bound from the goal's existing dependency buckets. The
     /// certificate checks only that bound and any explicit count evidence.
-    pub(crate) fn select_arithmetic_bound(
+    pub fn select_arithmetic_bound(
         context: &PureFactContext,
         goal: &Proposition,
     ) -> Option<Proposition> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("select_arithmetic_bound");
         use crate::kernel::proof::arithmetic_special::{
             float_bound_weakens, is_float_bound, is_rounded_integer_float_bound,
@@ -446,11 +456,11 @@ impl super::ProofSearch<PureFactContext> {
         })
     }
 
-    pub(crate) fn select_float_bound_chain(
+    pub fn select_float_bound_chain(
         context: &PureFactContext,
         goal: &Proposition,
     ) -> Option<Vec<Proposition>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("select_float_bound_chain");
         use crate::kernel::proof::arithmetic_special::{
             float_bound_chain, is_compound_float_bound,
@@ -465,11 +475,11 @@ impl super::ProofSearch<PureFactContext> {
 
     /// Select bounds independently, so a large premise bucket cannot
     /// cause a Cartesian product of candidate pairs.
-    pub(crate) fn select_float_pair_bounds(
+    pub fn select_float_pair_bounds(
         context: &PureFactContext,
         goal: &Proposition,
     ) -> Option<Vec<Proposition>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("select_float_pair_bounds");
         let pair = crate::kernel::proof::arithmetic_special::FloatPairBound::new(goal)?;
         let mut best: [Option<(u64, Proposition)>; 4] = [None, None, None, None];
@@ -519,7 +529,7 @@ impl super::ProofSearch<PureFactContext> {
         float: bool,
         mut select: impl FnMut(&Proposition) -> Option<T>,
     ) -> Option<T> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("find_connected_arithmetic_bound");
         for key in collect_atomic_connection_keys(goal) {
             for fact in context.atomic_facts_connected_to(&key, false).0 {
@@ -553,11 +563,11 @@ impl super::ProofSearch<PureFactContext> {
     ///
     /// Unlike [`Self::derive_proposition`], this does not introduce logical
     /// structure or attempt finite case splits.
-    pub(crate) fn derive_atomic_proposition(
+    pub fn derive_atomic_proposition(
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> Option<PropositionDerivation> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_atomic_proposition");
         crate::kernel::search::ProofSearch::derive_atomic_proposition_using(
             context,
@@ -567,11 +577,11 @@ impl super::ProofSearch<PureFactContext> {
     }
 
     /// The simplifier's atomic theory check, without structural proof search.
-    pub(crate) fn derive_solve_atomic_proposition(
+    pub fn derive_solve_atomic_proposition(
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> Option<PropositionDerivation> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_solve_atomic_proposition");
         crate::kernel::search::ProofSearch::derive_atomic_proposition_using(
             context,
@@ -585,7 +595,7 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivation> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_atomic_proposition_using");
         if solve_reasoning_interrupted() {
             return None;
@@ -622,7 +632,7 @@ impl super::ProofSearch<PureFactContext> {
         extended_rules: bool,
         exclude_exact_goal: bool,
     ) -> Option<(PureFactContext, u64, AtomicPropositionDerivationEvidence)> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("atomic_derivation_premises");
         if !exclude_exact_goal
             && let Some(premise) = context
@@ -711,8 +721,8 @@ impl super::ProofSearch<PureFactContext> {
             proposition.written_integer_comparison().as_ref(),
             Some((crate::kernel::IntegerComparisonOperator::Equal, _, _))
         ) || matches!(
-            proposition.written_machine_comparison().as_ref(),
-            Some((_, crate::kernel::CompareRelation::Equal, _, _))
+            proposition.machine_comparison_kind(),
+            Some((_, crate::kernel::CompareRelation::Equal, _))
         );
         if !exclude_exact_goal
             && is_equality_comparison
@@ -900,7 +910,7 @@ impl super::ProofSearch<PureFactContext> {
             wide: false,
         } = proposition
             && let Some(premises) =
-                context.adjacent_loadable_region_facts(memory, point, base, bytes.old_form())
+                context.adjacent_loadable_region_facts(memory, point, base, bytes)
             && (!exclude_exact_goal || !premises.contains(&proposition.clone()))
             && let Some(found) = trial(&premises)
         {
@@ -930,7 +940,7 @@ impl super::ProofSearch<PureFactContext> {
             )?;
             let sources = atomic_context_from_facts(context, &conditions, &propositions);
             if let Some(premises) =
-                sources.adjacent_loadable_region_facts(memory, point, base, bytes.old_form())
+                sources.adjacent_loadable_region_facts(memory, point, base, bytes)
                 && let Some(found) = trial(&premises)
             {
                 return Some(found);
@@ -1032,7 +1042,7 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<Box<PropositionDerivation>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_proposition_using");
         let _id_scope = PureFactContextIdScope::enter(context);
         if solve_reasoning_interrupted() {
@@ -1094,7 +1104,7 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_structural_rule");
         // Range conjunctions are also conclusions of the signed arithmetic
         // theorems. Try those whole-goal certificates before splitting the
@@ -1178,7 +1188,7 @@ impl super::ProofSearch<PureFactContext> {
         right: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_and_rule");
         crate::kernel::search::ProofSearch::derive_proposition_using(context, left, extended_rules)
             .zip(
@@ -1198,7 +1208,7 @@ impl super::ProofSearch<PureFactContext> {
         right: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_or_rule");
         // Unsigned arithmetic guards often lower to `false or bound`. Try
         // the bound before spending the context on contradiction search for
@@ -1240,7 +1250,7 @@ impl super::ProofSearch<PureFactContext> {
         inner: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_double_negation_rule");
         crate::kernel::search::ProofSearch::derive_proposition_using(context, inner, extended_rules)
             .map(PropositionDerivationRule::DoubleNegation)
@@ -1253,7 +1263,7 @@ impl super::ProofSearch<PureFactContext> {
         right: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_implies_rule");
         let antecedent = left.clone();
         let negated_antecedent = Proposition::Not(Box::new(antecedent.clone()));
@@ -1293,7 +1303,7 @@ impl super::ProofSearch<PureFactContext> {
         body: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_forall_rule");
         // Derive the body opened at a fresh witness: the binder is a bound
         // variable, which means nothing outside its quantifier.
@@ -1348,7 +1358,7 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_atomic_rule");
         crate::kernel::search::ProofSearch::atomic_derivation_premises(
             context,
@@ -1372,7 +1382,7 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_by_algebraic_constructor_rules");
         if let Some(fields) = algebraic_constructor_field_equalities(proposition)
             && !fields.is_empty()
@@ -1406,8 +1416,11 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_finite_forall");
+        if !crate::kernel::reasoning::automatic_enumeration_fits(proposition) {
+            return None;
+        }
         let mut instances = context.finite_forall_instantiations(proposition).peekable();
         instances.peek()?;
         instances
@@ -1431,7 +1444,7 @@ impl super::ProofSearch<PureFactContext> {
         sort: &Sort,
         body: &Proposition,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_exists_from_fact");
         let witness = crate::kernel::quantifiers::opening_witness()?;
         let opened_goal =
@@ -1489,9 +1502,9 @@ impl super::ProofSearch<PureFactContext> {
         sort: &Sort,
         body: &Proposition,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_exists_from_witness");
-        if sort != &Sort::ProgramInt32 {
+        if sort != &Sort::INT32 {
             return None;
         }
         let mut variables = BTreeSet::new();
@@ -1506,7 +1519,7 @@ impl super::ProofSearch<PureFactContext> {
             if reasoning_interrupted() {
                 return None;
             }
-            let witness = OldMachineTerm::var(variable);
+            let witness = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
             let instantiated =
                 try_substitute_bitvector_variable_in_proposition(body, var, &witness)?;
             let derivation = crate::kernel::search::ProofSearch::derive_proposition_using(
@@ -1533,7 +1546,7 @@ impl super::ProofSearch<PureFactContext> {
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_forall_loadable_range");
         let (premises, conclusion) = forall_loadable_range_parts(proposition)?;
         let Proposition::MemoryLoadable { base, bytes, .. } = conclusion else {
@@ -1564,7 +1577,7 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_by_singleton_substitution");
         let mut variables = BTreeSet::new();
         collect_proposition_connection_variables(proposition, &mut variables);
@@ -1599,7 +1612,7 @@ impl super::ProofSearch<PureFactContext> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> Option<PropositionDerivationRule> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_by_disjunction_cases");
         // Each case re-enters the whole derivation, which splits again on
         // every remaining disjunction: with a dozen call outcomes in scope
@@ -1698,7 +1711,7 @@ impl super::ProofSearch<PureFactContext> {
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("proves_finite_forall");
         let mut variables = Vec::new();
         let body = collect_forall_chain(proposition, &mut variables);
@@ -1708,10 +1721,8 @@ impl super::ProofSearch<PureFactContext> {
         let Some(ranges) = finite_forall_ranges(&variables, body) else {
             return false;
         };
-        let Some(instantiation_count) = ranges.iter().try_fold(1usize, |count, range| {
-            let width = usize::try_from(range.upper - range.lower + 1).ok()?;
-            count.checked_mul(width)
-        }) else {
+        let Some(instantiation_count) = crate::kernel::reasoning::automatic_table_size(&ranges)
+        else {
             return false;
         };
         crate::instrumentation::record_deterministic_work(instantiation_count);
@@ -1733,7 +1744,7 @@ impl super::ProofSearch<PureFactContext> {
         ranges: &[FiniteForAllRange],
         values: &mut Vec<i64>,
     ) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("proves_finite_forall_instantiations");
         if values.len() == variables.len() {
             let mut instantiated = body.clone();
@@ -1751,7 +1762,7 @@ impl super::ProofSearch<PureFactContext> {
         }
 
         let range = &ranges[values.len()];
-        for value in range.lower..=range.upper {
+        for value in range.values() {
             values.push(value);
             if !crate::kernel::search::ProofSearch::proves_finite_forall_instantiations(
                 context, body, variables, ranges, values,
@@ -1768,7 +1779,7 @@ impl super::ProofSearch<PureFactContext> {
         context: &PureFactContext,
         proposition: &Proposition,
     ) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("proves_by_singleton_substitution");
         let mut variables = BTreeSet::new();
         collect_proposition_connection_variables(proposition, &mut variables);
@@ -1795,7 +1806,7 @@ impl super::ProofSearch<PureFactContext> {
     }
 
     pub(crate) fn proves_not(context: &PureFactContext, proposition: &Proposition) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("proves_not");
         match proposition {
             Proposition::ConditionIs(condition, value) => {
@@ -1819,23 +1830,31 @@ mod monotone_forall_tests {
         let other = Variable(101);
         let equality = |left, right| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&left),
+                        crate::kernel::MachineOperandView::Shared(&right),
+                    ],
                 ),
                 true,
             )
         };
-        let old_is_zero = equality(OldMachineTerm::var(outer), OldMachineTerm::constant(0));
-        let old_equals_other = equality(OldMachineTerm::var(outer), OldMachineTerm::var(other));
-        let body = equality(OldMachineTerm::var(other), OldMachineTerm::constant(0));
-        let goal = crate::kernel::quantifiers::test_forall(
-            Default::default(),
-            outer,
-            Sort::ProgramInt32,
-            body,
+        let old_is_zero = equality(
+            crate::kernel::test_terms::int32_var(outer),
+            crate::kernel::test_terms::int32_literal(0),
         );
+        let old_equals_other = equality(
+            crate::kernel::test_terms::int32_var(outer),
+            crate::kernel::test_terms::int32_var(other),
+        );
+        let body = equality(
+            crate::kernel::test_terms::int32_var(other),
+            crate::kernel::test_terms::int32_literal(0),
+        );
+        let goal =
+            crate::kernel::quantifiers::test_forall(Default::default(), outer, Sort::INT32, body);
         let facts = PureFactContext::new()
             .assume_proposition(old_is_zero.clone())
             .assume_proposition(old_equals_other);
@@ -1846,7 +1865,7 @@ mod monotone_forall_tests {
         let invalid = crate::kernel::quantifiers::test_forall(
             Default::default(),
             outer,
-            Sort::ProgramInt32,
+            Sort::INT32,
             old_is_zero,
         );
         assert!(
@@ -1856,7 +1875,7 @@ mod monotone_forall_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CONDITION_SELECTION_VISITS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
@@ -1864,13 +1883,13 @@ thread_local! {
 
 /// How many condition facts premise selection has examined on this thread
 /// since the last reset, counted apart from the kernel's checking work.
-#[cfg(test)]
-pub(crate) fn condition_selection_visits() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn condition_selection_visits() -> usize {
     CONDITION_SELECTION_VISITS.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
-pub(crate) fn reset_condition_selection_visits() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn reset_condition_selection_visits() {
     CONDITION_SELECTION_VISITS.with(|visits| visits.set(0));
 }
 
@@ -1895,7 +1914,7 @@ fn connected_condition_premises(
         }
         // The cooperative checkpoint charges this variable visit.
         for (condition, value) in context.condition_facts_mentioning_variable(variable)? {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             CONDITION_SELECTION_VISITS.with(|visits| visits.set(visits.get() + 1));
             if solve_reasoning_interrupted() {
                 return None;
@@ -1941,18 +1960,62 @@ mod condition_premise_tests {
     use super::*;
 
     #[test]
+    fn connected_equalities_exclude_only_the_sign_cast_of_the_same_word() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as T, test_terms as t};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = t::int32_variable(919_461);
+        let y = t::int32_variable(919_462);
+        let cast = t::machine_cast(T::Int32, T::UInt32, x.clone());
+        let goal = Proposition::condition_is(
+            t::root_condition::int32_equal(x.clone(), t::int32_literal(7)),
+            true,
+        );
+        for reverse in [false, true] {
+            let equality = |operand| {
+                let [a, b] = if reverse {
+                    [operand, cast.clone()]
+                } else {
+                    [cast.clone(), operand]
+                };
+                Proposition::condition_is(t::root_condition::uint32_equal(a, b), true)
+            };
+            let redundant = equality(x.clone());
+            let alias = equality(y.clone());
+            let context = PureFactContext::new()
+                .assume_proposition(redundant.clone())
+                .assume_proposition(alias.clone());
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                connected_equalities(&context, &goal).unwrap(),
+                std::slice::from_ref(&alias)
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            for equality in [redundant, alias] {
+                let Proposition::ConditionIs(field, true) = equality else {
+                    unreachable!()
+                };
+                assert!(!field.root().unwrap().has_cached_machine_leaf());
+            }
+        }
+    }
+
+    #[test]
     fn indexed_constant_selection_checks_only_its_cited_premises() {
         let equal = |left, right| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&left),
+                        crate::kernel::MachineOperandView::Shared(&right),
+                    ],
                 ),
                 true,
             )
         };
-        let constant = OldMachineTerm::constant(7);
+        let constant = crate::kernel::test_terms::int32_literal(7);
         let left = equal(term(1), constant.clone());
         let right = equal(constant, term(2));
         let goal = equal(term(1), term(2));
@@ -1962,7 +2025,7 @@ mod condition_premise_tests {
         for index in 8..136 {
             context = context.assume_proposition(Proposition::Not(Box::new(equal(
                 term(1),
-                OldMachineTerm::constant(index),
+                crate::kernel::test_terms::int32_literal(index),
             ))));
         }
         reset_condition_selection_visits();
@@ -1984,7 +2047,7 @@ mod condition_premise_tests {
         assert!(
             crate::kernel::search::ProofSearch::derive_atomic_proposition(
                 &(context),
-                &equal(term(1), OldMachineTerm::constant(8))
+                &equal(term(1), crate::kernel::test_terms::int32_literal(8))
             )
             .is_none()
         );
@@ -2006,24 +2069,32 @@ mod condition_premise_tests {
         );
     }
 
-    fn term(index: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(index))
+    fn term(index: u64) -> crate::kernel::KernelTerm {
+        crate::kernel::test_terms::int32_var(Variable(index))
     }
 
     fn order(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&term(left), &term(right)],
+            [
+                crate::kernel::MachineOperandView::Shared(&term(left)),
+                crate::kernel::MachineOperandView::Shared(&term(right)),
+            ],
         )
     }
 
     fn chain_fact(index: u64) -> crate::kernel::StoredConditionTerm {
         if index == 1 {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&term(1), &OldMachineTerm::constant(1000)],
+                [
+                    crate::kernel::MachineOperandView::Shared(&term(1)),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::int32_literal(1000),
+                    ),
+                ],
             )
         } else {
             order(index, index - 1)
@@ -2041,10 +2112,15 @@ mod condition_premise_tests {
             context =
                 context.assume_condition_field(order(10_000 + index * 2, 10_001 + index * 2), true);
         }
-        let goal = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let goal = crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&term(size as u64), &OldMachineTerm::constant(1000)],
+            [
+                crate::kernel::MachineOperandView::Shared(&term(size as u64)),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::int32_literal(1000),
+                ),
+            ],
         );
         (context, Proposition::condition_is(goal, true))
     }
@@ -2110,20 +2186,25 @@ mod condition_premise_tests {
     /// point holds `70`, but a point names a place, not a term
     /// (`design/point-named-reads.md`, 4g), so `70 <= 71` is not selected.
     fn condition_component_keeps_load_address_variables() {
-        let pointer = Address::new("cell".into(), AddressOffset::scaled_int32_node(term(40), 4));
+        let pointer = Address::new(
+            "cell".into(),
+            crate::kernel::test_terms::scaled_int32_node(term(40), 4),
+        );
         let memory = SymbolicMemory::new().with_block("cell", 64).store(
             Address::new("cell".into(), AddressOffset::constant(0)),
-            crate::kernel::int32(term(70)),
+            crate::kernel::test_terms::int32_value(term(70)),
         );
-        let load = OldMachineTerm::read_named(
+        let load = crate::kernel::test_terms::int32_read(
             ProgramPoint::at(&(intern_memory(memory))),
-            Box::new(pointer),
-            LoadKind::Int32,
+            pointer,
         );
-        let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let fact = crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&load, &term(50)],
+            [
+                crate::kernel::MachineOperandView::Shared(&load),
+                crate::kernel::MachineOperandView::Shared(&term(50)),
+            ],
         );
         let context = PureFactContext::new()
             .assume_condition_field(fact.clone(), true)
@@ -2131,10 +2212,13 @@ mod condition_premise_tests {
             .assume_condition_field(order(70, 71), true)
             .assume_condition_field(order(90, 91), true);
         let goal = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&load, &term(60)],
+                [
+                    crate::kernel::MachineOperandView::Shared(&load),
+                    crate::kernel::MachineOperandView::Shared(&term(60)),
+                ],
             ),
             true,
         );
@@ -2184,7 +2268,7 @@ mod condition_premise_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CANDIDATE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -2195,17 +2279,17 @@ fn record_candidate_visit() {
     let _timing =
         crate::instrumentation::OperationTiming::new("", "", "proposition candidate selection");
     crate::instrumentation::record_deterministic_work(1);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     CANDIDATE_VISITS.with(|visits| visits.set(visits.get() + 1));
 }
 
-#[cfg(test)]
-pub(crate) fn candidate_visits() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn candidate_visits() -> usize {
     CANDIDATE_VISITS.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
-pub(crate) fn reset_candidate_visits() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn reset_candidate_visits() {
     CANDIDATE_VISITS.with(|visits| visits.set(0));
 }
 
@@ -2219,7 +2303,7 @@ type AtomicPremiseSelection = (
 /// The equality facts connected to `goal` through shared atoms, condition
 /// equalities and algebraic `==` facts alike. `close()` offers them to its
 /// rewrite chain.
-pub(crate) fn connected_equalities(
+pub fn connected_equalities(
     context: &PureFactContext,
     goal: &Proposition,
 ) -> Option<Vec<Proposition>> {
@@ -2256,14 +2340,14 @@ pub(crate) fn connected_equalities(
             }
             continue;
         }
-        if let Some((format, relation, [left, right], truth)) = fact.written_machine_comparison() {
+        if let Some((format, relation, [left, right], truth)) = fact.machine_comparison_operands() {
             // Narrow equalities rewrite at their own width (K8). A 32-bit sign
             // cast of the same word is reflexive and provides no rewrite (K6).
             if truth
                 && relation == CompareRelation::Equal
                 && match format {
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                        !left.is_sign_cast32_of(right)
+                        !left.is_sign_cast32_pair(right)
                     }
                     MachineIntegerType::Int8
                     | MachineIntegerType::UInt8
@@ -2295,7 +2379,7 @@ pub(crate) fn connected_equalities(
 /// observations and casts a written side keeps; every other equality is
 /// kept. `close()`'s definition-condition strategy reads only such facts,
 /// so it spells only these.
-pub(crate) fn equality_names_application_or_constructor(fact: &Proposition) -> bool {
+pub fn equality_names_application_or_constructor(fact: &Proposition) -> bool {
     use crate::kernel::KernelTermNode as Node;
     fn side(term: &crate::kernel::KernelTerm) -> bool {
         match term.node() {
@@ -2310,11 +2394,9 @@ pub(crate) fn equality_names_application_or_constructor(fact: &Proposition) -> b
             | Node::MachineCast { operand, .. }
             | Node::BoolCast { operand, .. }
             | Node::ProgramParameter { operand } => side(operand),
-            // A mixed-sort call is carried as its written machine word.
-            Node::WrittenMachine(written) => matches!(
-                written.value(),
-                OldMachineTerm::ClickFunctionApplication { .. }
-            ),
+            Node::WrittenMachine(_) => {
+                MachineOperandView::Shared(term.written_machine_producer()).is_click_function_call()
+            }
             _ => term.captured_machine_application().is_some(),
         }
     }
@@ -2339,10 +2421,7 @@ pub(crate) fn equality_names_application_or_constructor(fact: &Proposition) -> b
 /// disjunctive postcondition `result == f(..) or result < 0` among them.
 /// `close()`'s evaluation of a recursive call over constants reads the calls
 /// these facts name.
-pub(crate) fn connected_facts(
-    context: &PureFactContext,
-    goal: &Proposition,
-) -> Option<Vec<Proposition>> {
+pub fn connected_facts(context: &PureFactContext, goal: &Proposition) -> Option<Vec<Proposition>> {
     let (conditions, propositions, _, _) =
         connected_atomic_premises(context, goal, &[], true, true, true)?;
     Some(
@@ -2358,7 +2437,7 @@ pub(crate) fn connected_facts(
 /// Try a single signed value for the variables of a unary affine order.
 /// Only exact scalar premises and the byte-order fact are in this model.
 /// A hit refutes a search goal. A miss leaves the ordinary search in place.
-pub(crate) fn shared_signed_value_counterexample(
+pub fn shared_signed_value_counterexample(
     context: &PureFactContext,
     goal: &Proposition,
 ) -> Option<i32> {
@@ -2429,7 +2508,7 @@ pub(crate) fn shared_signed_value_counterexample(
 /// The condition facts connected to `goal` through shared atoms, the same
 /// component `close()` selects. `close()`'s selected-premise arithmetic reads its premises
 /// from this component; it never scans facts unconnected to the goal.
-pub(crate) fn arithmetic_connected_premises(
+pub fn arithmetic_connected_premises(
     context: &PureFactContext,
     goal: &Proposition,
 ) -> Option<Vec<Proposition>> {
@@ -2495,7 +2574,7 @@ fn connected_atomic_premises(
             context.atomic_facts_connected_to(&key, include_propositions);
         joint_adds |= has_propositions;
         for fact in facts {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if fact.is_condition() {
                 CONDITION_SELECTION_VISITS.with(|visits| visits.set(visits.get() + 1));
             }
@@ -2611,9 +2690,10 @@ fn native_view_prefix_premises(
         return None;
     }
     let coverage = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_equal(
-            bytes.old_form().clone(),
-            source_bytes.old_form().clone(),
+        StoredConditionTerm::unsigned_word64_order_views(
+            CompareRelation::LessEqual,
+            bytes.operand_view(),
+            source_bytes.operand_view(),
         ),
         true,
     );
@@ -2684,50 +2764,40 @@ fn reduce_solve_atomic_premises(
             }
         }
 
-        _ if let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-            true,
-        )) = proposition.written_machine_comparison() =>
+        Proposition::ConditionIs(condition, true)
+            if let Some((format, relation, [left, right])) =
+                condition.producer_view().comparison() =>
         {
-            match (left.written_variable(), right.written_variable()) {
-                (Some(left), Some(right)) => {
-                    Some(AtomicReductionQuery::VariableEquality32(*left, *right))
-                }
-                _ => None,
-            }
-        }
-        _ if let Some((
-            MachineIntegerType::UInt64,
-            CompareRelation::LessThan,
-            [left, right],
-            true,
-        )) = proposition.written_machine_comparison() =>
-        {
-            match (left, right) {
+            match (format, relation) {
                 (
-                    OldMachineTerm::RetainedBinary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Subtract,
-                        left: base,
-                        right: amount,
-                    },
-                    OldMachineTerm::RetainedVariable(upper),
-                ) => {
-                    let upper = upper.variable();
-                    match (base.as_ref(), amount.as_ref()) {
-                        (OldMachineTerm::RetainedVariable(base), word)
-                            if let Some((MachineIntegerType::UInt64, amount)) =
-                                word.written_literal_bits() =>
-                        {
-                            let base = base.variable();
-                            Some(AtomicReductionQuery::UnsignedSubtractionLessThan(
-                                *base,
-                                constant_u64(amount),
-                                *upper,
-                            ))
-                        }
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                ) => match (left.variable(), right.variable()) {
+                    (Some(left), Some(right)) => {
+                        Some(AtomicReductionQuery::VariableEquality32(*left, *right))
+                    }
+                    _ => None,
+                },
+                (MachineIntegerType::UInt64, CompareRelation::LessThan) => {
+                    let subtraction = left.binary().filter(|(format, op, _)| {
+                        *format == MachineIntegerType::UInt64 && *op == MachineBinaryOp::Subtract
+                    });
+                    match subtraction.map(|(_, _, [base, amount])| {
+                        (
+                            base.variable(),
+                            amount.written_literal_bits(),
+                            right.variable(),
+                        )
+                    }) {
+                        Some((
+                            Some(base),
+                            Some((MachineIntegerType::UInt64, amount)),
+                            Some(upper),
+                        )) => Some(AtomicReductionQuery::UnsignedSubtractionLessThan(
+                            *base,
+                            constant_u64(amount),
+                            *upper,
+                        )),
                         _ => None,
                     }
                 }
@@ -2814,6 +2884,41 @@ mod shared_atomic_premise_tests {
     use super::*;
 
     #[test]
+    fn equality_selection_distinguishes_retained_mixed_calls_from_word_calls_without_export() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let mixed = KernelTerm::written_mixed_call(
+            format,
+            "selected".into(),
+            vec![],
+            DeclaredResultType::int32(),
+        );
+        let words = KernelTerm::written_word_call(format, "selected".into(), []);
+        let other = crate::kernel::test_terms::int32_variable(994870);
+        let exports = KernelTermExport::machine_export_count();
+        for (term, matches) in [(&mixed, true), (&words, false)] {
+            for arguments in [[term.clone(), other.clone()], [other.clone(), term.clone()]] {
+                let condition =
+                    KernelTerm::boolean_comparison(format, CompareRelation::Equal, arguments);
+                let fact = Proposition::condition_is(
+                    StoredConditionTerm::from_root(condition).unwrap(),
+                    true,
+                );
+                assert_eq!(equality_names_application_or_constructor(&fact), matches);
+            }
+        }
+        assert!(
+            !mixed
+                .node()
+                .written_word_mixed_call()
+                .unwrap()
+                .has_native_output()
+        );
+        assert!(!words.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn connected_selection_and_restriction_keep_the_original_condition_producer() {
         let _session = VerificationSession::enter();
         let written = crate::kernel::StoredConditionTerm::variable(Variable(994868));
@@ -2821,7 +2926,7 @@ mod shared_atomic_premise_tests {
         for condition in [
             written.clone(),
             written,
-            StoredConditionTerm::from_root(crate::kernel::KernelTerm::checked_call(
+            StoredConditionTerm::from_root(crate::kernel::KernelTerm::fixture_call(
                 crate::kernel::KernelType::Bool,
                 "selected_call".into(),
                 vec![],
@@ -2864,9 +2969,9 @@ mod shared_atomic_premise_tests {
         for size in [8u64, 16, 32, 64] {
             let predicate = |index| Proposition::Predicate {
                 name: "wide-index".to_string(),
-                arguments: vec![Term::Bitvector32(
-                    OldMachineTerm::var(Variable(800_000 + index)).into(),
-                )],
+                arguments: vec![Term::Bitvector32(crate::kernel::test_terms::stored(
+                    crate::kernel::test_terms::int32_var(Variable(800_000 + index)),
+                ))],
             };
             let mut body = predicate(0);
             for index in 1..size {
@@ -2875,7 +2980,7 @@ mod shared_atomic_premise_tests {
             let source = crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(900_000),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 body,
             );
             let (context, clones) = crate::kernel::count_proposition_clone_nodes(|| {
@@ -2917,14 +3022,17 @@ mod atomic_reduction_tests {
     use super::*;
 
     fn selection(size: usize, middle: Variable) -> (PureFactContext, Proposition, u64) {
-        let left = OldMachineTerm::var(Variable(785_001));
-        let right = OldMachineTerm::var(Variable(785_002));
-        let middle = OldMachineTerm::var(middle);
+        let left = crate::kernel::test_terms::int32_var(Variable(785_001));
+        let right = crate::kernel::test_terms::int32_var(Variable(785_002));
+        let middle = crate::kernel::test_terms::int32_var(middle);
         let equal = |left, right| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Shared(&left),
+                    crate::kernel::MachineOperandView::Shared(&right),
+                ],
             )
         };
         let goal = Proposition::condition_is(equal(left.clone(), right.clone()), true);
@@ -2934,7 +3042,9 @@ mod atomic_reduction_tests {
         for index in 0..size {
             context = context.assume_proposition(Proposition::Predicate {
                 name: format!("connected_{index}"),
-                arguments: vec![Term::Bitvector32(left.clone().into())],
+                arguments: vec![Term::Bitvector32(crate::kernel::test_terms::stored(
+                    left.clone(),
+                ))],
             });
         }
         let (evidence, id) =

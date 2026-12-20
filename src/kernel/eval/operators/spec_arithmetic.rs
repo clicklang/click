@@ -84,25 +84,32 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
     let mut domain = Vec::new();
     if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder) {
         if division == SpecDivision::CDefined {
-            let zero = crate::kernel::machine_integer::range::constant_word(format, &0.into())?;
+            let zero = KernelTerm::machine_word(format, 0);
             domain.push(Proposition::condition_is(
                 StoredConditionTerm::machine_compare(
                     format,
                     crate::kernel::CompareRelation::Equal,
-                    right.clone(),
-                    zero,
+                    [
+                        MachineOperandView::Shared(&right),
+                        MachineOperandView::Shared(&zero),
+                    ],
                 ),
                 false,
             ));
         }
-        if format.format().is_signed() {
-            domain.push(Proposition::signed_division_exclusion(
-                format, &left, &right,
+        if format.is_signed() {
+            domain.push(Proposition::signed_division_exclusion_views(
+                format,
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&right),
             ));
         }
-    } else if format.format().is_signed() {
-        domain.push(Proposition::signed_arithmetic_domain(
-            format, op, &left, &right,
+    } else if format.is_signed() {
+        domain.push(Proposition::signed_arithmetic_domain_views(
+            format,
+            op,
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
         ));
     }
     if let Some(domain) = Proposition::arithmetic_domain(domain) {
@@ -111,17 +118,16 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
                 .with_context("arithmetic expression is defined"),
         );
     }
-    let term = OldMachineTerm::logical_machine_binary(format, op, left, right);
+    let term = KernelTerm::logical_machine_binary(
+        format,
+        op,
+        [
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+        ],
+    );
     Some(ExpressionPath {
-        outcome: ExpressionOutcome::Value(match width {
-            ScalarWidth::Int32 => crate::kernel::int32(term),
-            ScalarWidth::UInt32 => {
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-            }
-            ScalarWidth::Int64 | ScalarWidth::UInt64 => {
-                unreachable!("retained logical wide result")
-            }
-        }),
+        outcome: ExpressionOutcome::Value(word32_value(term)),
         facts: facts.clone(),
         obligations,
     })
@@ -300,14 +306,33 @@ fn apply_spec_shift_with_count_width(
         });
     }
     let width = scalar_width(left, left)?;
-    let left = promote_program_path_value(left.clone(), width.format())?;
+    let left = promote_program_path_root(left, width.format())?;
     let (right, unsigned_count, right_is_wide) = promote_program_shift_count(right.clone())?;
     let wide = matches!(width, ScalarWidth::Int64 | ScalarWidth::UInt64);
+    let cast = |encoding, source, destination, operand: &KernelTerm| {
+        KernelTerm::machine_cast_folded(
+            encoding,
+            source,
+            destination,
+            MachineOperandView::Shared(operand),
+        )
+    };
     let count = if wide && !right_is_wide {
+        use crate::kernel::MachineCastSpelling as E;
         if unsigned_count {
-            OldMachineTerm::uint64_from_32(right)
+            cast(
+                E::UInt64From32,
+                MachineIntegerType::UInt32,
+                MachineIntegerType::UInt64,
+                &right,
+            )
         } else {
-            OldMachineTerm::int64_from_32(right)
+            cast(
+                E::Int64From32,
+                MachineIntegerType::Int32,
+                MachineIntegerType::Int64,
+                &right,
+            )
         }
     } else {
         right
@@ -318,10 +343,7 @@ fn apply_spec_shift_with_count_width(
         (true, false) => MachineIntegerType::Int64,
         (true, true) => MachineIntegerType::UInt64,
     };
-    let constant = |format, value: u32| {
-        crate::kernel::machine_integer::range::constant_word(format, &value.into())
-            .expect("shift bounds fit their promoted format")
-    };
+    let constant = |format, value: u32| KernelTerm::machine_word(format, value.into());
     let mut obligations = inherited.to_vec();
     let mut domain = Vec::new();
     let mut require_false = |condition: StoredConditionTerm| {
@@ -333,21 +355,30 @@ fn apply_spec_shift_with_count_width(
         require_false(StoredConditionTerm::machine_compare(
             count_format,
             crate::kernel::CompareRelation::LessThan,
-            count.clone(),
-            constant(count_format, 0),
+            [
+                MachineOperandView::Shared(&count),
+                MachineOperandView::Shared(&constant(count_format, 0)),
+            ],
         ));
     }
     require_false(StoredConditionTerm::machine_compare(
         count_format,
         crate::kernel::CompareRelation::GreaterEqual,
-        count.clone(),
-        constant(
-            count_format,
-            count_width.unwrap_or(if wide { 64 } else { 32 }),
-        ),
+        [
+            MachineOperandView::Shared(&count),
+            MachineOperandView::Shared(&constant(
+                count_format,
+                count_width.unwrap_or(if wide { 64 } else { 32 }),
+            )),
+        ],
     ));
     let count = if !wide && right_is_wide {
-        OldMachineTerm::uint32_from_64(count)
+        cast(
+            crate::kernel::MachineCastSpelling::UInt32From64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::UInt32,
+            &count,
+        )
     } else {
         count
     };
@@ -356,14 +387,16 @@ fn apply_spec_shift_with_count_width(
         require_false(StoredConditionTerm::machine_compare(
             width.format(),
             crate::kernel::CompareRelation::LessThan,
-            left.clone(),
-            constant(width.format(), 0),
+            [
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&constant(width.format(), 0)),
+            ],
         ));
         domain.push(Proposition::condition_is(
             StoredConditionTerm::signed_shift_result_fits(
                 width.format(),
-                left.clone(),
-                count.clone(),
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&count),
                 unsigned_count,
             ),
             true,
@@ -374,12 +407,20 @@ fn apply_spec_shift_with_count_width(
             ProofObligation::evaluation_domain(domain).with_context("shift expression is defined"),
         );
     }
-    let term = OldMachineTerm::logical_machine_binary(width.format(), op, left, count);
+    let term = KernelTerm::logical_machine_binary(
+        width.format(),
+        op,
+        [
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&count),
+        ],
+    );
     Some(ExpressionPath {
         outcome: ExpressionOutcome::Value(match width {
-            ScalarWidth::Int32 => crate::kernel::int32(term),
-            ScalarWidth::UInt32 => uint32(term),
-            ScalarWidth::Int64 => ProgramValue::Int64(RetainedInt64::from_exact_word(term)?),
+            ScalarWidth::Int32 | ScalarWidth::UInt32 => word32_value(term),
+            ScalarWidth::Int64 => {
+                ProgramValue::Int64(RetainedInt64::from_operator_result(term).ok()?)
+            }
             ScalarWidth::UInt64 => unreachable!("retained logical UInt64 shift"),
         }),
         facts: facts.clone(),
@@ -424,16 +465,17 @@ fn retained_uint64_spec_shift(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     #[test]
     fn rust_shift_carrier_discharges_only_established_count_domains() {
-        let left = ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-            OldMachineTerm::var(Variable(991_500)),
-        ));
-        let count = OldMachineTerm::var(Variable(991_501));
-        let right = uint32(count.clone());
-        let bound =
-            StoredConditionTerm::unsigned_less_than(count, OldMachineTerm::uint32_constant(8));
+        let left = ProgramValue::Int8(crate::kernel::RetainedInt8::variable(Variable(991_500)));
+        let count = t::uint32_var(Variable(991_501));
+        let right = t::uint32_value(count.clone());
+        let bound = t::root_condition::unsigned_less_than(
+            count,
+            t::machine_literal(MachineIntegerType::UInt32, 8),
+        );
         let empty = PureFactContext::new();
         let defined = empty.clone().assume_condition_field(bound.clone(), true);
         let invalid = empty.clone().assume_condition_field(bound, false);
@@ -523,17 +565,13 @@ mod tests {
     fn logical_shift_value_agrees_with_program_for_defined_mixed_width_operands() {
         let values = [
             crate::kernel::test_terms::int32_literal_value(8),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(8),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(8)),
             ProgramValue::int64_literal(8),
             ProgramValue::uint64_literal(8),
         ];
         let counts = [
             crate::kernel::test_terms::int32_literal_value(2),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(2),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(2)),
             ProgramValue::int64_literal(2),
             ProgramValue::uint64_literal(2),
         ];
@@ -571,12 +609,7 @@ mod tests {
 
     #[test]
     fn logical_arithmetic_retains_domains_for_every_machine_format() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -586,21 +619,9 @@ mod tests {
                 MachineBinaryOp::ShiftLeft,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let wrap = |term| match format {
-                    MachineIntegerType::Int32 => crate::kernel::int32(term),
-                    MachineIntegerType::UInt32 => {
-                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-                    }
-                    MachineIntegerType::Int64 => {
-                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
-                    }
-                    MachineIntegerType::UInt64 => {
-                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
-                    }
-                    _ => unreachable!(),
-                };
-                let left = OldMachineTerm::var(Variable(991_000));
-                let right = OldMachineTerm::var(Variable(991_001));
+                let wrap = |root| t::machine_value(format, root);
+                let left = t::machine_variable(format, Variable(991_000));
+                let right = t::machine_variable(format, Variable(991_001));
                 for mode in [SpecDivision::Total, SpecDivision::CDefined] {
                     let path = apply_spec_machine_arithmetic(
                         op,
@@ -613,7 +634,7 @@ mod tests {
                     .unwrap();
                     assert_eq!(
                         path.outcome,
-                        ExpressionOutcome::Value(wrap(OldMachineTerm::machine_binary(
+                        ExpressionOutcome::Value(wrap(t::binary(
                             format,
                             op,
                             left.clone(),
@@ -645,37 +666,28 @@ mod tests {
 
     #[test]
     fn symbolic_arithmetic_retains_cancellation_and_identity_nodes() {
-        let x = OldMachineTerm::var(Variable(991_100));
-        let one = OldMachineTerm::constant(1);
-        let sum = OldMachineTerm::logical_machine_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            x.clone(),
-            one.clone(),
-        );
+        let x = t::int32_variable(991_100);
+        let one = t::int32_literal(1);
+        let sum = t::int32_add(x.clone(), one.clone());
         for (op, left, right) in [
             (MachineBinaryOp::Subtract, sum, x.clone()),
             (MachineBinaryOp::Subtract, x.clone(), x.clone()),
-            (MachineBinaryOp::Add, x.clone(), OldMachineTerm::constant(0)),
-            (
-                MachineBinaryOp::Multiply,
-                x.clone(),
-                OldMachineTerm::constant(0),
-            ),
+            (MachineBinaryOp::Add, x.clone(), t::int32_literal(0)),
+            (MachineBinaryOp::Multiply, x.clone(), t::int32_literal(0)),
             (MachineBinaryOp::Divide, x, one),
         ] {
             let path = apply_spec_machine_arithmetic(
                 op,
                 SpecDivision::Total,
-                &crate::kernel::int32(left.clone()),
-                &crate::kernel::int32(right.clone()),
+                &t::int32_value(left.clone()),
+                &t::int32_value(right.clone()),
                 &ExecutionFacts::default(),
                 &[],
             )
             .unwrap();
             assert_eq!(
                 path.outcome,
-                ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::written_binary(
+                ExpressionOutcome::Value(t::int32_value(t::machine_binary(
                     MachineIntegerType::Int32,
                     op,
                     left,
@@ -714,28 +726,9 @@ mod tests {
 
     #[test]
     fn a_zero_divisor_is_owed_only_by_program_definedness_and_keeps_the_opaque_quotient() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
-            let word = |value: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &value.into()).unwrap()
-            };
-            let wrap = |term| match format {
-                MachineIntegerType::Int32 => crate::kernel::int32(term),
-                MachineIntegerType::UInt32 => {
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-                }
-                MachineIntegerType::Int64 => {
-                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
-                }
-                MachineIntegerType::UInt64 => {
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
-                }
-                _ => unreachable!(),
-            };
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
+            let word = |value| t::machine_literal(format, value);
+            let wrap = |root| t::machine_value(format, root);
             for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
                 let (left, right) = (word(7), word(0));
                 let total = apply_spec_machine_arithmetic(
@@ -750,7 +743,7 @@ mod tests {
                 // No value is chosen: the quotient stays an operation node.
                 assert_eq!(
                     total.outcome,
-                    ExpressionOutcome::Value(wrap(OldMachineTerm::written_binary(
+                    ExpressionOutcome::Value(wrap(t::machine_binary(
                         format,
                         op,
                         left.clone(),

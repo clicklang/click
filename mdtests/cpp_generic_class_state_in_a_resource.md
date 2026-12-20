@@ -217,30 +217,33 @@ template<class T> bool Stack<T>::pop(T& out) {
             reveal(is_cons(List::Cons(value, tail_items)));
             reveal(first_or(List::Cons(value, tail_items), old(out)));
             reveal(rest(List::Cons(value, tail_items)));
+            have to_integer(old(this->count)) == length(tail_items) + 1 by {
+                rewrite(to_integer(old(this->count)), length(List::Cons(value, tail_items)));
+                close();
+            }
+            have to_integer(1u64) <= to_integer(old(this->count)) by deduce(
+                to_integer(old(this->count)) == length(tail_items) + 1,
+                length(tail_items) >= 0
+            );
+            have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64) by {
+                apply(integer::uint64_subtract_to_integer(old(this->count), 1u64));
+            }
+            have to_integer(old(this->count) - 1u64) == length(tail_items) by deduce(
+                to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64),
+                to_integer(old(this->count)) == length(tail_items) + 1
+            );
             match tail_items {
                 List::Nil => {
+                    finish();
                     unfold(tail);
                     let state = fold(nodes<T>(this->head), { items: List<T>::Nil });
-                    have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
-                    reveal(length(List<T>::Nil));
-                    have to_integer(old(this->count) - 1u64) == 0 by deduce(
-                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - 1,
-                        to_integer(old(this->count)) == length(List::Cons(value, List<T>::Nil)),
-                        length(List::Cons(value, List<T>::Nil)) == length(List<T>::Nil) + 1,
-                        length(List<T>::Nil) == 0
-                    );
                     close();
                 },
                 List::Cons(next_value, next_items) => {
+                    finish();
                     let { tail: next } = unfold(tail);
                     have this->head == old(this->head->next) by close();
                     let state = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items), tail: next });
-                    have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
-                    have to_integer(old(this->count) - 1u64) == length(List::Cons(next_value, next_items)) by deduce(
-                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - 1,
-                        to_integer(old(this->count)) == length(List::Cons(value, List::Cons(next_value, next_items))),
-                        length(List::Cons(value, List::Cons(next_value, next_items))) == length(List::Cons(next_value, next_items)) + 1
-                    );
                     close();
                 },
             }
@@ -274,11 +277,11 @@ template<class T> Stack<T>::~Stack() {
                     step();
                     have separate(region(1).footprint, memory(this->head)) by { deduce(); }
                     have this->head == at(region(1).entry, this->head) by {
-                        preserve(memory(this->head), region(1));
+                        close();
                     }
                     have separate(region(1).footprint, memory(this->head->next)) by { deduce(); }
                     have this->head->next == at(region(1).entry, this->head->next) by {
-                        preserve(memory(this->head->next), region(1));
+                        close();
                     }
                     have node == this->head by { close(); }
                     step();
@@ -290,7 +293,7 @@ template<class T> Stack<T>::~Stack() {
                         deduce(at(region(1).exit, separate(memory(*this->head), memory(this->head))));
                     }
                     have this->head == at(region(3).entry, this->head) by {
-                        preserve(memory(this->head), region(3));
+                        close();
                     }
                     have this->head == at(region(1).entry, this->head->next) by { close(); }
                 },

@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::CompareRelation;
 #[cfg(test)]
-use crate::kernel::binary_term;
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Whether a memory fact about `base` established in `range_memory` still
@@ -31,7 +30,7 @@ pub(in crate::kernel) fn memory_range_still_available(
 
 #[cfg(test)]
 pub(in crate::kernel) fn forall_int32(var: Variable, body: Proposition) -> Proposition {
-    crate::kernel::quantifiers::test_forall(Default::default(), var, Sort::ProgramInt32, body)
+    crate::kernel::quantifiers::test_forall(Default::default(), var, Sort::INT32, body)
 }
 
 pub(in crate::kernel) fn wrap_proof_facts(
@@ -125,12 +124,16 @@ pub enum LoweringIntroduction {
     ComparisonNegation,
     /// A `ForAll` written as a spec, and therefore Surface, universal.
     /// `name` is the written binder spelling and `variable` is the exact
-    /// kernel variable the lowering bound it to.
+    /// kernel variable the lowering bound it to. `range` records that the
+    /// source wrote it as a range quantifier, `(lo..hi).all(|k| ...)`: the
+    /// next head is then the range's membership guard, not a written
+    /// implication.
     WrittenUniversal {
         name: BindingName,
         variable: Variable,
         pointer: bool,
         integer: bool,
+        range: bool,
     },
 }
 
@@ -204,11 +207,9 @@ pub(in crate::kernel) fn memory_effect_execution_facts(
     // survive the public-fact projection. The latter is planning metadata,
     // not an additional path premise, and is consumed when Click constructs
     // the corresponding explicit transport step.
-    facts.persistent_facts().filtered(|fact| {
-        fact.transport_theorem().is_some()
-            || fact.reference_observation.is_some()
-            || fact.certified_store_data().is_some()
-    })
+    facts
+        .persistent_facts()
+        .filtered(ExecutionPureFact::is_memory_effect)
 }
 
 fn builtin_condition_value(condition: &crate::kernel::StoredConditionTerm) -> Option<bool> {
@@ -221,10 +222,10 @@ fn builtin_condition_value(condition: &crate::kernel::StoredConditionTerm) -> Op
     })
 }
 
-pub(crate) fn solve_builtin_prop(proposition: &Proposition) -> bool {
+pub fn solve_builtin_prop(proposition: &Proposition) -> bool {
     match proposition {
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            algebraic_terms_equal(left.old_form(), right.old_form())
+            algebraic_terms_equal(left, right)
         }
         Proposition::Equal(Term::Integer(left), Term::Integer(right)) => left == right,
         Proposition::Equal(Term::Sequence(left), Term::Sequence(right)) => {
@@ -310,12 +311,28 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
             ) == Some(true)
         }
         Proposition::Equal(Term::ProgramValue(left), Term::ProgramValue(right)) => {
-            program_values_definitely_distinct(left.old_form(), right.old_form())
+            stored_program_values_definitely_distinct(left, right)
         }
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            algebraic_terms_definitely_distinct(left.old_form(), right.old_form())
+            // Different arguments of an opaque call establish no
+            // disequality. Only the constructor rule needs its fields.
+            if left.algebraic_type() == right.algebraic_type()
+                && (left.constructor_variant().is_none() || right.constructor_variant().is_none())
+            {
+                return false;
+            }
+            left.native_output()
+                .zip(right.native_output())
+                .is_some_and(|(a, b)| algebraic_terms_definitely_distinct(a, b))
         }
-        Proposition::Equal(Term::Integer(left), Term::Integer(right)) => left != right,
+        // Only two different literals are distinct: unequal Integer terms
+        // may still denote one value (`x + y` and `y + x`).
+        Proposition::Equal(Term::Integer(left), Term::Integer(right)) => {
+            let constant = |term: &crate::kernel::StoredIntegerTerm| {
+                term.clone().into_shared().as_constant().cloned()
+            };
+            matches!((constant(left), constant(right)), (Some(left), Some(right)) if left != right)
+        }
         // A null pointer has no provenance, so it shares no allocation.
         Proposition::Predicate { .. }
             if let Some((left, right)) =
@@ -332,18 +349,67 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
     }
 }
 
-fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
-    if !left.is_well_formed()
-        || !right.is_well_formed()
-        || left.algebraic_type != right.algebraic_type
+/// The same pure application identity for a typed or a written call.
+/// Check the argument grammar first, including deliberately malformed
+/// imports. A missing key is never evidence that two inputs coincide.
+fn checked_call_identity(
+    term: &StoredAlgebraicTerm,
+) -> Option<std::sync::Arc<crate::kernel::PureApplicationIdentity>> {
+    use crate::kernel::SharedPureApplication;
+    if let Some(root) = term.root() {
+        let KernelTermNode::AlgebraicCall(call) = root.node() else {
+            return None;
+        };
+        if !root.well_formed_pure_argument() {
+            return None;
+        }
+        return SharedPureApplication::identity_for_argument_roots(
+            &call.name,
+            call.arguments
+                .iter()
+                .zip(call.shared_machine_arguments.iter().map(Option::as_ref)),
+        );
+    }
+    let input = term.native_output()?;
+    let AlgebraicTermNode::PureFunctionApplication { name, arguments } = &input.node else {
+        return None;
+    };
+    input
+        .is_well_formed()
+        .then(|| SharedPureApplication::identity_for(name, arguments))
+}
+
+fn algebraic_terms_equal(
+    left_term: &StoredAlgebraicTerm,
+    right_term: &StoredAlgebraicTerm,
+) -> bool {
+    if left_term.algebraic_type() != right_term.algebraic_type() {
+        return false;
+    }
+    if (left_term.root().is_some() || right_term.root().is_some())
+        && left_term.is_function_application()
+        && right_term.is_function_application()
+        && let (Some(left), Some(right)) = (
+            checked_call_identity(left_term),
+            checked_call_identity(right_term),
+        )
     {
+        return left == right;
+    }
+    let Some((left, right)) = left_term.native_output().zip(right_term.native_output()) else {
+        return false;
+    };
+    if !left.is_well_formed() || !right.is_well_formed() {
         return false;
     }
     // Reflexivity applies to opaque applications and symbolic matches too.
     // This checks exact terms, not injectivity or evaluation of pure calls.
     left.node == right.node
-        || algebraic_match_rebuilds_scrutinee(left, right)
-        || algebraic_match_rebuilds_scrutinee(right, left)
+        || {
+            let (left, right) = (left_term.kernel_operand(), right_term.kernel_operand());
+            algebraic_match_rebuilds_scrutinee(&left, &right)
+                || algebraic_match_rebuilds_scrutinee(&right, &left)
+        }
         || match (&left.node, &right.node) {
             (
                 AlgebraicTermNode::PureFunctionApplication {
@@ -362,30 +428,49 @@ fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
         }
 }
 
-/// Check the arm bodies and binders of a reconstruction. Callers validate
-/// the operand types and schemas before using this as equality evidence.
+/// The variable a match arm declares, and whether it binds an algebraic
+/// value. A program-carried parameter declares its algebraic variable.
+pub(in crate::kernel) fn match_binder(binding: &KernelTerm) -> Option<(bool, Variable)> {
+    match binding.node() {
+        KernelTermNode::Variable(variable) => Some((
+            matches!(binding.ty(), crate::kernel::KernelType::Algebraic(_)),
+            *variable,
+        )),
+        KernelTermNode::ProgramParameter { operand } => match operand.node() {
+            KernelTermNode::Variable(variable) => Some((true, *variable)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Check the arm bodies and binders of a reconstruction: every arm rebuilds
+/// its own constructor from distinct binders.
 pub(in crate::kernel) fn algebraic_match_rebuilds_scrutinee(
-    matched: &AlgebraicTerm,
-    other: &AlgebraicTerm,
+    matched: &KernelTerm,
+    other: &KernelTerm,
 ) -> bool {
-    let AlgebraicTermNode::Match { scrutinee, arms } = &matched.node else {
+    let KernelTermNode::Match(matched) = matched.node() else {
         return false;
     };
-    scrutinee.as_ref() == other
-        && arms.iter().all(|arm| {
-            let AlgebraicTermNode::Constructor { variant, fields } = &arm.body.node else {
-                return false;
-            };
-            crate::instrumentation::record_deterministic_work(arm.bindings.len() + 1);
-            if variant != &arm.variant || fields != &arm.bindings {
-                return false;
-            }
-            let mut variables = std::collections::HashSet::with_capacity(arm.bindings.len());
-            arm.bindings.iter().all(|binding| {
-                crate::kernel::proof::term_rewrite::typed_declaration_variable(binding)
-                    .is_some_and(|(_, variable)| variables.insert(variable))
+    &matched.arguments[0] == other
+        && matched
+            .arms
+            .iter()
+            .zip(&matched.arguments[1..])
+            .all(|(arm, body)| {
+                let KernelTermNode::Constructor(constructor) = body.node() else {
+                    return false;
+                };
+                crate::instrumentation::record_deterministic_work(arm.bindings.len() + 1);
+                if constructor.variant != arm.variant || constructor.fields != arm.bindings {
+                    return false;
+                }
+                let mut variables = std::collections::HashSet::with_capacity(arm.bindings.len());
+                arm.bindings.iter().all(|binding| {
+                    match_binder(binding).is_some_and(|(_, variable)| variables.insert(variable))
+                })
             })
-        })
 }
 
 #[cfg(test)]
@@ -422,7 +507,15 @@ fn algebraic_terms_definitely_distinct(left: &AlgebraicTerm, right: &AlgebraicTe
                         (AlgebraicValue::Algebraic(left), AlgebraicValue::Algebraic(right)) => {
                             algebraic_terms_definitely_distinct(left, right)
                         }
-                        _ => true,
+                        (AlgebraicValue::Integer(left), AlgebraicValue::Integer(right)) => {
+                            matches!(
+                                (left.as_const(), right.as_const()),
+                                (Some(left), Some(right)) if left != right
+                            )
+                        }
+                        // Fields of one constructor share their sorts; a
+                        // mismatched pair is not evidence of distinctness.
+                        _ => false,
                     })
         }
         _ => false,
@@ -430,9 +523,7 @@ fn algebraic_terms_definitely_distinct(left: &AlgebraicTerm, right: &AlgebraicTe
 }
 
 fn sequence_terms_equal_by_elements(left: &SequenceTerm, right: &SequenceTerm) -> bool {
-    if let (Some(left_type), Some(right_type)) = (left.element_type, right.element_type)
-        && left_type != right_type
-    {
+    if left.ty().common(right.ty()).is_none() {
         return false;
     }
     let mut left = crate::kernel::spec::sequence_elements(left);
@@ -447,9 +538,7 @@ fn sequence_terms_equal_by_elements(left: &SequenceTerm, right: &SequenceTerm) -
 }
 
 fn sequence_terms_definitely_distinct(left: &SequenceTerm, right: &SequenceTerm) -> bool {
-    if let (Some(left_type), Some(right_type)) = (left.element_type, right.element_type)
-        && left_type != right_type
-    {
+    if left.ty().common(right.ty()).is_none() {
         return true;
     }
     let mut left = crate::kernel::spec::sequence_elements(left);
@@ -466,6 +555,21 @@ fn sequence_terms_definitely_distinct(left: &SequenceTerm, right: &SequenceTerm)
     }
 }
 
+/// Two stored machine integers of one format up to 64 bits whose literals
+/// differ: [`program_values_definitely_distinct`] over stored payloads.
+fn stored_program_values_definitely_distinct(
+    left: &crate::kernel::StoredProgramValue,
+    right: &crate::kernel::StoredProgramValue,
+) -> bool {
+    left.program_type() == right.program_type()
+        && crate::kernel::MachineIntegerType::from_program_type(left.program_type())
+            .is_some_and(|format| format.bits() <= 64)
+        && matches!(
+            (left.machine_literal(), right.machine_literal()),
+            (Some(left), Some(right)) if left != right
+        )
+}
+
 pub(in crate::kernel) fn program_values_definitely_distinct(
     left: &ProgramValue,
     right: &ProgramValue,
@@ -476,7 +580,7 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
     ) else {
         return false;
     };
-    if format != other_format || format.format().bits() > 64 {
+    if format != other_format || format.bits() > 64 {
         return false;
     }
     let constant = |word: crate::kernel::MachineOperandView<'_>| match word
@@ -508,19 +612,6 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
 /// the index would have to be got right independently at each of the dozen
 /// consumers and at every certificate that re-checks them, while refusing
 /// costs an answer none of them can use.
-pub(in crate::kernel) fn element_index_from_offset(
-    offset: &AddressOffset,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, element_width).map(OldMachineTerm::constant);
-    }
-    shared_element_index_from_offset(offset, element_width)
-        .map(|index| index.structural_value().clone())
-}
-
-/// The same residue extraction retaining shared index operands. Native-output
-/// callers keep `element_index_from_offset`; evidence checking uses this view.
 pub(in crate::kernel) fn shared_element_index_from_offset(
     offset: &AddressOffset,
     element_width: u32,
@@ -586,19 +677,6 @@ pub(in crate::kernel) fn shared_element_index_from_offset(
 /// unsigned symbolic values require their native upper bound. Checked scalar
 /// aliases preserve that bound, including a constant subtraction whose bound
 /// the proof establishes explicitly. No low-word fact establishes high bits.
-#[cfg(test)]
-pub(in crate::kernel) fn element_index_from_offset_with_facts(
-    offset: &AddressOffset,
-    element_width: u32,
-    assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, element_width).map(OldMachineTerm::constant);
-    }
-    shared_element_index_from_offset_with_facts(offset, element_width, assumptions)
-        .map(|index| index.structural_value().clone())
-}
-
 pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
     offset: &AddressOffset,
     element_width: u32,
@@ -638,7 +716,7 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
             ) {
                 return i32::try_from(index)
                     .ok()
-                    .map(|index| V::Old(&OldMachineTerm::constant(index as u32)).retain(T::Int32));
+                    .map(|index| int32_constant_index(index as u32));
             }
             if !unsigned {
                 // A signed index in `0..=INT_MAX` is its own low word.
@@ -697,11 +775,11 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
 /// An element delta split so that it is *exact*: the true delta in `i64` is
 /// `sext(index) + constant`.
 ///
-/// [`element_index_from_offset`] answers with one `OldMachineTerm`, and that
+/// [`element_index_from_offset`] answers with one machine word, and that
 /// is a lossy answer for anything but an equality. A byte offset is
-/// mathematical `i64` — [`AddressOffset::scale_int32`] sign-extends its
-/// index before scaling, and `Add` adds exactly — while a `OldMachineTerm` is
-/// modular, so collapsing a sum of offsets into [`OldMachineTerm::add`] keeps
+/// mathematical `i64` — a scaled `int32` offset sign-extends its index
+/// before scaling, and `Add` adds exactly — while a machine word is
+/// modular, so collapsing a sum of offsets into one machine addition keeps
 /// the delta only *modulo* `2^32`. A membership or order conclusion drawn from
 /// such a term would be reading a residue as a number.
 ///
@@ -724,8 +802,7 @@ impl ExactElementDelta {
     /// The delta of a wholly constant number of elements.
     fn constant(constant: i64) -> Self {
         Self {
-            index: MachineOperandView::Old(&OldMachineTerm::constant(0))
-                .retain(MachineIntegerType::Int32),
+            index: int32_constant_index(0),
             constant,
         }
     }
@@ -746,10 +823,9 @@ impl ExactElementDelta {
         if !self.is_constant() {
             return None;
         }
-        i32::try_from(self.constant).ok().map(|constant| {
-            MachineOperandView::Old(&OldMachineTerm::constant(constant as u32))
-                .retain(MachineIntegerType::Int32)
-        })
+        i32::try_from(self.constant)
+            .ok()
+            .map(|constant| int32_constant_index(constant as u32))
     }
 
     /// Whether this delta names no symbolic index, so its `i64` value is the
@@ -891,9 +967,7 @@ pub(in crate::kernel) fn shared_pointer_byte_offset_from_base(
         return None;
     }
     if pointer.offset == base.offset {
-        return Some(
-            MachineOperandView::Old(&OldMachineTerm::constant(0)).retain(MachineIntegerType::Int32),
-        );
+        return Some(int32_constant_index(0));
     }
     if matches!(base.offset.view(), OffsetView::Constant(0)) {
         return shared_byte_offset_from_pointer_offset(&pointer.offset);
@@ -911,10 +985,7 @@ pub(in crate::kernel) fn shared_pointer_byte_offset_from_base(
         base: &AddressOffset,
     ) -> Option<SharedMachineIntegerTerm> {
         if offset == base {
-            return Some(
-                MachineOperandView::Old(&OldMachineTerm::constant(0))
-                    .retain(MachineIntegerType::Int32),
-            );
+            return Some(int32_constant_index(0));
         }
         let OffsetView::Add(left, right) = offset.view() else {
             return None;
@@ -951,6 +1022,12 @@ pub(in crate::kernel) fn shared_pointer_byte_offset_from_base(
     })
 }
 
+/// The retained `int32` index of the literal `bits`.
+fn int32_constant_index(bits: u32) -> SharedMachineIntegerTerm {
+    MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(bits))
+        .retain(MachineIntegerType::Int32)
+}
+
 // Native output boundaries need no arena round trip for a literal. Share its
 // width/range rule with the retained builder, while retaining compound indices.
 fn element_index_literal(bytes: i64, width: u32) -> Option<u32> {
@@ -960,15 +1037,6 @@ fn element_index_literal(bytes: i64, width: u32) -> Option<u32> {
     i32::try_from(bytes / i64::from(width))
         .ok()
         .map(|index| index as u32)
-}
-
-pub(in crate::kernel) fn byte_offset_from_pointer_offset(
-    offset: &AddressOffset,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, 1).map(OldMachineTerm::constant);
-    }
-    shared_byte_offset_from_pointer_offset(offset).map(|index| index.structural_value().clone())
 }
 
 fn shared_offset_sum(
@@ -989,7 +1057,7 @@ pub(in crate::kernel) fn shared_byte_offset_from_pointer_offset(
     offset: &AddressOffset,
 ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
     use crate::kernel::{KernelTerm, MachineIntegerType as T, MachineOperandView as V};
-    let constant = |n| V::Old(&OldMachineTerm::constant(n)).retain(T::Int32);
+    let constant = int32_constant_index;
     match offset.view() {
         OffsetView::Constant(offset) => (i32::MIN as i64..=i32::MAX as i64)
             .contains(&offset)
@@ -1029,18 +1097,6 @@ pub(in crate::kernel) fn shared_byte_offset_from_pointer_offset(
     }
 }
 
-pub(in crate::kernel) fn element_count_from_bytes(
-    bytes: &OldMachineTerm,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if element_width == 1 {
-        return Some(bytes.clone());
-    }
-    use crate::kernel::MachineOperandView as V;
-    let count = element_count_from_byte_operand(V::Old(bytes), element_width)?;
-    Some(V::Shared(&count).written_predicate_operand().into_owned())
-}
-
 /// Read the written 32-bit byte span as elements without rebuilding its word.
 pub(in crate::kernel) fn element_count_from_byte_operand(
     bytes: crate::kernel::MachineOperandView<'_>,
@@ -1078,35 +1134,6 @@ pub(in crate::kernel) fn element_count_from_byte_operand(
 /// is decided for each constant factor `w` of a top-level product
 /// (`allocation_size_validity_refusal` in `eval/statements.rs`), so this is
 /// for such sizes only, never for an arbitrary `uint64` term.
-#[cfg(test)]
-pub(in crate::kernel) fn uint64_element_count_from_bytes(
-    bytes: &OldMachineTerm,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if element_width == 0 {
-        return None;
-    }
-    if element_width == 1 {
-        return Some(bytes.clone());
-    }
-    let width = OldMachineTerm::uint64_constant(u64::from(element_width));
-    match bytes {
-        binary_term!(UInt64, Multiply, left, right) if right.as_ref() == &width => {
-            Some(left.as_ref().clone())
-        }
-        binary_term!(UInt64, Multiply, left, right) if left.as_ref() == &width => {
-            Some(right.as_ref().clone())
-        }
-        _ => {
-            let bytes = bytes.uint64_as_const()?;
-            bytes
-                .is_multiple_of(u64::from(element_width))
-                .then(|| OldMachineTerm::uint64_constant(bytes / u64::from(element_width)))
-        }
-    }
-}
-
-/// Retain the exact element count of a checked unsigned allocation size.
 pub(in crate::kernel) fn uint64_element_count_from_byte_operand(
     bytes: crate::kernel::MachineOperandView<'_>,
     element_width: u32,
@@ -1277,30 +1304,29 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
         use crate::kernel::MachineCastSpelling as Cast;
         match count.cast() {
             Some((Cast::UInt64FromInt64, _, _, input)) => input,
-            Some((Cast::UInt64From32 | Cast::UInt64FromInt32, _, _, _)) => {
-                signed_extension = OldMachineTerm::int64_from_uint64_bits(
-                    count.written_predicate_operand().into_owned(),
-                );
-                View::Old(&signed_extension)
+            // The signed reading of a widened word widens it to `int64`.
+            Some((spelling @ (Cast::UInt64From32 | Cast::UInt64FromInt32), from, _, input)) => {
+                let spelling = if spelling == Cast::UInt64From32 {
+                    Cast::Int64FromUInt32
+                } else {
+                    Cast::Int64From32
+                };
+                signed_extension =
+                    KernelTerm::machine_cast_folded(spelling, from, Ty::Int64, input);
+                View::Shared(&signed_extension)
             }
             _ => count,
         }
     };
-    let zero = OldMachineTerm::int64_constant(0);
+    let zero = KernelTerm::machine_word(Ty::Int64, 0);
     vec![
         compare(
             Ty::Int64,
             CompareRelation::GreaterEqual,
-            [index.operand_view(), View::Old(&zero)],
+            [index.operand_view(), View::Shared(&zero)],
         ),
         compare(Ty::Int64, relation, [index.operand_view(), count]),
     ]
-}
-
-pub(in crate::kernel) fn int32_element_count_from_bytes(
-    bytes: &OldMachineTerm,
-) -> Option<OldMachineTerm> {
-    element_count_from_bytes(bytes, 4)
 }
 
 pub(in crate::kernel) fn add_path_fact(
@@ -1530,12 +1556,15 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
         let (format, constant) = if unsigned {
             (
                 MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(u64::try_from(element).ok()?),
+                KernelTerm::machine_word(
+                    MachineIntegerType::UInt64,
+                    u128::from(u64::try_from(element).ok()?),
+                ),
             )
         } else {
             (
                 MachineIntegerType::Int64,
-                OldMachineTerm::int64_constant(element),
+                KernelTerm::machine_word(MachineIntegerType::Int64, u128::from(element as u64)),
             )
         };
         Some(
@@ -1544,7 +1573,7 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
                 crate::kernel::CompareRelation::Equal,
                 [
                     index.operand_view(),
-                    crate::kernel::MachineOperandView::Old(&constant),
+                    crate::kernel::MachineOperandView::Shared(&constant),
                 ],
             ),
         )
@@ -1557,7 +1586,7 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
 
     // The element index a byte offset folds to is that offset divided by the
     // element width, *modulo* `2^32`: every leaf contributes a whole multiple
-    // of the width, but `OldMachineTerm::add` folds the pieces modularly.
+    // of the width, but the machine addition folds the pieces modularly.
     //
     // That makes the two directions different statements. Equal offsets have
     // equal residues, so the affirmative half is arithmetic and needs no
@@ -1601,7 +1630,7 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
                 CompareRelation::Equal,
                 [
                     index.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::constant(element as u32)),
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(element as u32)),
                 ],
             ),
             value,
@@ -1779,7 +1808,8 @@ pub(in crate::kernel) fn add_required_proof_obligation_with_context(
     context: Option<&str>,
     introductions: Option<&std::sync::Arc<LoweringIntroductions>>,
 ) {
-    add_required_proof_obligation_with_context_and_site(
+    insert_required_obligation(
+        ObligationPolicy::VerificationCondition,
         obligations,
         assumptions,
         proposition,
@@ -1791,8 +1821,14 @@ pub(in crate::kernel) fn add_required_proof_obligation_with_context(
     );
 }
 
+enum ObligationPolicy {
+    VerificationCondition,
+    WithoutSearch,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn add_required_proof_obligation_with_context_and_site(
+fn insert_required_obligation(
+    policy: ObligationPolicy,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     proposition: Proposition,
@@ -1802,20 +1838,27 @@ fn add_required_proof_obligation_with_context_and_site(
     statement_entry_required: bool,
     live_view_write: bool,
 ) {
-    // Suppression is the exact index, the frozen condition checker for a
-    // proposition that is already one bare condition, or the retained atomic
-    // memory/resource checkers. A required verification condition with
-    // logical structure is emitted for an ordinary Surface tactic to
-    // discharge.
-    if !statement_entry_required
-        && !assumptions.retains_required_obligations()
-        && required_obligation_is_exactly_discharged(assumptions, &proposition)
-    {
-        return;
+    if !statement_entry_required && !assumptions.retains_required_obligations() {
+        let discharged = match policy {
+            ObligationPolicy::VerificationCondition => {
+                required_obligation_is_exactly_discharged(assumptions, &proposition)
+            }
+            ObligationPolicy::WithoutSearch => {
+                selected_obligation_is_stated(assumptions, &proposition)
+            }
+        };
+        if discharged {
+            return;
+        }
     }
-    let mut obligation = ProofObligation::verification_condition(proposition)
-        .with_shared_introductions(introductions)
-        .with_statement_entry_required(statement_entry_required);
+    let mut obligation = match policy {
+        ObligationPolicy::WithoutSearch if !statement_entry_required => {
+            ProofObligation::new(proposition)
+        }
+        _ => ProofObligation::verification_condition(proposition),
+    }
+    .with_shared_introductions(introductions)
+    .with_statement_entry_required(statement_entry_required);
     obligation.live_view_write = live_view_write;
     if let Some(call_site) = call_site {
         obligation = obligation.with_call_requirement_site(call_site.clone());
@@ -1859,7 +1902,8 @@ pub(in crate::kernel) fn add_required_proof_obligation_without_search(
     context: Option<&str>,
     introductions: Option<&std::sync::Arc<LoweringIntroductions>>,
 ) {
-    add_required_proof_obligation_without_search_and_site(
+    insert_required_obligation(
+        ObligationPolicy::WithoutSearch,
         obligations,
         assumptions,
         proposition,
@@ -1896,68 +1940,14 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_required_proof_obligation_without_search_and_site(
-    obligations: &mut Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    proposition: Proposition,
-    context: Option<&str>,
-    introductions: Option<&std::sync::Arc<LoweringIntroductions>>,
-    call_site: Option<&std::sync::Arc<CallRequirementSource>>,
-    statement_entry_required: bool,
-    live_view_write: bool,
-) {
-    if !statement_entry_required
-        && !assumptions.retains_required_obligations()
-        && selected_obligation_is_stated(assumptions, &proposition)
-    {
-        return;
-    }
-    let mut obligation = if statement_entry_required {
-        ProofObligation::verification_condition(proposition)
-    } else {
-        ProofObligation::new(proposition)
-    }
-    .with_shared_introductions(introductions)
-    .with_statement_entry_required(statement_entry_required);
-    obligation.live_view_write = live_view_write;
-    if let Some(call_site) = call_site {
-        obligation = obligation.with_call_requirement_site(call_site.clone());
-    }
-    let obligation = match context {
-        Some(context) => obligation.with_context(context),
-        None => obligation,
-    };
-    if let Some(existing) = obligations.iter_mut().find(|existing| {
-        existing.proposition == obligation.proposition
-            && existing.statement_entry_required == statement_entry_required
-    }) {
-        match (
-            existing.call_requirement_site(),
-            obligation.call_requirement_site(),
-        ) {
-            (None, Some(_)) => {
-                *existing = obligation;
-                return;
-            }
-            (Some(_), None) | (None, None) => return,
-            (Some(existing), Some(incoming)) if existing.as_ref() == incoming.as_ref() => return,
-            (Some(_), Some(_)) => {
-                obligations.push(obligation);
-                return;
-            }
-        }
-    }
-    obligations.push(obligation);
-}
-
 pub(in crate::kernel) fn append_required_proof_obligations(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     new_obligations: &[ProofObligation],
 ) {
     for obligation in new_obligations {
-        add_required_proof_obligation_with_context_and_site(
+        insert_required_obligation(
+            ObligationPolicy::VerificationCondition,
             obligations,
             assumptions,
             obligation.proposition().clone(),
@@ -1976,7 +1966,8 @@ pub(in crate::kernel) fn append_required_proof_obligations_without_search(
     new_obligations: &[ProofObligation],
 ) {
     for obligation in new_obligations {
-        add_required_proof_obligation_without_search_and_site(
+        insert_required_obligation(
+            ObligationPolicy::WithoutSearch,
             obligations,
             assumptions,
             obligation.proposition().clone(),
@@ -2010,7 +2001,8 @@ pub(in crate::kernel) fn append_required_proof_obligations_under_path_context(
             introductions.extend(recorded.iter().cloned());
             std::sync::Arc::new(introductions)
         });
-        add_required_proof_obligation_with_context_and_site(
+        insert_required_obligation(
+            ObligationPolicy::VerificationCondition,
             obligations,
             assumptions,
             proposition,
@@ -2480,7 +2472,6 @@ fn decide_overflow_with_facts(
     facts: &(impl ExecutionFactSource + ?Sized),
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
-    use crate::kernel::MachineOperandView as V;
     let view = condition.producer_view();
     let (format, operation, operands) = view.overflow()?;
     [true, false]
@@ -2489,15 +2480,7 @@ fn decide_overflow_with_facts(
             assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
         })
         .or_else(|| PureFactContext::decide_intrinsic_operand(view))
-        .or_else(|| {
-            let written = operands.map(V::written_predicate_operand);
-            assumptions.known_overflow_as_written(
-                condition,
-                format,
-                operation,
-                written.each_ref().map(|operand| operand.as_ref()),
-            )
-        })
+        .or_else(|| assumptions.known_overflow_as_written(condition, format, operation, operands))
         .or_else(|| {
             facts.fact_iter().find_map(|fact| match fact.proposition() {
                 Proposition::ConditionIs(existing, value)
@@ -2532,15 +2515,12 @@ fn difference_graph_with_path_facts<'a>(
     assumptions: &'a PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
 ) -> std::borrow::Cow<'a, crate::kernel::difference_graph::DifferenceGraph> {
-    use crate::kernel::MachineOperandView as V;
     let mut graph = std::borrow::Cow::Borrowed(assumptions.condition_difference_graph());
     for fact in facts.fact_iter() {
         let Proposition::ConditionIs(field, value) = fact.proposition() else {
             continue;
         };
         if let Some((format, operation, operands)) = field.producer_view().overflow() {
-            let written = operands.map(V::written_predicate_operand);
-            let operands = written.each_ref().map(|operand| V::Old(operand.as_ref()));
             graph
                 .to_mut()
                 .assume_overflow_operands(format, operation, operands, *value);
@@ -2623,19 +2603,19 @@ pub(in crate::kernel) fn decide_with_facts(
         })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CONTEXT_REBUILD_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CONTRACT_PATH_CONTEXT_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn record_contract_path_context_entries(entries: usize) {
     CONTRACT_PATH_CONTEXT_ENTRIES.with(|count| count.set(count.get() + entries));
 }
 
-#[cfg(test)]
-pub(crate) fn contract_path_context_entries() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn contract_path_context_entries() -> usize {
     CONTRACT_PATH_CONTEXT_ENTRIES.with(std::cell::Cell::get)
 }
 
@@ -2648,18 +2628,18 @@ pub(crate) fn contract_path_context_entries() -> usize {
 /// context from a growing list once per item shows as quadratic work; this
 /// count lets a scaling regression pin the builds alone.
 pub(crate) fn count_context_rebuild_entries(_entries: usize) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_context_entries_for_tests(_entries);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn record_context_entries_for_tests(entries: usize) {
     CONTEXT_REBUILD_ENTRIES.with(|count| count.set(count.get() + entries));
 }
 
 /// The context entries built so far on this thread, charged or not.
-#[cfg(test)]
-pub(crate) fn context_rebuild_entries() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn context_rebuild_entries() -> usize {
     CONTEXT_REBUILD_ENTRIES.with(std::cell::Cell::get)
 }
 
@@ -2706,19 +2686,17 @@ mod sequence_equality_tests {
     use super::*;
 
     fn singleton(value: u32) -> SequenceTerm {
-        SequenceTerm {
-            element_type: Some(ProgramType::Int32),
-            node: std::sync::Arc::new(SequenceTermNode::Literal(
-                vec![crate::kernel::api::int32(value)].into(),
-            )),
-        }
+        SequenceTerm::fixture(
+            Some(ProgramType::Int32),
+            SequenceTermNode::Literal(vec![crate::kernel::api::int32(value)].into()),
+        )
     }
 
     fn concatenate(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-        SequenceTerm {
-            element_type: Some(ProgramType::Int32),
-            node: std::sync::Arc::new(SequenceTermNode::Concat(left, right)),
-        }
+        SequenceTerm::fixture(
+            Some(ProgramType::Int32),
+            SequenceTermNode::Concat(left, right),
+        )
     }
 
     #[test]
@@ -2749,11 +2727,11 @@ mod mandatory_integer_obligation_tests {
     #[test]
     fn bare_word_order_obligation_uses_its_stored_comparison() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(991_205));
+        let word = crate::kernel::test_terms::int32_variable(991_205);
         let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [&word, &word].map(MachineOperandView::Old),
+            [&word, &word].map(MachineOperandView::Shared),
         );
         let assumptions = PureFactContext::new();
         assert!(bare_condition_is_decided(
@@ -2769,14 +2747,19 @@ mod mandatory_integer_obligation_tests {
     #[test]
     fn bare_wide_equality_obligation_keeps_its_graph_shortcut() {
         let _session = crate::kernel::VerificationSession::enter();
-        let [left, right] = [991_206, 991_207].map(|id| OldMachineTerm::var(Variable(id)));
+        let variables = |format| {
+            [991_206, 991_207]
+                .map(|id| crate::kernel::test_terms::machine_variable(format, Variable(id)))
+        };
         let equality = |format| {
+            let [left, right] = variables(format);
             StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 format,
                 CompareRelation::Equal,
-                [&left, &right].map(MachineOperandView::Old),
+                [&left, &right].map(MachineOperandView::Shared),
             )
         };
+        let [left, right] = variables(MachineIntegerType::UInt64);
         let signed = equality(MachineIntegerType::Int64);
         assert!(call_input_equality_needs_indexed_evidence(&signed));
         assert!(!call_input_equality_needs_indexed_evidence(&equality(
@@ -2907,7 +2890,8 @@ mod mandatory_integer_obligation_tests {
                 .with_context("old context")
                 .with_introductions(vec![LoweringIntroduction::PathFactGuard]),
         ];
-        add_required_proof_obligation_with_context_and_site(
+        insert_required_obligation(
+            ObligationPolicy::VerificationCondition,
             &mut tuple_obligations,
             &assumptions,
             tuple_proposition,
@@ -3011,9 +2995,9 @@ mod mandatory_integer_obligation_tests {
 
     #[test]
     fn prepared_path_effect_fragment_keeps_fresh_rebuild_ordering() {
-        let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(912_347)),
-            OldMachineTerm::constant(3),
+        let condition = crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::int32_variable(912_347),
+            crate::kernel::test_terms::int32_literal(3),
         );
         let base = PureFactContext::new();
         let left = vec![ProofObligation::condition(condition.clone(), true)];
@@ -3060,9 +3044,9 @@ mod mandatory_integer_obligation_tests {
 
     #[test]
     fn prepared_path_delta_rejects_a_conflicting_pure_successor() {
-        let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(912_345)),
-            OldMachineTerm::constant(3),
+        let condition = crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::int32_variable(912_345),
+            crate::kernel::test_terms::int32_literal(3),
         );
         let base = PureFactContext::new();
         let left = vec![ProofObligation::condition(condition.clone(), true)];
@@ -3117,10 +3101,11 @@ mod native_observation_guard_tests {
     #[test]
     fn stored_execution_overflow_guard_uses_exact_path_facts_and_graph_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::var(Variable(912_836));
-        let right = OldMachineTerm::var(Variable(912_837));
-        let written = StoredConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
-        let reversed = StoredConditionTerm::signed_subtract_overflows(right, left.clone());
+        use crate::kernel::test_terms::{conditions, int32_literal, int32_variable};
+        let left = int32_variable(912_836);
+        let right = int32_variable(912_837);
+        let written = conditions::signed_subtract_overflows(left.clone(), right.clone());
+        let reversed = conditions::signed_subtract_overflows(right, left.clone());
         let context = PureFactContext::new();
         let facts = ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::condition_is(
             written.clone(),
@@ -3132,11 +3117,8 @@ mod native_observation_guard_tests {
         );
         assert_eq!(decide_stored_with_facts(&context, &facts, &reversed), None);
 
-        let guard = StoredConditionTerm::signed_subtract_overflows(
-            left.clone(),
-            OldMachineTerm::constant(1),
-        );
-        let nonnegative = StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), left);
+        let guard = conditions::signed_subtract_overflows(left.clone(), int32_literal(1));
+        let nonnegative = conditions::signed_less_equal(int32_literal(0), left);
         let bounded = ExecutionFacts::from(vec![ExecutionPureFact::new(
             Proposition::condition_is(nonnegative, true),
         )]);
@@ -3153,24 +3135,22 @@ mod native_observation_guard_tests {
     #[test]
     fn stored_execution_overflow_guard_retries_a_path_disjunction() {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::var(Variable(912_838));
-        let right = OldMachineTerm::var(Variable(912_839));
+        use crate::kernel::test_terms::{conditions, int32_literal, int32_variable};
+        let left = int32_variable(912_838);
+        let right = int32_variable(912_839);
         let first = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                left.clone(),
-                OldMachineTerm::constant(i32::MIN as u32),
-            ),
+            conditions::int32_equal(left.clone(), int32_literal(i32::MIN as u32)),
             false,
         );
         let second = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(right.clone(), OldMachineTerm::constant(u32::MAX)),
+            conditions::int32_equal(right.clone(), int32_literal(u32::MAX)),
             false,
         );
         let facts = ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::Or(
             Box::new(first),
             Box::new(second),
         ))]);
-        let guard = StoredConditionTerm::signed_divide_overflows(left, right);
+        let guard = conditions::signed_divide_overflows(left, right);
         let context = PureFactContext::new();
         assert_eq!(
             decide_stored_with_facts(&context, &ExecutionFacts::new(), &guard),
@@ -3187,24 +3167,22 @@ mod native_observation_guard_tests {
         use crate::kernel::MachineOperandView;
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::add(
-            OldMachineTerm::var(Variable(912_811)),
-            OldMachineTerm::var(Variable(912_812)),
-        );
-        let right = OldMachineTerm::var(Variable(912_813));
+        use crate::kernel::test_terms::{conditions, int32_add, int32_literal, int32_variable};
+        let left = int32_add(int32_variable(912_811), int32_variable(912_812));
+        let right = int32_variable(912_813);
         let differs = |term, constant| {
             Proposition::condition_is(
                 condition_for_operand_views(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [term, &OldMachineTerm::constant(constant)].map(MachineOperandView::Old),
+                    [term, &int32_literal(constant)].map(MachineOperandView::Shared),
                 ),
                 false,
             )
         };
         let dividend = differs(&left, i32::MIN as u32);
         let divisor = differs(&right, u32::MAX);
-        let guard = StoredConditionTerm::signed_divide_overflows(left, right);
+        let guard = conditions::signed_divide_overflows(left, right);
         let empty = PureFactContext::new();
         assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
         for (a, b) in [(dividend.clone(), divisor.clone()), (divisor, dividend)] {
@@ -3226,7 +3204,10 @@ mod native_observation_guard_tests {
         let pointer = |id| {
             Address::new(
                 "alias-overflow".into(),
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+                crate::kernel::test_terms::scale_int32(
+                    crate::kernel::test_terms::int32_variable(id),
+                    4,
+                ),
             )
         };
         let [left, right] = [912_814, 912_815].map(pointer);
@@ -3235,13 +3216,15 @@ mod native_observation_guard_tests {
             crate::kernel::test_terms::int32_variable_value(912_816),
         ));
         let named = |memory: &crate::kernel::ProgramPoint, pointer: &Address| {
-            OldMachineTerm::var(crate::kernel::eval::load_variable_for_cell_with_origin(
-                memory,
-                pointer,
-                LoadKind::Int32,
-                4,
-                memory,
-            ))
+            crate::kernel::test_terms::int32_var(
+                crate::kernel::eval::load_variable_for_cell_with_origin(
+                    memory,
+                    pointer,
+                    LoadKind::Int32,
+                    4,
+                    memory,
+                ),
+            )
         };
         let left_named = named(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -3259,10 +3242,14 @@ mod native_observation_guard_tests {
             StoredConditionTerm::written_offset_equal(&left.offset.clone(), &right.offset.clone());
         let empty = PureFactContext::new();
         let context = empty.clone().assume_condition(alias.clone(), true);
-        let guard =
-            StoredConditionTerm::signed_subtract_overflows(left_named.clone(), right_named.clone());
-        let changed =
-            StoredConditionTerm::signed_subtract_overflows(left_named.clone(), later_named);
+        let guard = crate::kernel::test_terms::conditions::signed_subtract_overflows(
+            left_named.clone(),
+            right_named.clone(),
+        );
+        let changed = crate::kernel::test_terms::conditions::signed_subtract_overflows(
+            left_named.clone(),
+            later_named,
+        );
         assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
         assert_eq!(
             context.condition_difference_graph().decide_stored(&guard),
@@ -3289,44 +3276,34 @@ mod native_observation_guard_tests {
             capture_implicit_consulted_premises, collect_consulted_premises,
         };
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-        use crate::kernel::{
-            KernelTermExport, KernelTermImport, MachineBinaryOp, MachineOperandView,
-        };
+        use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
-            let variable = |id| OldMachineTerm::var(Variable(id));
-            let expression = OldMachineTerm::written_binary(
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
+            let variable = |id| crate::kernel::test_terms::machine_variable(format, Variable(id));
+            let expression = crate::kernel::test_terms::binary(
                 format,
                 MachineBinaryOp::Add,
                 variable(850_010),
                 variable(850_011),
             );
-            let shared = KernelTermImport::default()
-                .machine_arithmetic(format, &expression)
-                .unwrap();
             let right = variable(850_012);
             for relation in [
                 CompareRelation::Equal,
                 CompareRelation::LessThan,
                 CompareRelation::GreaterEqual,
             ] {
-                let native = StoredConditionTerm::machine_compare(
+                let native = crate::kernel::test_terms::conditions::compare(
                     format,
                     relation,
-                    expression.clone(),
-                    right.clone(),
+                    &expression,
+                    &right,
                 );
                 let observed = condition_for_operand_views(
                     format,
                     relation,
                     [
-                        MachineOperandView::Shared(&shared),
-                        MachineOperandView::Old(&right),
+                        MachineOperandView::Shared(&expression),
+                        MachineOperandView::Shared(&right),
                     ],
                 );
                 for truth in [false, true] {
@@ -3370,7 +3347,10 @@ mod native_observation_guard_tests {
                         1
                     );
                     let missing = Proposition::condition_is(
-                        StoredConditionTerm::int32_equal(variable(850_013), variable(850_014)),
+                        crate::kernel::test_terms::conditions::int32_equal(
+                            crate::kernel::test_terms::int32_variable(850_013),
+                            crate::kernel::test_terms::int32_variable(850_014),
+                        ),
                         true,
                     );
                     assert_eq!(
@@ -3395,21 +3375,14 @@ mod native_observation_guard_tests {
     }
 
     fn equalities(ty: MachineIntegerType) -> (StoredConditionTerm, StoredConditionTerm) {
-        let value = OldMachineTerm::var(Variable(912_801));
-        let native = match ty {
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(0))
-            }
-            MachineIntegerType::Int64 => {
-                StoredConditionTerm::int64_equal(value.clone(), OldMachineTerm::int64_constant(0))
-            }
-            MachineIntegerType::UInt64 => {
-                StoredConditionTerm::uint64_equal(value.clone(), OldMachineTerm::uint64_constant(0))
-            }
-            _ => unreachable!(),
+        use crate::kernel::test_terms::{
+            conditions, integer_observation, machine_literal, machine_variable,
         };
+        let value = machine_variable(ty, Variable(912_801));
+        let native =
+            conditions::compare(ty, CompareRelation::Equal, &value, &machine_literal(ty, 0));
         let observed = crate::kernel::IntegerComparisonOperator::Equal.condition(
-            IntegerTerm::from_machine(ty, value).unwrap(),
+            integer_observation(ty, value).unwrap(),
             IntegerTerm::constant_i64(0),
         );
         (native, observed)
@@ -3417,12 +3390,7 @@ mod native_observation_guard_tests {
 
     #[test]
     fn bounded_integer_guards_use_native_facts_in_both_truth_directions() {
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             let _session = crate::kernel::VerificationSession::enter();
             let (native, observed) = equalities(ty);
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();
@@ -3441,7 +3409,11 @@ mod native_observation_guard_tests {
             let not_equal = crate::kernel::IntegerComparisonOperator::NotEqual
                 .condition(left.as_ref().clone(), right.as_ref().clone());
             let other = crate::kernel::IntegerComparisonOperator::Equal.condition(
-                IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(912_802))).unwrap(),
+                crate::kernel::test_terms::integer_observation(
+                    ty,
+                    crate::kernel::test_terms::machine_variable(ty, Variable(912_802)),
+                )
+                .unwrap(),
                 IntegerTerm::constant_i64(0),
             );
             for truth in [false, true] {
@@ -3489,21 +3461,16 @@ mod native_observation_guard_tests {
             let observed = |root| {
                 IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap())
             };
-            let a = observed(product);
+            let a = observed(product.clone());
             let b = observed(variable(984003));
             let goal =
                 crate::kernel::IntegerComparisonOperator::Equal.condition(a.clone(), b.clone());
             let opposite = crate::kernel::IntegerComparisonOperator::NotEqual.condition(a, b);
-            let source = StoredConditionTerm::machine_compare(
+            let source = crate::kernel::test_terms::conditions::compare(
                 ty,
                 CompareRelation::Equal,
-                OldMachineTerm::logical_machine_binary(
-                    ty,
-                    MachineBinaryOp::Multiply,
-                    OldMachineTerm::var(Variable(984001)),
-                    OldMachineTerm::var(Variable(984002)),
-                ),
-                OldMachineTerm::var(Variable(984003)),
+                &product,
+                &variable(984003),
             );
             let exports = KernelTermExport::machine_export_count();
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();
@@ -3580,8 +3547,7 @@ mod shared_reconstruction_tests {
     fn shared_scaled_element_guards_preserve_signedness_and_stride() {
         for ty in [T::Int32, T::Int64, T::UInt64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let variable = OldMachineTerm::var(Variable(1081101));
-            let root = KernelTerm::retained_machine_operand(ty, V::Old(&variable));
+            let root = crate::kernel::test_terms::machine_variable(ty, Variable(1081101));
             let root = KernelTerm::machine_binary_shared(
                 ty,
                 crate::kernel::MachineBinaryOp::Add,
@@ -3597,11 +3563,11 @@ mod shared_reconstruction_tests {
             let element = scaled_element_offset(&offset).unwrap();
             assert_eq!(element.signed, ty != T::UInt64);
             assert_eq!(element.stride, 8);
-            let count = OldMachineTerm::uint64_constant(10);
+            let count = crate::kernel::test_terms::uint64_literal(10);
             let guards = wide_index_bound_conditions(
                 &element.index,
                 element.signed,
-                V::Old(&count),
+                V::Shared(&count),
                 true,
                 &PureFactContext::new(),
             );
@@ -3614,17 +3580,15 @@ mod shared_reconstruction_tests {
     #[test]
     fn shared_offset_reconstruction_keeps_residues_and_width_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1018201));
-        let index = S::index(
-            T::Int32,
-            OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1)),
-        );
+        use crate::kernel::test_terms::{int32_index, int32_literal, int32_sum, int32_var};
+        let x = int32_var(Variable(1018201));
+        let index = int32_index(int32_sum(x.clone(), int32_literal(1)));
         let offset = scaled(index.clone(), 4, false);
-        let wide = scaled(
-            S::index(T::Int64, OldMachineTerm::uint64_from_32(x)),
-            4,
-            true,
+        let widened = crate::kernel::test_terms::legacy_cast(
+            crate::kernel::MachineCastSpelling::UInt64From32,
+            x,
         );
+        let wide = scaled(V::Shared(&widened).retain(T::Int64), 4, true);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(shared_element_index_from_offset(&offset, 4), Some(index));
         assert!(shared_element_index_from_offset(&offset, 0).is_none());
@@ -3637,7 +3601,7 @@ mod shared_reconstruction_tests {
         assert!(shared_byte_offset_from_pointer_offset(&wide).is_none());
         assert!(shared_element_index_from_offset(&wide, 4).is_none());
         let zero = scaled(
-            S::index(T::Int64, OldMachineTerm::uint64_constant(u64::MAX)),
+            V::Shared(&crate::kernel::test_terms::uint64_literal(u64::MAX)).retain(T::Int64),
             0,
             true,
         );
@@ -3669,11 +3633,11 @@ mod shared_reconstruction_tests {
             ],
         );
         let offset = scaled(V::Shared(&root).retain(T::Int64), 8, true);
-        let limit = OldMachineTerm::uint64_constant(i32::MAX as u64);
+        let limit = crate::kernel::test_terms::uint64_literal(i32::MAX as u64);
         let bound = crate::kernel::machine_integer::comparison::condition_for_operand_views(
             T::UInt64,
             CompareRelation::LessEqual,
-            [V::Shared(&root), V::Old(&limit)],
+            [V::Shared(&root), V::Shared(&limit)],
         );
         let empty = PureFactContext::new();
         let bounded = empty.clone().assume_condition_field(bound.clone(), true);
@@ -3683,7 +3647,7 @@ mod shared_reconstruction_tests {
             CompareRelation::LessEqual,
             [
                 V::Shared(&low),
-                V::Old(&OldMachineTerm::constant(i32::MAX as u32)),
+                V::Shared(&crate::kernel::test_terms::uint32_literal(i32::MAX as u32)),
             ],
         );
         let low_only = empty.clone().assume_condition_field(low_bound, true);
@@ -3699,27 +3663,22 @@ mod shared_reconstruction_tests {
     #[test]
     fn shared_rebuilt_element_sum_needs_nonoverflow_evidence() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1018204));
-        let y = OldMachineTerm::var(Variable(1018205));
+        use crate::kernel::test_terms::{conditions, int32_index, int32_literal, int32_var};
+        let x = int32_var(Variable(1018204));
+        let y = int32_var(Variable(1018205));
         let offset = AddressOffset::raw_add(
-            scaled(S::index(T::Int32, x.clone()), 4, false),
-            scaled(S::index(T::Int32, y.clone()), 4, false),
+            scaled(int32_index(x.clone()), 4, false),
+            scaled(int32_index(y.clone()), 4, false),
         );
         let empty = PureFactContext::new();
         let mut bounded = empty.clone();
         for v in [x, y] {
             bounded = bounded
                 .assume_condition_field(
-                    StoredConditionTerm::signed_greater_equal(
-                        v.clone(),
-                        OldMachineTerm::constant(0),
-                    ),
+                    conditions::signed_greater_equal(v.clone(), int32_literal(0)),
                     true,
                 )
-                .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(v, OldMachineTerm::constant(100)),
-                    true,
-                );
+                .assume_condition_field(conditions::signed_less_equal(v, int32_literal(100)), true);
         }
         let exports = KernelTermExport::machine_export_count();
         assert!(!empty.element_index_rebuild_is_exact_for_width(&offset.clone(), 4));
@@ -3785,9 +3744,9 @@ mod certified_merge_tests {
 
     #[test]
     fn certified_merge_keeps_already_known_facts_and_the_original_prefix() {
-        let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(1024000)),
-            OldMachineTerm::constant(7),
+        let condition = crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::int32_variable(1024000),
+            crate::kernel::test_terms::int32_literal(7),
         );
         let proposition = Proposition::condition_is(condition.clone(), true);
         let context = PureFactContext::new().assume_condition_field(condition, true);
@@ -3814,5 +3773,38 @@ mod certified_merge_tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/reasoning/path_facts/certified_merge_tests.rs");
+    }
+}
+
+#[cfg(test)]
+mod integer_distinctness_tests {
+    use crate::kernel::*;
+
+    fn sum(left: u64, right: u64) -> IntegerTerm {
+        IntegerTerm::add(
+            IntegerTerm::Variable(Variable(left)),
+            IntegerTerm::Variable(Variable(right)),
+        )
+    }
+
+    #[test]
+    fn commuted_integer_sums_are_not_disproved_equal() {
+        let claim = Proposition::Equal(
+            Term::Integer(sum(1, 2).into()),
+            Term::Integer(sum(2, 1).into()),
+        );
+        assert!(!super::disprove_builtin_prop(&claim));
+        assert!(!super::solve_builtin_prop(&Proposition::Not(Box::new(
+            claim
+        ))));
+    }
+
+    #[test]
+    fn different_integer_literals_are_disproved_equal() {
+        let claim = Proposition::Equal(
+            Term::Integer(IntegerTerm::Constant(1.into()).into()),
+            Term::Integer(IntegerTerm::Constant(2.into()).into()),
+        );
+        assert!(super::disprove_builtin_prop(&claim));
     }
 }

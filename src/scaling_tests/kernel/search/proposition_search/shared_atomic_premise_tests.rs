@@ -3,19 +3,23 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
 fn solve_retains_recorded_equality_edges_instead_of_connected_aliases() {
     let mut samples = Vec::new();
     for count in [8, 16, 32, 64, 128] {
-        let term = |index| OldMachineTerm::var(Variable(9_320_000 + index));
+        let term = |index| roots::int32_var(Variable(9_320_000 + index));
         let equality = |left, right| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&term(left), &term(right)],
+                    [
+                        crate::kernel::MachineOperandView::Shared(&term(left)),
+                        crate::kernel::MachineOperandView::Shared(&term(right)),
+                    ],
                 ),
                 true,
             )
@@ -111,28 +115,23 @@ fn solve_reduces_connected_pointer_premises_before_spelling() {
 fn solve_retains_recorded_load_address_equality_premises() {
     let mut samples = Vec::new();
     for count in [8u64, 16, 32, 64, 128] {
-        let term = |index: u64| OldMachineTerm::var(Variable(9_330_000 + index));
+        use crate::kernel::test_terms::{
+            canonical_load, conditions, int32_literal, int32_variable, scaled_int32_node,
+        };
+        let term = |index: u64| int32_variable(9_330_000 + index);
         let memory = intern_memory(SymbolicMemory::new().with_block("indexed", 8));
         let load = |offset| {
-            crate::kernel::canonical_term(&OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(Address::new("indexed".into(), offset)),
+            canonical_load(
+                memory.clone(),
+                &Address::new("indexed".into(), offset),
                 LoadKind::Int32,
-            ))
-        };
-        let indexed = load(AddressOffset::scaled_int32_node(term(0), 4));
-        let first = load(AddressOffset::constant(0));
-        let equality = |left, right| {
-            Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    [&left, &right],
-                ),
-                true,
             )
         };
-        let required = equality(term(0), OldMachineTerm::constant(0));
+        let indexed = load(scaled_int32_node(term(0), 4));
+        let first = load(AddressOffset::constant(0));
+        let equality =
+            |left, right| Proposition::condition_is(conditions::int32_equal(left, right), true);
+        let required = equality(term(0), int32_literal(0));
         let mut context = PureFactContext::new().assume_proposition(required.clone());
         for index in 1..count {
             context = context.assume_proposition(equality(term(0), term(index)));
@@ -154,15 +153,15 @@ fn solve_retains_recorded_load_address_equality_premises() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn native_view_prefix_retains_only_its_order_path() {
+fn retained_view_prefix_retains_only_its_order_path() {
     let mut samples = Vec::new();
     for count in [32, 64, 128, 256] {
-        let n = OldMachineTerm::var(Variable(9_340_000));
-        let middle = OldMachineTerm::var(Variable(9_340_001));
+        let n = roots::uint64_var(Variable(9_340_000));
+        let middle = roots::uint64_var(Variable(9_340_001));
         let le = |left, right| {
-            Proposition::condition_is(StoredConditionTerm::uint64_less_equal(left, right), true)
+            Proposition::condition_is(roots::conditions::uint64_less_equal(left, right), true)
         };
-        let first = le(OldMachineTerm::uint64_constant(1), middle.clone());
+        let first = le(roots::uint64_literal(1), middle.clone());
         let second = le(middle, n.clone());
         let memory = SymbolicMemory::new();
         let base = Address::symbolic(Variable(9_340_002));
@@ -170,20 +169,14 @@ fn native_view_prefix_retains_only_its_order_path() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: crate::kernel::StoredMachineTerm::new(
-                crate::kernel::MachineIntegerType::UInt64,
-                n.clone(),
-            ),
+            bytes: roots::stored(n.clone()),
             wide: true,
         };
         let goal = Proposition::MemoryLoadable {
             point: Default::default(),
             memory,
             base,
-            bytes: crate::kernel::StoredMachineTerm::new(
-                crate::kernel::MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(1),
-            ),
+            bytes: crate::kernel::test_terms::stored(crate::kernel::test_terms::uint64_literal(1)),
             wide: true,
         };
         let mut context = PureFactContext::new()
@@ -191,8 +184,7 @@ fn native_view_prefix_retains_only_its_order_path() {
             .assume_proposition(first.clone())
             .assume_proposition(second.clone());
         for bound in 2..2 + count {
-            context =
-                context.assume_proposition(le(n.clone(), OldMachineTerm::uint64_constant(bound)));
+            context = context.assume_proposition(le(n.clone(), roots::uint64_literal(bound)));
         }
         let (derivation, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::search::ProofSearch::derive_solve_atomic_proposition(&(context), &goal)
@@ -225,10 +217,7 @@ fn solve_retains_common_base_pointer_equality_for_load_congruence() {
         let pointer = |index| {
             Address::new(
                 "indexed".into(),
-                AddressOffset::scaled_int32_node(
-                    OldMachineTerm::var(Variable(9_340_000 + index)),
-                    4,
-                ),
+                crate::kernel::test_terms::int32_var_offset(Variable(9_340_000 + index), 4),
             )
         };
         let equality = |left, right| {
@@ -246,18 +235,10 @@ fn solve_retains_common_base_pointer_equality_for_load_congruence() {
                 at.offset.clone(),
                 AddressOffset::constant(4),
             ));
-            crate::kernel::canonical_term(&OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(at),
-                LoadKind::Int32,
-            ))
+            crate::kernel::test_terms::canonical_load(memory.clone(), &at, LoadKind::Int32)
         };
         let goal = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [&load(0), &load(1)],
-            ),
+            crate::kernel::test_terms::conditions::int32_equal(load(0), load(1)),
             true,
         );
         let (derivation, work) = crate::instrumentation::measure_deterministic_work(|| {

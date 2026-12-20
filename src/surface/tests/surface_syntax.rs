@@ -1,6 +1,7 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_00")]
@@ -1578,16 +1579,14 @@ fn signed_arithmetic_smart_planner_preserves_explicit_definedness() {
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn signed_arithmetic_smart_planner_handles_deep_supported_terms_iteratively() {
     let depth = 40;
-    let mut bindings = String::from("let a0: int32 = n;\n");
-    for index in 1..=depth {
-        bindings.push_str(&format!("let a{index}: int32 = a{} + 1;\n", index - 1));
-    }
+    // Contract lets are opaque proof values. Give the planner the full
+    // arithmetic spine, including every intermediate overflow obligation.
+    let expression = format!("n{}", " + 1".repeat(depth));
     let source = format!(
         "theorem deep_signed_add(n: int32) {{\n\
             requires 0 <= n;\n\
             requires n <= 100;\n\
-            {bindings}\
-            ensures 0 <= a{depth} by {{ deduce(0 <= n, n <= 100); }}\n\
+            ensures 0 <= {expression} by {{ deduce(0 <= n, n <= 100); }}\n\
         }}"
     );
     let verified = verify_click_theorems(&source).expect("deep supported arithmetic should verify");
@@ -1950,17 +1949,17 @@ fn records_checked_surface_forms_for_lowered_propositions() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_15")]
 fn surface_synthesis_qualifies_a_c_local_named_result() {
-    let local = OldMachineTerm::var(Variable(42));
+    let local = t::int32_var(Variable(42));
     let proposition = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &local,
-            &OldMachineTerm::constant(0),
+            &t::int32_literal(0),
         ),
         true,
     );
-    let state = ExecutionState::new().with_local("result", crate::kernel::int32(local));
+    let state = ExecutionState::new().with_local("result", t::int32_value(local));
 
     let surface = synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
         .expect("the local comparison should have a surface form");
@@ -2078,15 +2077,11 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
     let state = ExecutionState::new().begin_function_entry_memory();
     let owner = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let proposition = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
-                state.program_point(),
-                Box::new(owner.clone()),
-                crate::kernel::LoadKind::Int32,
-            ),
-            &OldMachineTerm::constant(0),
+            &t::int32_read(state.program_point(), owner.clone()),
+            &t::int32_literal(0),
         ),
         true,
     );
@@ -2117,15 +2112,11 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         .unwrap();
     let first_data_cell = crate::kernel::Load::at(version, &data_field).address();
     let proposition = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::read_named(
-                state.program_point(),
-                Box::new(first_data_cell),
-                crate::kernel::LoadKind::Int32,
-            ),
-            &OldMachineTerm::constant(0),
+            &t::int32_read(state.program_point(), first_data_cell),
+            &t::int32_literal(0),
         ),
         true,
     );
@@ -2141,10 +2132,7 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
     let SyntaxProposition::Comparison { left, .. } = surface else {
         panic!("expected a comparison spelling");
     };
-    assert_eq!(
-        describe_contract_expression(&left),
-        "load<int32>(owner->data)"
-    );
+    assert_eq!(describe_contract_expression(&left), "owner->data[0]");
 }
 
 #[test]
@@ -2163,6 +2151,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
         Box::new(comparison(ComparisonOperator::LessThan, 2)),
     );
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
+        name: None,
         proposition,
         proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
@@ -2185,6 +2174,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
         )),
     };
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
+        name: None,
         proposition: quantified,
         proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
@@ -2723,6 +2713,7 @@ fn deduce_premises_retain_declared_resource_argument_types() {
         panic!("expected grouped proof script");
     };
     let ProofTactic::Have(ProofHave {
+        name: None,
         proof: SourceProof::Script(have_tactics),
         ..
     }) = &tactics[0]
@@ -3529,17 +3520,7 @@ fn loop_diverges_round_trips_through_expansion() {
     let closer = click_source
         .rfind("close();")
         .expect("proof should contain its direct closer");
-    let line = click_source[..closer]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = closer
-        - click_source[..closer]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(&click_source, closer);
     let in_place = expand_c_tactic_source_at(&click_source, &[("spin.c", c_source)], line, column)
         .expect("a marked signature must not hide the proof body");
     verify_c_sources(&in_place, &[("spin.c", c_source)])
@@ -4523,9 +4504,7 @@ fn a_missing_memory_fact_is_reported_as_a_place() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_30")]
 fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
-    use crate::kernel::{
-        Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm, Pointer, ProgramType,
-    };
+    use crate::kernel::{Address, AddressBase, AddressOffset, Pointer, ProgramType};
     let c_source = "struct cell { int32 a; int32 b; int32 c; }; struct outer { int32 head; struct cell inner; int32 tail; }; int32 read(struct outer* p) { return p->tail; }";
     let functions = syntax::parse_functions(c_source).unwrap();
     let parameters = functions[0].parameters();
@@ -4547,12 +4526,7 @@ fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
         (0, 10, 4, "p[0..2]"),
         (1, 3, 1, "((char *)p)[1..3]"),
     ] {
-        let range = MemoryRange::new_with_element_width(
-            base.clone(),
-            OldMachineTerm::constant(low),
-            OldMachineTerm::constant(high),
-            width,
-        );
+        let range = crate::kernel::test_terms::int32_width_range(base.clone(), low, high, width);
         assert_eq!(
             super::diagnostics::describe_memory_range(
                 &range,
@@ -5266,15 +5240,36 @@ fn a_rust_reference_to_a_box_reads_through_the_box() {
         ensures result == b.value; }",
     )
     .expect("a reference to a box parses");
-    let lowered =
-        |file: &crate::surface::ClickFile| format!("{:?}", file.function_blocks()[0].ensures());
-    let rust = lowered(&rust);
-    for read in [
-        "base: ProgramExpression(Variable(Named(\"b\")))",
-        "TypedLoad { pointer: Subobject { pointer: Load(Variable(Named(\"b\"))), width: 4 }, value_type: UInt32",
-    ] {
-        assert!(rust.contains(read), "{rust}");
-    }
+    let Ensure::Proposition(SyntaxProposition::Comparison {
+        right:
+            SyntaxTerm::Field {
+                base,
+                field,
+                lowered:
+                    ProgramExpression::TypedLoad {
+                        pointer,
+                        value_type,
+                        ..
+                    },
+                ..
+            },
+        ..
+    }) = rust.function_blocks()[0].ensures()[0].ensure()
+    else {
+        panic!("expected a typed field read");
+    };
+    assert_eq!(field, "value");
+    assert_eq!(*value_type, ProgramType::UInt32);
+    let SyntaxTerm::ProgramExpression(binding @ ProgramExpression::Variable(name)) = base.as_ref()
+    else {
+        panic!("expected the box reference");
+    };
+    assert_eq!(name.named(), Some("b"));
+    assert!(matches!(
+        pointer.as_ref(),
+        ProgramExpression::Subobject { pointer, width: 4 }
+            if matches!(pointer.as_ref(), ProgramExpression::Load(value) if value.as_ref() == binding)
+    ));
 }
 
 /// A crate trait's `function`s are its object's fields: the object is a
@@ -5489,20 +5484,20 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         right: current_int(1),
     };
     let stated = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::var(Variable(984_500)),
-            &OldMachineTerm::constant(1),
+            &t::int32_var(Variable(984_500)),
+            &t::int32_literal(1),
         ),
         true,
     );
     let side = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            &OldMachineTerm::var(Variable(984_501)),
-            &OldMachineTerm::constant(7),
+            &t::int32_var(Variable(984_501)),
+            &t::int32_literal(7),
         ),
         true,
     );
@@ -5531,11 +5526,11 @@ fn a_conjunct_of_one_source_facts_lowering_finds_that_fact() {
         right: current_int(2),
     };
     let left_kernel = Proposition::condition_is(
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &OldMachineTerm::var(Variable(984_502)),
-            &OldMachineTerm::constant(2),
+            &t::int32_var(Variable(984_502)),
+            &t::int32_literal(2),
         ),
         true,
     );
@@ -5601,21 +5596,20 @@ fn printed_machine_arithmetic_keeps_exact_transport_premises() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_34")]
 fn synthesized_signed_difference_preserves_its_type_without_literals() {
     let less_equal = |left, right| {
-        raw_machine_comparison(
+        raw_root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             &left,
             &right,
         )
     };
-    let hi = OldMachineTerm::var(Variable(984_600));
-    let lo = OldMachineTerm::var(Variable(984_601));
-    let difference = OldMachineTerm::subtract_at(MachineIntegerType::Int32, hi.clone(), lo.clone());
-    let original =
-        Proposition::condition_is(less_equal(OldMachineTerm::constant(0), difference), true);
+    let hi = t::int32_var(Variable(984_600));
+    let lo = t::int32_var(Variable(984_601));
+    let difference = t::int32_subtract(hi.clone(), lo.clone());
+    let original = Proposition::condition_is(less_equal(t::int32_literal(0), difference), true);
     let state = ExecutionState::new()
-        .with_local("hi", crate::kernel::int32(hi.clone()))
-        .with_local("lo", crate::kernel::int32(lo.clone()));
+        .with_local("hi", t::int32_value(hi.clone()))
+        .with_local("lo", t::int32_value(lo.clone()));
     let surface =
         synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
     let printed = printing::source_click_proposition(&surface);
@@ -5629,18 +5623,18 @@ fn synthesized_signed_difference_preserves_its_type_without_literals() {
     let mut bounds = Vec::new();
     for term in [hi.clone(), lo.clone()] {
         bounds.push(Proposition::condition_is(
-            less_equal(OldMachineTerm::constant(0), term.clone()),
+            less_equal(t::int32_literal(0), term.clone()),
             true,
         ));
         bounds.push(Proposition::condition_is(
-            less_equal(term, OldMachineTerm::constant(100)),
+            less_equal(term, t::int32_literal(100)),
             true,
         ));
     }
     let facts = crate::surface::verification::assumptions_from_propositions(&bounds);
     let values = ProgramValueBindings::from([
-        ("hi".to_string(), crate::kernel::int32(hi)),
-        ("lo".to_string(), crate::kernel::int32(lo)),
+        ("hi".to_string(), t::int32_value(hi)),
+        ("lo".to_string(), t::int32_value(lo)),
     ]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -5914,6 +5908,7 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
 #[test]
 fn rust_fn_signatures_take_tuples_of_scalars() {
     for source in [
+        "verifying \"split.rs\"; fn text(s: &str) -> (&str, u32) { ensures true; }",
         "verifying \"split.rs\"; fn split(x: u32) -> (u32, u32) { ensures result.0 == x; }",
         "verifying \"split.rs\"; fn first(p: (u32, bool)) -> u32 { ensures result == p.0; }",
         "verifying \"split.rs\"; fn halves(bytes: &[u8], mid: usize) -> (&[u8], &[u8]) { \
@@ -5927,7 +5922,6 @@ fn rust_fn_signatures_take_tuples_of_scalars() {
     for source in [
         "verifying \"split.rs\"; fn halves(r: &u32) -> (&u32, u32) { ensures true; }",
         "verifying \"split.rs\"; fn nested(p: ((u32, u32), u32)) -> u32 { ensures true; }",
-        "verifying \"split.rs\"; fn text(s: &str) -> (&str, u32) { ensures true; }",
     ] {
         let error = parser::parse(source).expect_err("a tuple of non-scalars is refused");
         assert!(

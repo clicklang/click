@@ -1,7 +1,7 @@
 //! Affine Integer claims and internal arithmetic search plans.
 //! Plans are expanded into ordinary proof steps; they are not proof objects.
 use super::fact_keys::retained_integer_fold_alpha_key;
-pub(crate) use super::integer_affine_atoms::IntegerAffineAtom;
+pub use super::integer_affine_atoms::IntegerAffineAtom;
 use super::integer_affine_atoms::{IntegerFoldAtomRecord, intern_integer_fold_key};
 
 use crate::kernel::{
@@ -15,21 +15,21 @@ use std::sync::Arc;
 
 /// The normalized relation `sum(coeff * variable) + constant REL 0`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IntegerAffineRelation {
+pub enum IntegerAffineRelation {
     LessEqual,
     Equal,
 }
 
 /// A normalized affine result used while selecting an ordinary derivation.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IntegerAffineClaim {
-    pub(crate) relation: IntegerAffineRelation,
-    pub(crate) terms: BTreeMap<IntegerAffineAtom, BigInt>,
-    pub(crate) constant: BigInt,
+pub struct IntegerAffineClaim {
+    pub relation: IntegerAffineRelation,
+    pub terms: BTreeMap<IntegerAffineAtom, BigInt>,
+    pub constant: BigInt,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IntegerArithmeticNode {
+pub enum IntegerArithmeticNode {
     Premise {
         index: usize,
         result: IntegerAffineClaim,
@@ -104,9 +104,9 @@ pub(crate) enum IntegerArithmeticNode {
 
 /// A flat Integer arithmetic search plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IntegerArithmeticPlan {
-    pub(crate) nodes: Vec<IntegerArithmeticNode>,
-    pub(crate) conclusion: usize,
+pub struct IntegerArithmeticPlan {
+    pub nodes: Vec<IntegerArithmeticNode>,
+    pub conclusion: usize,
 }
 
 fn charge_integer_product(left: &BigInt, right: &BigInt) -> bool {
@@ -117,10 +117,7 @@ fn charge_integer_product(left: &BigInt, right: &BigInt) -> bool {
     true
 }
 
-pub(crate) fn scale_claim(
-    claim: &IntegerAffineClaim,
-    coefficient: &BigInt,
-) -> Option<IntegerAffineClaim> {
+pub fn scale_claim(claim: &IntegerAffineClaim, coefficient: &BigInt) -> Option<IntegerAffineClaim> {
     let mut terms = Vec::with_capacity(claim.terms.len());
     for (term, value) in &claim.terms {
         if !charge_integer_product(value, coefficient) {
@@ -141,10 +138,7 @@ pub(crate) fn scale_claim(
     })
 }
 
-pub(crate) fn add_claim(
-    left: &IntegerAffineClaim,
-    right: &IntegerAffineClaim,
-) -> IntegerAffineClaim {
+pub fn add_claim(left: &IntegerAffineClaim, right: &IntegerAffineClaim) -> IntegerAffineClaim {
     let mut terms = left.terms.clone();
     for (term, coefficient) in &right.terms {
         let value = terms.get(term).cloned().unwrap_or_else(BigInt::zero) + coefficient;
@@ -161,7 +155,7 @@ pub(crate) fn add_claim(
     }
 }
 
-pub(crate) fn negate_claim(
+pub fn negate_claim(
     claim: &IntegerAffineClaim,
     relation: IntegerAffineRelation,
 ) -> IntegerAffineClaim {
@@ -218,9 +212,13 @@ fn integer_disequality(
     // The written constant may be literal arithmetic, such as INT_MIN spelled
     // `-2147483647 - 1`. Read its value from this selected premise; do not rely
     // on admission having filed a folded native copy of the disequality.
-    match (left.as_ref(), right.as_ref()) {
-        (IntegerTerm::Machine(value), _) => Some((value.clone(), literal_integer_value(&right)?)),
-        (_, IntegerTerm::Machine(value)) => Some((value.clone(), literal_integer_value(&left)?)),
+    match (left.node(), right.node()) {
+        (crate::kernel::IntegerNode::Machine(value), _) => {
+            Some((value, literal_integer_value(&right)?))
+        }
+        (_, crate::kernel::IntegerNode::Machine(value)) => {
+            Some((value, literal_integer_value(&left)?))
+        }
         _ => None,
     }
 }
@@ -239,7 +237,7 @@ fn written_integer_disequality(claim: &Proposition) -> Option<[SharedIntegerTerm
 /// [`integer_affine_claims`]). Empty when the proposition is no
 /// disequality, or one whose difference has no atom: a disequality of
 /// constants is already a claim. `StrictFromDisequal` reads it.
-pub(crate) fn integer_disequality_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
+pub fn integer_disequality_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
     let Some((condition, value)) = affine_condition(proposition) else {
         return Vec::new();
     };
@@ -292,9 +290,9 @@ pub(crate) fn integer_disequality_claims(proposition: &Proposition) -> Vec<Integ
 /// The bound a disequality with a machine type's endpoint gives:
 /// `v != MIN` is `MIN + 1 <= v`, and `v != MAX` is `v <= MAX - 1`. A
 /// disequality with any other constant is no bound.
-pub(crate) fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> {
+pub fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> {
     let (value, constant) = integer_disequality(premise)?;
-    let (min, max) = value.ty().format().bounds();
+    let (min, max) = value.ty().bounds();
     let observed = IntegerTerm::Machine(value);
     let condition = if constant == min {
         crate::kernel::IntegerComparisonOperator::LessEqual
@@ -308,7 +306,7 @@ pub(crate) fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> 
     Some(Proposition::condition_is(condition, true))
 }
 
-pub(crate) fn machine_type_range_claim(
+pub fn machine_type_range_claim(
     value: &crate::kernel::SharedMachineIntegerTerm,
     upper: bool,
 ) -> Option<IntegerAffineClaim> {
@@ -319,7 +317,7 @@ pub(crate) fn machine_type_range_claim(
 
 /// The machine values that are atoms of `proposition`'s affine claim, each
 /// once, in first-occurrence order.
-pub(crate) fn integer_affine_machine_values(
+pub fn integer_affine_machine_values(
     proposition: &Proposition,
 ) -> Vec<crate::kernel::SharedMachineIntegerTerm> {
     let (condition, value) = match proposition {
@@ -410,7 +408,7 @@ struct IntegerAffineCollectionContext {
 /// has at most one. A promoted `int32` comparison of widenings (C's
 /// comparison of an 8- or 16-bit value) is the Integer comparison of its
 /// sides' values. The kernel accepts a premise or goal as any of them.
-pub(crate) fn integer_affine_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
+pub fn integer_affine_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
     let mut context = IntegerAffineCollectionContext::default();
     integer_affine_claims_with_context(proposition, &mut context)
 }
@@ -448,7 +446,7 @@ fn integer_affine_claims_with_context(
 /// Whether `proposition` is an Integer affine claim as written, rather than
 /// a native comparison read as one. Diagnostics name the fragment a goal is
 /// written in.
-pub(crate) fn written_integer_affine_claim(proposition: &Proposition) -> bool {
+pub fn written_integer_affine_claim(proposition: &Proposition) -> bool {
     let native = match proposition {
         Proposition::Not(inner) => match inner.as_ref() {
             Proposition::ConditionIs(condition, value)
@@ -474,7 +472,7 @@ pub(crate) fn written_integer_affine_claim(proposition: &Proposition) -> bool {
     !native && integer_affine_claim(proposition).is_some()
 }
 
-pub(crate) fn integer_affine_claim(proposition: &Proposition) -> Option<IntegerAffineClaim> {
+pub fn integer_affine_claim(proposition: &Proposition) -> Option<IntegerAffineClaim> {
     let mut context = IntegerAffineCollectionContext::default();
     integer_affine_claim_with_context(proposition, &mut context)
 }
@@ -772,7 +770,7 @@ fn collect_retained_affine_leaf(
             let observation = operand.exact_shared_integer_observation()?;
             collect_affine_observation(&observation, coefficient, terms, constant)
         }
-        KernelTermNode::IntegerIf { .. } => add_atom_weight(
+        KernelTermNode::If { .. } => add_atom_weight(
             terms,
             IntegerAffineAtom::nonlinear(&SharedIntegerTerm::from_root(operand.clone())),
             coefficient.clone(),
@@ -818,7 +816,7 @@ pub(crate) fn literal_integer_value(term: &crate::kernel::SharedIntegerTerm) -> 
 
 /// Literal arithmetic is builtin proof checking, not a lowering rewrite.
 /// Cached shape flags refuse symbolic operands in constant time.
-pub(crate) fn literal_integer_comparison_value(
+pub fn literal_integer_comparison_value(
     condition: crate::kernel::BooleanOperandView<'_>,
 ) -> Option<bool> {
     let (operator, [left, right]) =
@@ -957,6 +955,7 @@ mod tests {
     use crate::kernel::Variable;
 
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn integer_affine_graph_collection_stops_at_the_active_budget() {
@@ -1011,15 +1010,11 @@ mod tests {
         item: u64,
         body: IntegerTerm,
     ) -> IntegerTerm {
-        use crate::kernel::{IntegerRangeFoldIndex, SharedIntegerRangeEndpoint};
+        use crate::kernel::IntegerRangeFoldIndex;
         IntegerTerm::range_fold(
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(crate::kernel::OldMachineTerm::constant(
-                    start,
-                )),
-                end: SharedIntegerRangeEndpoint::intern(crate::kernel::OldMachineTerm::constant(
-                    end,
-                )),
+                start: crate::kernel::test_terms::int32_fold_endpoint(start),
+                end: crate::kernel::test_terms::int32_fold_endpoint(end),
             },
             IntegerTerm::constant_i64(0),
             Variable(accumulator),
@@ -1058,7 +1053,7 @@ mod tests {
     fn machine_item(item: u64) -> IntegerTerm {
         IntegerTerm::from_machine(
             crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::OldMachineTerm::var(Variable(item)),
+            roots::view(&roots::int32_var(Variable(item))),
         )
         .expect("a symbolic Int32 item should be a machine observation")
     }
@@ -1091,8 +1086,8 @@ mod tests {
     #[test]
     fn fold_atom_identity_retains_the_exact_memory_state() {
         use crate::kernel::{
-            Address, AddressOffset, IntegerRangeFoldIndex, MachineIntegerType, OldMachineTerm,
-            SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
+            Address, AddressOffset, IntegerRangeFoldIndex, MachineIntegerType,
+            SharedMachineIntegerTerm, SymbolicMemory,
         };
         let pointer = Address::new(
             "affine-fold-retained_state".into(),
@@ -1105,26 +1100,27 @@ mod tests {
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value(7),
         ));
-        let load_fold =
-            |memory: &crate::kernel::SharedMemory, accumulator: u64, item: u64| -> IntegerTerm {
-                IntegerTerm::range_fold(
-                    IntegerRangeFoldIndex::Int32 {
-                        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-                        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
-                    },
-                    IntegerTerm::constant_i64(0),
-                    Variable(accumulator),
-                    Variable(item),
-                    IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let load_fold = |memory: &crate::kernel::SharedMemory,
+                         accumulator: u64,
+                         item: u64|
+         -> IntegerTerm {
+            IntegerTerm::range_fold(
+                IntegerRangeFoldIndex::Int32 {
+                    start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                    end: crate::kernel::test_terms::int32_fold_endpoint(2),
+                },
+                IntegerTerm::constant_i64(0),
+                Variable(accumulator),
+                Variable(item),
+                IntegerTerm::Machine(
+                    SharedMachineIntegerTerm::observe_shared(
                         MachineIntegerType::Int32,
-                        OldMachineTerm::read_named(
-                            crate::kernel::ProgramPoint::at(memory),
-                            Box::new(pointer.clone()),
-                            crate::kernel::LoadKind::Int32,
-                        ),
-                    )),
-                )
-            };
+                        roots::int32_read(crate::kernel::ProgramPoint::at(memory), pointer.clone()),
+                    )
+                    .unwrap(),
+                ),
+            )
+        };
         let before_fold = load_fold(&before, 700, 701);
         let renamed_before_fold = load_fold(&before, 800, 801);
         let after_fold = load_fold(&after, 800, 801);
@@ -1185,8 +1181,8 @@ mod tests {
 
     #[test]
     fn a_disequality_bounds_only_at_a_type_endpoint() {
-        use crate::kernel::{MachineIntegerType, OldMachineTerm, SharedMachineIntegerTerm};
-        let value = |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::var(Variable(97301)));
+        use crate::kernel::MachineIntegerType;
+        let value = |ty| roots::shared_machine(ty, roots::machine_variable(ty, Variable(97301)));
         let differs = |ty, constant: i64| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal.condition(

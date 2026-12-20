@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as terms;
 
 #[derive(Debug, PartialEq)]
 struct Variables {
@@ -15,12 +16,12 @@ fn collect(view: BooleanOperandView<'_>) -> Variables {
     let mut capture = BTreeSet::new();
     collect_condition_capture_variables(view, &mut capture, &mut SeenTerms::default());
     let (mut integers, mut machines) = Default::default();
-    collect_condition_binder_variables(
-        view,
-        &mut integers,
-        &mut machines,
-        &mut SeenTerms::default(),
-    );
+    BinderVariables {
+        integers: &mut integers,
+        machines: &mut machines,
+        seen: &mut SeenTerms::default(),
+    }
+    .condition(view);
     Variables {
         free,
         capture,
@@ -47,15 +48,15 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
     ];
     for order in [declarations, [declarations[1], declarations[0]]] {
         let _session = crate::kernel::VerificationSession::enter();
-        let index = OldMachineTerm::RangeFold {
-            start: OldMachineTerm::var(*bound).into(),
-            end: OldMachineTerm::var(free).into(),
-            initial: OldMachineTerm::constant(0).into(),
-            accumulator: acc,
+        let index = terms::int32_fold_node(
+            terms::int32_var(*bound),
+            terms::int32_var(free),
+            terms::int32_literal(0),
+            acc,
             item,
-            body: OldMachineTerm::var(item).into(),
-        };
-        let offset = AddressOffset::scaled_int32_node(index, 4);
+            terms::int32_var(item),
+        );
+        let offset = terms::scaled_int32_node(index, 4);
         let pointers = order.map(|(name, ty)| {
             let function = LocalFunctionId::new(None, "collected_pointer_equality".into());
             let binding = LocalBindingId::new(function, false, 0, Some(name.into()));
@@ -72,9 +73,9 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
                 .with_bounds_owner(Some(Address::symbolic(owner)))
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(start),
-                    OldMachineTerm::var(width),
+                    &terms::int32_var(width),
                 )))
-                .with_element_count(OldMachineTerm::var(count))
+                .with_element_count_variable(count)
         });
         assert_eq!(pointers[0].address(), pointers[1].address());
         let [left, right] = pointers;
@@ -124,7 +125,7 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
                 let quantified = Proposition::ForAll {
                     name: BinderName::written("index"),
                     var: bound,
-                    sort: Sort::ProgramInt32,
+                    sort: Sort::INT32,
                     body: Proposition::condition_is(condition.clone(), true).into(),
                 };
                 let mut actual = BTreeSet::new();

@@ -26,7 +26,7 @@ use super::primitives::{
     memory_range_is_proven_empty,
 };
 use super::{
-    ExecutionState, MemoryRange, OldMachineTerm, Proposition, PureFactContext, Resource,
+    AllocationSize, ExecutionState, MemoryRange, Proposition, PureFactContext, Resource,
     ResourceContext, ResourceDescription, ResourceFact, ResourceOccurrenceId, ResourceStateSource,
     ResourceTransferRole,
 };
@@ -37,13 +37,13 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct BorrowParticipantId {
+pub struct BorrowParticipantId {
     arena: u64,
     ordinal: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct BorrowScopeId {
+pub struct BorrowScopeId {
     arena: u64,
     ordinal: u64,
 }
@@ -64,13 +64,13 @@ impl BorrowScopeId {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct BorrowId {
+pub struct BorrowId {
     arena: u64,
     ordinal: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct BorrowShareId {
+pub struct BorrowShareId {
     arena: u64,
     ordinal: u64,
 }
@@ -81,7 +81,7 @@ pub(crate) struct BorrowShareId {
 /// still describes it. A hold mints no share, scope, or recovery right, but
 /// changes whether the scope may end and therefore changes the ledger identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct BorrowHoldId {
+pub struct BorrowHoldId {
     arena: u64,
     ordinal: u64,
 }
@@ -159,16 +159,16 @@ impl ReborrowBinding {
 /// authorizes reading it. This is carried by checked state, never inferred by
 /// searching the ambient ledger or resource frame.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct BorrowBinding {
-    pub(crate) borrow: BorrowId,
-    pub(crate) scope: BorrowScopeId,
-    pub(crate) share: BorrowShareId,
-    pub(crate) support: ResourceOccurrenceId,
-    pub(crate) viewed: ResourceFact,
+pub struct BorrowBinding {
+    pub borrow: BorrowId,
+    pub scope: BorrowScopeId,
+    pub share: BorrowShareId,
+    pub support: ResourceOccurrenceId,
+    pub viewed: ResourceFact,
     /// Present on the binding of a folded borrowing composite (and on the
     /// body piece it restores when unfolded): the occurrence keeps this
     /// borrow's scope open until the hold is released.
-    pub(crate) hold: Option<BorrowHoldId>,
+    pub hold: Option<BorrowHoldId>,
 }
 
 impl ExecutionState {
@@ -179,7 +179,7 @@ impl ExecutionState {
         view: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Result<Self, String> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("release produced view");
         let _checking = crate::instrumentation::CheckingWorkScope::new("release produced view", 1);
         let occurrence = self
@@ -240,7 +240,7 @@ impl ExecutionState {
 
     /// Select the checked occurrence used to fold a viewed child. A single
     /// indexed bound occurrence carries authority even beside equal observations.
-    pub(crate) fn fold_view_dependency(
+    pub fn fold_view_dependency(
         &self,
         resource: &ResourceFact,
         assumptions: &PureFactContext,
@@ -277,7 +277,7 @@ impl ExecutionState {
 
     /// The exact written representation may have several occurrences. A
     /// projection may use it only if they agree on the dependency bundle.
-    pub(crate) fn unique_borrowed_resource_dependency(
+    pub fn unique_borrowed_resource_dependency(
         &self,
         resource: &ResourceFact,
     ) -> Result<Option<BorrowBinding>, String> {
@@ -332,7 +332,7 @@ impl BorrowBinding {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct BorrowBindings {
+pub struct BorrowBindings {
     state: Arc<BorrowBindingsState>,
 }
 
@@ -504,7 +504,7 @@ impl PartialOrd for BorrowBindings {
 pub(crate) struct ReturnedViewAuthority(BorrowBinding);
 
 impl BorrowBindings {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.state.map.is_empty()
     }
 
@@ -524,7 +524,7 @@ impl BorrowBindings {
         self.state.map.get(occurrence)
     }
 
-    pub(crate) fn hold_occurrence_count(&self, hold: BorrowHoldId) -> usize {
+    pub fn hold_occurrence_count(&self, hold: BorrowHoldId) -> usize {
         crate::instrumentation::record_deterministic_work(1);
         self.state.by_hold.get(&hold).map_or(0, PersistentSet::len)
     }
@@ -757,8 +757,8 @@ fn without_unindexed_memory(
 /// barrier may skip without looking at a single borrow.
 ///
 /// A backwards range is how a range says it is empty, and both endpoints are
-/// read as the signed `int32` values they are. Read through
-/// `OldMachineTerm::as_const`, a start of `-1` arrives as `4294967295` and
+/// read as the signed `int32` values they are. When read as raw bits,
+/// a start of `-1` arrives as `4294967295` and
 /// every range beginning below its base — `r[-1..3]` under a callee's
 /// `mutable r[s..e]` called at `-1, 3` — claimed to be empty and took the
 /// barrier's exit: no interval lookup, no symbolic comparison, no refusal,
@@ -988,6 +988,25 @@ struct BorrowScopeRecord {
     holds: crate::persistent::PersistentSet<BorrowHoldId>,
 }
 
+impl BorrowScopeRecord {
+    fn root(
+        borrow: BorrowId,
+        root: BorrowShareId,
+        close_right: Option<BorrowParticipantId>,
+    ) -> Self {
+        Self {
+            borrow,
+            root,
+            close_right,
+            active: true,
+            parent: None,
+            parent_share: None,
+            dependencies: PersistentSet::default(),
+            holds: PersistentSet::default(),
+        }
+    }
+}
+
 fn origin_kind(origin: &BorrowOrigin) -> BorrowOriginKind {
     match origin {
         BorrowOrigin::Escrowed(_) => BorrowOriginKind::LentOwner,
@@ -1064,6 +1083,18 @@ struct BorrowShareRecord {
     children: Option<(BorrowShareId, BorrowShareId)>,
     holder: Option<BorrowParticipantId>,
     pinned_by: Option<BorrowScopeId>,
+}
+
+impl BorrowShareRecord {
+    fn root(scope: BorrowScopeId, holder: BorrowParticipantId) -> Self {
+        Self {
+            scope,
+            parent: None,
+            children: None,
+            holder: Some(holder),
+            pinned_by: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1255,7 +1286,7 @@ impl BorrowLedgerStateId {
 }
 
 #[derive(Clone)]
-pub(crate) struct BorrowLedger {
+pub struct BorrowLedger {
     storage: Arc<BorrowLedgerStorage>,
 }
 
@@ -1428,11 +1459,11 @@ impl BorrowRefusalSubject {
         }
     }
 
-    pub(crate) fn for_resource(resource: ResourceFact) -> Self {
+    pub fn for_resource(resource: ResourceFact) -> Self {
         Self::resource(resource)
     }
-    #[cfg(test)]
-    pub(crate) fn for_range(range: MemoryRange) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_range(range: MemoryRange) -> Self {
         Self {
             range: Some(Box::new(range)),
             ..Self::none()
@@ -1531,7 +1562,7 @@ impl BorrowRefusalDiagnostic {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum BorrowRefusal {
+pub enum BorrowRefusal {
     NotOwnership,
     WrongArena,
     MissingBorrow,
@@ -1591,7 +1622,7 @@ impl BorrowRefusal {
         self.diagnostic_with_subject(operation, BorrowRefusalSubject::none())
     }
 
-    pub(crate) fn diagnostic_with_subject(
+    pub fn diagnostic_with_subject(
         self,
         operation: BorrowRefusalOperation,
         selected_subject: BorrowRefusalSubject,
@@ -1792,7 +1823,7 @@ enum BorrowTransitionEvidence {
 
 /// Kernel-issued evidence for one exact ledger transition.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CheckedBorrowTransition {
+pub struct CheckedBorrowTransition {
     before_state: BorrowLedgerStateId,
     after_state: BorrowLedgerStateId,
     checked_after_state: BorrowLedgerStateId,
@@ -1803,12 +1834,12 @@ pub(crate) struct CheckedBorrowTransition {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct BorrowOpening {
-    pub(crate) scope: BorrowScopeId,
-    pub(crate) borrow: BorrowId,
-    pub(crate) root_share: BorrowShareId,
+pub struct BorrowOpening {
+    pub scope: BorrowScopeId,
+    pub borrow: BorrowId,
+    pub root_share: BorrowShareId,
     pub(crate) description: StableViewDescription,
-    pub(crate) transition: CheckedBorrowTransition,
+    pub transition: CheckedBorrowTransition,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1861,7 +1892,7 @@ pub(crate) struct BorrowedContractInputBacking {
 /// containment premise itself instead of trusting the caller's child list
 /// (D2 law 10).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CompositeProjectionEvidence {
+pub struct CompositeProjectionEvidence {
     head: ResourceFact,
     children: Vec<ResourceFact>,
 }
@@ -1993,18 +2024,13 @@ impl LocalViewBacking {
         let range = viewed.memory_range()?;
         if !viewed.is_view()
             || !range.base().base.is_local_block()
-            || !memory.has_block(&range.base().base)
             || memory.is_ended_local_address(range.base())
         {
             return None;
         }
-        let bytes = memory.block_size(&range.base().base)?.clone();
-        let entire = MemoryRange::new_with_element_width(
-            range.base().with_offset(super::AddressOffset::constant(0)),
-            0.into(),
-            bytes,
-            1,
-        );
+        let entire = memory
+            .block_allocation_size(&range.base().base)?
+            .local_storage_range(range.base().with_offset(super::AddressOffset::constant(0)));
         if !memory_range_is_proven_empty(range, assumptions)
             && ((range.typed_carrier
                 && !assumptions.access_provenance_matches_range(
@@ -2028,7 +2054,7 @@ impl LocalViewBacking {
         ledger: &BorrowLedger,
         assumptions: &PureFactContext,
     ) -> Result<(), StableViewPlanError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("local borrow admission");
         crate::instrumentation::record_deterministic_work(1);
         let range = self.viewed.memory_range().expect("checked local view");
@@ -2275,7 +2301,7 @@ impl StableViewRecovery {
         assumptions: &PureFactContext,
     ) -> Result<(ResourceContext, Vec<(ResourceOccurrenceId, BorrowBinding)>), super::RuntimeError>
     {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("escrow return restoration");
         self.check_escrow_boundary(&resources, boundary, assumptions)?;
         let mut bindings = Vec::new();
@@ -2431,13 +2457,13 @@ enum CheckedBorrowCallEvidenceSequenceNode {
 }
 
 #[derive(Clone)]
-pub(crate) struct CheckedBorrowCallEvidenceSequence {
+pub struct CheckedBorrowCallEvidenceSequence {
     node: Arc<CheckedBorrowCallEvidenceSequenceNode>,
     len: usize,
     summary: Arc<CheckedBorrowCallEvidenceSummary>,
 }
 
-pub(crate) fn empty_checked_borrow_evidence_sequence() -> CheckedBorrowCallEvidenceSequence {
+pub fn empty_checked_borrow_evidence_sequence() -> CheckedBorrowCallEvidenceSequence {
     CheckedBorrowCallEvidenceSequence {
         node: Arc::new(CheckedBorrowCallEvidenceSequenceNode::Empty),
         len: 0,
@@ -2463,7 +2489,7 @@ pub(crate) fn append_checked_borrow_evidence(
     }
 }
 
-pub(crate) fn concat_checked_borrow_evidence(
+pub fn concat_checked_borrow_evidence(
     prefix: &CheckedBorrowCallEvidenceSequence,
     suffix: &CheckedBorrowCallEvidenceSequence,
 ) -> CheckedBorrowCallEvidenceSequence {
@@ -2531,15 +2557,20 @@ impl CheckedBorrowCallEvidenceSequence {
     /// Returns the persistent suffix after `prefix`, when this sequence was
     /// derived from that exact prefix. Walking only the appended evidence
     /// keeps branch-join work proportional to the path delta.
-    pub(crate) fn suffix_since(
+    pub fn suffix_since(
         &self,
         prefix: &CheckedBorrowCallEvidenceSequence,
     ) -> Option<CheckedBorrowCallEvidenceSequence> {
+        // Concatenation reuses the suffix when the prefix is empty. In that
+        // case the suffix can have its own empty root, with no calls to match.
+        if prefix.is_empty() {
+            return Some(self.clone());
+        }
         if self.len < prefix.len {
             return None;
         }
         if self.len == prefix.len {
-            return (self.len == 0 || Arc::ptr_eq(&self.node, &prefix.node))
+            return Arc::ptr_eq(&self.node, &prefix.node)
                 .then(empty_checked_borrow_evidence_sequence);
         }
         let mut node = self.node.clone();
@@ -3068,10 +3099,10 @@ fn lend_owned_view_to_suspended_worker(
 /// refusal, so it describes the latest plan, and a reader matches the missing
 /// fact before trusting it.
 #[derive(Clone, Debug)]
-pub(crate) struct OwnedReservationMiss {
+pub struct OwnedReservationMiss {
     pub(crate) missing: ResourceFact,
-    pub(crate) reserved: Vec<ResourceFact>,
-    pub(crate) remaining: Vec<ResourceFact>,
+    pub reserved: Vec<ResourceFact>,
+    pub remaining: Vec<ResourceFact>,
 }
 
 thread_local! {
@@ -3081,7 +3112,7 @@ thread_local! {
 
 /// The reservation state behind the latest plan's missing owner `missing`,
 /// if the latest plan refused exactly that requirement.
-pub(crate) fn owned_reservation_miss_for(missing: &ResourceFact) -> Option<OwnedReservationMiss> {
+pub fn owned_reservation_miss_for(missing: &ResourceFact) -> Option<OwnedReservationMiss> {
     LAST_OWNED_RESERVATION_MISS.with(|miss| {
         miss.borrow()
             .as_ref()
@@ -3189,7 +3220,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             (Some(demanded), Some(clause)) if demanded > constant_u32(clause) => {
                 StableViewPlanError::MissingResource(ResourceFact::Own(
                     fact.resource().clone(),
-                    Box::new(OldMachineTerm::constant(demanded).into()),
+                    Box::new(crate::kernel::StoredMachineTerm::from(demanded)),
                 ))
             }
             _ => StableViewPlanError::MissingResource(fact.clone()),
@@ -3409,8 +3440,8 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
         };
         let same_memory_span = match (requirement.fact.resource(), caller_fact.resource()) {
             (Resource::Memory(required), Resource::Memory(caller)) => {
-                match (required.wide_bounds(), caller.wide_bounds()) {
-                    (None, None) => {
+                match (required.has_wide_bounds(), caller.has_wide_bounds()) {
+                    (false, false) => {
                         let required_bytes = required.loadable_byte_count();
                         let caller_bytes = caller.loadable_byte_count();
                         assumptions.bitvector_terms_equal_for_transport_views(
@@ -3420,20 +3451,21 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     }
                     // Two wide ranges have one span when their widths and
                     // 64-bit bounds agree.
-                    (Some((required_start, required_end)), Some((caller_start, caller_end))) => {
-                        let same = |left: &OldMachineTerm, right: &OldMachineTerm| {
-                            left == right
-                                || assumptions.decide_boolean_operand(
-                                    crate::kernel::StoredConditionTerm::uint64_equal(
-                                        left.clone(),
-                                        right.clone(),
-                                    )
-                                    .producer_view(),
-                                ) == Some(true)
-                        };
+                    (true, true) => {
                         required.element_width() == caller.element_width()
-                            && same(required_start, caller_start)
-                            && same(required_end, caller_end)
+                            && required
+                                .stored_bounds()
+                                .into_iter()
+                                .zip(caller.stored_bounds())
+                                .all(|(left, right)| {
+                                    left == right
+                                        || assumptions.decide_boolean_operand(
+                                            crate::kernel::StoredConditionTerm::word64_equal_views(
+                                                [left.operand_view(), right.operand_view()],
+                                            )
+                                            .producer_view(),
+                                        ) == Some(true)
+                                })
                     }
                     _ => false,
                 }
@@ -3670,6 +3702,65 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     }
 
     let mut planned_views = Vec::<(usize, PlannedStableView)>::new();
+    let mut register_cluster = |mut callee_resources: ResourceContext,
+                                cluster: Vec<(usize, CheckedResourceFact)>,
+                                support: ResourceOccurrenceId,
+                                opening: &BorrowOpening,
+                                planned_ledger: &BorrowLedger,
+                                parent_view_bindings: &BorrowBindings|
+     -> Result<ResourceContext, StableViewPlanError> {
+        if let Some(binding) = parent_view_bindings.get(&support)
+            && binding.hold.is_some()
+        {
+            escrowed_holds.insert(support, binding.clone());
+        }
+        let mut owner_occurrences = BTreeMap::<BorrowBinding, ResourceOccurrenceId>::new();
+        for (index, requirement) in cluster {
+            let description = planned_ledger
+                .describe_view(opening.borrow, requirement.fact.clone(), assumptions)
+                .map_err(|_| {
+                    StableViewPlanError::ConflictingRequirement(requirement.fact.clone())
+                })?;
+            let binding = BorrowBinding {
+                borrow: opening.borrow,
+                scope: opening.scope,
+                share: opening.root_share,
+                support,
+                viewed: requirement.fact.clone(),
+                hold: None,
+            };
+            let (next_resources, occurrence) = callee_resources
+                .try_compose_with_fact_with_occurrence(requirement.fact.clone(), assumptions)
+                .map_err(|error| composition_conflict(error, &requirement.fact))?;
+            let occurrence = occurrence
+                .or_else(|| owner_occurrences.get(&binding).copied())
+                .or_else(|| {
+                    callee_view_bindings
+                        .select_bound_view(&requirement.fact, &next_resources, assumptions)
+                        .filter(|occurrence| callee_view_bindings.get(occurrence) == Some(&binding))
+                })
+                .ok_or(StableViewPlanError::InvalidResidual)?;
+            // Record the dependency on the occurrence itself, not just in
+            // the sidecar: normalization must not merge two adjacent bound
+            // views into one fact whose occurrence no requirement can then
+            // find again.
+            callee_resources = next_resources.with_borrow_dependency(occurrence, binding.clone());
+            owner_occurrences.insert(binding.clone(), occurrence);
+            callee_view_bindings = callee_view_bindings.with_inserted(occurrence, binding);
+            planned_views.push((
+                index,
+                PlannedStableView {
+                    requirement,
+                    support,
+                    borrow: opening.borrow,
+                    scope: opening.scope,
+                    share: opening.root_share,
+                    description,
+                },
+            ));
+        }
+        Ok(callee_resources)
+    };
     for (origin_support, group) in grouped {
         // A group that must serve a symbolic range is lent whole: one borrow
         // for the covering owner, one cluster holding every requirement it
@@ -3737,59 +3828,14 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     None,
                 ),
             );
-            if let Some(binding) = parent_view_bindings.get(&support)
-                && binding.hold.is_some()
-            {
-                escrowed_holds.insert(support, binding.clone());
-            }
-            let mut owner_occurrences = BTreeMap::<BorrowBinding, ResourceOccurrenceId>::new();
-            for (index, requirement) in cluster {
-                let description = planned_ledger
-                    .describe_view(opening.borrow, requirement.fact.clone(), assumptions)
-                    .map_err(|_| {
-                        StableViewPlanError::ConflictingRequirement(requirement.fact.clone())
-                    })?;
-                let binding = BorrowBinding {
-                    borrow: opening.borrow,
-                    scope: opening.scope,
-                    share: opening.root_share,
-                    support,
-                    viewed: requirement.fact.clone(),
-                    hold: None,
-                };
-                let (next_resources, occurrence) = callee_resources
-                    .try_compose_with_fact_with_occurrence(requirement.fact.clone(), assumptions)
-                    .map_err(|error| composition_conflict(error, &requirement.fact))?;
-                let occurrence = occurrence
-                    .or_else(|| owner_occurrences.get(&binding).copied())
-                    .or_else(|| {
-                        callee_view_bindings
-                            .select_bound_view(&requirement.fact, &next_resources, assumptions)
-                            .filter(|occurrence| {
-                                callee_view_bindings.get(occurrence) == Some(&binding)
-                            })
-                    })
-                    .ok_or(StableViewPlanError::InvalidResidual)?;
-                // Record the dependency on the occurrence itself, not just in
-                // the sidecar: normalization must not merge two adjacent bound
-                // views into one fact whose occurrence no requirement can then
-                // find again.
-                callee_resources =
-                    next_resources.with_borrow_dependency(occurrence, binding.clone());
-                owner_occurrences.insert(binding.clone(), occurrence);
-                callee_view_bindings = callee_view_bindings.with_inserted(occurrence, binding);
-                planned_views.push((
-                    index,
-                    PlannedStableView {
-                        requirement,
-                        support,
-                        borrow: opening.borrow,
-                        scope: opening.scope,
-                        share: opening.root_share,
-                        description,
-                    },
-                ));
-            }
+            callee_resources = register_cluster(
+                callee_resources,
+                cluster,
+                support,
+                &opening,
+                &planned_ledger,
+                &parent_view_bindings,
+            )?;
             continue;
         }
         let mut clusters: Vec<Vec<(usize, CheckedResourceFact)>> = Vec::new();
@@ -4033,59 +4079,14 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     );
                 }
             }
-            if let Some(binding) = parent_view_bindings.get(&support)
-                && binding.hold.is_some()
-            {
-                escrowed_holds.insert(support, binding.clone());
-            }
-            let mut owner_occurrences = BTreeMap::<BorrowBinding, ResourceOccurrenceId>::new();
-            for (index, requirement) in cluster {
-                let description = planned_ledger
-                    .describe_view(opening.borrow, requirement.fact.clone(), assumptions)
-                    .map_err(|_| {
-                        StableViewPlanError::ConflictingRequirement(requirement.fact.clone())
-                    })?;
-                let binding = BorrowBinding {
-                    borrow: opening.borrow,
-                    scope: opening.scope,
-                    share: opening.root_share,
-                    support,
-                    viewed: requirement.fact.clone(),
-                    hold: None,
-                };
-                let (next_resources, occurrence) = callee_resources
-                    .try_compose_with_fact_with_occurrence(requirement.fact.clone(), assumptions)
-                    .map_err(|error| composition_conflict(error, &requirement.fact))?;
-                let occurrence = occurrence
-                    .or_else(|| owner_occurrences.get(&binding).copied())
-                    .or_else(|| {
-                        callee_view_bindings
-                            .select_bound_view(&requirement.fact, &next_resources, assumptions)
-                            .filter(|occurrence| {
-                                callee_view_bindings.get(occurrence) == Some(&binding)
-                            })
-                    })
-                    .ok_or(StableViewPlanError::InvalidResidual)?;
-                // Record the dependency on the occurrence itself, not just in
-                // the sidecar: normalization must not merge two adjacent bound
-                // views into one fact whose occurrence no requirement can then
-                // find again.
-                callee_resources =
-                    next_resources.with_borrow_dependency(occurrence, binding.clone());
-                owner_occurrences.insert(binding.clone(), occurrence);
-                callee_view_bindings = callee_view_bindings.with_inserted(occurrence, binding);
-                planned_views.push((
-                    index,
-                    PlannedStableView {
-                        requirement,
-                        support,
-                        borrow: opening.borrow,
-                        scope: opening.scope,
-                        share: opening.root_share,
-                        description,
-                    },
-                ));
-            }
+            callee_resources = register_cluster(
+                callee_resources,
+                cluster,
+                support,
+                &opening,
+                &planned_ledger,
+                &parent_view_bindings,
+            )?;
         }
     }
     for (binding, (parent_occurrence, group)) in rebound {
@@ -4921,11 +4922,12 @@ fn concrete_memory_union(left: &MemoryRange, right: &MemoryRange) -> Option<Memo
     if left_end < right_start || right_end < left_start {
         return None;
     }
-    Some(MemoryRange::new_with_element_width(
+    Some(MemoryRange::from_bound_operands(
         left.base().clone(),
         left_start.min(right_start).into(),
         left_end.max(right_end).into(),
         left.element_width(),
+        crate::kernel::RangeIndexKind::Int32,
     ))
 }
 
@@ -4934,8 +4936,14 @@ fn is_mutex_lifetime_owner(fact: &ResourceFact) -> bool {
         if quantity.as_const() == Some(1))
 }
 
+impl Default for BorrowLedger {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BorrowLedger {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         static NEXT_ARENA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let arena = NEXT_ARENA.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
@@ -4967,7 +4975,7 @@ impl BorrowLedger {
         }
     }
 
-    pub(crate) fn fresh_participant(&self) -> Result<BorrowParticipantId, BorrowRefusal> {
+    pub fn fresh_participant(&self) -> Result<BorrowParticipantId, BorrowRefusal> {
         static NEXT_PARTICIPANT: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(0);
         let participant = BorrowParticipantId {
@@ -5001,7 +5009,26 @@ impl BorrowLedger {
         self.storage.data.arena == participant.arena
     }
 
-    pub(crate) fn lend(
+    fn next_borrow_ids(&self) -> (BorrowScopeId, BorrowId, BorrowShareId) {
+        let data = &self.storage.data;
+        let arena = data.arena;
+        (
+            BorrowScopeId {
+                arena,
+                ordinal: data.next_scope,
+            },
+            BorrowId {
+                arena,
+                ordinal: data.next_borrow,
+            },
+            BorrowShareId {
+                arena,
+                ordinal: data.next_share,
+            },
+        )
+    }
+
+    pub fn lend(
         &self,
         lender: BorrowParticipantId,
         borrower: BorrowParticipantId,
@@ -5022,18 +5049,7 @@ impl BorrowLedger {
         ) {
             return Err(BorrowRefusal::UnsupportedResource);
         }
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::Lend {
             lender,
             borrower,
@@ -5082,18 +5098,7 @@ impl BorrowLedger {
         if !is_mutex_lifetime_owner(&escrow) {
             return Err(BorrowRefusal::UnsupportedResource);
         }
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let transition = self.issue(BorrowTransitionEvidence::Lend {
             lender,
             borrower,
@@ -5258,19 +5263,7 @@ impl BorrowLedger {
         mutex: super::Address,
         protected: Option<ResourceDescription>,
     ) -> Result<(Self, MutexUseContractInput), BorrowRefusal> {
-        let arena = self.storage.data.arena;
-        let scope = BorrowScopeId {
-            arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let transition = self.issue(BorrowTransitionEvidence::BorrowedMutexUseRoot {
             holder,
             support,
@@ -5392,18 +5385,7 @@ impl BorrowLedger {
         lender: BorrowParticipantId,
         borrower: BorrowParticipantId,
     ) -> Result<(Self, MutexUseBorrow, CheckedBorrowTransition), BorrowRefusal> {
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let transition = self.issue(BorrowTransitionEvidence::Reborrow {
             parent: ReborrowBinding::MutexUse(parent),
             lender,
@@ -5538,18 +5520,7 @@ impl BorrowLedger {
             }
             _ => return Err(BorrowRefusal::UnsupportedResource),
         };
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::BorrowedRoot {
             local,
             holder,
@@ -5605,18 +5576,7 @@ impl BorrowLedger {
         {
             return Err(BorrowRefusal::UnsupportedResource);
         }
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::LendComposite {
             lender,
             borrower,
@@ -5664,7 +5624,7 @@ impl BorrowLedger {
     /// projected description alone. Ledger identity tracks
     /// authority-changing transitions only, and a certificate that re-runs
     /// the same checked rewrites re-derives the same projections.
-    pub(crate) fn project(
+    pub fn project(
         &self,
         holder: BorrowParticipantId,
         borrow: BorrowId,
@@ -5792,7 +5752,7 @@ impl BorrowLedger {
         Ok((ledger, hold))
     }
 
-    pub(crate) fn hold_with_transition(
+    pub fn hold_with_transition(
         &self,
         binding: &BorrowBinding,
         holder: BorrowParticipantId,
@@ -5928,7 +5888,7 @@ impl BorrowLedger {
 
     /// Read one producer-indexed permission of the selected borrow. A failed
     /// nominee is final; neither permission buckets nor pointer aliases are searched.
-    pub(crate) fn selected_return_permission(
+    pub fn selected_return_permission(
         &self,
         borrow: BorrowId,
         required: &ResourceFact,
@@ -6044,7 +6004,7 @@ impl BorrowLedger {
             .map(|_| ())
     }
 
-    pub(crate) fn validate_view_binding(
+    pub fn validate_view_binding(
         &self,
         binding: BorrowBinding,
         holder: BorrowParticipantId,
@@ -6073,18 +6033,7 @@ impl BorrowLedger {
     ) -> Result<BorrowOpening, BorrowRefusal> {
         self.validate_view_binding(parent.clone(), lender)?;
         self.require_participant(borrower)?;
-        let scope = BorrowScopeId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_scope,
-        };
-        let borrow = BorrowId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_borrow,
-        };
-        let root = BorrowShareId {
-            arena: self.storage.data.arena,
-            ordinal: self.storage.data.next_share,
-        };
+        let (scope, borrow, root) = self.next_borrow_ids();
         let evidence = BorrowTransitionEvidence::Reborrow {
             parent: ReborrowBinding::View(parent.clone()),
             lender,
@@ -6225,7 +6174,7 @@ impl BorrowLedger {
         Ok((ledger, current, transitions))
     }
 
-    pub(crate) fn end(
+    pub fn end(
         &self,
         scope: BorrowScopeId,
         holder: BorrowParticipantId,
@@ -6350,10 +6299,7 @@ impl BorrowLedger {
         })
     }
 
-    pub(crate) fn apply(
-        &self,
-        transition: &CheckedBorrowTransition,
-    ) -> Result<Self, BorrowRefusal> {
+    pub fn apply(&self, transition: &CheckedBorrowTransition) -> Result<Self, BorrowRefusal> {
         if self.storage.state != transition.before_state {
             return Err(BorrowRefusal::StalePredecessor);
         }
@@ -6372,7 +6318,7 @@ impl BorrowLedger {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.storage, &other.storage)
     }
@@ -6497,7 +6443,7 @@ impl BorrowLedger {
         &self,
         range: &MemoryRange,
     ) -> Option<super::Proposition> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("borrow access requirement");
         let footprint = self.storage.data.active_footprint.resource();
         if matches!(footprint, Resource::Emp) || memory_range_is_empty(range) {
@@ -6632,21 +6578,19 @@ impl BorrowLedger {
     pub(super) fn automatic_storage_retirement_refusal(
         &self,
         block: &AddressBase,
-        size: &OldMachineTerm,
+        size: &AllocationSize,
     ) -> Option<BorrowRefusalDiagnostic> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast =
             crate::kernel::search::FastOperationScope::enter("automatic storage retirement");
         crate::instrumentation::record_deterministic_work(1);
         let data = &self.storage.data;
         let (borrow, protected) = data.automatic_storage_borrows.get(block)?.iter().next()?;
         let record = data.borrows.get(borrow).expect("indexed live borrow");
-        let attempted = MemoryRange::new_with_element_width(
-            Address::new(block.clone(), super::AddressOffset::constant(0)),
-            0u32.into(),
-            size.clone(),
-            1,
-        );
+        let attempted = size.local_storage_range(Address::new(
+            block.clone(),
+            super::AddressOffset::constant(0),
+        ));
         Some(BorrowRefusal::ActiveDependency.diagnostic_with_subject(
             BorrowRefusalOperation::MemoryAccess,
             BorrowRefusalSubject::for_memory_conflict(
@@ -6820,7 +6764,7 @@ impl BorrowLedger {
     /// A zero count skips write-barrier alias discovery. Loop and branch havoc
     /// also need this fail-closed answer when no checked write set is available.
     /// Read the maintained count; do not rediscover it from borrows or scopes.
-    pub(crate) fn has_active_memory_borrows(&self) -> bool {
+    pub fn has_active_memory_borrows(&self) -> bool {
         self.storage.data.active_memory_borrows != 0
     }
 
@@ -6851,6 +6795,60 @@ impl BorrowLedger {
         (participant.arena == self.storage.data.arena)
             .then_some(())
             .ok_or(BorrowRefusal::WrongArena)
+    }
+
+    fn advance_borrow_ids(data: &mut BorrowLedgerData) -> Result<(), BorrowRefusal> {
+        data.next_scope = data
+            .next_scope
+            .checked_add(1)
+            .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        data.next_borrow = data
+            .next_borrow
+            .checked_add(1)
+            .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        data.next_share = data
+            .next_share
+            .checked_add(1)
+            .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        Ok(())
+    }
+
+    fn install_lend(
+        data: &mut BorrowLedgerData,
+        borrow: BorrowId,
+        root: BorrowShareId,
+        lender: BorrowParticipantId,
+        borrower: BorrowParticipantId,
+        record: BorrowRecord,
+        protects_memory: bool,
+    ) -> Result<(), BorrowRefusal> {
+        let scope = record.scope;
+        Self::advance_borrow_ids(data)?;
+        data.scopes = data
+            .scopes
+            .with_inserted(scope, BorrowScopeRecord::root(borrow, root, Some(lender)));
+        data.shares = data
+            .shares
+            .with_inserted(root, BorrowShareRecord::root(scope, borrower));
+        data.active_footprint = data
+            .active_footprint
+            .with_borrow(borrow, &record.memory_backing);
+        for range in &record.memory_backing {
+            update_indexed_memory_range(data, range, borrow, true)?;
+        }
+        data.unindexed_memory = with_unindexed_memory(
+            &data.unindexed_memory,
+            borrow,
+            &symbolic_memory_ranges(&record.memory_backing),
+        );
+        if protects_memory {
+            data.active_memory_borrows = data
+                .active_memory_borrows
+                .checked_add(1)
+                .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+        }
+        data.borrows = data.borrows.with_inserted(borrow, record);
+        Ok(())
     }
 
     fn apply_evidence(
@@ -6923,77 +6921,33 @@ impl BorrowLedger {
                     }
                 };
                 let protects_memory = !memory_backing.is_empty();
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: Some(*lender),
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: crate::persistent::PersistentSet::default(),
-                        holds: crate::persistent::PersistentSet::default(),
-                    },
-                );
-                data.borrows = data.borrows.with_inserted(
+                let record = BorrowRecord {
+                    scope: *scope,
+                    mutex_root: is_mutex_lifetime_owner(escrow).then_some(*borrow),
+                    assumed_mutex: None,
+                    assumed_mutex_protected: None,
+                    support: *support,
+                    escrow: Some(escrow.clone()),
+                    restoration_frontier: Arc::new(vec![escrow.clone()]),
+                    permitted: if is_mutex_lifetime_owner(escrow) {
+                        Vec::new()
+                    } else {
+                        vec![ResourceFact::View(escrow.resource().clone())]
+                    }
+                    .into(),
+                    origin: BorrowOrigin::Escrowed(*lender),
+                    recovered: false,
+                    memory_backing,
+                };
+                Self::install_lend(
+                    &mut data,
                     *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: is_mutex_lifetime_owner(escrow).then_some(*borrow),
-                        assumed_mutex: None,
-                        assumed_mutex_protected: None,
-                        support: *support,
-                        escrow: Some(escrow.clone()),
-                        restoration_frontier: Arc::new(vec![escrow.clone()]),
-                        permitted: if is_mutex_lifetime_owner(escrow) {
-                            Vec::new()
-                        } else {
-                            vec![ResourceFact::View(escrow.resource().clone())]
-                        }
-                        .into(),
-                        origin: BorrowOrigin::Escrowed(*lender),
-                        recovered: false,
-                        memory_backing: memory_backing.clone(),
-                    },
-                );
-                data.shares = data.shares.with_inserted(
                     *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*borrower),
-                        pinned_by: None,
-                    },
-                );
-                data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
-                for range in &memory_backing {
-                    update_indexed_memory_range(&mut data, range, *borrow, true)?;
-                }
-                data.unindexed_memory = with_unindexed_memory(
-                    &data.unindexed_memory,
-                    *borrow,
-                    &symbolic_memory_ranges(&memory_backing),
-                );
-                if protects_memory {
-                    data.active_memory_borrows = data
-                        .active_memory_borrows
-                        .checked_add(1)
-                        .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                }
+                    *lender,
+                    *borrower,
+                    record,
+                    protects_memory,
+                )?;
             }
             BorrowTransitionEvidence::LendComposite {
                 lender,
@@ -7050,79 +7004,35 @@ impl BorrowLedger {
                 // A composite head is memory whether or not its one-level
                 // frontier enumerated any of it.
                 let protects_memory = true;
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: Some(*lender),
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: crate::persistent::PersistentSet::default(),
-                        holds: crate::persistent::PersistentSet::default(),
-                    },
-                );
-                data.borrows = data.borrows.with_inserted(
+                let record = BorrowRecord {
+                    scope: *scope,
+                    mutex_root: None,
+                    assumed_mutex: None,
+                    assumed_mutex_protected: None,
+                    support: *support,
+                    escrow: Some(escrow.clone()),
+                    restoration_frontier: Arc::new(backing.clone()),
+                    permitted: std::iter::once(ResourceFact::View(escrow.resource().clone()))
+                        .chain(
+                            backing
+                                .iter()
+                                .map(|fact| ResourceFact::View(fact.resource().clone())),
+                        )
+                        .chain(adapted.iter().cloned())
+                        .collect(),
+                    origin: BorrowOrigin::Escrowed(*lender),
+                    recovered: false,
+                    memory_backing,
+                };
+                Self::install_lend(
+                    &mut data,
                     *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: None,
-                        assumed_mutex: None,
-                        assumed_mutex_protected: None,
-                        support: *support,
-                        escrow: Some(escrow.clone()),
-                        restoration_frontier: Arc::new(backing.clone()),
-                        permitted: std::iter::once(ResourceFact::View(escrow.resource().clone()))
-                            .chain(
-                                backing
-                                    .iter()
-                                    .map(|fact| ResourceFact::View(fact.resource().clone())),
-                            )
-                            .chain(adapted.iter().cloned())
-                            .collect(),
-                        origin: BorrowOrigin::Escrowed(*lender),
-                        recovered: false,
-                        memory_backing: memory_backing.clone(),
-                    },
-                );
-                data.shares = data.shares.with_inserted(
                     *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*borrower),
-                        pinned_by: None,
-                    },
-                );
-                data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
-                for range in &memory_backing {
-                    update_indexed_memory_range(&mut data, range, *borrow, true)?;
-                }
-                data.unindexed_memory = with_unindexed_memory(
-                    &data.unindexed_memory,
-                    *borrow,
-                    &symbolic_memory_ranges(&memory_backing),
-                );
-                if protects_memory {
-                    data.active_memory_borrows = data
-                        .active_memory_borrows
-                        .checked_add(1)
-                        .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                }
+                    *lender,
+                    *borrower,
+                    record,
+                    protects_memory,
+                )?;
             }
             BorrowTransitionEvidence::BorrowedMutexUseRoot {
                 holder,
@@ -7147,31 +7057,10 @@ impl BorrowLedger {
                 {
                     return Err(BorrowRefusal::InvalidEvidence);
                 }
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: None,
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: PersistentSet::default(),
-                        holds: PersistentSet::default(),
-                    },
-                );
+                Self::advance_borrow_ids(&mut data)?;
+                data.scopes = data
+                    .scopes
+                    .with_inserted(*scope, BorrowScopeRecord::root(*borrow, *root, None));
                 data.borrows = data.borrows.with_inserted(
                     *borrow,
                     BorrowRecord {
@@ -7188,16 +7077,9 @@ impl BorrowLedger {
                         memory_backing: Vec::new(),
                     },
                 );
-                data.shares = data.shares.with_inserted(
-                    *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*holder),
-                        pinned_by: None,
-                    },
-                );
+                data.shares = data
+                    .shares
+                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
             }
             BorrowTransitionEvidence::BorrowedRoot {
                 local,
@@ -7246,30 +7128,14 @@ impl BorrowLedger {
                     .cloned()
                     .collect::<Vec<_>>();
                 let protects_memory = borrow_protects_memory(&memory_backing, permitted.iter());
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+                Self::advance_borrow_ids(&mut data)?;
                 data.scopes = data.scopes.with_inserted(
                     *scope,
-                    BorrowScopeRecord {
-                        borrow: *borrow,
-                        root: *root,
-                        close_right: local.as_ref().map(|(lender, _)| *lender),
-                        active: true,
-                        parent: None,
-                        parent_share: None,
-                        dependencies: crate::persistent::PersistentSet::default(),
-                        holds: crate::persistent::PersistentSet::default(),
-                    },
+                    BorrowScopeRecord::root(
+                        *borrow,
+                        *root,
+                        local.as_ref().map(|(lender, _)| *lender),
+                    ),
                 );
                 data.borrows = data.borrows.with_inserted(
                     *borrow,
@@ -7291,16 +7157,9 @@ impl BorrowLedger {
                         memory_backing: memory_backing.clone(),
                     },
                 );
-                data.shares = data.shares.with_inserted(
-                    *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*holder),
-                        pinned_by: None,
-                    },
-                );
+                data.shares = data
+                    .shares
+                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
                 data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
                 for range in &memory_backing {
                     update_indexed_memory_range(&mut data, range, *borrow, true)?;
@@ -7376,18 +7235,7 @@ impl BorrowLedger {
                 {
                     return Err(BorrowRefusal::MissingBorrowBinding);
                 }
-                data.next_scope = data
-                    .next_scope
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_borrow = data
-                    .next_borrow
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                data.next_share = data
-                    .next_share
-                    .checked_add(1)
-                    .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
+                Self::advance_borrow_ids(&mut data)?;
                 data.scopes = data.scopes.with_inserted(
                     parent.scope,
                     BorrowScopeRecord {
@@ -7432,16 +7280,9 @@ impl BorrowLedger {
                         memory_backing: memory_backing.clone(),
                     },
                 );
-                data.shares = data.shares.with_inserted(
-                    *root,
-                    BorrowShareRecord {
-                        scope: *scope,
-                        parent: None,
-                        children: None,
-                        holder: Some(*borrower),
-                        pinned_by: None,
-                    },
-                );
+                data.shares = data
+                    .shares
+                    .with_inserted(*root, BorrowShareRecord::root(*scope, *borrower));
                 // The parent remains pinned. Reuse its footprint for an
                 // exact repeat, retaining any other checked child spelling.
                 if !repeats_parent_footprint {

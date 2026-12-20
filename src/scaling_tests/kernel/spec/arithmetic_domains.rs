@@ -1,14 +1,16 @@
+use crate::kernel::test_terms as roots;
 // `defined(...)` keeps C's nonzero divisor; a specification quotient owes none.
+use crate::kernel::test_terms::{
+    int32_literal, int32_literal_value, int32_var, root_condition, uint32_literal,
+};
 fn division_paths(context: &PureFactContext) -> Vec<ExpressionPath> {
     apply_spec_arithmetic_with(
         crate::kernel::MachineBinaryOp::Divide,
         SpecDivision::CDefined,
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::uint32_constant(7),
-        )),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::var(Variable(690_000)),
-        )),
+        crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(7)),
+        crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(Variable(
+            690_000,
+        ))),
         ExecutionFacts::default(),
         Vec::new(),
         context,
@@ -24,9 +26,9 @@ fn value_path(paths: Vec<ExpressionPath>) -> Option<ExpressionPath> {
 
 #[test]
 fn impossible_arithmetic_keeps_its_term_without_scanning_the_parent() {
-    let zero = StoredConditionTerm::uint32_equal(
-        OldMachineTerm::var(Variable(690_000)),
-        OldMachineTerm::uint32_constant(0),
+    let zero = crate::kernel::test_terms::root_condition::uint32_equal(
+        crate::kernel::test_terms::int32_var(Variable(690_000)),
+        crate::kernel::test_terms::uint32_literal(0),
     );
     let mut samples = Vec::new();
     for size in [32u64, 128, 512] {
@@ -37,9 +39,9 @@ fn impossible_arithmetic_keeps_its_term_without_scanning_the_parent() {
         let mut base = PureFactContext::new();
         for index in 0..size {
             base = base.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(691_000 + index)),
-                    OldMachineTerm::constant(1000),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(691_000 + index)),
+                    crate::kernel::test_terms::int32_literal(1000),
                 ),
                 true,
             );
@@ -85,9 +87,9 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
         let mut context = PureFactContext::new();
         for i in 0..unrelated {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(695_000 + i)),
-                    1000u32.into(),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(695_000 + i)),
+                    crate::kernel::test_terms::int32_literal(1000),
                 ),
                 true,
             );
@@ -140,31 +142,35 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
 fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
     fn sample(claims: u64, related: u64, unrelated: u64) -> usize {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(696_000));
+        let variable = roots::int32_var(Variable(696_000));
         let mut context = PureFactContext::new();
         for i in 0..related {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(variable.clone(), (1000 + i as u32).into()),
+                roots::conditions::signed_less_than(
+                    variable.clone(),
+                    roots::int32_literal(1000 + i as u32),
+                ),
                 true,
             );
         }
         for i in 0..unrelated {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(697_000 + i)),
-                    1000u32.into(),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(697_000 + i)),
+                    crate::kernel::test_terms::int32_literal(1000),
                 ),
                 true,
             );
         }
-        let overflow = StoredConditionTerm::signed_add_overflows(variable.clone(), 1u32.into());
+        let overflow =
+            roots::conditions::signed_add_overflows(variable.clone(), roots::int32_literal(1));
         context = context.assume_condition_field(overflow.clone(), false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..claims {
                 let paths = apply_spec_arithmetic(
                     crate::kernel::MachineBinaryOp::Add,
-                    int32(variable.clone()),
-                    int32(1u32),
+                    roots::int32_value(variable.clone()),
+                    roots::int32_literal_value(1),
                     ExecutionFacts::default(),
                     Vec::new(),
                     &context,
@@ -184,20 +190,20 @@ fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
                 assert_eq!(paths.len(), 1);
                 assert_eq!(
                     paths[0].outcome,
-                    ExpressionOutcome::Value(int32(OldMachineTerm::add(
+                    ExpressionOutcome::Value(roots::int32_value(roots::int32_add(
                         variable.clone(),
-                        1u32.into()
-                    ),))
+                        roots::int32_literal(1)
+                    )))
                 );
                 assert!(paths[0].facts.is_empty());
                 assert_eq!(paths[0].obligations.len(), 1);
                 assert_eq!(
                     paths[0].obligations[0].proposition(),
-                    &Proposition::signed_arithmetic_domain(
+                    &Proposition::signed_arithmetic_domain_views(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::MachineBinaryOp::Add,
-                        &variable,
-                        &OldMachineTerm::constant(1),
+                        (&variable).into(),
+                        (&crate::kernel::test_terms::int32_literal(1)).into(),
                     )
                 );
             }
@@ -214,18 +220,15 @@ fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
 
 #[test]
 fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
-    let count = OldMachineTerm::var(Variable(696_000));
-    let invalid = StoredConditionTerm::uint64_greater_equal(
-        count.clone(),
-        OldMachineTerm::uint64_constant(32),
-    );
+    let count = roots::uint64_var(Variable(696_000));
+    let invalid = roots::conditions::uint64_greater_equal(count.clone(), roots::uint64_literal(32));
     let lower = |context: &PureFactContext| {
         apply_spec_arithmetic(
             crate::kernel::MachineBinaryOp::ShiftRight,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(696_001)),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                Variable(696_001),
             )),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count.clone())),
+            roots::uint64_value(count.clone()),
             ExecutionFacts::default(),
             Vec::new(),
             context,
@@ -240,9 +243,9 @@ fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
         let mut base = PureFactContext::new();
         for i in 0..size {
             base = base.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(697_000 + i)),
-                    OldMachineTerm::constant(1000),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(697_000 + i)),
+                    crate::kernel::test_terms::int32_literal(1000),
                 ),
                 true,
             );
@@ -275,14 +278,12 @@ fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
 
 #[test]
 fn wide_logical_product_keeps_operands_when_equalities_grow() {
-    let operand = OldMachineTerm::var(Variable(698_000));
+    let operand = roots::int64_var(Variable(698_000));
     let lower = |context: &PureFactContext| {
         apply_spec_arithmetic(
             crate::kernel::MachineBinaryOp::Multiply,
             crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(698_001)),
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-                operand.clone(),
-            )),
+            roots::int64_value(operand.clone()),
             ExecutionFacts::default(),
             Vec::new(),
             context,
@@ -297,15 +298,15 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
         let mut context = PureFactContext::new();
         for i in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int64_equal(
-                    OldMachineTerm::var(Variable(699_000 + i)),
-                    OldMachineTerm::int64_constant(i as i64),
+                roots::conditions::int64_equal(
+                    roots::int64_var(Variable(699_000 + i)),
+                    roots::int64_literal(i as i64),
                 ),
                 true,
             );
         }
         context = context.assume_condition_field(
-            StoredConditionTerm::int64_equal(operand.clone(), OldMachineTerm::int64_constant(0)),
+            roots::conditions::int64_equal(operand.clone(), roots::int64_literal(0)),
             true,
         );
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| lower(&context));
@@ -329,31 +330,31 @@ fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
         let mut costs = Vec::new();
         for size in [0, 1, 2, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
-            let value = OldMachineTerm::var(Variable(780_000 + size * 4));
+            let value = roots::int32_var(Variable(780_000 + size * 4));
             let mut context = PureFactContext::new();
             for i in 0..size {
                 context = context.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
+                    roots::conditions::int32_equal(
                         value.clone(),
-                        OldMachineTerm::var(Variable(790_000 + i)),
+                        roots::int32_var(Variable(790_000 + i)),
                     ),
                     true,
                 );
             }
             if established {
                 context = context.assume_condition_field(
-                    StoredConditionTerm::signed_less_than(
+                    roots::conditions::signed_less_than(
                         value.clone(),
-                        OldMachineTerm::constant(i32::MAX as u32),
+                        roots::int32_literal(i32::MAX as u32),
                     ),
                     true,
                 );
             }
-            let domain = Proposition::signed_arithmetic_domain(
+            let domain = Proposition::signed_arithmetic_domain_views(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
-                &value,
-                &OldMachineTerm::constant(1),
+                (&value).into(),
+                (&crate::kernel::test_terms::int32_literal(1)).into(),
             );
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
                 context.settles_exactly(&domain)
@@ -381,9 +382,9 @@ fn an_unrestricted_integer_observation_owes_no_domain_over_ambient_facts() {
         let mut context = PureFactContext::new();
         for i in 0..unrelated {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(698_100 + i)),
-                    1000u32.into(),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(698_100 + i)),
+                    crate::kernel::test_terms::int32_literal(1000),
                 ),
                 true,
             );

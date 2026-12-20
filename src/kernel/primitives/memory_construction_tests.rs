@@ -34,7 +34,7 @@ fn memory_constructions_cover_non_transition_producers() {
         .with_block("local:construction", 16)
         .store(
             pointer.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7.into())),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
     let projected = crate::kernel::memory_history::canonical_program_memory_for_pointer_load(
         &memory,
@@ -57,7 +57,7 @@ fn memory_constructions_cover_non_transition_producers() {
         memory.clone().store_union(
             pointer.clone(),
             ProgramType::Int32,
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(8.into())),
+            crate::kernel::test_terms::int32_literal_value(8),
         ),
         crate::kernel::reasoning::substitute_pointer_variable_in_memory(
             &memory,

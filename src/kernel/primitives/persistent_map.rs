@@ -347,6 +347,20 @@ impl<K, V> Hash for HashedOrdMap<K, V> {
     }
 }
 
+// The caller has already checked that both collections have the same length.
+fn equal_entries<T: PartialEq>(
+    left: impl Iterator<Item = T>,
+    right: impl Iterator<Item = T>,
+) -> bool {
+    let mut compared = 0;
+    let equal = left.zip(right).all(|(a, b)| {
+        compared += 1;
+        a == b
+    });
+    crate::instrumentation::record_deterministic_work(compared);
+    equal
+}
+
 impl<K: Ord, V: PartialEq> PartialEq for HashedOrdMap<K, V> {
     /// O(1) when the maps share a root or differ in cached hash or length;
     /// otherwise elementwise, charging one work unit per entry compared.
@@ -357,17 +371,7 @@ impl<K: Ord, V: PartialEq> PartialEq for HashedOrdMap<K, V> {
         if self.hash != other.hash || self.map.len() != other.map.len() {
             return false;
         }
-        let mut compared = 0usize;
-        let mut equal = true;
-        for (left, right) in self.map.iter().zip(other.map.iter()) {
-            compared += 1;
-            if left != right {
-                equal = false;
-                break;
-            }
-        }
-        crate::instrumentation::record_deterministic_work(compared);
-        equal
+        equal_entries(self.map.iter(), other.map.iter())
     }
 }
 
@@ -610,17 +614,7 @@ impl<K: Ord> PartialEq for HashedOrdSet<K> {
         if self.hash != other.hash || self.set.len() != other.set.len() {
             return false;
         }
-        let mut compared = 0usize;
-        let mut equal = true;
-        for (left, right) in self.set.iter().zip(other.set.iter()) {
-            compared += 1;
-            if left != right {
-                equal = false;
-                break;
-            }
-        }
-        crate::instrumentation::record_deterministic_work(compared);
-        equal
+        equal_entries(self.set.iter(), other.set.iter())
     }
 }
 

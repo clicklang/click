@@ -24,9 +24,7 @@ fn retained_execution_handoffs_do_not_walk_the_value_dag() {
                 unreachable!()
             };
             assert_eq!(value.program_type(), ProgramType::UInt32);
-            let (_, MachineOperandView::Shared(selected)) = value.machine().unwrap() else {
-                panic!("shared operand")
-            };
+            let (_, selected) = value.machine().unwrap();
             assert_eq!(selected, &root);
             value
         });
@@ -107,7 +105,7 @@ fn pointer_branch_handoffs_retain_selected_dags_without_export() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32.ptr()),
                     "selected".into(),
                     vec![argument],
@@ -168,7 +166,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32.ptr()),
                     "local_source".into(),
                     vec![argument],
@@ -203,10 +201,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
             assert!(work < 4096, "size={size} unrelated={unrelated} work={work}");
             samples.push(work);
         }
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
     }
 }
 
@@ -236,7 +231,7 @@ fn retained_pointer_cells_do_not_export_prepared_dags_or_scan_sibling_cells() {
                 ProgramType::Int32.ptr(),
             );
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32.ptr()),
                     "stored".into(),
                     vec![argument],
@@ -575,11 +570,11 @@ fn algebraic_storage_keys_keep_growing_dags_shared_and_session_scoped() {
         let native = KernelMatch::test_scrutinee(vec![]);
         let mut root = KernelTermImport::default().algebraic(&native);
         for _ in 0..size {
-            root = KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Shared".into(),
-                fields: vec![root.clone(), root],
-            }
+            root = KernelConstructor::fixture(
+                native.algebraic_type.clone(),
+                "Shared".into(),
+                vec![root.clone(), root],
+            )
             .into_term();
         }
         let mut cold = Vec::new();
@@ -631,23 +626,23 @@ fn algebraic_storage_comparison_is_constant_for_equal_dags() {
             )
         };
         let mut roots = [pointer(998740), pointer(998740), pointer(998741)].map(|pointer| {
-            KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Pointer".into(),
-                fields: vec![
+            KernelConstructor::fixture(
+                native.algebraic_type.clone(),
+                "Pointer".into(),
+                vec![
                     ExecutionValue::retain_formed_pointer(ProgramValue::Pointer(pointer))
                         .common_operand(),
                 ],
-            }
+            )
             .into_term()
         });
         for _ in 0..size {
             roots = roots.map(|root| {
-                KernelConstructor {
-                    algebraic_type: native.algebraic_type.clone(),
-                    variant: "Shared".into(),
-                    fields: vec![root.clone(), root],
-                }
+                KernelConstructor::fixture(
+                    native.algebraic_type.clone(),
+                    "Shared".into(),
+                    vec![root.clone(), root],
+                )
                 .into_term()
             });
         }
@@ -690,11 +685,11 @@ fn algebraic_storage_keys_from_an_earlier_epoch_compare_structurally() {
     let native = KernelMatch::test_scrutinee(vec![]);
     let mut root = KernelTermImport::default().algebraic(&native);
     for _ in 0..16 {
-        root = KernelConstructor {
-            algebraic_type: native.algebraic_type.clone(),
-            variant: "Shared".into(),
-            fields: vec![root.clone(), root],
-        }
+        root = KernelConstructor::fixture(
+            native.algebraic_type.clone(),
+            "Shared".into(),
+            vec![root.clone(), root],
+        )
         .into_term();
     }
     let earlier = {
@@ -728,11 +723,11 @@ fn algebraic_storage_rekey_looks_up_unchanged_fields() {
             .common_operand()
         };
         let leaf = |variable| {
-            KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Pointer".into(),
-                fields: vec![pointer(variable)],
-            }
+            KernelConstructor::fixture(
+                native.algebraic_type.clone(),
+                "Pointer".into(),
+                vec![pointer(variable)],
+            )
             .into_term()
         };
         let fields = (0..width)
@@ -741,12 +736,8 @@ fn algebraic_storage_rekey_looks_up_unchanged_fields() {
         let wide = |child| {
             let mut fields = fields.clone();
             fields.push(child);
-            KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Shared".into(),
-                fields,
-            }
-            .into_term()
+            KernelConstructor::fixture(native.algebraic_type.clone(), "Shared".into(), fields)
+                .into_term()
         };
         let key = |root| {
             StoredExecutionValue::from(ExecutionValue::Shared(root))
@@ -832,16 +823,25 @@ fn call_key_checks_compare_algebraic_arguments_without_reimport() {
                 },
             };
         }
-        let word = OldMachineTerm::ClickFunctionApplication {
-            name: "probe".into(),
-            arguments: vec![PureFunctionArgument::algebraic(written)],
-            declared: crate::kernel::DeclaredResultType::int32(),
+        let args = [PureFunctionArgument::algebraic(written)];
+        let call =
+            crate::kernel::SharedPureApplication::intern_fixture("probe".into(), args.to_vec());
+        let key = ScalarStorageKey::captured_call(&call);
+        let matches = |name: &str, args: &[PureFunctionArgument]| {
+            key.matches_call(
+                name,
+                args.iter()
+                    .map(crate::kernel::primitives::ApplicationArgumentView::Descriptor),
+            )
         };
-        let key = ScalarStorageKey::native(&word);
         let (matched, again) = crate::instrumentation::measure_deterministic_work(|| {
-            (0..32).all(|_| key.matches_native(&word.clone()))
+            (0..32).all(|_| matches("probe", &args.clone()))
         });
-        assert!(matched, "size {size}: the written call matches its own key");
+        assert!(matched, "size {size}: the call matches its own key");
+        assert!(!matches("other", &args));
+        assert!(!matches("probe", &[]));
+        assert!(!matches("probe", &[PureFunctionArgument::algebraic(leaf)]));
+        assert!(!call.has_native_call_output());
         assert_eq!(
             *repeated.get_or_insert(again),
             again,
@@ -904,66 +904,6 @@ fn pointer_storage_keys_keep_growing_offsets_shared_and_session_scoped() {
             assert!(cold[0] <= previous * 5, "{previous} -> {}", cold[0]);
         }
         previous = Some(cold[0]);
-    }
-}
-
-#[test]
-fn pointer_storage_comparison_visits_shared_offset_pairs_once() {
-    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-    use crate::kernel::{KernelAddressOffset, SharedAddress};
-    use std::hash::Hash;
-    let mut previous = None;
-    for size in [16, 64, 256] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let natives = [CScalarClass::Int, CScalarClass::Char].map(|class| {
-            AddressOffset::scaled_int64_node(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(Variable(998765))),
-                    crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                ),
-                1,
-                true,
-            )
-        });
-        assert_eq!(natives[0], natives[1]);
-        let mut offsets = natives.each_ref().map(|native| native.shared().clone());
-        assert_ne!(offsets[0], offsets[1]);
-        for _ in 0..size {
-            offsets = offsets.map(|offset| {
-                KernelAddressOffset::Add([offset.clone(), offset])
-                    .into_shared()
-                    .unwrap()
-            });
-        }
-        let value = Pointer::new(
-            Address::symbolic(Variable(998766)),
-            ProgramType::Int32.ptr(),
-        )
-        .into_shared();
-        let values = offsets.map(|offset| {
-            let mut payload = value.node().clone();
-            payload.address = SharedAddress::new(payload.address.block(), offset);
-            payload.provenance = payload.address.clone();
-            StoredExecutionValue::from(ExecutionValue::Shared(KernelTerm::shared_pointer_value(
-                SharedPointer::new(payload),
-            )))
-        });
-        let exports = KernelTermExport::machine_export_count();
-        for value in &values {
-            value.hash(&mut std::collections::hash_map::DefaultHasher::new());
-        }
-        let (order, work) =
-            crate::instrumentation::measure_deterministic_work(|| values[0].cmp(&values[1]));
-        assert!(order.is_eq());
-        assert!(work > 0);
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-        for value in &values {
-            assert!(!value.shared().unwrap().has_cached_native_argument());
-        }
-        if let Some(previous) = previous {
-            assert!(work <= previous * 5, "{previous} -> {work}");
-        }
-        previous = Some(work);
     }
 }
 
@@ -1094,7 +1034,7 @@ fn numeric_cells_retain_and_hash_shared_word_syntax() {
 }
 
 #[test]
-fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
+fn retained_complement_in_a_sum_preserves_its_shared_operands() {
     use std::hash::Hash;
 
     for depth in [16, 64, 256] {
@@ -1112,28 +1052,42 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         let root =
             KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, operand.clone());
         let exports = KernelTermExport::machine_export_count();
-        let (unary, export_work) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelTermExport::machine(&root).unwrap()
+        // Retaining the complement costs one lookup even for a deep, shared operand.
+        let (unary, retain_work) = crate::instrumentation::measure_deterministic_work(|| {
+            SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap()
         });
-        assert_eq!(export_work, 1);
-        assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
-        let sum = OldMachineTerm::written_binary(
-            ty,
-            MachineBinaryOp::Add,
-            unary,
-            OldMachineTerm::constant(1),
-        );
+        assert_eq!(retain_work, 1);
+        assert_eq!(unary.producer(), &root);
+        assert!(!unary.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let operands = [
+            unary.producer().clone(),
+            crate::kernel::test_terms::int32_literal(1),
+        ]
+        .map(crate::kernel::primitives::StoredBinaryOperand::new);
         let (stored, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let stored = KernelTerm::owned_written_machine_operand(ty, sum);
+            let stored =
+                KernelTerm::from_stored_binary(ty, ty, MachineBinaryOp::Add, operands.each_ref());
             stored
                 .scalar_storage_key()
                 .hash(&mut std::collections::hash_map::DefaultHasher::new());
             stored
         });
         assert!(work <= 10 * depth + 64, "depth={depth}, work={work}");
+        let KernelTermNode::MachineBinary {
+            operator: MachineBinaryOp::Add,
+            arguments: [left, right],
+            ..
+        } = stored.node()
+        else {
+            panic!("retained sum")
+        };
+        assert_eq!(left, &root);
+        assert_eq!(right, &crate::kernel::test_terms::int32_literal(1));
         assert!(!stored.has_cached_native_argument());
         assert!(!operand.has_cached_native_argument());
-        assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
+        assert!(!unary.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -1177,23 +1131,25 @@ fn written_comparison_import_visits_shared_arithmetic_once_per_carrier() {
                 [root.clone(), root],
             );
         }
-        let written = KernelTermExport::machine(&root).unwrap();
-        let zero = OldMachineTerm::literal_word(format, 0);
+        let zero = KernelTerm::machine_word(format, 0);
         let exports = KernelTermExport::machine_export_count();
         let (condition, work) = crate::instrumentation::measure_deterministic_work(|| {
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
-                [&written, &zero],
+                [
+                    crate::kernel::MachineOperandView::Shared(&root),
+                    crate::kernel::MachineOperandView::Shared(&zero),
+                ],
             )
         });
         assert_eq!(condition.root().unwrap().children()[0], root);
         assert!(work <= 12 * depth + 32, "depth={depth}, work={work}");
         assert_eq!(
-            crate::kernel::SharedMachineIntegerTerm::read_free_arithmetic_depth(&written),
+            crate::kernel::SharedMachineIntegerTerm::read_free_root_depth(&root),
             Some(depth + 1),
         );
-        assert!(root.matches_native_arithmetic(&written));
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

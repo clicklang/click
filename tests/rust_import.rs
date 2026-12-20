@@ -4602,6 +4602,553 @@ fn charon_slice_returns_are_one_slice() {
     }
 }
 
+#[test]
+fn charon_str_ranges_check_bounds_and_utf8_boundaries() {
+    let sidecar = include_str!("fixtures/rust-verification/str-ranges/ranges.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-ranges");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: eight string slicing contract mutations"]
+fn charon_str_ranges_reject_invalid_cuts() {
+    let sidecar = include_str!("fixtures/rust-verification/str-ranges/ranges.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-ranges");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    for (function, before, after) in [
+        (
+            "split",
+            "utf8::boundary(s.as_ptr(), s.len(), n)",
+            "n <= s.len()",
+        ),
+        ("middle", "i <= j", "j < i"),
+        (
+            "middle",
+            "utf8::boundary(s.as_ptr(), s.len(), j)",
+            "j <= s.len()",
+        ),
+        (
+            "left",
+            "utf8::boundary(s.as_ptr(), s.len(), i)",
+            "s.len() < i",
+        ),
+        (
+            "right",
+            "utf8::boundary(s.as_ptr(), s.len(), i)",
+            "i <= s.len()",
+        ),
+        (
+            "after",
+            "offset < s.len()",
+            "offset == 18446744073709551615u64",
+        ),
+        ("inclusive", "j < s.len()", "j == 18446744073709551615u64"),
+        (
+            "through",
+            "utf8::boundary(s.as_ptr(), s.len(), i + 1u64)",
+            "i < s.len()",
+        ),
+    ] {
+        let head = format!("fn ranges::{function}");
+        let start = sidecar.find(&head).unwrap();
+        let invalid = format!(
+            "{}{}",
+            &sidecar[..start],
+            sidecar[start..].replacen(before, after, 1)
+        );
+        assert_ne!(invalid, sidecar);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("a possible string slicing panic must fail verification");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay an inclusive string index"]
+fn charon_str_ranges_expand_inclusive_length_check() {
+    let sidecar = include_str!("fixtures/rust-verification/str-ranges/ranges.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-ranges");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    let site = "requires utf8::boundary(s.as_ptr(), s.len(), i + 1u64);\n    ‸ensures";
+    let claim = claims::claim_prepared(sidecar, &prepared, site);
+    let expanded =
+        click::surface::expand_program_prepared_claim_source_by_label(sidecar, &prepared, &claim)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(!expanded.contains(" as Str"), "{expanded}");
+    let claim = claims::claim_prepared(&expanded, &prepared, site);
+    click::surface::without_implicit_solve_for_claim(&claim, || {
+        ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+            .map(|_| ())
+            .map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
+fn charon_str_ranges_refuse_advanced_inclusive_index() {
+    let p =
+        Project::new("pub fn cut(s: &str) -> &str { let mut r = 0..=0; let _ = r.next(); &s[r] }");
+    let error = p.refresh().unwrap_err();
+    assert!(
+        error.contains("possibly exhausted inclusive range"),
+        "{error}"
+    );
+}
+
+#[test]
+fn charon_str_ranges_reject_cut_inside_literal() {
+    let p = Project::new(r#"pub fn cut() -> &'static str { let s = "é"; &s[..1] }"#);
+    let sidecar = r#"verifying "borrow.rs";
+fn cut() -> &str { ensures result.len() == 1u64; }"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let error = verify_rust_proof_after(sidecar, &prepared, "fn cut").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: byte classification and refusal checks"]
+fn charon_byte_ascii_digit() {
+    check_byte_classifier(
+        "pub fn digit(b: u8) -> bool { b.is_ascii_digit() }
+         pub fn first(data: &[u8]) -> bool { data[0].is_ascii_digit() }",
+        r#"import click::bytes;
+verifying "borrow.rs";
+
+fn digit(b: u8) -> bool {
+    ensures result implies bytes::ascii_digit(b);
+    ensures not result implies not bytes::ascii_digit(b);
+}
+
+fn first(data: &[u8]) -> bool {
+    requires 0u64 < data.len();
+    views data[0..data.len()];
+    ensures result implies bytes::ascii_digit(data[0]);
+    ensures not result implies not bytes::ascii_digit(data[0]);
+}"#,
+        "digit",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.6s for byte classification and refusal checks"]
+fn charon_byte_ascii_whitespace() {
+    check_byte_classifier(
+        "pub fn space(b: u8) -> bool { b.is_ascii_whitespace() }
+         pub fn first(data: &[u8]) -> bool { data[0].is_ascii_whitespace() }",
+        r#"import click::bytes;
+verifying "borrow.rs";
+
+fn space(b: u8) -> bool {
+    ensures result implies bytes::ascii_whitespace(b);
+    ensures not result implies not bytes::ascii_whitespace(b);
+}
+
+fn first(data: &[u8]) -> bool {
+    requires 0u64 < data.len();
+    views data[0..data.len()];
+    ensures result implies bytes::ascii_whitespace(data[0]);
+    ensures not result implies not bytes::ascii_whitespace(data[0]);
+}"#,
+        "space",
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_byte_classifier(source: &str, sidecar: &str, classifier: &str) {
+    let p = Project::new(source);
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (name, wrong) in [
+        (
+            classifier,
+            sidecar.replacen("result implies", "result implies not", 1),
+        ),
+        (
+            "first",
+            sidecar.replace("    requires 0u64 < data.len();", ""),
+        ),
+        (
+            "first",
+            sidecar.replace("views data[0..data.len()]", "views data[0..0u64]"),
+        ),
+    ] {
+        assert_ne!(wrong, sidecar);
+        let error = verify_rust_function(&wrong, &prepared, name).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: capture string patterns and reject the inverted comparison"]
+fn charon_str_starts_with() {
+    let chars = Project::new("pub fn ch(s: &str) -> bool { s.starts_with('x') }");
+    let error = chars.refresh().unwrap_err();
+    assert!(error.contains("requires a shared &str pattern"), "{error}");
+
+    check_str_pattern(
+        r#"pub fn check(s: &str, p: &str) -> bool { s.starts_with(p) }
+         pub fn empty(s: &str) -> bool { let p = ""; s.starts_with(p) }
+         pub fn unicode() -> bool { let s = "éxyz"; let p = "é"; s.starts_with(p) }"#,
+        r#"import click::bytes;
+verifying "borrow.rs";
+
+fn check(s: &str, p: &str) -> bool {
+    ensures result implies click::rust::str::starts_with(s, p);
+    ensures not result implies not click::rust::str::starts_with(s, p);
+    ensures result implies p.len() <= s.len();
+}
+
+fn empty(s: &str) -> bool {
+    ensures result;
+} by {
+    step_until(statement(1).call(str::starts_with, 0).entry);
+    step();
+    have bytes::starts_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64) by {
+        reveal(bytes::starts_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64));
+        reveal(bytes::equal(s.as_ptr(), 0u64, p.as_ptr(), 0u64, 0u64));
+        close();
+    }
+}
+fn unicode() -> bool {
+    ensures result;
+} by {
+    step_until(statement(2).call(str::starts_with, 0).entry);
+    step();
+    have bytes::starts_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64) by {
+        reveal(bytes::starts_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64));
+        reveal(bytes::equal(s.as_ptr(), 0u64, p.as_ptr(), 0u64, 2u64));
+        close();
+    }
+}"#,
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: capture suffix patterns and reject the inverted comparison"]
+fn charon_str_ends_with() {
+    check_str_pattern(
+        r#"pub fn check(s: &str, p: &str) -> bool { s.ends_with(p) }
+         pub fn empty(s: &str) -> bool { let p = ""; s.ends_with(p) }
+         pub fn unicode() -> bool { let s = "xyzé"; let p = "é"; s.ends_with(p) }"#,
+        r#"import click::bytes;
+verifying "borrow.rs";
+
+fn check(s: &str, p: &str) -> bool {
+    ensures result implies click::rust::str::ends_with(s, p);
+    ensures not result implies not click::rust::str::ends_with(s, p);
+    ensures result implies p.len() <= s.len();
+}
+
+fn empty(s: &str) -> bool {
+    ensures result;
+} by {
+    step_until(statement(1).call(str::ends_with, 0).entry);
+    step();
+    have bytes::ends_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64) by {
+        reveal(bytes::ends_with(s.as_ptr(), s.len(), p.as_ptr(), 0u64));
+        reveal(bytes::equal(s.as_ptr(), s.len() - 0u64, p.as_ptr(), 0u64, 0u64));
+        close();
+    }
+}
+fn unicode() -> bool {
+    ensures result;
+} by {
+    step_until(statement(2).call(str::ends_with, 0).entry);
+    step();
+    have bytes::ends_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64) by {
+        reveal(bytes::ends_with(s.as_ptr(), 5u64, p.as_ptr(), 2u64));
+        reveal(bytes::equal(s.as_ptr(), 5u64 - 2u64, p.as_ptr(), 0u64, 2u64));
+        close();
+    }
+}"#,
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_str_pattern(source: &str, sidecar: &str) {
+    let p = Project::new(source);
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replacen("result implies", "result implies not", 1);
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "check").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify integer parsing and reject unsupported parse targets"]
+fn charon_str_parse_u32() {
+    let other = Project::new(
+        "pub fn wide(s: &str) -> Result<u64, std::num::ParseIntError> { s.parse::<u64>() }",
+    );
+    let error = other.refresh().unwrap_err();
+    assert!(
+        error.contains("str::parse requires core FromStr for u32"),
+        "{error}"
+    );
+
+    let p = Project::new(
+        r#"pub fn number(s: &str) -> Result<u32, std::num::ParseIntError> { s.parse::<u32>() }
+pub fn fallback(s: &str) -> u32 { match s.parse::<u32>() { Ok(n) => n, Err(_) => 7 } }"#,
+    );
+    let sidecar = r#"import click::rust::str;
+verifying "borrow.rs";
+fn number(s: &str) -> Result<u32, ParseIntError> {
+    ensures str::valid_u32(s) implies (match result { Result::Ok(n) => true, Result::Err(e) => false });
+    ensures str::valid_u32(s) implies (match result { Result::Ok(n) => to_integer(n), Result::Err(e) => 0 }) == str::u32_value(s);
+    ensures not str::valid_u32(s) implies (match result { Result::Ok(n) => false, Result::Err(e) => true });
+}
+fn fallback(s: &str) -> u32 {
+    ensures str::valid_u32(s) implies to_integer(result) == str::u32_value(s);
+    ensures not str::valid_u32(s) implies result == 7u32;
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replace("result == 7u32", "result == 8u32");
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "fallback").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify the exact borrowed remainder of strip_prefix"]
+fn charon_str_strip_prefix() {
+    let p = Project::new(
+        r#"pub fn strip<'a>(s: &'a str, p: &str) -> Option<&'a str> { s.strip_prefix(p) }
+pub fn rest_len(s: &str, p: &str) -> usize {
+    match s.strip_prefix(p) {
+        Some(rest) => rest.len(),
+        None => 0,
+    }
+}
+pub fn wrap(s: &str) -> Option<&str> { Some(s) }
+pub fn empty() -> Option<&'static str> { Some("") }"#,
+    );
+    let sidecar = r#"import click::rust::str;
+import click::rust::slice;
+verifying "borrow.rs";
+
+fn strip(s: &str, p: &str) -> Option<&str> {
+    ensures result == Option<&str>::None implies not str::starts_with(s, p);
+    ensures result != Option<&str>::None implies str::starts_with(s, p);
+    ensures p.len() <= s.len() and result != Option<&str>::None implies result == Option<&str>::Some(str::from_utf8_unchecked(slice::subslice(str::as_bytes(s), p.len(), s.len())));
+}
+
+fn rest_len(s: &str, p: &str) -> usize {
+    ensures p.len() <= s.len() and str::starts_with(s, p) implies result == s.len() - p.len();
+    ensures not str::starts_with(s, p) implies result == 0u64;
+}
+fn wrap(s: &str) -> Option<&str> { ensures result == Option<&str>::Some(s); }
+fn empty() -> Option<&str> { ensures result != Option<&str>::None; }"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replacen("p.len(), s.len()", "0u64, s.len()", 1);
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "strip").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: capture trim_ascii and reject a length-preserving contract"]
+fn charon_str_trim_ascii() {
+    let p = Project::new(
+        "pub fn trim(s: &str) -> &str { s.trim_ascii() }
+         pub fn size(s: &str) -> usize { s.trim_ascii().len() }",
+    );
+    let sidecar = r#"import click::rust::str;
+import click::utf8;
+verifying "borrow.rs";
+
+fn trim(s: &str) -> &str {
+    ensures str::trimmed_ascii(s, result);
+    ensures result.len() <= s.len();
+    ensures utf8::valid(s.as_ptr(), s.len());
+}
+
+fn size(s: &str) -> usize {
+    ensures result <= s.len();
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replace("result <= s.len()", "result == s.len()");
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "size").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+fn charon_str_ascii_uses_declared_interface() {
+    let p = Project::new("pub fn ascii(s: &str) -> bool { s.is_ascii() }");
+    let sidecar = r#"import click::utf8;
+verifying "borrow.rs";
+
+fn ascii(s: &str) -> bool {
+    ensures result implies utf8::ascii(s.as_ptr(), s.len());
+    ensures not result implies not utf8::ascii(s.as_ptr(), s.len());
+}"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replacen("result implies", "result implies not", 1);
+    let error = verify_rust_function(&wrong, &prepared, "ascii").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+fn charon_str_boundaries_use_utf8_byte_offsets() {
+    let sidecar = include_str!("fixtures/rust-verification/str-boundary/checks.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-boundary");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (function, expected, wrong) in [
+        ("interior", "ensures not result;", "ensures result;"),
+        ("end", "ensures result;", "ensures not result;"),
+        ("past", "ensures not result;", "ensures result;"),
+    ] {
+        let head = format!("fn checks::{function}");
+        let start = sidecar.find(&head).unwrap();
+        let invalid = format!(
+            "{}{}",
+            &sidecar[..start],
+            sidecar[start..].replacen(expected, wrong, 1)
+        );
+        assert_ne!(invalid, sidecar);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("the opposite boundary result must fail");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn charon_str_comparisons_use_contents_without_implying_identity() {
+    let sidecar = include_str!("fixtures/rust-verification/str-equality/eq.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-equality");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (function, before, after) in [
+        (
+            "same",
+            "ensures result implies click::rust::str::equal(a, b)",
+            "ensures result implies a == b",
+        ),
+        (
+            "different",
+            "ensures result implies not click::rust::str::equal(a, b)",
+            "ensures result implies click::rust::str::equal(a, b)",
+        ),
+    ] {
+        assert!(sidecar.contains(before));
+        let invalid = sidecar.replacen(before, after, 1);
+        let error = verify_rust_proof_after(&invalid, &prepared, &format!("fn eq::{function}"))
+            .expect_err("a string comparison only states content equality or inequality");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn charon_str_literals_use_exact_utf8_storage() {
+    let sidecar = include_str!("fixtures/rust-verification/str-literals/literals.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-literals");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (function, before, after) in [
+        ("text", "[4] == 33u8", "[5] == 0u8"),
+        ("size", "result == 5u64", "result == 4u64"),
+        ("byte", "result == 169u8", "result == 0u8"),
+        ("empty", "result.len() == 0u64", "result.len() == 1u64"),
+    ] {
+        assert!(sidecar.contains(before));
+        let invalid = sidecar.replacen(before, after, 1);
+        let error =
+            verify_rust_proof_after(&invalid, &prepared, &format!("fn literals::{function}"))
+                .expect_err("a literal has exactly its UTF-8 bytes");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
 const STR_BYTES_SIDECAR: &str = include_str!("fixtures/rust-verification/str-bytes/bytes.click");
 
 // `s.as_bytes()` calls the library's `str::as_bytes`, whose contract gives
@@ -5837,6 +6384,8 @@ fn rust_split_at_metadata_and_reads_verify() {
         click::surface::expand_program_prepared_claim_source_by_label(&sidecar, &prepared, claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(!expanded.contains("__rust_checked_"), "{expanded}");
+    // Expansion can insert imports above the selected proof.
+    let claim = &claims::claim_prepared(&expanded, &prepared, "ensures result == bytes[mid]");
     click::surface::without_implicit_solve_for_claim(claim, || {
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .map(|_| ())
@@ -7817,6 +8366,9 @@ fn rust_chunks_exact_remainder_metadata_and_bytes() {
         requires size != 0u64;
         ensures result == bytes.len() % size;
     } by {
+        have bytes.len() % size <= bytes.len();
+        apply(click::integer::uint64_subtract_to_integer(bytes.len(), bytes.len() % size));
+        have to_integer(bytes.len() - bytes.len() % size) <= to_integer(bytes.len());
         step_until(function.exit);
         close();
     }
@@ -7859,6 +8411,9 @@ fn chunks_exact_is_proved_from_its_fields() {
         requires size != 0u64;
         ensures result == bytes.len() % size;
     } by {
+        have bytes.len() % size <= bytes.len();
+        apply(click::integer::uint64_subtract_to_integer(bytes.len(), bytes.len() % size));
+        have to_integer(bytes.len() - bytes.len() % size) <= to_integer(bytes.len());
         step_until(function.exit);
         close();
     }
@@ -8256,7 +8811,20 @@ fn rust_u16_arithmetic_checks_its_own_width() {
         fn add(x: u16) -> u16 { requires x <= 65534; ensures result as u32 == x as u32 + 1u32; }
         fn sub(x: u16) -> u16 { requires 1 <= x; ensures result as u32 == x as u32 - 1u32; }
         fn mul(x: u16) -> u16 { requires x <= 21845; ensures result as u32 == x as u32 * 3u32; } by { have 0 <= (x as i32) * 3 by { deduce(0 <= x, x <= 21845); } have (x as i32) * 3 <= 65535 by { deduce(0 <= x, x <= 21845); } step_until(function.exit); close(); }
-        fn div(x: u16, d: u16) -> u16 { requires 0 < d; ensures result as u32 == x as u32 / d as u32; }
+        fn div(x: u16, d: u16) -> u16 { requires 0 < d; ensures result as u32 == x as u32 / d as u32; } by {
+            have 1u32 <= (d as u32);
+            have (x as u32) <= 65535u32;
+            have (d as u32) != 0u32;
+            have 1 <= to_integer(d as u32);
+            have to_integer(d as u32) != 0;
+            have to_integer(x as u32) <= 65535;
+            have to_integer(x as u32) <= 65535 * to_integer(d as u32);
+            apply(click::integer::uint32_divide_to_integer(x as u32, d as u32));
+            apply(click::integer::positive_divisor_quotient_upper(to_integer(x as u32), to_integer(d as u32), 65535));
+            have (x as u32) / (d as u32) <= 65535u32;
+            step_until(function.exit);
+            close();
+        }
         fn rem(x: u16, d: u16) -> u16 { requires 0 < d; ensures result as i32 == x as i32 % d as i32; }";
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
     for (operator, input, divisor, label) in [

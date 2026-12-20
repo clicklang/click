@@ -1,5 +1,5 @@
 use super::*;
-
+use crate::kernel::test_terms as terms;
 #[test]
 fn shared_wide_constant_capture_scales_with_dag_and_selected_sources() {
     let mut samples = Vec::new();
@@ -22,9 +22,9 @@ fn shared_wide_constant_capture_scales_with_dag_and_selected_sources() {
             let mut parent = PureFactContext::new();
             for i in 0..unrelated {
                 parent = parent.assume_condition_field(
-                    StoredConditionTerm::int64_equal(
-                        OldMachineTerm::var(Variable(998800 + i)),
-                        OldMachineTerm::int64_constant(3),
+                    terms::root_condition::int64_equal(
+                        terms::machine_variable(MachineIntegerType::Int64, Variable(998800 + i)),
+                        terms::int64_literal(3),
                     ),
                     true,
                 );
@@ -117,30 +117,37 @@ fn repeated_decisions_over_a_cycle_cut_constant_reuse_the_recorded_refusal() {
         let _session = crate::kernel::VerificationSession::enter();
         EqualityGraph::clear_constant_query_memos();
         let ty = MachineIntegerType::UInt64;
-        let p = OldMachineTerm::var(Variable(998_901));
-        let m = OldMachineTerm::var(Variable(998_902));
-        let one = OldMachineTerm::uint64_constant(1);
-        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+        let p = terms::uint64_var(Variable(998_901));
+        let m = terms::uint64_var(Variable(998_902));
+        let one = terms::uint64_literal(1);
+        let equal = |left: &KernelTerm, right: &KernelTerm| {
             StoredConditionTerm::written_machine_comparison(
                 ty,
                 CompareRelation::Equal,
-                [left, right].map(MachineOperandView::Old),
+                [left, right].map(MachineOperandView::Shared),
             )
         };
         // p and m define each other and neither has a literal.
         let context = [
-            equal(&p, &OldMachineTerm::add_at(ty, m.clone(), one.clone())),
-            equal(&m, &OldMachineTerm::subtract_at(ty, p.clone(), one)),
+            equal(
+                &p,
+                &terms::machine_binary(ty, MachineBinaryOp::Add, m.clone(), one.clone()),
+            ),
+            equal(
+                &m,
+                &terms::machine_binary(ty, MachineBinaryOp::Subtract, p.clone(), one),
+            ),
         ]
         .into_iter()
         .map(|condition| Proposition::condition_is(condition, true))
         .fold(PureFactContext::new(), PureFactContext::assume_proposition);
-        let query = OldMachineTerm::add_at(
+        let query = terms::machine_binary(
             ty,
+            MachineBinaryOp::Add,
             p,
-            OldMachineTerm::multiply_at(ty, m, OldMachineTerm::uint64_constant(2)),
+            terms::machine_binary(ty, MachineBinaryOp::Multiply, m, terms::uint64_literal(2)),
         );
-        let condition = equal(&query, &OldMachineTerm::uint64_constant(7));
+        let condition = equal(&query, &terms::uint64_literal(7));
         let (first, first_work) =
             crate::instrumentation::measure_deterministic_work(|| context.decide(&condition));
         assert_eq!(first, None);

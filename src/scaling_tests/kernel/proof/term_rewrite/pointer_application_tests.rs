@@ -47,20 +47,23 @@ fn pure_pointer_dag_substitution_and_capture_collection_scale_linearly() {
 #[test]
 fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
     let variable = Variable(710);
-    let replacement = OldMachineTerm::constant(9);
+    let replacement = crate::kernel::test_terms::int32_literal(9);
     let mut measurements = Vec::new();
     for depth in [8, 16, 32] {
         let mut input = call(
             "scalar",
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(variable),
+            vec![PureFunctionArgument::from(crate::kernel::int32(
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    variable,
+                ),
             ))],
         );
         let mut expected = call(
             "scalar",
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                replacement.clone(),
-            ))],
+            vec![PureFunctionArgument::from(
+                crate::kernel::test_terms::int32_value(replacement.clone()),
+            )],
         );
         for _ in 0..depth {
             input = call("pair", vec![argument(input.clone()), argument(input)]);
@@ -135,8 +138,8 @@ fn full_pointer_resource_relationship_rewriting_scales_with_its_arguments() {
         let relationship = |value: &Pointer| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
                 value,
-                0u32.into(),
-                1u32.into(),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(1),
                 4,
             ))),
             right: Box::new(Resource::Composite {
@@ -172,7 +175,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
                 Pointer::new(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
+                        crate::kernel::test_terms::int32_var_offset(Variable(id), 1),
                     ),
                     ProgramType::UInt8.ptr(),
                 )
@@ -190,7 +193,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
             let delta = (0..size).fold(AddressOffset::constant(0), |offset, index| {
                 AddressOffset::add(
                     offset,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(920_000 + index)), 1),
+                    crate::kernel::test_terms::int32_var_offset(Variable(920_000 + index), 1),
                 )
             });
             let input =
@@ -232,20 +235,24 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
 
 #[test]
 fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
-    let word = OldMachineTerm::var(Variable(912));
-    let replacement = OldMachineTerm::uint64_constant(1);
+    let word = crate::kernel::test_terms::uint64_var(Variable(912));
     let mut costs = Vec::new();
     for depth in [8, 16, 32] {
-        let mut input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
-            word.clone(),
-            OldMachineTerm::uint64_constant(!3),
+        let mut input = Address::from_integer_address(crate::kernel::test_terms::view(
+            &crate::kernel::test_terms::uint64_binary(
+                crate::kernel::MachineBinaryOp::BitwiseAnd,
+                word.clone(),
+                crate::kernel::test_terms::uint64_literal(!3),
+            ),
         ))
         .expect("numeric test address");
         for _ in 0..depth {
             input = call("pair", vec![argument(input.clone()), argument(input)]);
         }
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut rewrite = TermRewrite::for_bits(&word, &replacement);
+            let word_root = crate::kernel::test_terms::int32_variable(912);
+            let replacement_root = crate::kernel::test_terms::uint64_literal(1);
+            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement_root);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
             output
@@ -260,8 +267,8 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
             };
             assert_eq!(application.name(), "pair");
             let [
-                PureFunctionArgument::Value(ProgramValue::Pointer(left)),
-                PureFunctionArgument::Value(ProgramValue::Pointer(right)),
+                crate::kernel::program_argument!(ProgramValue::Pointer(left)),
+                crate::kernel::program_argument!(ProgramValue::Pointer(right)),
             ] = application.arguments()
             else {
                 panic!("lost pointer arguments")
@@ -280,17 +287,20 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
 
 #[test]
 fn integer_address_rewrite_ignores_unrelated_interned_applications() {
-    let word = OldMachineTerm::var(Variable(913));
-    let replacement = OldMachineTerm::uint64_constant(1);
+    let word = crate::kernel::test_terms::uint64_var(Variable(913));
+    let replacement = crate::kernel::test_terms::uint64_literal(1);
     let mut costs = Vec::new();
     let mut repeated_costs = Vec::new();
     for size in [0, 64, 256] {
         // Compare cold queries at each size, and repeated queries separately.
         // Typed application keys populate the session's observation cache.
         let _session = crate::kernel::VerificationSession::enter();
-        let input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
-            word.clone(),
-            OldMachineTerm::uint64_constant(!3),
+        let input = Address::from_integer_address(crate::kernel::test_terms::view(
+            &crate::kernel::test_terms::uint64_binary(
+                crate::kernel::MachineBinaryOp::BitwiseAnd,
+                word.clone(),
+                crate::kernel::test_terms::uint64_literal(!3),
+            ),
         ))
         .expect("numeric test address");
         let _unrelated = (0..size)
@@ -302,12 +312,14 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
             })
             .collect::<Vec<_>>();
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits(&word, &replacement).pointer(&input)
+            let word_root = crate::kernel::test_terms::int32_variable(913);
+            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         costs.push(work);
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits(&word, &replacement).pointer(&input)
+            let word_root = crate::kernel::test_terms::int32_variable(913);
+            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         repeated_costs.push(work);

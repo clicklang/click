@@ -91,12 +91,12 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, Some(Pairs::default()));
                 continue;
             }
-            if let (Some(a), Some(b)) = (captured_application(left), captured_application(right))
-                && a == b
-            {
-                // The existing native fallback also accepts equal application
-                // keys. Keep each captured producer and its selected slots.
-                pairs.insert(key, Some(Pairs::default()));
+            // Compare the applications before looking through any retained
+            // inputs. This keeps each call's selected argument payload private.
+            let call = left.machine_call_identity();
+            let other = right.machine_call_identity();
+            if call.is_some() || other.is_some() {
+                pairs.insert(key, (call == other).then(Pairs::default));
                 continue;
             }
             let (a, b) = (V(left), V(right));
@@ -156,30 +156,27 @@ fn shared_operand_leaf_pairs_with_policy(
             // Exact retained inputs can have different producer identities
             // to preserve metadata. Numeric syntax equality relates their
             // values without replacing either payload or consulting facts.
-            if let (Some(a), Some(b)) = (
-                left.machine_conversion_leaf(),
-                right.machine_conversion_leaf(),
+            if let (Some(a), Some(b)) = (a.integer_address(), b.integer_address()) {
+                pairs.insert(key, (a == b).then(Pairs::default));
+                continue;
+            }
+            if let (Some(a), Some(b)) = (a.counted_application(), b.counted_application()) {
+                pairs.insert(key, (a == b).then(Pairs::default));
+                continue;
+            }
+            if matches!(
+                left.node(),
+                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
+            ) && matches!(
+                right.node(),
+                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
             ) {
-                let equal = a == b
-                    || match (a, b) {
-                        (
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: an,
-                                arguments: aa,
-                                ..
-                            },
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: bn,
-                                arguments: ba,
-                                ..
-                            },
-                        ) if an == bn => {
-                            SharedPureApplication::identity_for(an, aa)
-                                == SharedPureApplication::identity_for(bn, ba)
-                        }
-                        _ => false,
-                    };
-                pairs.insert(key, equal.then(Pairs::default));
+                pairs.insert(
+                    key,
+                    machine_operand_syntax_cmp(a, b)
+                        .is_eq()
+                        .then(Pairs::default),
+                );
                 continue;
             }
             if matches!(left.node(), KernelTermNode::FloatConvert { .. })
@@ -223,13 +220,16 @@ fn shared_operand_leaf_pairs_with_policy(
                 );
                 continue;
             }
-            if let (Some(a), Some(b)) = (a.literal(), b.literal()) {
+            if let (Some(a), Some(b)) = (a.direct_literal(), b.direct_literal()) {
                 if matches!(policy, P::MemoryState(_)) {
-                    pairs.insert(key, (a == b).then(Pairs::default));
+                    pairs.insert(
+                        key,
+                        (a.written_bits() == b.written_bits()).then(Pairs::default),
+                    );
                     continue;
                 }
-                let a = format.constant_from_term(&a);
-                let b = format.constant_from_term(&b);
+                let a = a.constant_at(format);
+                let b = b.constant_at(format);
                 pairs.insert(
                     key,
                     a.zip(b)
@@ -244,7 +244,7 @@ fn shared_operand_leaf_pairs_with_policy(
                 let child_policy = match policy {
                     P::MemoryState(frame) => P::MemoryState(
                         frame
-                            && af.format().bits() == 32
+                            && af.bits() == 32
                             && matches!(
                                 ao,
                                 crate::kernel::MachineBinaryOp::Add
@@ -302,7 +302,6 @@ fn shared_operand_leaf_pairs_with_policy(
                 .into_iter()
                 .map(|(format, policy, a, b)| match (a, b) {
                     (V(a), V(b)) => Some((format, policy, a, b)),
-                    _ => None,
                 })
                 .collect::<Option<Vec<_>>>()
             else {
@@ -316,10 +315,8 @@ fn shared_operand_leaf_pairs_with_policy(
             }
             let mut initial = Pairs::default();
             if matches!(policy, P::ConditionLoads)
-                && let (
-                    KernelTermNode::MachineIf { arguments: a },
-                    KernelTermNode::MachineIf { arguments: b },
-                ) = (left.node(), right.node())
+                && let (KernelTermNode::If { arguments: a }, KernelTermNode::If { arguments: b }) =
+                    (left.node(), right.node())
                 && a[0] != b[0]
             {
                 initial =
@@ -355,7 +352,7 @@ fn shared_operand_leaf_pairs_with_policy(
 
 /// Native syntax order over retained operands. Used only where an existing
 /// explicit candidate list promises native ordering; never as a hot index key.
-pub(crate) fn machine_operand_syntax_cmp(
+pub fn machine_operand_syntax_cmp(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> std::cmp::Ordering {
@@ -393,10 +390,6 @@ pub(crate) fn machine_operand_syntax_cmp(
     // conditional. In-family comparisons below preserve written field order.
     #[derive(Eq, PartialEq, Ord, PartialOrd)]
     enum Family {
-        Literal,
-        Variable,
-        Binary,
-        Unary,
         Conditional,
         Fold,
         WordCall,
@@ -412,74 +405,60 @@ pub(crate) fn machine_operand_syntax_cmp(
         Count,
     }
 
-    fn native_family(word: &OldMachineTerm) -> Family {
-        match word {
-            OldMachineTerm::If { .. } => Family::Conditional,
-            OldMachineTerm::RangeFold { .. } => Family::Fold,
-            OldMachineTerm::PureFunctionApplication { .. } => Family::WordCall,
-            OldMachineTerm::ClickFunctionApplication { .. } => Family::ClickCall,
-            OldMachineTerm::AlgebraicMatch { .. } => Family::Match,
-            OldMachineTerm::MemoryLoad(..) => Family::Read,
-            OldMachineTerm::IntegerAddress(..) => Family::Address,
-            OldMachineTerm::IntegerToMachine { .. } => Family::IntegerConversion,
-            OldMachineTerm::Cast { .. } => Family::Cast,
-            OldMachineTerm::FloatArithmetic(_) => Family::FloatArithmetic,
-            OldMachineTerm::BoolCast { .. } => Family::BooleanCast,
-            OldMachineTerm::SharedLeaf(_) => Family::SharedLeaf,
-            OldMachineTerm::PureApplicationCount(_) => Family::Count,
-            OldMachineTerm::RetainedLiteral(_) => Family::Literal,
-            OldMachineTerm::RetainedVariable(_) => Family::Variable,
-            OldMachineTerm::RetainedBinary { .. } => Family::Binary,
-            OldMachineTerm::RetainedUnary(_) => Family::Unary,
-        }
-    }
-
-    fn retained_family(view: V<'_>) -> Option<Family> {
-        if let V::Old(word) = view {
-            return Some(native_family(word));
-        }
-        if view.conditional_view().is_some() {
-            Some(Family::Conditional)
-        } else if view.fold().is_some() {
-            Some(Family::Fold)
-        } else if view.word_call().is_some() {
-            Some(Family::WordCall)
-        } else if view.is_match() {
-            Some(Family::Match)
-        } else if view.integer_conversion().is_some() {
-            Some(Family::IntegerConversion)
-        } else if view.cast().is_some() {
-            Some(Family::Cast)
-        } else if view.boolean_conversion().is_some() {
-            Some(Family::BooleanCast)
-        } else {
-            None
-        }
-    }
-
-    fn native(view: V<'_>) -> std::borrow::Cow<'_, OldMachineTerm> {
-        if let V::Shared(root) = view
-            && matches!(root.node(), KernelTermNode::FloatConvert { .. })
+    fn family(view: V<'_>) -> Family {
         {
-            return std::borrow::Cow::Owned(
-                crate::kernel::KernelTermExport::machine(root).expect("machine syntax"),
-            );
+            let V::Shared(root) = view.written_producer();
+            if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
+                return Family::WordCall;
+            }
         }
-        view.literal()
-            .map(std::borrow::Cow::Owned)
-            .or_else(|| view.read_source())
-            .expect("retained native leaf")
+        match view {
+            _ if view.read_kind().is_some() => Family::Read,
+            _ if view.thread_handle().is_some() => Family::SharedLeaf,
+            _ if view.counted_application().is_some() => Family::Count,
+            _ if view.integer_address().is_some() => Family::Address,
+            _ if view.conditional_view().is_some() => Family::Conditional,
+            _ if view.fold().is_some() => Family::Fold,
+            _ if view.word_call().is_some() => Family::WordCall,
+            _ if view.is_click_function_call() => Family::ClickCall,
+            _ if view.written_producer().is_match() => Family::Match,
+            _ if view.integer_conversion().is_some() => Family::IntegerConversion,
+            _ if view.cast().is_some() => Family::Cast,
+            _ if view.float_operation().is_some() => Family::FloatArithmetic,
+            _ if view.boolean_conversion().is_some() => Family::BooleanCast,
+            _ => unreachable!("machine operand outside the arithmetic prefix"),
+        }
+    }
+
+    fn read_key(view: V<'_>) -> (Load, LoadKind) {
+        if let Some(key) = view.held_read_identity() {
+            return key;
+        }
+        let V::Shared(root) = view;
+        if let Some(read) = root.cache_descriptor_read() {
+            return read.identity();
+        }
+        root.comparison_read().expect("selected read").identity()
+    }
+
+    // Numeric float conversions have the written order of a one-argument
+    // word call. Mixed calls retain the argument carriers of the selected
+    // application, which can differ from those of the normalized root.
+    fn call_key(view: V<'_>) -> ScalarStorageKey {
+        match view {
+            V::Shared(root) => match captured_application(root) {
+                Some(application) => ScalarStorageKey::captured_call(application),
+                None => root.retained_observation_producer().scalar_storage_key(),
+            },
+        }
     }
 
     fn scrutinee_key(view: V<'_>) -> AlgebraicStorageKey {
-        match view {
-            V::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => {
-                AlgebraicStorageKey::native(scrutinee)
-            }
+        match view.written_producer() {
             V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
                 algebraic_for_root(&matched.arguments[0])
             }
-            _ => unreachable!("machine match scrutinee"),
+            _ => unreachable!("machine match"),
         }
     }
 
@@ -492,15 +471,6 @@ pub(crate) fn machine_operand_syntax_cmp(
         V<'a>,
     )> {
         let (variant, written, retained, body) = match view {
-            V::Old(OldMachineTerm::AlgebraicMatch { arms, .. }) => {
-                let arm = arms.get(index)?;
-                (
-                    &arm.variant,
-                    arm.bindings.as_slice(),
-                    &[][..],
-                    V::Old(&arm.body),
-                )
-            }
             V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
                 let arm = matched.arms.get(index)?;
                 (
@@ -521,6 +491,7 @@ pub(crate) fn machine_operand_syntax_cmp(
 
     enum Task<'a, 'b> {
         Pair(V<'a>, V<'b>),
+        CallArguments(MachineCallWords<'a>, MachineCallWords<'b>, usize),
         MatchArms(V<'a>, V<'b>, usize),
         Order(Ordering),
     }
@@ -530,6 +501,31 @@ pub(crate) fn machine_operand_syntax_cmp(
         let (a, b) = match task {
             Task::Order(order) if !order.is_eq() => return order,
             Task::Order(_) => continue,
+            Task::CallArguments(left, right, index) => {
+                if index == left.len().min(right.len()) {
+                    let order = left.len().cmp(&right.len());
+                    if !order.is_eq() {
+                        return order;
+                    }
+                    continue;
+                }
+                // Leave later slots unopened until this pair compares equal.
+                if let (Some((a, children_a)), Some((b, children_b))) = (
+                    left.retained_untyped_call(index),
+                    right.retained_untyped_call(index),
+                ) {
+                    let order = a.cmp(b);
+                    if !order.is_eq() {
+                        return order;
+                    }
+                    pending.push(Task::CallArguments(left, right, index + 1));
+                    pending.push(Task::CallArguments(children_a, children_b, 0));
+                    continue;
+                }
+                let pair = (left.get(index).unwrap(), right.get(index).unwrap());
+                pending.push(Task::CallArguments(left, right, index + 1));
+                pair
+            }
             Task::MatchArms(left, right, index) => {
                 let left_arm = match_arm(left, index);
                 let right_arm = match_arm(right, index);
@@ -551,13 +547,6 @@ pub(crate) fn machine_operand_syntax_cmp(
             Task::Pair(a, b) => (a, b),
         };
         crate::instrumentation::record_deterministic_work(1);
-        if let (V::Old(a), V::Old(b)) = (a, b) {
-            let order = a.cmp(b);
-            if !order.is_eq() {
-                return order;
-            }
-            continue;
-        }
         if let (V::Shared(a), V::Shared(b)) = (a, b)
             && (a == b || !seen.insert((a.id(), b.id())))
         {
@@ -592,88 +581,95 @@ pub(crate) fn machine_operand_syntax_cmp(
             Prefix::Literal(..) | Prefix::Variable(_) => continue,
             Prefix::Other => {}
         }
-        if let (Some((at, av)), Some((bt, bv))) =
-            (a.stored_integer_conversion(), b.stored_integer_conversion())
-        {
-            let order = av.cmp(&bv).then(at.cmp(&bt));
-            if !order.is_eq() {
-                return order;
-            }
-            continue;
+        let left_family = family(a);
+        let order = left_family.cmp(&family(b));
+        if !order.is_eq() {
+            return order;
         }
-        if let (Some((at, av)), Some((bt, bv))) = (a.boolean_conversion(), b.boolean_conversion()) {
-            let order = at.cmp(&bt).then(av.cmp(&bv));
-            if !order.is_eq() {
-                return order;
+        let order = match left_family {
+            Family::IntegerConversion => {
+                let (at, av) = a.stored_integer_conversion().expect("integer conversion");
+                let (bt, bv) = b.stored_integer_conversion().expect("integer conversion");
+                av.cmp(&bv).then(at.cmp(&bt))
             }
-            continue;
-        }
-        if let (Some((ag, [at, ae])), Some((bg, [bt, be]))) =
-            (a.conditional_view(), b.conditional_view())
-        {
-            let order = ag.stored_field().cmp(&bg.stored_field());
-            if !order.is_eq() {
-                return order;
+            Family::BooleanCast => {
+                let (at, av) = a.boolean_conversion().expect("Boolean cast");
+                let (bt, bv) = b.boolean_conversion().expect("Boolean cast");
+                at.cmp(&bt).then(av.cmp(&bv))
             }
-            pending.push(Task::Pair(ae, be));
-            pending.push(Task::Pair(at, bt));
-            continue;
-        }
-        if let (Some((an, aa)), Some((bn, ba))) = (a.word_call(), b.word_call()) {
-            let order = an.cmp(bn);
-            if !order.is_eq() {
-                return order;
+            Family::Conditional => {
+                let (ag, [at, ae]) = a.conditional_view().expect("conditional");
+                let (bg, [bt, be]) = b.conditional_view().expect("conditional");
+                let order = ag.stored_field().cmp(&bg.stored_field());
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::Pair(ae, be));
+                pending.push(Task::Pair(at, bt));
+                continue;
             }
-            pending.push(Task::Order(aa.len().cmp(&ba.len())));
-            pending.extend(
-                aa.iter()
-                    .zip(ba.iter())
-                    .rev()
-                    .map(|(a, b)| Task::Pair(a, b)),
-            );
-            continue;
-        }
-        if a.is_match() && b.is_match() {
-            let order = scrutinee_key(a).cmp(&scrutinee_key(b));
-            if !order.is_eq() {
-                return order;
+            Family::WordCall
+                if let (Some((an, aa)), Some((bn, ba))) = (a.word_call(), b.word_call()) =>
+            {
+                let order = an.cmp(bn);
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::CallArguments(aa, ba, 0));
+                continue;
             }
-            pending.push(Task::MatchArms(a, b, 0));
-            continue;
-        }
-        if let (Some((aa, ai, ac)), Some((ba, bi, bc))) = (a.fold(), b.fold()) {
-            // Native field order: bounds, initial, binder identities, body.
-            pending.push(Task::Pair(ac[3], bc[3]));
-            pending.push(Task::Order(aa.cmp(&ba).then(ai.cmp(&bi))));
-            for i in (0..3).rev() {
-                pending.push(Task::Pair(ac[i], bc[i]));
+            Family::Match => {
+                let order = scrutinee_key(a).cmp(&scrutinee_key(b));
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::MatchArms(
+                    a.written_producer(),
+                    b.written_producer(),
+                    0,
+                ));
+                continue;
             }
-            continue;
-        }
-        if let (Some((ae, af, at, av)), Some((be, bf, bt, bv))) = (a.cast(), b.cast()) {
-            let order = ae.cmp(&be);
-            if !order.is_eq() {
-                return order;
+            Family::Fold => {
+                let (aa, ai, ac) = a.fold().expect("fold");
+                let (ba, bi, bc) = b.fold().expect("fold");
+                // The bounds and initial value precede the binders and body.
+                pending.push(Task::Pair(ac[3], bc[3]));
+                pending.push(Task::Order(aa.cmp(&ba).then(ai.cmp(&bi))));
+                for i in (0..3).rev() {
+                    pending.push(Task::Pair(ac[i], bc[i]));
+                }
+                continue;
             }
-            pending.push(Task::Order(af.cmp(&bf).then(at.cmp(&bt))));
-            pending.push(Task::Pair(av, bv));
-            continue;
-        }
-        let a_family = retained_family(a);
-        let b_family = retained_family(b);
-        let order = match (a_family, b_family) {
-            (Some(left), Some(right)) if left != right => left.cmp(&right),
-            (Some(left), None) => {
-                let b = native(b);
-                left.cmp(&native_family(&b)).then_with(|| native(a).cmp(&b))
+            Family::Cast => {
+                let (ae, af, at, av) = a.cast().expect("cast");
+                let (be, bf, bt, bv) = b.cast().expect("cast");
+                let order = ae.cmp(&be);
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::Order(af.cmp(&bf).then(at.cmp(&bt))));
+                pending.push(Task::Pair(av, bv));
+                continue;
             }
-            (None, Some(right)) => {
-                let a = native(a);
-                native_family(&a)
-                    .cmp(&right)
-                    .then_with(|| a.cmp(&native(b)))
+            Family::Read => read_key(a).cmp(&read_key(b)),
+            Family::SharedLeaf => a.written_leaf().cmp(&b.written_leaf()),
+            Family::Count => a.counted_application().cmp(&b.counted_application()),
+            Family::Address => {
+                // The effective access class is provenance. Syntax compares
+                // the written bases and offsets, including displaced pointers.
+                let address = |operand: MachineOperandView<'_>| {
+                    operand
+                        .integer_address()
+                        .expect("integer address")
+                        .export()
+                        .expect("written address")
+                };
+                address(a).cmp(&address(b))
             }
-            _ => native(a).cmp(&native(b)),
+            Family::ClickCall | Family::WordCall | Family::FloatArithmetic => {
+                call_key(a).cmp(&call_key(b))
+            }
         };
         if !order.is_eq() {
             return order;
@@ -702,32 +698,22 @@ mod tests {
             (point.for_exact_read(), &first, LoadKind::UInt32),
         ]
         .map(|(point, address, kind)| KernelMemoryRead::at(point, address).written_read(kind));
-        let native = reads.each_ref().map(|read| read.clone().into_word());
+        // A load orders by cell before kind. Selection does not affect spelling.
+        let ranks = [1, 1, 2, 0];
         let retained = reads.map(|read| KernelTerm::from_owned_machine_read(format, read));
         let exports = KernelTermExport::machine_export_count();
-        assert_eq!(
-            native[0], native[1],
-            "selection is not the written identity"
-        );
-        assert_ne!(native[0], native[2]);
-        assert_ne!(native[0], native[3]);
         for (i, root) in retained.iter().enumerate() {
             let left = MachineOperandView::Shared(root);
             assert_eq!(
                 left.read_kind(),
-                MachineOperandView::Old(&native[i]).read_kind()
+                Some(if i == 3 { LoadKind::UInt32 } else { kind })
             );
             for (j, other) in retained.iter().enumerate() {
-                let expected = native[i].cmp(&native[j]);
                 let right = MachineOperandView::Shared(other);
-                assert_eq!(machine_operand_syntax_cmp(left, right), expected);
                 assert_eq!(
-                    machine_operand_syntax_cmp(left, MachineOperandView::Old(&native[j])),
-                    expected,
-                );
-                assert_eq!(
-                    machine_operand_syntax_cmp(MachineOperandView::Old(&native[i]), right),
-                    expected,
+                    machine_operand_syntax_cmp(left, right),
+                    ranks[i].cmp(&ranks[j]),
+                    "{i} vs {j}"
                 );
             }
             // An owned Int64 read is its typed descriptor; the 32-bit
@@ -747,6 +733,34 @@ mod tests {
     }
 
     #[test]
+    fn machine_correspondence_uses_argument_carriers_before_requesting_a_call_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(1_008_016);
+        let call = |name: &str, result, input| {
+            KernelTerm::fixture_call(
+                KernelType::Program(result),
+                name.into(),
+                vec![KernelTerm::variable(KernelType::Program(input), variable)],
+            )
+        };
+        let signed = call("machine_arg", ProgramType::Int32, ProgramType::Int32);
+        let exports = KernelTermExport::machine_export_count();
+        for (name, ty, equal) in [
+            ("machine_arg", ProgramType::Int32, true),
+            ("machine_arg", ProgramType::UInt32, false),
+            ("other_arg", ProgramType::Int32, false),
+        ] {
+            let other = call(name, ProgramType::UInt32, ty);
+            assert_ne!(signed, other);
+            assert_eq!(shared_machine_syntax_equal(&signed, &other), equal);
+            assert_eq!(shared_machine_syntax_equal(&other, &signed), equal);
+            assert!(!other.has_cached_machine_leaf());
+        }
+        assert!(!signed.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn corresponding_mixed_calls_keep_each_written_read_selection_cold() {
         use crate::kernel::{
             Address, IntegerTerm, KernelTermExport, Pointer, ProgramPoint, PureFunctionArgument,
@@ -761,21 +775,20 @@ mod tests {
             ProgramType::Int32.ptr(),
         ));
         let make = |point| {
-            let observation = SharedMachineIntegerTerm::intern(
-                format,
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "select_array_element".into(),
-                    arguments: vec![
-                        PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
-                        PureFunctionArgument::ArrayRef {
-                            point: Some(point),
-                            pointer: pointer.clone(),
-                            element_type: ProgramType::Int32,
-                        },
-                    ],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+            let application = crate::kernel::SharedPureApplication::intern_carried(
+                "select_array_element".into(),
+                vec![
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                    PureFunctionArgument::ArrayRef {
+                        point: Some(point),
+                        pointer: pointer.clone(),
+                        element_type: ProgramType::Int32,
+                    },
+                ],
+                crate::kernel::DeclaredResultType::int32(),
             );
+            let root = KernelTermImport::click_call_root(format, &application);
+            let observation = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
             KernelTerm::machine_observation_input(format, observation, true)
         };
         let exact = make(point.clone().for_exact_read());
@@ -783,6 +796,13 @@ mod tests {
         assert_ne!(exact, indexed);
         let exports = KernelTermExport::machine_export_count();
         assert!(shared_machine_syntax_equal(&exact, &indexed));
+        assert_eq!(
+            machine_operand_syntax_cmp(
+                MachineOperandView::Shared(&exact),
+                MachineOperandView::Shared(&indexed)
+            ),
+            std::cmp::Ordering::Equal
+        );
         for (root, exact) in [(&exact, true), (&indexed, false)] {
             let producer = captured_application(root).unwrap();
             assert_eq!(producer.name(), "select_array_element");
@@ -799,7 +819,33 @@ mod tests {
     }
 
     #[test]
-    fn retained_conversion_order_agrees_with_the_written_word() {
+    fn float_conversion_order_uses_the_input_and_destination_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let convert = |destination, id| {
+            KernelTerm::numeric_float_convert(
+                destination,
+                ProgramType::Float32,
+                KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(id)),
+            )
+            .unwrap()
+        };
+        let first = convert(ProgramType::Int32, 1_008_023);
+        let second = convert(ProgramType::Int32, 1_008_024);
+        let unsigned = convert(ProgramType::UInt32, 1_008_022);
+        let compare = |left, right| {
+            machine_operand_syntax_cmp(
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            )
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(compare(&first, &second), std::cmp::Ordering::Less);
+        assert_eq!(compare(&unsigned, &second), std::cmp::Ordering::Greater);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_conversion_order_keeps_cast_spelling_and_carrier() {
         use crate::kernel::{KernelTermExport, MachineCastSpelling as S, MachineIntegerType as M};
         let _session = crate::kernel::VerificationSession::enter();
         let source = M::Int32;
@@ -831,23 +877,18 @@ mod tests {
             KernelTerm::machine_if_shared(destination, [guard, legacy.clone(), generic.clone()]),
             KernelTerm::machine_if_shared(destination, [other_guard, generic, legacy]),
         ];
-        let reference = roots
-            .each_ref()
-            .map(|root| KernelTermExport::machine(root).unwrap());
+        // Literals, variables, conditionals, integer conversions, casts,
+        // then Boolean conversions. Generic casts precede Int64From32.
+        let ranks = [0, 1, 8, 7, 10, 11, 9, 5, 4, 6, 2, 3];
         let exports = KernelTermExport::machine_export_count();
-        for (left, native_left) in roots.iter().zip(&reference) {
-            for (right, native_right) in roots.iter().zip(&reference) {
-                let expected = native_left.cmp(native_right);
+        for (i, left) in roots.iter().enumerate() {
+            for (j, right) in roots.iter().enumerate() {
                 let lhs = MachineOperandView::Shared(left);
                 let rhs = MachineOperandView::Shared(right);
-                assert_eq!(machine_operand_syntax_cmp(lhs, rhs), expected);
                 assert_eq!(
-                    machine_operand_syntax_cmp(lhs, MachineOperandView::Old(native_right)),
-                    expected
-                );
-                assert_eq!(
-                    machine_operand_syntax_cmp(MachineOperandView::Old(native_left), rhs),
-                    expected
+                    machine_operand_syntax_cmp(lhs, rhs),
+                    ranks[i].cmp(&ranks[j]),
+                    "{i} vs {j}"
                 );
             }
         }
@@ -858,7 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_read_order_keeps_the_selected_memory_version() {
+    fn retained_read_order_keeps_the_selected_memory_version() {
         use crate::kernel::{Address, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory};
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(1_008_015));
@@ -877,25 +918,26 @@ mod tests {
             )
             .unwrap()
         });
-        let native = reads
-            .each_ref()
-            .map(|read| KernelTermExport::machine(read).unwrap());
-        let order = native[0].cmp(&native[1]);
-        assert!(!order.is_eq());
+        let exports = KernelTermExport::machine_export_count();
+        let [a, b] = reads.each_ref().map(MachineOperandView::Shared);
         assert_eq!(
-            machine_operand_syntax_cmp(
-                MachineOperandView::Shared(&reads[0]),
-                MachineOperandView::Old(&native[1])
-            ),
-            order,
+            machine_operand_syntax_cmp(a, b),
+            std::cmp::Ordering::Greater
         );
-        assert_eq!(
-            machine_operand_syntax_cmp(
-                MachineOperandView::Old(&native[0]),
-                MachineOperandView::Shared(&reads[1])
-            ),
-            order,
-        );
+        assert_eq!(machine_operand_syntax_cmp(b, a), std::cmp::Ordering::Less);
+        let address = crate::kernel::test_terms::integer_address(&pointer);
+        for read in &reads {
+            assert_eq!(
+                machine_operand_syntax_cmp(
+                    MachineOperandView::Shared(read),
+                    MachineOperandView::Shared(&address)
+                ),
+                std::cmp::Ordering::Less
+            );
+            assert!(!read.has_exported_machine_leaf());
+        }
+        assert!(!address.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -908,7 +950,7 @@ mod tests {
                     arity as usize
                 ]);
             let make_match = |variable| {
-                KernelMatch::new(
+                KernelMatch::fixture(
                     KernelType::Program(ProgramType::Int32),
                     KernelTerm::variable(
                         KernelType::Algebraic(schema.algebraic_type.clone()),
@@ -949,23 +991,37 @@ mod tests {
     #[test]
     fn machine_match_order_leaves_later_arm_declarations_unread() {
         use crate::kernel::{
-            AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, KernelTermExport,
+            AlgebraicTermNode, AlgebraicValue, KernelTermExport, test_terms as roots,
         };
 
         let work = [2u64, 256].map(|arity| {
             let _session = crate::kernel::VerificationSession::enter();
             let carrier = MachineIntegerType::Int32;
-            let variable = |offset: u64| OldMachineTerm::var(Variable(1_007_410 + offset));
-            let arm = |variant: &str, bindings, body| AlgebraicBitvectorMatchArm {
-                variant: variant.into(),
-                bindings,
-                body,
-                binding_names: Default::default(),
+            let name = |offset: u64| Variable(1_007_410 + offset);
+            let variable = |offset| roots::int32_var(name(offset));
+            let field = |format: MachineIntegerType, offset| {
+                AlgebraicValue::Program(format.symbolic_value(name(offset)))
             };
-            let nested = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-                arms: vec![arm("Arm", vec![], variable(0))],
+            let arm = |variant: &str, bindings: Vec<AlgebraicValue>, body| {
+                KernelMatchArm::import(
+                    &mut KernelTermImport::for_exact_field_inputs(),
+                    variant,
+                    &bindings,
+                    body,
+                    &Default::default(),
+                )
             };
+            let make = |scrutinee, arms| {
+                KernelMatch::fixture(
+                    KernelType::Program(ProgramType::Int32),
+                    KernelTermImport::for_exact_field_inputs().algebraic(scrutinee),
+                    arms,
+                )
+                .unwrap()
+                .into_term()
+            };
+            let inner = KernelMatch::test_scrutinee(vec![]);
+            let nested = make(&inner, vec![arm("Arm", vec![], variable(0))]);
             let mut scrutinee = KernelMatch::test_scrutinee(vec![
                 AlgebraicValueType::Program(ProgramType::Int32),
                 AlgebraicValueType::Program(ProgramType::Int128),
@@ -974,58 +1030,34 @@ mod tests {
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![
-                    AlgebraicValue::Program(crate::kernel::int32(nested)),
-                    AlgebraicValue::Program(
-                        MachineIntegerType::Int128
-                            .value_from_term(variable(1))
-                            .unwrap(),
-                    ),
-                    AlgebraicValue::Program(
-                        MachineIntegerType::UInt128
-                            .value_from_term(variable(2))
-                            .unwrap(),
-                    ),
+                    AlgebraicValue::Program(roots::int32_value(nested)),
+                    field(MachineIntegerType::Int128, 1),
+                    field(MachineIntegerType::UInt128, 2),
                 ],
             };
-            let native = |bits| OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee.clone()),
-                arms: vec![
-                    arm(
-                        "Arm",
-                        vec![
-                            AlgebraicValue::Program(crate::kernel::int32(variable(3))),
-                            AlgebraicValue::Program(
-                                MachineIntegerType::Int128
-                                    .value_from_term(variable(4))
-                                    .unwrap(),
-                            ),
-                            AlgebraicValue::Program(
-                                MachineIntegerType::UInt128
-                                    .value_from_term(variable(5))
-                                    .unwrap(),
-                            ),
-                        ],
-                        OldMachineTerm::constant(bits),
-                    ),
-                    arm(
-                        "Later",
-                        (0..arity)
-                            .map(|index| {
-                                AlgebraicValue::Program(
-                                    MachineIntegerType::UInt128
-                                        .value_from_term(variable(6 + index))
-                                        .unwrap(),
-                                )
-                            })
-                            .collect(),
-                        variable(6),
-                    ),
-                ],
-            };
-            let [a, b] = [native(3), native(4)];
-            let expected = a.cmp(&b);
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            let [a_root, b_root] = [&a, &b].map(|word| import.machine(carrier, word));
+            let [a_root, b_root] = [3, 4].map(|bits| {
+                make(
+                    &scrutinee,
+                    vec![
+                        arm(
+                            "Arm",
+                            vec![
+                                field(carrier, 3),
+                                field(MachineIntegerType::Int128, 4),
+                                field(MachineIntegerType::UInt128, 5),
+                            ],
+                            roots::int32_literal(bits),
+                        ),
+                        arm(
+                            "Later",
+                            (0..arity)
+                                .map(|index| field(MachineIntegerType::UInt128, 6 + index))
+                                .collect(),
+                            variable(6),
+                        ),
+                    ],
+                )
+            });
             let [a_view, b_view] = [&a_root, &b_root].map(MachineOperandView::Shared);
             let machine_exports = KernelTermExport::machine_export_count();
             let algebraic_exports = KernelTermExport::algebraic_export_count();
@@ -1033,14 +1065,10 @@ mod tests {
             let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
                 machine_operand_syntax_cmp(a_view, b_view)
             });
-            assert_eq!(actual, expected);
+            assert_eq!(actual, std::cmp::Ordering::Less);
             assert_eq!(
-                machine_operand_syntax_cmp(a_view, MachineOperandView::Old(&b)),
-                expected
-            );
-            assert_eq!(
-                machine_operand_syntax_cmp(MachineOperandView::Old(&a), b_view),
-                expected
+                machine_operand_syntax_cmp(b_view, a_view),
+                std::cmp::Ordering::Greater
             );
             assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
             assert_eq!(

@@ -259,8 +259,5 @@ fn materialized_return_storage_ignores_unrelated_local_declarations() {
         );
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

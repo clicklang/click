@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) trait ContractArgumentValue {
+pub trait ContractArgumentValue {
     fn written(&self) -> &ProgramValue;
     fn retained(&self) -> Option<&ExecutionValue> {
         None
@@ -26,10 +26,7 @@ pub(crate) trait ContractArgumentValue {
 
     fn coerced(&self, parameter: &ProgramParameter) -> Option<ExecutionValue> {
         if let Some(value) = self.retained()
-            && matches!(
-                parameter.program_type(),
-                ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str))
-            )
+            && parameter.program_type().is_slice_pointer()
             && value.program_type() == parameter.program_type()
             && parameter.pointee_class().is_none()
             && value.shared_pointer().is_some()
@@ -40,7 +37,7 @@ pub(crate) trait ContractArgumentValue {
             && value.shared().is_some()
             && let Some((format, word)) = value.written_machine()
             && format.program_type() == parameter.program_type()
-            && format.format().bits() <= 64
+            && format.bits() <= 64
         {
             // The identity conversion can retag a literal supplied in a
             // different written format. Let that literal use the converter.
@@ -183,8 +180,8 @@ fn contract_interface_argument_views(
                 .resources
                 .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
                     pointer,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(i32::MAX as u32),
+                    &crate::kernel::KernelTerm::int32_literal(0),
+                    &crate::kernel::KernelTerm::int32_literal(i32::MAX as u32),
                     element_width,
                 )));
         }
@@ -506,22 +503,9 @@ pub(in crate::kernel) fn coerce_retained_function_return_value(
     assumptions: &PureFactContext,
 ) -> Option<StoredExecutionValue> {
     if value.shared().is_some()
-        && matches!(
-            value.program_type(),
-            ProgramType::Bool
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Parameter(_)
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        )
-        && value.program_type() == function.return_type()
+        && value
+            .program_type()
+            .can_reuse_shared_value_as(function.return_type())
     {
         return Some(value);
     }
@@ -645,57 +629,19 @@ pub(super) fn symbolic_contract_result_with_freshness(
         .with_pointer_declared_object_class(interface.return_pointee_class())
 }
 
-pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable) -> ProgramValue {
-    match program_type {
-        ProgramType::Parameter(name) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
-            algebraic_type: name.algebraic_type(),
-            node: AlgebraicTermNode::Variable(variable),
-        })),
-        ProgramType::Void => ProgramValue::Void,
-        // A `bool` is a binder of the kernel sort `Bool` (Stage 5), carried
-        // as its cast (rule C1), so the binder is the parameter's own name.
-        ProgramType::Bool => ProgramValue::bool_variable(variable),
-        ProgramType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
-        ProgramType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
-        ProgramType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
-        ProgramType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
-        ProgramType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
-        ProgramType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
-        ProgramType::Int64 => MachineIntegerType::Int64.symbolic_value(variable),
-        ProgramType::UInt64 => MachineIntegerType::UInt64.symbolic_value(variable),
-        ProgramType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
-        ProgramType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
-        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
-        // A slice named by one variable names its element count from it
-        // (`design/rust-slice-values.md`, step 2b-iii-a): the thin part is the
-        // variable's address, as for a thin pointer, and the count is the
-        // variable's count, so the one name gives both components.
-        element @ ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
-            ProgramValue::Pointer(
-                Pointer::new(Address::symbolic(variable), element.slice_data_type())
-                    .with_element_count_variable(variable.element_count())
-                    .with_type(program_type),
-            )
-        }
-        ProgramType::Pointer(_) => {
-            let address = if program_type.is_function_pointer() {
-                Address::symbolic_function(variable)
-            } else {
-                Address::symbolic(variable)
-            };
-            ProgramValue::typed_pointer(address, program_type)
-        }
-        ProgramType::Array(..)
-        | ProgramType::Opaque
-        | ProgramType::Function(_)
-        | ProgramType::Struct(_)
-        | ProgramType::Union(_)
-        | ProgramType::Slice(_)
-        | ProgramType::Str => {
-            unreachable!("a function cannot return an unsized or array value")
-        }
+/// A C result may be void and cannot be an array, including an array of
+/// pointers. The remaining values share the ordinary variable construction.
+pub fn symbolic_call_result(program_type: ProgramType, variable: Variable) -> ProgramValue {
+    if program_type == ProgramType::Void {
+        return ProgramValue::Void;
     }
+    assert!(
+        program_type.array_parts().is_none(),
+        "C functions cannot return array values"
+    );
+    program_type
+        .symbolic_binding(variable)
+        .expect("non-void C result")
 }
 
 pub(in crate::kernel) fn add_memory_store_obligation(
@@ -948,7 +894,7 @@ pub(super) fn append_string_literal_loadable_facts(
             point: state.memory_point(),
             memory: state.memory().clone(),
             base,
-            bytes: (OldMachineTerm::constant(literal.bytes().len() as u32)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(literal.bytes().len() as u32),
             wide: false,
         };
         if !facts.iter().any(|fact| fact.proposition() == &proposition) {
@@ -1080,61 +1026,16 @@ pub(in crate::kernel) fn bind_program_function_arguments_with(
     bind_program_function_arguments_impl(caller_state, function, values, binding, None, None)
 }
 
-fn bind_program_function_arguments_impl(
+fn callee_entry_state(
     caller_state: &ExecutionState,
-    function: &ProgramFunction,
-    values: &[impl ContractArgumentValue],
-    aggregate_binding: AggregateArgumentBinding,
-    roots: Option<&[ExecutionValue]>,
-    obligations: Option<&mut Vec<ProofObligation>>,
-) -> Result<ExecutionState, EntryBindingRefusal> {
-    // Preserve the value-only representation for parameters whose addresses
-    // never escape. Besides avoiding unnecessary memory cells, this
-    // keeps ordinary call summaries unchanged. A frame is needed only when
-    // the function body actually contains an address-taking expression for a
-    // parameter.
-    let address_taken = function.address_taken_locals();
-    let address_taken_parameters = function
-        .parameters()
-        .iter()
-        // Taking the address of a pointer parameter's pointee (for example
-        // `&p[1]`) mentions `p` while addressing the pointed-to object, not the
-        // parameter object itself. A volatile pointer parameter is different:
-        // its own object is the access, so it needs an address-backed slot for
-        // the volatile event to name.
-        .filter(|parameter| {
-            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
-                && (parameter.is_volatile() && parameter.program_type().is_thin_pointer()
-                    || matches!(
-                        parameter.program_type(),
-                        ProgramType::Int8
-                            | ProgramType::Int16
-                            | ProgramType::Int32
-                            | ProgramType::UInt8
-                            | ProgramType::UInt16
-                            | ProgramType::UInt32
-                            | ProgramType::Float32
-                            | ProgramType::Float64
-                    ))
-        })
-        .map(|parameter| parameter.binding_name())
-        .collect::<BTreeSet<_>>();
-    let frame = caller_state.next_local_frame();
-    let has_aggregate_parameters = function
-        .parameters()
-        .iter()
-        .any(|parameter| parameter.aggregate_layout().is_some());
+    interface: &FunctionContractInterface,
+    next_frame: u64,
+) -> ExecutionState {
     // The frame is the caller's state at the call, seen through the callee's
     // parameter names: it stands at the caller's point.
     let mut callee_state = ExecutionState::at_state(caller_state)
         .with_resource_context(caller_state.resources.clone())
-        .with_next_local_frame(
-            if address_taken_parameters.is_empty() && !has_aggregate_parameters {
-                frame
-            } else {
-                frame.saturating_add(1)
-            },
-        )
+        .with_next_local_frame(next_frame)
         .with_next_local_lifetime(caller_state.next_local_lifetime())
         // The body below declares its locals into the caller's memory with
         // this fresh locals map, which cannot see the caller's objects. Pass
@@ -1157,8 +1058,8 @@ fn bind_program_function_arguments_impl(
     // The frame goes on from the caller's path, with the mints it made and
     // the origins of the model fields they drew.
     callee_state.mint_log = caller_state.mint_log.clone();
-    callee_state.preserves_mutex_protocols = caller_state.preserves_mutex_protocols
-        || preserves_mutex_protocols(function.contract_interface());
+    callee_state.preserves_mutex_protocols =
+        caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
     callee_state.population_access = caller_state.population_access.clone();
     callee_state.observed_population_families = caller_state.observed_population_families.clone();
     Arc::make_mut(&mut callee_state.population_effects).creation = caller_state
@@ -1172,6 +1073,48 @@ fn bind_program_function_arguments_impl(
     // fields with a checked callee participant when it lends new views.
     callee_state.borrow_ledger = caller_state.borrow_ledger.clone();
     callee_state.borrow_participant = caller_state.borrow_participant;
+    callee_state
+}
+
+fn bind_program_function_arguments_impl(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    values: &[impl ContractArgumentValue],
+    aggregate_binding: AggregateArgumentBinding,
+    roots: Option<&[ExecutionValue]>,
+    obligations: Option<&mut Vec<ProofObligation>>,
+) -> Result<ExecutionState, EntryBindingRefusal> {
+    // Preserve the value-only representation for parameters whose addresses
+    // never escape. Besides avoiding unnecessary memory cells, this
+    // keeps ordinary call summaries unchanged. A frame is needed only when
+    // the function body actually contains an address-taking expression for a
+    // parameter.
+    let address_taken = function.address_taken_locals();
+    let address_taken_parameters = function
+        .parameters()
+        .iter()
+        // A directly addressed parameter needs storage for its value. This
+        // includes the pointer slot when a caller takes or copies `&p`.
+        // A volatile parameter also needs a slot for the access event.
+        .filter(|parameter| {
+            (address_taken.contains(parameter.binding_name()) || parameter.is_volatile())
+                && (parameter.program_type().is_thin_pointer()
+                    || parameter.program_type().is_bool_or_numeric_up_to_64_bits())
+        })
+        .map(|parameter| parameter.binding_name())
+        .collect::<BTreeSet<_>>();
+    let frame = caller_state.next_local_frame();
+    let has_aggregate_parameters = function
+        .parameters()
+        .iter()
+        .any(|parameter| parameter.aggregate_layout().is_some());
+    let next_frame = if address_taken_parameters.is_empty() && !has_aggregate_parameters {
+        frame
+    } else {
+        frame.saturating_add(1)
+    };
+    let mut callee_state =
+        callee_entry_state(caller_state, function.contract_interface(), next_frame);
     callee_state = initialize_program_function_globals(&callee_state, function);
     // The incoming aggregate fields stand for values the caller already
     // supplied. Keep their reads at a recorded point before the synthetic
@@ -1293,8 +1236,28 @@ fn bind_program_function_arguments_impl(
                 callee_state
                     .memory()
                     .clone()
-                    .with_block(slot.base.clone(), value.byte_width())
+                    .with_classed_scalar_block(
+                        slot.base.clone(),
+                        parameter.program_type().byte_width(),
+                        parameter.program_type(),
+                        None,
+                    )
                     .store_retained(slot.clone(), value.clone()),
+            );
+            // As for a declared local, the owner covers the slot, never
+            // the storage reached through the incoming pointer. Record the
+            // declaration so a later write via an alias updates the binding.
+            callee_state.resources = callee_state.resources.clone().unchecked_with_fact(
+                ResourceFact::own_automatic_scalar(slot.clone(), parameter.program_type()),
+            );
+            callee_state.locals.set_uninitialized_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                parameter.program_type(),
+                slot.clone(),
+                parameter.is_volatile(),
+                parameter.pointee_is_volatile(),
+                parameter.is_constant(),
+                parameter.pointee_is_constant(),
             );
             callee_state
                 .locals
@@ -1367,42 +1330,12 @@ pub(super) fn bind_contract_arguments(
         .parameters()
         .iter()
         .any(|parameter| parameter.aggregate_layout().is_some());
-    // The frame is the caller's state at the call, seen through the callee's
-    // parameter names: it stands at the caller's point.
-    let mut callee_state = ExecutionState::at_state(caller_state)
-        .with_resource_context(caller_state.resources.clone())
-        .with_next_local_frame(if has_aggregate_parameters {
-            frame.saturating_add(1)
-        } else {
-            frame
-        })
-        .with_next_local_lifetime(caller_state.next_local_lifetime())
-        .with_enclosing_frame_holds_locals(
-            caller_state.enclosing_frame_holds_locals() || !caller_state.locals.is_empty(),
-        );
-    callee_state.mutex_ledger = caller_state.mutex_ledger.clone();
-    callee_state.mutex_input_reservations = caller_state.mutex_input_reservations.clone();
-    callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();
-    callee_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
-    // The caller's outstanding workers stay outstanding across the call. A
-    // callee cannot join them (each completion right names the caller's borrow
-    // participant), and returning its ledger must not erase their rights or
-    // the population changes they defer to join.
-    callee_state.thread_ledger = caller_state.thread_ledger.clone();
-    // The frame goes on from the caller's path, with the mints it made and
-    // the origins of the model fields they drew.
-    callee_state.mint_log = caller_state.mint_log.clone();
-    callee_state.preserves_mutex_protocols =
-        caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
-    callee_state.population_access = caller_state.population_access.clone();
-    callee_state.observed_population_families = caller_state.observed_population_families.clone();
-    Arc::make_mut(&mut callee_state.population_effects).creation = caller_state
-        .population_effects
-        .creation
-        .as_ref()
-        .map(|events| events.enter_call());
-    callee_state.borrow_ledger = caller_state.borrow_ledger.clone();
-    callee_state.borrow_participant = caller_state.borrow_participant;
+    let next_frame = if has_aggregate_parameters {
+        frame.saturating_add(1)
+    } else {
+        frame
+    };
+    let mut callee_state = callee_entry_state(caller_state, interface, next_frame);
     if let Some(function) = storage {
         callee_state = initialize_callee_globals(&callee_state, function);
     }
@@ -1520,20 +1453,6 @@ pub(super) fn coerce_contract_argument_without_obligations(
     obligations.is_empty().then_some(value)
 }
 
-pub(super) fn coerce_program_function_arguments(
-    function: &ProgramFunction,
-    values: &[ProgramValue],
-    existing_obligations: &[ProofObligation],
-    assumptions: &PureFactContext,
-) -> Option<(Vec<ProgramValue>, Vec<ProofObligation>)> {
-    coerce_contract_arguments(
-        function.contract_interface(),
-        values,
-        existing_obligations,
-        assumptions,
-    )
-}
-
 pub(super) fn coerce_contract_arguments(
     interface: &FunctionContractInterface,
     values: &[ProgramValue],
@@ -1586,6 +1505,56 @@ mod retained_result_scaling_tests {
 mod pointer_argument_tests {
     use super::*;
 
+    fn check_identity_call(program_type: ProgramType, root: KernelTerm) -> ExecutionValue {
+        let source = ExecutionValue::Shared(root.clone());
+        let native = source.clone().into_native();
+        let function = program_function(
+            program_type,
+            "identity",
+            vec![program_parameter("x", program_type)],
+            program_return(crate::kernel::program_expression::variable("x")),
+        );
+        let state = ExecutionState::new();
+        let callee = bind_program_function_arguments_retained(
+            &state,
+            &function,
+            std::slice::from_ref(&native),
+            std::slice::from_ref(&source),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let bound = callee.locals.get("x").unwrap();
+        assert_eq!(bound.shared(), Some(&root));
+        let legacy =
+            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
+                .unwrap();
+        assert_eq!(bound, legacy.locals.get("x").unwrap());
+        let returned = coerce_retained_function_return_value(
+            bound.clone(),
+            &function,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(returned.shared(), Some(&root));
+        let mut caller = ExecutionState::new();
+        set_function_result(&mut caller, &function, returned.clone());
+        assert_eq!(
+            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
+            Some(&root)
+        );
+        crate::kernel::loops::assign_call_result(
+            &mut caller,
+            &("received").into(),
+            returned,
+            &mut vec![],
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        source
+    }
+
     #[test]
     fn algebraic_arguments_returns_and_caller_results_keep_roots() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1597,52 +1566,7 @@ mod pointer_argument_tests {
                 arguments: vec![],
             },
         });
-        let source = ExecutionValue::Shared(root.clone());
-        let native = source.clone().into_native();
-        let function = program_function(
-            ProgramType::Parameter(ty),
-            "identity",
-            vec![program_parameter("x", ProgramType::Parameter(ty))],
-            program_return(crate::kernel::program_expression::variable("x")),
-        );
-        let state = ExecutionState::new();
-        let callee = bind_program_function_arguments_retained(
-            &state,
-            &function,
-            std::slice::from_ref(&native),
-            std::slice::from_ref(&source),
-            &mut Vec::new(),
-        )
-        .unwrap();
-        let bound = callee.locals.get("x").unwrap();
-        assert_eq!(bound.shared(), Some(&root));
-        let legacy =
-            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
-                .unwrap();
-        assert_eq!(bound, legacy.locals.get("x").unwrap());
-        let returned = coerce_retained_function_return_value(
-            bound.clone(),
-            &function,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(returned.shared(), Some(&root));
-        let mut caller = ExecutionState::new();
-        set_function_result(&mut caller, &function, returned.clone());
-        assert_eq!(
-            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
-            Some(&root)
-        );
-        crate::kernel::loops::assign_call_result(
-            &mut caller,
-            &("received").into(),
-            returned,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        check_identity_call(ProgramType::Parameter(ty), root);
     }
 
     #[test]
@@ -1653,52 +1577,7 @@ mod pointer_argument_tests {
             crate::kernel::KernelFloatType::Float64,
         ] {
             let root = KernelTerm::float_call(format, "float_argument".into(), vec![]);
-            let source = ExecutionValue::Shared(root.clone());
-            let native = source.clone().into_native();
-            let function = program_function(
-                format.program_type(),
-                "identity",
-                vec![program_parameter("x", format.program_type())],
-                program_return(crate::kernel::program_expression::variable("x")),
-            );
-            let state = ExecutionState::new();
-            let callee = bind_program_function_arguments_retained(
-                &state,
-                &function,
-                std::slice::from_ref(&native),
-                std::slice::from_ref(&source),
-                &mut Vec::new(),
-            )
-            .unwrap();
-            let bound = callee.locals.get("x").unwrap();
-            assert_eq!(bound.shared(), Some(&root));
-            let legacy =
-                bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
-                    .unwrap();
-            assert_eq!(bound, legacy.locals.get("x").unwrap());
-            let returned = coerce_retained_function_return_value(
-                bound.clone(),
-                &function,
-                &mut vec![],
-                &PureFactContext::new(),
-            )
-            .unwrap();
-            assert_eq!(returned.shared(), Some(&root));
-            let mut caller = ExecutionState::new();
-            set_function_result(&mut caller, &function, returned.clone());
-            assert_eq!(
-                caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
-                Some(&root)
-            );
-            crate::kernel::loops::assign_call_result(
-                &mut caller,
-                &("received").into(),
-                returned,
-                &mut vec![],
-                &PureFactContext::new(),
-            )
-            .unwrap();
-            assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+            check_identity_call(format.program_type(), root);
         }
     }
 
@@ -1709,67 +1588,19 @@ mod pointer_argument_tests {
             "boolean_argument".into(),
             vec![],
         ));
-        let source = ExecutionValue::Shared(root.clone());
-        let native = source.clone().into_native();
-        let function = program_function(
-            ProgramType::Bool,
-            "identity",
-            vec![program_parameter("x", ProgramType::Bool)],
-            program_return(crate::kernel::program_expression::variable("x")),
-        );
-        let state = ExecutionState::new();
-        let callee = bind_program_function_arguments_retained(
-            &state,
-            &function,
-            std::slice::from_ref(&native),
-            std::slice::from_ref(&source),
-            &mut Vec::new(),
-        )
-        .unwrap();
-        let bound = callee.locals.get("x").unwrap();
-        assert_eq!(bound.shared(), Some(&root));
-        let legacy =
-            bind_program_function_arguments(&state, &function, std::slice::from_ref(&native))
-                .unwrap();
-        assert_eq!(bound, legacy.locals.get("x").unwrap());
-        let returned = coerce_retained_function_return_value(
-            bound.clone(),
-            &function,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(returned.shared(), Some(&root));
-        let mut caller = ExecutionState::new();
-        set_function_result(&mut caller, &function, returned.clone());
-        assert_eq!(
-            caller.locals.get(CONTRACT_RESULT).unwrap().shared(),
-            Some(&root)
-        );
-        crate::kernel::loops::assign_call_result(
-            &mut caller,
-            &("received").into(),
-            returned,
-            &mut vec![],
-            &PureFactContext::new(),
-        )
-        .unwrap();
-        assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
+        let source = check_identity_call(ProgramType::Bool, root);
         // Changed-type coercion uses the existing native conversion result.
-        let converted = crate::kernel::int32(OldMachineTerm::bool_literal_word(
-            MachineIntegerType::Int32,
-            true,
-        ));
+        let converted = crate::kernel::int32(1);
         assert_eq!(
             source
                 .retain_coerced_argument(converted.clone())
                 .into_native(),
             converted
         );
-        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
-            MachineIntegerType::UInt8,
+        let raw = crate::kernel::test_terms::bool_literal_value(
+            crate::kernel::MachineIntegerType::UInt8,
             2,
-        ));
+        );
         assert_eq!(
             ExecutionValue::Native(raw.clone())
                 .retain_coerced_argument(raw.clone())
@@ -1786,7 +1617,7 @@ mod pointer_argument_tests {
             ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(ProgramType::Int32.ptr()),
                 "argument_source".into(),
                 vec![],
@@ -1896,7 +1727,7 @@ mod pointer_return_tests {
             ProgramType::Int32.ptr(),
         );
         let root = KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(ProgramType::Int32.ptr()),
                 "source".into(),
                 vec![],

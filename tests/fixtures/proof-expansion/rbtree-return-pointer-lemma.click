@@ -246,15 +246,14 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::integer::int32_add_defined_of_integer_bounds(1, l.value));
                                         apply(size_sum_as_integer(l.value, r.value));
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by { rewrite(rb_old, rb_new->rb_left); close(); }
-                                        let before_rotate = call(0).entry;
-                                        have separate(at(before_rotate, metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_new->__rb_parent_color)) by { close(); }
                                         step(sized_rotate, { source: metadata, target: promoted_metadata, left: l, right: r }) {
                                             requires rb_old != 0 by close();
                                             requires rb_new != 0 by close();
@@ -274,6 +273,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             requires r.value <= 2147483646 by close();
                                             requires l.value <= 2147483646 - r.value by close();
                                         }
+                                        let before_rotate = call(0).entry;
                                         have contains(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), call(0).footprint) by { close(); }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_old->__rb_parent_color)));
@@ -281,7 +281,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_old->__rb_parent_color), call(0).footprint, memory(rb_old->__rb_parent_color)));
                                         have rb_old->__rb_parent_color == at(before_rotate, rb_old->__rb_parent_color) by {
-                                            preserve(memory(rb_old->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_new->__rb_parent_color)));
@@ -289,7 +289,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_new->__rb_parent_color), call(0).footprint, memory(rb_new->__rb_parent_color)));
                                         have rb_new->__rb_parent_color == at(before_rotate, rb_new->__rb_parent_color) by {
-                                            preserve(memory(rb_new->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         have l.value == at(before_rotate, l.value) by { close(); }
                                         have r.value == at(before_rotate, r.value) by { close(); }
@@ -432,19 +432,18 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         child_size_separation(rb_new as (uint8 *) as (struct sized_node *), (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right, { metadata: r });
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by { rewrite(rb_old, rb_new->rb_left); close(); }
                                         rotation_size_color_frame(rb_old, rb_new, old(rb_old->rb_left), rid, rid, { source: metadata, target: promoted_metadata, left: l, right: r });
-                                        let before_rotate = call(0).entry;
-                                        have separate(at(before_rotate, metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(rid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rid->__rb_parent_color)) by { close(); }
                                         step(sized_rotate, { source: metadata, target: promoted_metadata, left: l, right: r }) {
                                             requires rb_old != 0 by close();
                                             requires rb_new != 0 by close();
@@ -464,6 +463,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             requires r.value <= 2147483646 by close();
                                             requires l.value <= 2147483646 - r.value by close();
                                         }
+                                        let before_rotate = call(0).entry;
                                         have contains(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), call(0).footprint) by { close(); }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_old->__rb_parent_color)));
@@ -471,7 +471,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_old->__rb_parent_color), call(0).footprint, memory(rb_old->__rb_parent_color)));
                                         have rb_old->__rb_parent_color == at(before_rotate, rb_old->__rb_parent_color) by {
-                                            preserve(memory(rb_old->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_new->__rb_parent_color)));
@@ -479,7 +479,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_new->__rb_parent_color), call(0).footprint, memory(rb_new->__rb_parent_color)));
                                         have rb_new->__rb_parent_color == at(before_rotate, rb_new->__rb_parent_color) by {
-                                            preserve(memory(rb_new->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rid->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rid->__rb_parent_color)));
@@ -487,7 +487,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rid->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rid->__rb_parent_color), call(0).footprint, memory(rid->__rb_parent_color)));
                                         have rid->__rb_parent_color == at(before_rotate, rid->__rb_parent_color) by {
-                                            preserve(memory(rid->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         have l.value == 0 by { close(); }
                                         have r.value == rv by { close(); }
@@ -515,10 +515,25 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         let left = fold(sized_at(old(rb_old->rb_left)), { model: SizedTree::Empty });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
+                                        have rm.value == rv by { close(); }
+                                        have rleft.model == rl by { close(); }
+                                        have rright.model == rr by { close(); }
+                                        have rid->rb_left != rid by { close(); }
+                                        have rid->rb_right != rid by { close(); }
+                                        have aligned(rid, 8) by { close(); }
+                                        have aligned(rp, 8) by { close(); }
+                                        have rid->__rb_parent_color == address(rp) + (rid->__rb_parent_color & 1) by {
                                             rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
                                             close();
                                         }
+                                        have (rid->__rb_parent_color & 1) == color_bit(rc) by {
+                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(rl, rid) == 1 by { close(); }
+                                        have sized_parent_is(rr, rid) == 1 by { close(); }
+                                        have to_integer(rv) == 1 + to_integer(sized_value(rl)) + to_integer(sized_value(rr)) by { close(); }
                                         let right = fold(sized_at(rid), { model: SizedTree::Node(rid, rp, rc, rv, rl, rr), metadata: rm, left: rleft, right: rright });
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                             rewrite(metadata.value, 1 + rv);
@@ -648,19 +663,18 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         child_size_separation(rb_new as (uint8 *) as (struct sized_node *), (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left, { metadata: l });
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by { rewrite(rb_old, rb_new->rb_left); close(); }
                                         rotation_size_color_frame(rb_old, rb_new, lid, old(rb_old->rb_right), lid, { source: metadata, target: promoted_metadata, left: l, right: r });
-                                        let before_rotate = call(0).entry;
-                                        have separate(at(before_rotate, metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(lid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(lid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(lid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(lid->__rb_parent_color)) by { close(); }
                                         step(sized_rotate, { source: metadata, target: promoted_metadata, left: l, right: r }) {
                                             requires rb_old != 0 by close();
                                             requires rb_new != 0 by close();
@@ -680,6 +694,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             requires r.value <= 2147483646 by close();
                                             requires l.value <= 2147483646 - r.value by close();
                                         }
+                                        let before_rotate = call(0).entry;
                                         have contains(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), call(0).footprint) by { close(); }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_old->__rb_parent_color)));
@@ -687,7 +702,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_old->__rb_parent_color), call(0).footprint, memory(rb_old->__rb_parent_color)));
                                         have rb_old->__rb_parent_color == at(before_rotate, rb_old->__rb_parent_color) by {
-                                            preserve(memory(rb_old->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_new->__rb_parent_color)));
@@ -695,7 +710,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_new->__rb_parent_color), call(0).footprint, memory(rb_new->__rb_parent_color)));
                                         have rb_new->__rb_parent_color == at(before_rotate, rb_new->__rb_parent_color) by {
-                                            preserve(memory(rb_new->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(lid->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(lid->__rb_parent_color)));
@@ -703,7 +718,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(lid->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(lid->__rb_parent_color), call(0).footprint, memory(lid->__rb_parent_color)));
                                         have lid->__rb_parent_color == at(before_rotate, lid->__rb_parent_color) by {
-                                            preserve(memory(lid->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         have l.value == lv by { close(); }
                                         have r.value == 0 by { close(); }
@@ -727,10 +742,25 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
+                                        have lm.value == lv by { close(); }
+                                        have lleft.model == ll by { close(); }
+                                        have lright.model == lr by { close(); }
+                                        have lid->rb_left != lid by { close(); }
+                                        have lid->rb_right != lid by { close(); }
+                                        have aligned(lid, 8) by { close(); }
+                                        have aligned(lp, 8) by { close(); }
+                                        have lid->__rb_parent_color == address(lp) + (lid->__rb_parent_color & 1) by {
                                             rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
                                             close();
                                         }
+                                        have (lid->__rb_parent_color & 1) == color_bit(lc) by {
+                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(ll, lid) == 1 by { close(); }
+                                        have sized_parent_is(lr, lid) == 1 by { close(); }
+                                        have to_integer(lv) == 1 + to_integer(sized_value(ll)) + to_integer(sized_value(lr)) by { close(); }
                                         let left = fold(sized_at(lid), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                         unfold(r);
                                         let right = fold(sized_at(old(rb_old->rb_right)), { model: SizedTree::Empty });
@@ -739,7 +769,6 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             reveal(sized_value(SizedTree::Node(lid, lp, lc, lv, ll, lr)));
                                             rewrite(right_model, SizedTree::Empty);
                                             reveal(sized_value(SizedTree::Empty));
-                                            close();
                                             close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
@@ -858,23 +887,22 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         child_size_separation(rb_new as (uint8 *) as (struct sized_node *), (rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right, { metadata: r });
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by { rewrite(rb_old, rb_new->rb_left); close(); }
                                         rotation_size_color_frames(rb_old, rb_new, lid, rid, lid, rid, { source: metadata, target: promoted_metadata, left: l, right: r });
-                                        let before_rotate = call(0).entry;
-                                        have separate(at(before_rotate, metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_old->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rb_new->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(rid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(rid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(rid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(rid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, metadata), memory(lid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, promoted_metadata), memory(lid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, l), memory(lid->__rb_parent_color)) by { close(); }
-                                        have separate(at(before_rotate, r), memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_old->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(rid->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(promoted_metadata, memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(l, memory(lid->__rb_parent_color)) by { close(); }
+                                        have separate(r, memory(lid->__rb_parent_color)) by { close(); }
                                         step(sized_rotate, { source: metadata, target: promoted_metadata, left: l, right: r }) {
                                             requires rb_old != 0 by close();
                                             requires rb_new != 0 by close();
@@ -894,6 +922,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             requires r.value <= 2147483646 by close();
                                             requires l.value <= 2147483646 - r.value by close();
                                         }
+                                        let before_rotate = call(0).entry;
                                         have contains(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), call(0).footprint) by { close(); }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_old->__rb_parent_color)));
@@ -901,7 +930,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_old->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_old->__rb_parent_color), call(0).footprint, memory(rb_old->__rb_parent_color)));
                                         have rb_old->__rb_parent_color == at(before_rotate, rb_old->__rb_parent_color) by {
-                                            preserve(memory(rb_old->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rb_new->__rb_parent_color)));
@@ -909,7 +938,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rb_new->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rb_new->__rb_parent_color), call(0).footprint, memory(rb_new->__rb_parent_color)));
                                         have rb_new->__rb_parent_color == at(before_rotate, rb_new->__rb_parent_color) by {
-                                            preserve(memory(rb_new->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(rid->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(rid->__rb_parent_color)));
@@ -917,7 +946,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(rid->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(rid->__rb_parent_color), call(0).footprint, memory(rid->__rb_parent_color)));
                                         have rid->__rb_parent_color == at(before_rotate, rid->__rb_parent_color) by {
-                                            preserve(memory(rid->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         apply(click::separation::separate_star(at(before_rotate, metadata), at(before_rotate, promoted_metadata), memory(lid->__rb_parent_color)));
                                         apply(click::separation::separate_star(at(before_rotate, metadata) * at(before_rotate, promoted_metadata), at(before_rotate, l), memory(lid->__rb_parent_color)));
@@ -925,7 +954,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         apply(click::separation::contains_refl(memory(lid->__rb_parent_color)));
                                         apply(click::separation::separate_restrict(at(before_rotate, metadata) * at(before_rotate, promoted_metadata) * at(before_rotate, l) * at(before_rotate, r), memory(lid->__rb_parent_color), call(0).footprint, memory(lid->__rb_parent_color)));
                                         have lid->__rb_parent_color == at(before_rotate, lid->__rb_parent_color) by {
-                                            preserve(memory(lid->__rb_parent_color), call(0));
+                                            close();
                                         }
                                         have l.value == lv by { close(); }
                                         have r.value == rv by { close(); }
@@ -945,24 +974,53 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
+                                        have lm.value == lv by { close(); }
+                                        have lleft.model == ll by { close(); }
+                                        have lright.model == lr by { close(); }
+                                        have lid->rb_left != lid by { close(); }
+                                        have lid->rb_right != lid by { close(); }
+                                        have aligned(lid, 8) by { close(); }
+                                        have aligned(lp, 8) by { close(); }
+                                        have lid->__rb_parent_color == address(lp) + (lid->__rb_parent_color & 1) by {
                                             rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
                                             close();
                                         }
+                                        have (lid->__rb_parent_color & 1) == color_bit(lc) by {
+                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(ll, lid) == 1 by { close(); }
+                                        have sized_parent_is(lr, lid) == 1 by { close(); }
+                                        have to_integer(lv) == 1 + to_integer(sized_value(ll)) + to_integer(sized_value(lr)) by { close(); }
                                         let left = fold(sized_at(lid), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
+                                        have rm.value == rv by { close(); }
+                                        have rleft.model == rl by { close(); }
+                                        have rright.model == rr by { close(); }
+                                        have rid->rb_left != rid by { close(); }
+                                        have rid->rb_right != rid by { close(); }
+                                        have aligned(rid, 8) by { close(); }
+                                        have aligned(rp, 8) by { close(); }
+                                        have rid->__rb_parent_color == address(rp) + (rid->__rb_parent_color & 1) by {
                                             rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
                                             close();
                                         }
+                                        have (rid->__rb_parent_color & 1) == color_bit(rc) by {
+                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
+                                            close();
+                                        }
+                                        have sized_parent_is(rl, rid) == 1 by { close(); }
+                                        have sized_parent_is(rr, rid) == 1 by { close(); }
+                                        have to_integer(rv) == 1 + to_integer(sized_value(rl)) + to_integer(sized_value(rr)) by { close(); }
                                         let right = fold(sized_at(rid), { model: SizedTree::Node(rid, rp, rc, rv, rl, rr), metadata: rm, left: rleft, right: rright });
                                         have to_integer(1 + lv + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                             rewrite(left_model, SizedTree::Node(lid, lp, lc, lv, ll, lr));
                                             reveal(sized_value(SizedTree::Node(lid, lp, lc, lv, ll, lr)));
                                             rewrite(right_model, SizedTree::Node(rid, rp, rc, rv, rl, rr));
                                             reveal(sized_value(SizedTree::Node(rid, rp, rc, rv, rl, rr)));
-                                            close();
                                             close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {

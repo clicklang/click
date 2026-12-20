@@ -10,12 +10,17 @@ fn split_formation_selects_the_owned_piece_beside_unrelated_owners() {
             let other = Pointer::new(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(932_000 + i)), 4),
+                    crate::kernel::test_terms::int32_var_offset(Variable(932_000 + i), 4),
                 ),
                 ProgramType::Int32.ptr(),
             );
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::from_pointer_value(&other, 0u32.into(), 3u32.into(), 4),
+                MemoryRange::from_pointer_value(
+                    &other,
+                    &crate::kernel::test_terms::int32_literal(0),
+                    &crate::kernel::test_terms::int32_literal(3),
+                    4,
+                ),
             ));
         }
         resources.synchronize_memory_equalities(&facts);
@@ -46,8 +51,8 @@ fn pointer_formation_uses_selected_bounds_beside_unrelated_ranges_and_facts() {
                 other
                     .opaque_coverage_fact(&MemoryRange::from_pointer_value(
                         &other,
-                        0u32.into(),
-                        3u32.into(),
+                        &crate::kernel::test_terms::int32_literal(0),
+                        &crate::kernel::test_terms::int32_literal(3),
                         4,
                     ))
                     .unwrap(),
@@ -77,9 +82,9 @@ fn symbolic_offset_zero_query_does_not_build_unrelated_stated_keys() {
         let mut facts = PureFactContext::new();
         for index in 0..size {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(934_000)),
-                    OldMachineTerm::constant(10_000 + index as u32),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    crate::kernel::test_terms::int32_var(Variable(934_000)),
+                    crate::kernel::test_terms::int32_literal(10_000 + index as u32),
                 ),
                 true,
             );
@@ -88,7 +93,7 @@ fn symbolic_offset_zero_query_does_not_build_unrelated_stated_keys() {
         let result = pointer_offset_by_elements_paths(
             &ExecutionState::new(),
             Pointer::new(Address::null(), ProgramType::Int32.ptr()),
-            (&OldMachineTerm::var(Variable(934_001))).into(),
+            &crate::kernel::test_terms::int32_variable(934_001),
             4,
             false,
             false,
@@ -127,7 +132,8 @@ fn slice_entry_facts_grow_linearly_with_slice_parameters() {
         let _session = crate::kernel::VerificationSession::enter();
         let slices = (0..size)
             .map(|index| {
-                pointer(933_000 + index).with_element_count(OldMachineTerm::uint64_constant(2))
+                pointer(933_000 + index)
+                    .with_element_count(crate::kernel::test_terms::uint64_literal(2))
             })
             .collect::<Vec<_>>();
         let function = program_function(

@@ -164,6 +164,7 @@ bool Stack<int>::pop(int& out) {
             reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
+                    finish();
                     unfold(tail);
                     let after = fold(nodes(this->head), { items: List<int32>::Nil });
                     reveal(length(List<int32>::Nil));
@@ -176,6 +177,7 @@ bool Stack<int>::pop(int& out) {
                     close();
                 },
                 List::Cons(next_value, next_items) => {
+                    finish();
                     let { tail: next } = unfold(tail);
                     let after = fold(nodes(this->head), { items: List::Cons(next_value, next_items), tail: next });
                     have to_integer(old(this->count)) == length(tail_items) + 1 by deduce(

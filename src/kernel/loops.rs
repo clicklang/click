@@ -4,7 +4,7 @@ use super::borrows::{
 };
 use super::prelude::*;
 
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
 
@@ -70,22 +70,8 @@ pub(super) fn assign_call_result(
             None => (value.program_type(), false, false, false),
         };
     let value = if value.shared().is_some()
-        && value.program_type() == program_type
-        && matches!(
-            program_type,
-            ProgramType::Bool
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Parameter(_)
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        ) {
+        && value.program_type().can_reuse_shared_value_as(program_type)
+    {
         value
     } else {
         let converted = super::eval::coerce_program_value_to_type(
@@ -98,11 +84,12 @@ pub(super) fn assign_call_result(
         value.retain_checked_pointer(converted).into()
     };
     if let Some(pointer) = state.locals.slot(target) {
-        let range = MemoryRange::new_with_element_width(
+        let range = MemoryRange::from_bound_operands(
             pointer.clone(),
             0u32.into(),
             1u32.into(),
             value.byte_width(),
+            crate::kernel::RangeIndexKind::Int32,
         );
         if let Some(error) = super::mutexes::storage_write_refusal(state, &range, assumptions) {
             return Err(error);
@@ -242,12 +229,13 @@ pub(super) fn execute_program_call_paths(
     }
     if let Some(operation) = execution_context
         .environment
-        .modeled_pthread_binding
+        .thread_runtime
         .as_ref()
-        .and_then(|binding| binding.operation(function_name))
+        .and_then(|binding| binding.thread_operation(function_name))
     {
         return super::pthread::execute_paths(
             operation,
+            function_name,
             state,
             result_call,
             arguments,
@@ -281,15 +269,16 @@ pub(super) fn execute_program_call_paths(
     {
         return Ok(vec![authority_call_refusal_path()]);
     }
-    if execution_context
+    if let Some(operation) = execution_context
         .environment
-        .modeled_pthread_binding
-        .is_some()
-        && super::publication::is_publication_operation(function_name)
+        .thread_runtime
+        .as_ref()
+        .and_then(|binding| binding.publication_operation(function_name))
     {
         return super::publication::execute_publication_paths(
             state,
             None,
+            operation,
             function_name,
             arguments,
             assumptions,
@@ -790,7 +779,7 @@ pub(crate) fn loop_state_components_match_at_back_edge(
 }
 
 /// Validate protocol custody before forgetting a loop binder's model values.
-pub(crate) fn loop_binder_state_components_match_at_back_edge(
+pub fn loop_binder_state_components_match_at_back_edge(
     top: &ExecutionState,
     next: &ExecutionState,
     binders: &[LoopBinder],
@@ -860,7 +849,7 @@ fn check_loop_guard_custody(
 
 /// Feasible decisions at a loop head, independent of its ownership join.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LoopConditionFeasibility {
+pub enum LoopConditionFeasibility {
     Unreachable,
     TrueOnly,
     FalseOnly,
@@ -877,26 +866,23 @@ impl LoopConditionFeasibility {
         }
     }
 
-    pub(crate) fn may_continue(self) -> bool {
+    pub fn may_continue(self) -> bool {
         matches!(self, Self::TrueOnly | Self::Both)
     }
 
     /// The declared measures that this boundary must read and prove.
-    pub(crate) fn required_ranking_measures(
-        self,
-        declared: &[RankingComponent],
-    ) -> &[RankingComponent] {
+    pub fn required_ranking_measures(self, declared: &[RankingComponent]) -> &[RankingComponent] {
         if self.may_continue() { declared } else { &[] }
     }
 
-    pub(crate) fn may_exit(self) -> bool {
+    pub fn may_exit(self) -> bool {
         matches!(self, Self::FalseOnly | Self::Both)
     }
 }
 
 /// Classify the selected condition once; an unresolved evaluation remains
 /// conservative and cannot itself certify an exit.
-pub(crate) fn classify_loop_condition(
+pub fn classify_loop_condition(
     state: &ExecutionState,
     condition: &ProgramExpression,
     assumptions: &PureFactContext,
@@ -1026,13 +1012,7 @@ fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditi
     else {
         return None;
     };
-    let complement = match relation {
-        CompareRelation::LessThan => CompareRelation::GreaterEqual,
-        CompareRelation::LessEqual => CompareRelation::GreaterThan,
-        CompareRelation::GreaterThan => CompareRelation::LessEqual,
-        CompareRelation::GreaterEqual => CompareRelation::LessThan,
-        CompareRelation::Equal => return None,
-    };
+    let complement = relation.order_complement()?;
     Some(StoredConditionTerm::word32_compare_views(
         MachineIntegerType::Int32,
         complement,
@@ -1298,16 +1278,14 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     // value read back in the path that stored it) states nothing the exit
     // can use, and the path's read has no spelling there, so it is neither
     // a disjunct's conjunct nor counted in the order below.
-    let own_facts = own_facts
+    let mut ordered = own_facts
         .iter()
         .map(|own| {
             own.iter()
                 .filter(|fact| !crate::kernel::eval::holds_by_read_over_write(fact))
-                .cloned()
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let mut ordered = own_facts.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|own| own.len());
     let mut disjuncts = Vec::new();
     // What the earlier paths state, keyed so that "some earlier path states
@@ -1316,31 +1294,27 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     // a hundred exits of a long loop body spent most of the join here.
     let mut earlier: std::collections::HashSet<(&StoredConditionTerm, bool)> =
         std::collections::HashSet::new();
-    for own in &ordered {
+    let and = |left, right| Proposition::And(Box::new(left), Box::new(right));
+    for own in ordered {
         crate::instrumentation::record_deterministic_work(own.len());
-        let narrowed = own
+        let conjunction = own
             .iter()
+            .copied()
             .filter(|fact| match fact {
                 Proposition::ConditionIs(condition, value) => {
                     !earlier.contains(&(condition, !*value))
                 }
                 _ => true,
             })
-            .collect::<Vec<_>>();
-        for fact in own.iter() {
+            .cloned()
+            .reduce(and)
+            .or_else(|| own.iter().copied().cloned().reduce(and))?;
+        disjuncts.push(conjunction);
+        for fact in own {
             if let Proposition::ConditionIs(condition, value) = fact {
                 earlier.insert((condition, *value));
             }
         }
-        let mut own = if narrowed.is_empty() {
-            own.iter().collect::<Vec<_>>().into_iter()
-        } else {
-            narrowed.into_iter()
-        };
-        let first = own.next()?;
-        disjuncts.push(own.fold(first.clone(), |left, right| {
-            Proposition::And(Box::new(left), Box::new(right.clone()))
-        }));
     }
     let mut disjunction = disjuncts.pop()?;
     while let Some(disjunct) = disjuncts.pop() {
@@ -2139,11 +2113,7 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
     let _session = VerificationSession::enter();
     let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
     let read = |id| {
-        int32(OldMachineTerm::read_named(
-            point.clone(),
-            Address::symbolic(Variable(id)),
-            LoadKind::Int32,
-        ))
+        crate::kernel::test_terms::int32_read_value(point.clone(), Address::symbolic(Variable(id)))
     };
     let left = read(897_410);
     let same = ProgramValue::int32_variable(Variable(897_411));
@@ -2170,13 +2140,13 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
     ] {
         let condition = equality(&left, other);
         let root = condition.root().unwrap();
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
         let before = KernelTermExport::machine_export_count();
         assert_eq!(
             indexed_loop_exit_load_equality(&context, &left, other),
             expected
         );
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 }
@@ -2202,7 +2172,7 @@ mod contract_exit_join_tests;
 #[derive(Clone, Debug, Default)]
 struct LoopExitRestatement {
     equations: Vec<Proposition>,
-    renamings: Vec<(Variable, OldMachineTerm)>,
+    renamings: Vec<(Variable, KernelTerm)>,
     /// For each binder argument or field of algebraic sort that the join
     /// renamed: the term this exit held there, and the successor's name.
     /// The held value is a term, not only a symbol: one exit may hold the
@@ -2229,26 +2199,15 @@ impl LoopExitRestatement {
                     )
                 }),
         );
-        let from = match scalar_bitvector(held) {
-            Some(crate::kernel::MachineOperandView::Old(OldMachineTerm::RetainedVariable(
-                from,
-            ))) => Some(*from.variable()),
-            Some(crate::kernel::MachineOperandView::Shared(root)) => {
-                match crate::kernel::MachineOperandView::Shared(root).written_leaf() {
-                    Some(crate::kernel::WrittenMachineLeaf::Variable(from)) => Some(from),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if let (Some(from), Some(to)) = (from, scalar_bitvector(fresh)) {
-            self.renamings
-                .push((from, to.written_predicate_operand().into_owned()));
+        if let Some(source) = scalar_bitvector_root(held)
+            && let Some(crate::kernel::WrittenMachineLeaf::Variable(from)) =
+                MachineOperandView::Shared(source).written_leaf()
+            && let Some(to) = scalar_bitvector_root(fresh)
+        {
+            self.renamings.push((from, to.clone()));
         }
     }
 
-    /// Records that this exit's `held` resource argument or field became the
-    /// successor's `fresh` one.
     fn pin_resource_value(&mut self, fresh: &AlgebraicValue, held: &AlgebraicValue) {
         if let (AlgebraicValue::Program(fresh), AlgebraicValue::Program(held)) = (fresh, held) {
             self.pin(fresh, held);
@@ -2392,29 +2351,44 @@ fn equation_states_nothing(equation: &Proposition) -> bool {
 }
 
 /// The scalar term a C value carries, for the one-variable renaming above.
-fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::MachineOperandView;
+fn scalar_bitvector_root(value: &ProgramValue) -> Option<&KernelTerm> {
     match value.numeric_value() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
-        ProgramValue::Bool(term) => Some(term.operand_view()),
-        ProgramValue::Float32(term) => Some(MachineOperandView::Old(term.old_form())),
-        ProgramValue::Float64(term) => Some(MachineOperandView::Old(term.old_form())),
-        ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
+        ProgramValue::Bool(term) => Some(term.operand_root()),
+        ProgramValue::Float32(term) => Some(term.root()),
+        ProgramValue::Float64(term) => Some(term.root()),
+        numeric => numeric.written_integer_root().map(|(_, root)| root),
     }
 }
 
-/// Gives each declared loop binder the arguments and fields every exit agrees
-/// on, and one fresh name wherever they disagree.
+#[test]
+fn loop_exit_renamings_keep_the_floating_replacement_width() {
+    use crate::kernel::{KernelTermExport, RetainedFloat};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut restatement = LoopExitRestatement::default();
+    let from32 = Variable(897_423);
+    let from64 = Variable(897_424);
+    let fresh32 = RetainedFloat::variable(Variable(897_425));
+    let fresh64 = RetainedFloat::variable(Variable(897_426));
+    let exports = KernelTermExport::float_export_count();
+    restatement.pin(
+        &ProgramValue::Float32(fresh32.clone()),
+        &ProgramValue::Float32(RetainedFloat::variable(from32)),
+    );
+    restatement.pin(
+        &ProgramValue::Float64(fresh64.clone()),
+        &ProgramValue::Float64(RetainedFloat::variable(from64)),
+    );
+    assert_eq!(
+        restatement.renamings,
+        [
+            (from32, fresh32.root().clone()),
+            (from64, fresh64.root().clone()),
+        ]
+    );
+    assert_eq!(KernelTermExport::float_export_count(), exports);
+}
+
 fn abstract_loop_exit_binders(
     successor: &mut ExecutionState,
     exits: &[ExecutionState],
@@ -3225,11 +3199,9 @@ fn abstract_loop_exit_memory(
             if byte_width == 0 {
                 continue;
             }
-            let range = MemoryRange::new_with_element_width(
+            let range = MemoryRange::object(
                 pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(byte_width),
-                1,
+                crate::kernel::LayoutSize::Bytes(byte_width),
             );
             join_requirements.extend(loop_borrow_separation(
                 ledger,
@@ -3274,7 +3246,7 @@ fn loop_exit_cell_pin_value(value: &ProgramValue, context: &PureFactContext) -> 
             match crate::kernel::assumptions::exact_signed_constant_view(word, context) {
                 Some(constant) => match value {
                     ProgramValue::Int32(_) => ProgramValue::int32_literal(constant as u32),
-                    _ => uint32(OldMachineTerm::constant(constant as u32)),
+                    _ => uint32(constant as u32),
                 },
                 None => value.clone(),
             }
@@ -3303,49 +3275,23 @@ fn fresh_loop_local_value(
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<ProgramValue>> {
-    // An array object is never assigned by name (C forbids it) and binds as
-    // an array object rather than a scalar one, and `void` has no value, so
-    // neither type takes an identity from the counter at all.
-    match program_type {
-        ProgramType::Void | ProgramType::Array(..) => return Ok(None),
-        _ => {}
+    // Do not spend an identity on void or an array object.
+    if !program_type.is_value() {
+        return Ok(None);
     }
     let variable = variables.next_in(budget)?;
-    Ok(Some(match program_type {
-        ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
-        ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
-        ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
-        ProgramType::Int32 => ProgramValue::int32_variable(variable),
-        ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
-        ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
-        ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
-        ProgramType::Int64 => MachineIntegerType::Int64
-            .symbolic_value(variable)
-            .complete_word(Address::symbolic(variable)),
-        ProgramType::UInt64 => MachineIntegerType::UInt64
-            .symbolic_value(variable)
-            .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
-        ProgramType::Pointer(interned!(ProgramType::Function(_))) => {
-            ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
-        }
-        // A local holding a spec value, a Rust enum, a `Vec` or a library
-        // iterator, takes a fresh value of its own type.
-        ProgramType::Parameter(parameter) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
-            algebraic_type: parameter.algebraic_type(),
-            node: AlgebraicTermNode::Variable(variable),
-        })),
-        // A slice local reassigned in the body is a fresh slice, its data
-        // pointer and count named by the one variable.
-        ProgramType::Pointer(interned!(ProgramType::Slice(_) | ProgramType::Str)) => {
-            crate::kernel::symbolic_call_result(program_type, variable)
-        }
-        // A pointer local reassigned in the body (`p = p + 1`) must not keep
-        // its entry value across the abstract iteration, exactly as the join
-        // abstraction treats it; an invariant must relate it.
-        _ => ProgramValue::typed_pointer(Address::symbolic(variable), program_type),
-    }))
+    // A loop exit forgets the stored byte of a Bool. A 64-bit C word
+    // retains an identity with no pointer authority. All other locals
+    // use the ordinary symbolic value of their declared type.
+    Ok(match program_type {
+        ProgramType::Bool => Some(ProgramValue::Bool(
+            crate::kernel::RetainedBool::byte_variable(variable),
+        )),
+        ProgramType::Int64 | ProgramType::UInt64 => program_type
+            .symbolic_binding(variable)
+            .map(|value| value.complete_word(Address::symbolic(variable))),
+        _ => program_type.symbolic_binding(variable),
+    })
 }
 
 /// What an abstracted successor and one exit still disagree about once the
@@ -4329,7 +4275,7 @@ pub(super) fn collect_loop_entry_goals(
     checks: &[LoopInvariantCheck],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    declarations: &mut [Vec<ProofObligation>],
+    declarations: &mut [Vec<LoopEntryGoal>],
 ) -> ExecutionResult<Vec<ProofObligation>> {
     collect_invariant_check_obligations_with_mode(
         state,
@@ -4354,7 +4300,7 @@ fn collect_invariant_check_obligations_with_mode(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     without_search: bool,
-    mut declarations: Option<&mut [Vec<ProofObligation>]>,
+    mut declarations: Option<&mut [Vec<LoopEntryGoal>]>,
 ) -> ExecutionResult<Vec<ProofObligation>> {
     // `iterations` counts the passes completed: none at entry, and at a back
     // edge one more than the head the pass started from.
@@ -4432,7 +4378,10 @@ fn collect_invariant_check_obligations_with_mode(
                         "{context}: this invariant cannot hold here: {reason}"
                     ));
                 if let Some(declarations) = declarations.as_deref_mut() {
-                    declarations[declaration_index].push(goal.clone());
+                    declarations[declaration_index].push(LoopEntryGoal {
+                        obligation: goal.clone(),
+                        uses_declaration: false,
+                    });
                 }
                 append_required_proof_obligations(&mut all_obligations, assumptions, &[goal]);
                 next_contexts.push((facts, obligations, guards, prepared_assumptions));
@@ -4488,26 +4437,44 @@ fn collect_invariant_check_obligations_with_mode(
                     "loop invariant bundle",
                     "invariant obligations: retain required members",
                 );
-                // `merge` keeps the earlier obligations as a prefix and
-                // appends this path's own; those are their own guards.
-                let mut guards = guards.clone();
-                let side_conditions = obligations.iter().skip(guards.len()).cloned();
-                // This path's own side conditions are invariant content: the
-                // head assumes them (`assume_invariant_checks`), so the entry
-                // owes each as a judgment of its own, exactly as the back
-                // edge's bundle carries each as a member. Wrapping them only
-                // as antecedents of the declaration's goal would let a proved
-                // entry owe nothing for them.
                 if let Some(declarations) = declarations.as_deref_mut() {
-                    for side_condition in side_conditions.clone() {
-                        let mut goal = side_condition;
+                    // Entry has one proof of the entire conjunction. In
+                    // A and (A implies B), A is owed independently, so the
+                    // second member can be B. Every successor extends this
+                    // path's facts. Keep those path guards and every written
+                    // connective, but never construct the quadratic prefixes
+                    // of earlier obligations. Only the prepared assumptions
+                    // need to see the members on the way to the next reading.
+                    let members = &mut declarations[declaration_index];
+                    let mut push = |mut obligation: ProofObligation, uses_declaration| {
                         if let Some(context) = invariant_context(check, phase) {
-                            goal = goal.with_context(context);
+                            obligation = obligation.with_context(context);
                         }
-                        declarations[declaration_index].push(goal);
+                        members.push(LoopEntryGoal {
+                            obligation,
+                            uses_declaration,
+                        });
+                    };
+                    for side_condition in obligations {
+                        push(side_condition, false);
                     }
+                    let (body, mut introductions) =
+                        wrap_path_context_with_introductions(path.proposition.clone(), &facts, &[]);
+                    let uses_declaration = introductions.is_empty();
+                    introductions.extend(path.introductions.iter().cloned());
+                    push(
+                        ProofObligation::new(body).with_introductions(introductions),
+                        uses_declaration,
+                    );
+                    crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1);
+                    let prepared = obligation_assumptions.assume_proposition(path.proposition);
+                    next_contexts.push((facts, Vec::new(), Vec::new(), prepared));
+                    continue;
                 }
-                guards.extend(side_conditions);
+                // Individual outstanding obligations, including back-edge
+                // judgments, retain their prefix of earlier guards.
+                let mut guards = guards.clone();
+                guards.extend(obligations.iter().skip(guards.len()).cloned());
                 // The guards this wrap inserts, then the head chain the
                 // invariant's own lowering recorded: one record for the
                 // obligation proposition, produced by the same wrap that
@@ -4518,14 +4485,6 @@ fn collect_invariant_check_obligations_with_mode(
                 let mut introductions = guard_introductions;
                 introductions.extend(path.introductions.iter().cloned());
                 let introductions = std::sync::Arc::new(introductions);
-                if let Some(declarations) = declarations.as_deref_mut() {
-                    let mut goal = ProofObligation::new(proposition.clone())
-                        .with_shared_introductions(Some(&introductions));
-                    if let Some(context) = invariant_context(check, phase) {
-                        goal = goal.with_context(context);
-                    }
-                    declarations[declaration_index].push(goal);
-                }
                 let before = obligations.len();
                 if without_search {
                     add_required_proof_obligation_without_search(
@@ -5026,6 +4985,42 @@ pub(super) fn collect_loop_preservation_summary(
                             });
                         }
                     }
+                } else if matches!(&outcome, StatementOutcome::Return { .. } if backedge_target.is_some())
+                    || matches!(&outcome, StatementOutcome::Jump { target, .. }
+                        if backedge_target.is_none() || natural_exit_target == Some(*target))
+                {
+                    let mut outcome = outcome;
+                    let state = outcome
+                        .state_mut()
+                        .expect("returns and jumps carry a state");
+                    let effect_obligations = collect_loop_effect_check_obligations(
+                        top_state,
+                        state,
+                        effect_checks,
+                        &body_path.facts,
+                        &body_path.obligations,
+                        assumptions,
+                        budget,
+                    )?;
+                    let exit_facts = body_path.facts;
+                    let exit_obligations = body_path.obligations;
+                    let mut final_obligations = exit_obligations.clone();
+                    append_required_proof_obligations_under_path_context(
+                        &mut final_obligations,
+                        assumptions,
+                        &effect_obligations,
+                        &exit_facts,
+                        &exit_obligations,
+                    );
+                    *state = head.restored_exit_state(state, assumptions);
+                    final_exit_paths.push(StatementExecutionPath {
+                        loop_invariant_correspondence: Default::default(),
+                        call_result: None,
+                        outcome,
+                        facts: exit_facts,
+                        obligations: final_obligations,
+                        borrow_evidence: body_path.borrow_evidence,
+                    });
                 } else {
                     match outcome {
                         StatementOutcome::LoopTestFalse(next_state)
@@ -5070,72 +5065,6 @@ pub(super) fn collect_loop_preservation_summary(
                                 )
                                 .with_borrow_evidence(borrow_evidence),
                             );
-                        }
-                        StatementOutcome::Return { value, state } if backedge_target.is_some() => {
-                            let effect_obligations = collect_loop_effect_check_obligations(
-                                top_state,
-                                &state,
-                                effect_checks,
-                                &body_path.facts,
-                                &body_path.obligations,
-                                assumptions,
-                                budget,
-                            )?;
-                            let exit_facts = body_path.facts;
-                            let exit_obligations = body_path.obligations;
-                            let mut final_obligations = exit_obligations.clone();
-                            append_required_proof_obligations_under_path_context(
-                                &mut final_obligations,
-                                assumptions,
-                                &effect_obligations,
-                                &exit_facts,
-                                &exit_obligations,
-                            );
-                            final_exit_paths.push(StatementExecutionPath {
-                                loop_invariant_correspondence: Default::default(),
-                                call_result: None,
-                                outcome: StatementOutcome::Return {
-                                    value,
-                                    state: Box::new(head.restored_exit_state(&state, assumptions)),
-                                },
-                                facts: exit_facts,
-                                obligations: final_obligations,
-                                borrow_evidence: body_path.borrow_evidence,
-                            });
-                        }
-                        StatementOutcome::Jump { target, state }
-                            if backedge_target.is_none() || natural_exit_target == Some(target) =>
-                        {
-                            let effect_obligations = collect_loop_effect_check_obligations(
-                                top_state,
-                                &state,
-                                effect_checks,
-                                &body_path.facts,
-                                &body_path.obligations,
-                                assumptions,
-                                budget,
-                            )?;
-                            let exit_facts = body_path.facts;
-                            let exit_obligations = body_path.obligations;
-                            let mut final_obligations = exit_obligations.clone();
-                            append_required_proof_obligations_under_path_context(
-                                &mut final_obligations,
-                                assumptions,
-                                &effect_obligations,
-                                &exit_facts,
-                                &exit_obligations,
-                            );
-                            final_exit_paths.push(StatementExecutionPath {
-                                loop_invariant_correspondence: Default::default(),
-                                call_result: None,
-                                outcome: StatementOutcome::Jump {
-                                    target,
-                                    state: Box::new(head.restored_exit_state(&state, assumptions)),
-                                },
-                                facts: exit_facts,
-                                obligations: final_obligations,
-                                borrow_evidence: body_path.borrow_evidence,
-                            });
                         }
                         StatementOutcome::Return { .. }
                         | StatementOutcome::Normal(_)
@@ -6585,10 +6514,10 @@ fn rebind_one_loop_binder_instance(
             && instance.arguments.len() == arguments.len()
             && instance
                 .arguments
-                .iter()
-                .zip(arguments.iter())
+                .roots()
+                .zip(arguments.roots())
                 .all(|(held, declared)| {
-                    crate::kernel::resource_field_values_proven_equal(held, declared, assumptions)
+                    crate::kernel::resource_field_roots_proven_equal(held, declared, assumptions)
                 })
     };
     let selected = if let Some(instance) = state
@@ -6735,7 +6664,7 @@ fn rebind_one_loop_binder_instance(
 /// already carries, which is the one arm-selection decision in Click. Cost is
 /// the selected arm's own children and the constructor's own fields; the
 /// surrounding resource context is never scanned.
-pub(crate) fn loop_structural_descent_failure(
+pub fn loop_structural_descent_failure(
     loop_head_state: &ExecutionState,
     back_edge_state: &ExecutionState,
     binders: &[LoopBinder],
@@ -7153,10 +7082,10 @@ pub(super) fn collect_loop_effect_check_obligations(
                 || !explicit_atomic_equality_from_memory_derivations(
                     &before_state
                         .program_point()
-                        .symbolic_scalar_read(pointer, kind),
+                        .symbolic_scalar_read_descriptor(pointer, kind),
                     &after_state
                         .program_point()
-                        .symbolic_scalar_read(pointer, kind),
+                        .symbolic_scalar_read_descriptor(pointer, kind),
                     &effective_assumptions,
                 )
         })
@@ -7278,11 +7207,7 @@ pub(super) fn collect_loop_effect_check_obligations(
                         check,
                         format!(
                             "a call in the loop body may write {} outside the loop's mutable footprint ({})",
-                            describe_loop_footprint_range(
-                                range.bound_terms().0,
-                                range.bound_terms().1,
-                                range.element_width
-                            ),
+                            describe_loop_footprint_range(range),
                             describe_loop_footprint_segments(&segments)
                         ),
                     ),
@@ -7472,25 +7397,6 @@ fn evaluate_loop_effect_segment_value_with_facts(
         budget,
         None,
     )
-}
-
-pub(super) fn evaluate_resource_argument_value(
-    state: &ExecutionState,
-    expression: &ProgramExpression,
-    assumptions: &PureFactContext,
-    label: &str,
-    budget: &mut ExecutionBudget,
-    diagnostic: &mut Option<RuntimeError>,
-) -> ExecutionResult<Result<ProgramValue, ValueRefusal>> {
-    Ok(evaluate_loop_effect_segment_value_capturing(
-        state,
-        expression,
-        assumptions,
-        label,
-        budget,
-        Some(diagnostic),
-    )?
-    .map(|(value, _)| value))
 }
 
 pub(super) fn evaluate_resource_argument_value_retained(
@@ -7762,11 +7668,9 @@ pub(super) fn is_loop_effect_relevant_pointer(pointer: &Address) -> bool {
 /// internal spelling of its base: the kernel has no source names here, and a
 /// `Debug` of the pointer or of symbolic bounds is lowering state rather than
 /// anything the reader wrote. Constant bounds are the one part worth printing.
-fn describe_loop_footprint_range(
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
-    element_width: u32,
-) -> String {
+fn describe_loop_footprint_range(range: &MemoryRange) -> String {
+    let element_width = range.element_width();
+    let [start, end] = range.stored_bounds();
     match (start.as_const(), end.as_const()) {
         (Some(start), Some(end)) => format!(
             "elements {}..{} of a {element_width}-byte-element range",
@@ -8436,46 +8340,14 @@ pub(super) fn statement_may_write_memory(
         | ProgramStatement::CopyAggregate { .. }
         | ProgramStatement::InitializeScalarArray { .. }
         | ProgramStatement::Update { .. } => true,
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .any(|statement| statement_may_write_memory(state, statement)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
+        ProgramStatement::Seq(_)
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. }
+        | ProgramStatement::If { .. }
+        | ProgramStatement::Loop { .. }
+        | ProgramStatement::Switch { .. } => {
+            any_statement_child(statement, |child| statement_may_write_memory(state, child))
         }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_may_write_memory(state, try_body)
-                || statement_may_write_memory(state, handler)
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_may_write_memory(state, then_branch)
-                || statement_may_write_memory(state, else_branch)
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_may_write_memory(state, body)
-                || test
-                    .as_ref()
-                    .is_some_and(|test| statement_may_write_memory(state, &test.statement))
-                || update
-                    .as_ref()
-                    .is_some_and(|update| statement_may_write_memory(state, update))
-        }
-        ProgramStatement::Switch { cases, .. } => cases
-            .iter()
-            .any(|case| statement_may_write_memory(state, &case.body)),
     }
 }
 
@@ -8490,30 +8362,11 @@ pub(super) fn collect_loop_modified_locals(
         ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
             names.extend(retired.iter().cloned())
         }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare {
-            initializer: None, ..
-        }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. } => {}
-        ProgramStatement::Update { target, .. } => {
-            if let ProgramExpression::Variable(name) = target {
-                names.insert(name.clone());
-            }
+        ProgramStatement::Update {
+            target: ProgramExpression::Variable(name),
+            ..
+        } => {
+            names.insert(name.clone());
         }
         ProgramStatement::Declare {
             name,
@@ -8528,15 +8381,8 @@ pub(super) fn collect_loop_modified_locals(
         ProgramStatement::CallConstruct { target, .. } => {
             names.insert(target.clone());
         }
-        ProgramStatement::Call { .. } | ProgramStatement::CallResult { .. } => {}
         ProgramStatement::HeapAllocate { target, .. } => {
             names.insert(target.clone());
-        }
-        ProgramStatement::HeapFree { .. } => {}
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                collect_loop_modified_locals(statement, names);
-            }
         }
         ProgramStatement::TryCatchInt32 {
             try_body,
@@ -8546,42 +8392,13 @@ pub(super) fn collect_loop_modified_locals(
         } => {
             collect_loop_modified_locals(try_body, names);
             names.insert(binding.clone());
-            collect_loop_modified_locals(handler, names);
+            return collect_loop_modified_locals(handler, names);
         }
-        ProgramStatement::UnwindCleanup { body, cleanup } => {
-            collect_loop_modified_locals(body, names);
-            collect_loop_modified_locals(cleanup, names);
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_loop_modified_locals(then_branch, names);
-            collect_loop_modified_locals(else_branch, names);
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            collect_loop_modified_locals(body, names);
-            if let Some(test) = test {
-                collect_loop_modified_locals(&test.statement, names);
-            }
-            if let Some(update) = update {
-                collect_loop_modified_locals(update, names);
-            }
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                collect_loop_modified_locals(&case.body, names);
-            }
-        }
+        _ => {}
     }
+    for_each_statement_child(statement, |child| {
+        collect_loop_modified_locals(child, names)
+    });
 }
 
 /// Scalar locals the loop body could write *through a pointer* without ever
@@ -8623,9 +8440,9 @@ fn run_slots_clear_of_loop_summaries(
             }
             // This run optimization uses signed intervals. A native summary
             // falls back to forgetting the run rather than reading its low word.
-            let (start, end) = range.int32_bounds()?;
-            let (start_low, _) = assumptions.signed_interval(start)?;
-            let (_, end_high) = assumptions.signed_interval(end)?;
+            let [start, end] = range.int32_stored_bounds()?;
+            let (start_low, _) = assumptions.signed_interval_view(start.operand_view())?;
+            let (_, end_high) = assumptions.signed_interval_view(end.operand_view())?;
             let clamp = |value: i64| value.clamp(0, i64::from(count)) as u32;
             let mut missed = IndexIntervals::default();
             missed.insert_range(0, clamp(start_low));
@@ -8711,7 +8528,7 @@ fn loop_written_automatic_objects(
     escaped: &BTreeSet<BindingName>,
 ) -> Vec<MemoryRange> {
     let mut names = escaped.clone();
-    for_each_statement_expression(body, &mut |expression| {
+    for_each_statement_expression(body, IndirectCallees::Include, &mut |expression| {
         collect_variable_names(expression, &mut names);
     });
     names
@@ -8731,23 +8548,47 @@ fn loop_written_automatic_objects(
                     slot,
                     constant: false,
                     ..
-                } => (slot, state.memory().block_size(&slot.base)?.as_const()?),
+                } => (
+                    slot,
+                    state
+                        .memory()
+                        .block_allocation_size(&slot.base)?
+                        .constant_bytes()?,
+                ),
                 _ => return None,
             };
-            Some(MemoryRange::new_with_element_width(
+            Some(MemoryRange::object(
                 slot.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(bytes),
-                1,
+                crate::kernel::LayoutSize::Bytes(bytes),
             ))
         })
         .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum IndirectCallees {
+    Include,
+    Skip,
 }
 
 /// Calls `visit` on each expression `statement` and its nested statements
 /// evaluate.
 fn for_each_statement_expression<'a>(
     statement: &'a ProgramStatement,
+    callees: IndirectCallees,
+    visit: &mut impl FnMut(&'a ProgramExpression),
+) {
+    visit_direct_expressions(statement, callees, visit);
+    for_each_statement_child(statement, |child| {
+        for_each_statement_expression(child, callees, visit)
+    });
+}
+
+/// Visit expressions owned by this statement before descending into its bodies.
+/// Loop analyses skip allocation sizes. Termination inspects them separately.
+pub(super) fn visit_direct_expressions<'a>(
+    statement: &'a ProgramStatement,
+    callees: IndirectCallees,
     visit: &mut impl FnMut(&'a ProgramExpression),
 ) {
     match statement {
@@ -8800,7 +8641,7 @@ fn for_each_statement_expression<'a>(
         | ProgramStatement::CallResult {
             arguments, callee, ..
         } => {
-            if let Some(callee) = callee {
+            if let (IndirectCallees::Include, Some(callee)) = (callees, callee) {
                 visit(&callee.pointer);
             }
             arguments.iter().for_each(&mut *visit);
@@ -8821,56 +8662,16 @@ fn for_each_statement_expression<'a>(
             visit(target);
             visit(operand);
         }
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                for_each_statement_expression(statement, visit);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            for_each_statement_expression(try_body, visit);
-            for_each_statement_expression(handler, visit);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit(condition);
-            for_each_statement_expression(then_branch, visit);
-            for_each_statement_expression(else_branch, visit);
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
+        ProgramStatement::If { condition, .. } => visit(condition),
+        ProgramStatement::Loop { test, .. } => {
+            if let Some(condition) = test.source_condition() {
                 visit(condition);
             }
-            for_each_statement_expression(body, visit);
-            if let Some(test) = test {
-                for_each_statement_expression(&test.statement, visit);
-            }
-            if let Some(update) = update {
-                for_each_statement_expression(update, visit);
-            }
         }
-        ProgramStatement::Switch { expression, cases } => {
-            visit(expression);
-            for case in cases {
-                for_each_statement_expression(&case.body, visit);
-            }
-        }
+        ProgramStatement::Switch { expression, .. } => visit(expression),
+        ProgramStatement::Seq(_)
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. } => {}
     }
 }
 
@@ -8878,128 +8679,9 @@ pub(crate) fn collect_address_taken_locals(
     statement: &ProgramStatement,
     names: &mut BTreeSet<BindingName>,
 ) {
-    match statement {
-        ProgramStatement::EndAutomaticLifetimes { .. } => {}
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                collect_address_taken_in_expression(expression, names);
-            }
-        }
-        ProgramStatement::Assign { expression, .. } => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. } => {
-            for argument in arguments {
-                collect_address_taken_in_expression(argument, names);
-            }
-        }
-        ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => {
-            for argument in arguments {
-                collect_address_taken_in_expression(argument, names);
-            }
-        }
-        ProgramStatement::HeapAllocate { .. } => {}
-        ProgramStatement::HeapFree { pointer } => {
-            collect_address_taken_in_expression(pointer, names);
-        }
-        ProgramStatement::Assert { condition, .. }
-        | ProgramStatement::LoopTest { condition, .. }
-        | ProgramStatement::StepValue {
-            expression: condition,
-            ..
-        } => collect_address_taken_in_expression(condition, names),
-        ProgramStatement::Return(expression) | ProgramStatement::Throw(expression) => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramStatement::Store { pointer, value } => {
-            collect_address_taken_in_expression(pointer, names);
-            collect_address_taken_in_expression(value, names);
-        }
-        ProgramStatement::TypedStore { pointer, value, .. } => {
-            collect_address_taken_in_expression(pointer, names);
-            collect_address_taken_in_expression(value, names);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            collect_address_taken_in_expression(target, names);
-            collect_address_taken_in_expression(source, names);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            collect_address_taken_in_expression(target, names);
-            collect_address_taken_in_expression(operand, names);
-        }
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                collect_address_taken_locals(statement, names);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_address_taken_locals(try_body, names);
-            collect_address_taken_locals(handler, names);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_address_taken_in_expression(condition, names);
-            collect_address_taken_locals(then_branch, names);
-            collect_address_taken_locals(else_branch, names);
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                collect_address_taken_in_expression(condition, names);
-            }
-            collect_address_taken_locals(body, names);
-            if let Some(test) = test {
-                collect_address_taken_locals(&test.statement, names);
-            }
-            if let Some(update) = update {
-                collect_address_taken_locals(update, names);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            collect_address_taken_in_expression(expression, names);
-            for case in cases {
-                collect_address_taken_locals(&case.body, names);
-            }
-        }
-    }
+    for_each_statement_expression(statement, IndirectCallees::Skip, &mut |expression| {
+        collect_address_taken_in_expression(expression, names);
+    });
 }
 
 pub(super) fn collect_address_taken_in_expression(
@@ -9013,123 +8695,13 @@ pub(super) fn collect_address_taken_in_expression(
         | ProgramExpression::CheckedObjectAddress(_, target) => {
             collect_variable_names(target, names)
         }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_address_taken_in_expression(condition, names);
-            collect_address_taken_in_expression(then_branch, names);
-            collect_address_taken_in_expression(else_branch, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_address_taken_in_expression(field, names);
-            }
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_address_taken_in_expression(pointer, names)
-        }
-        ProgramExpression::Not(inner) | ProgramExpression::Load(inner) => {
-            collect_address_taken_in_expression(inner, names)
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_address_taken_in_expression(pointer, names)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_address_taken_in_expression(left, names);
-            collect_address_taken_in_expression(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_address_taken_in_expression(expression, names);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_address_taken_in_expression(child, names)
+        }),
     }
 }
 
-pub(super) fn collect_variable_names(
-    expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
-) {
-    match expression {
-        ProgramExpression::Variable(name) => {
-            names.insert(name.clone());
-        }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => collect_variable_names(expression, names),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_variable_names(condition, names);
-            collect_variable_names(then_branch, names);
-            collect_variable_names(else_branch, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => collect_variable_names(expression, names),
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_variable_names(field, names);
-            }
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => collect_variable_names(pointer, names),
-        ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(_, inner)
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::Load(inner) => collect_variable_names(inner, names),
-        ProgramExpression::TypedLoad { pointer, .. } => collect_variable_names(pointer, names),
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_variable_names(left, names);
-            collect_variable_names(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_variable_names(expression, names);
-        }
-    }
-}
+pub(super) use crate::kernel::program_expression::collect_variables as collect_variable_names;
 
 #[cfg(test)]
 mod wide_range_reader_tests;
@@ -9185,7 +8757,7 @@ fn with_retained_bounds(
 /// otherwise let the callee read `pair.second` through it. An empty range
 /// claims nothing. A pointer without bounds is bounded by its complete
 /// object, as before.
-pub(crate) fn memory_range_bounds_refusal(
+pub fn memory_range_bounds_refusal(
     base: &Pointer,
     range: &MemoryRange,
     assumptions: &PureFactContext,
@@ -9195,7 +8767,7 @@ pub(crate) fn memory_range_bounds_refusal(
     else {
         return None;
     };
-    let (start, end) = range.bound_terms();
+    let [start, end] = range.stored_bounds().map(|bound| bound.operand_view());
     let element_width = range.element_width();
     let kind = range.kind();
     let refusal = || {
@@ -9250,39 +8822,41 @@ pub(crate) fn memory_range_bounds_refusal(
     };
     match kind {
         RangeIndexKind::Int32 => {
-            let start = OldMachineTerm::int64_from_32(start.clone());
-            let end = OldMachineTerm::int64_from_32(end.clone());
-            if proves(crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                end.clone(),
-                start.clone(),
+            use crate::kernel::proof::term_rewrite::TermRewrite;
+            let wide = MachineIntegerType::Int64;
+            let widen = |bound| {
+                KernelTerm::retained_machine_operand(MachineIntegerType::Int32, bound)
+                    .checking_legacy_machine_conversion(MachineIntegerType::Int32, wide)
+            };
+            let literal = |n: i64| KernelTerm::machine_word(wide, u128::from(n as u64));
+            let [start, end] = [start, end].map(widen);
+            if proves(StoredConditionTerm::signed_word64_order_views(
+                CompareRelation::LessEqual,
+                MachineOperandView::Shared(&end),
+                MachineOperandView::Shared(&start),
             )) {
                 return None;
             }
-            let byte = |index: OldMachineTerm| {
-                let product = OldMachineTerm::int64_multiply(
+            let byte = |index| {
+                let product = TermRewrite::machine_binary_reading(
+                    wide,
+                    MachineBinaryOp::Multiply,
                     index,
-                    OldMachineTerm::int64_constant(element_width),
+                    literal(element_width),
                 );
-                let root = crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
-                    MachineIntegerType::Int64,
+                TermRewrite::machine_binary_reading(
+                    wide,
                     MachineBinaryOp::Add,
-                    crate::kernel::KernelTerm::retained_machine_operand(
-                        MachineIntegerType::Int64,
-                        offset.operand_view(),
-                    ),
-                    crate::kernel::KernelTerm::retained_machine_operand(
-                        MachineIntegerType::Int64,
-                        MachineOperandView::Old(&product),
-                    ),
-                );
-                MachineOperandView::Shared(&root).retain(MachineIntegerType::Int64)
+                    KernelTerm::retained_machine_operand(wide, offset.operand_view()),
+                    product,
+                )
             };
             let inside = proves(compare(
-                MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
-                byte(start).operand_view(),
+                MachineOperandView::Shared(&literal(0)),
+                MachineOperandView::Shared(&byte(start)),
             )) && proves(compare(
-                byte(end).operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::int64_constant(width)),
+                MachineOperandView::Shared(&byte(end)),
+                MachineOperandView::Shared(&literal(width)),
             ));
             (!inside).then(refusal).flatten()
         }
@@ -9291,9 +8865,11 @@ pub(crate) fn memory_range_bounds_refusal(
         RangeIndexKind::UInt64 => {
             let offset = offset.operand_view().int64_constant()?.max(0);
             let room = u64::try_from((width - offset) / element_width.max(1)).ok()?;
-            let inside = proves(StoredConditionTerm::uint64_less_equal(
-                end.clone(),
-                OldMachineTerm::uint64_constant(room),
+            let room = KernelTerm::machine_word(MachineIntegerType::UInt64, room.into());
+            let inside = proves(StoredConditionTerm::written_unsigned_word64_order_views(
+                CompareRelation::LessEqual,
+                end,
+                MachineOperandView::Shared(&room),
             ));
             (!inside).then(refusal).flatten()
         }
@@ -9322,36 +8898,33 @@ mod pointer_domain_clause_tests {
             Address::symbolic(Variable(1013200)),
             ProgramType::Int32.ptr(),
         );
-        let selected = base.clone().with_bounds(Some(SubobjectBounds::new(
-            base.address().clone(),
-            4u32.into(),
-        )));
+        let selected = base
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(base.address().clone(), 4)));
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(&base.clone(), &selected),
             true,
         );
         for (end, refused) in [(0, false), (1, false), (2, true)] {
             for wide in [false, true] {
-                let (start, end, kind) = if wide {
-                    (
-                        OldMachineTerm::uint64_constant(0),
-                        OldMachineTerm::uint64_constant(end),
-                        RangeIndexKind::UInt64,
-                    )
+                let kind = if wide {
+                    RangeIndexKind::UInt64
                 } else {
-                    (
-                        0u32.into(),
-                        OldMachineTerm::constant(end as u32),
-                        RangeIndexKind::Int32,
-                    )
+                    RangeIndexKind::Int32
+                };
+                let bound = |bits| {
+                    crate::kernel::test_terms::stored(crate::kernel::test_terms::machine_literal(
+                        kind.machine_format(),
+                        bits,
+                    ))
                 };
                 assert_eq!(
                     memory_range_bounds_refusal(
                         &base,
                         &MemoryRange::from_bound_operands(
                             base.address().clone(),
-                            StoredMachineTerm::new(kind.machine_format(), start),
-                            StoredMachineTerm::new(kind.machine_format(), end),
+                            bound(0),
+                            bound(end),
                             4,
                             kind
                         ),

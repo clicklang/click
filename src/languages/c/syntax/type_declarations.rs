@@ -201,25 +201,8 @@ impl Parser {
                 .checked_add(1)
                 .ok_or_else(|| self.error_here(format!("enum `{name}` value is too large")))?;
 
-            match self.peek() {
-                Some(Token::Comma) => {
-                    self.position += 1;
-                    if self.peek() == Some(&Token::RBrace) {
-                        break;
-                    }
-                }
-                Some(Token::RBrace) => break,
-                Some(token) => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in enum `{name}`, got {}",
-                        token.describe()
-                    )));
-                }
-                None => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in enum `{name}`, got end of input"
-                    )));
-                }
+            if !self.more_braced_items(format_args!("enum `{name}`"))? {
+                break;
             }
         }
         self.expect(Token::RBrace)?;
@@ -396,7 +379,6 @@ impl Parser {
         let mut bit_cursor = 0u64;
         let mut bit_fields = Vec::new();
         let mut saw_bit_field = false;
-        let mut qualified_scalar = false;
         let mut struct_alignment = 1u32;
         while self.peek() != Some(&Token::RBrace) {
             if self.peek().is_none() {
@@ -409,40 +391,13 @@ impl Parser {
             let inline_union =
                 self.peek_ident() == Some("union") && self.peek_next() == Some(&Token::LBrace);
             let field_type = self.parse_type_with_anonymous_struct(inline_union, true, false)?;
-            if let Some((field_name, interface_type)) =
-                self.parse_function_pointer_declarator(field_type.clone())?
-            {
-                let (field_size, mut field_alignment) = self.abi.size_and_alignment(interface_type);
-                if let Some(attribute_alignment) = self.consume_field_alignment_attribute()? {
-                    field_alignment = field_alignment.max(attribute_alignment);
-                }
-                let offset_bytes =
-                    self.aligned_struct_offset(bit_cursor, field_alignment, &name)?;
-                if fields
-                    .insert(
-                        field_name.clone(),
-                        RecordField {
-                            interface_type,
-                            long_double: false,
-                            pointee_constant: false,
-                            enum_name: None,
-                            offset: offset_bytes.into(),
-                            byte_width: field_size,
-                            boxed: None,
-                        },
-                    )
-                    .is_some()
-                {
-                    return Err(self
-                        .error_here(format!("duplicate field `{field_name}` in struct `{name}`")));
-                }
-                bit_cursor = 8 * (u64::from(offset_bytes) + u64::from(field_size));
-                struct_alignment = struct_alignment.max(field_alignment);
-                self.expect(Token::Semicolon)?;
-                continue;
-            }
+            let mut callback = self.parse_function_pointer_declarator(field_type.clone())?;
             loop {
-                if self.peek() == Some(&Token::Colon)
+                let direct_callback = callback.is_some();
+                let (field_name, declarator) = if let Some((field_name, ty)) = callback.take() {
+                    let (size, alignment) = self.abi.size_and_alignment(ty);
+                    (field_name, (ty, size, alignment))
+                } else if self.peek() == Some(&Token::Colon)
                     || (matches!(self.peek(), Some(Token::Ident(_)))
                         && self.peek_next() == Some(&Token::Colon))
                 {
@@ -461,11 +416,13 @@ impl Parser {
                     }
                     self.position += 1;
                     continue;
-                }
-                qualified_scalar |= field_type.is_constant || field_type.is_volatile;
-                let field_name = self.expect_ident("struct field name")?;
-                let (interface_type, field_size, mut field_alignment) =
-                    self.parse_struct_field_declarator(&field_type, &name)?;
+                } else {
+                    let field_name = self.expect_ident("struct field name")?;
+                    let declarator = self.parse_struct_field_declarator(&field_type, &name)?;
+                    (field_name, declarator)
+                };
+                let (interface_type, field_size, mut field_alignment) = declarator;
+                let same_type = !direct_callback && interface_type == field_type.interface_type;
                 if let Some(attribute_alignment) = self.consume_field_alignment_attribute()? {
                     field_alignment = field_alignment.max(attribute_alignment);
                 }
@@ -476,11 +433,9 @@ impl Parser {
                         field_name.clone(),
                         RecordField {
                             interface_type,
-                            long_double: field_type.long_double,
-                            pointee_constant: field_type.pointee_constant,
-                            enum_name: (interface_type == field_type.interface_type)
-                                .then(|| field_type.enum_name.clone())
-                                .flatten(),
+                            long_double: !direct_callback && field_type.long_double,
+                            pointee_constant: !direct_callback && field_type.pointee_constant,
+                            enum_name: same_type.then(|| field_type.enum_name.clone()).flatten(),
                             offset: offset_bytes.into(),
                             byte_width: field_size,
                             boxed: None,
@@ -493,7 +448,7 @@ impl Parser {
                 }
                 bit_cursor = 8 * (u64::from(offset_bytes) + u64::from(field_size));
                 struct_alignment = struct_alignment.max(field_alignment);
-                if self.peek() != Some(&Token::Comma) {
+                if direct_callback || self.peek() != Some(&Token::Comma) {
                     break;
                 }
                 self.position += 1;
@@ -531,7 +486,7 @@ impl Parser {
             return Err(self.error_here(format!("duplicate struct declaration `{name}`")));
         }
         if saw_bit_field {
-            return self.register_bit_field_record(name, layout, bit_fields, qualified_scalar);
+            return self.register_bit_field_record(name, layout, bit_fields);
         }
         self.structs.insert(name, layout);
         Ok(())
@@ -623,14 +578,8 @@ impl Parser {
                     self.expect(Token::RBracket)?;
                     dimensions.push(length);
                 }
-                let element_count = dimensions.iter().try_fold(1u32, |count, length| {
-                    count.checked_mul(*length).ok_or_else(|| {
-                        self.error_here(format!("struct `{struct_name}` layout is too large"))
-                    })
-                })?;
-                let field_size = nested_layout
-                    .size_bytes()
-                    .checked_mul(element_count)
+                let field_size = array_shape_element_count(&dimensions)
+                    .and_then(|count| nested_layout.size_bytes().checked_mul(count))
                     .ok_or_else(|| {
                         self.error_here(format!("struct `{struct_name}` layout is too large"))
                     })?;
@@ -647,22 +596,11 @@ impl Parser {
             ));
         }
         let interface_type = if self.peek() == Some(&Token::LBracket) {
-            if (base_type.interface_type.base_type().struct_name().is_some()
-                && !base_type.interface_type.is_pointer())
-                || !matches!(
-                    base_type.interface_type,
-                    InterfaceType::Int32
-                        | InterfaceType::UInt32
-                        | InterfaceType::Int64(_)
-                        | InterfaceType::UInt64(_)
-                        | InterfaceType::Char(_)
-                        | InterfaceType::UInt8
-                        | InterfaceType::Float32
-                        | InterfaceType::Float64
-                ) && !base_type.interface_type.is_object_pointer()
+            if !base_type.interface_type.is_c_arithmetic()
+                && !base_type.interface_type.is_object_pointer()
             {
                 return Err(self.error_here(
-                    "inline scalar arrays in structs currently support int32, uint32, int64, uint64, uint8, float, and double elements",
+                    "inline scalar arrays in structs require arithmetic or object pointer elements",
                 ));
             }
             let mut dimensions = Vec::new();
@@ -684,23 +622,9 @@ impl Parser {
             base_type.interface_type
         };
 
-        if !interface_type.is_pointer()
-            && !matches!(
-                interface_type,
-                InterfaceType::Bool
-                    | InterfaceType::Int8
-                    | InterfaceType::Int16
-                    | InterfaceType::Int32
-                    | InterfaceType::Char(_)
-                    | InterfaceType::UInt8
-                    | InterfaceType::UInt16
-                    | InterfaceType::UInt32
-                    | InterfaceType::Int64(_)
-                    | InterfaceType::UInt64(_)
-                    | InterfaceType::Float32
-                    | InterfaceType::Float64
-                    | InterfaceType::Array(..)
-            )
+        if !interface_type.is_thin_pointer()
+            && !interface_type.is_c_arithmetic()
+            && !matches!(interface_type, InterfaceType::Array(..))
         {
             return Err(self.error_here(format!(
                 "struct `{struct_name}` fields currently support modeled scalars, fixed arrays, and pointer fields",

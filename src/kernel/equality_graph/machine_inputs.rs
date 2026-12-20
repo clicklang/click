@@ -13,13 +13,7 @@ pub(super) fn with_graph_machine_operands<const N: usize, R>(
 ) -> R {
     let inputs = operands.map(|operand| match operand {
         MachineOperandView::Shared(root) if !root.is_shared_machine_operand() => {
-            match root.written_machine_input() {
-                Some(word) => GraphOperand::Borrowed(MachineOperandView::Old(word)),
-                None => GraphOperand::Prepared(graph_root(
-                    root,
-                    KernelTerm::retained_native_machine_operand,
-                )),
-            }
+            GraphOperand::Prepared(retained_graph_root(root))
         }
         _ => GraphOperand::Borrowed(operand),
     });
@@ -29,11 +23,16 @@ pub(super) fn with_graph_machine_operands<const N: usize, R>(
     }))
 }
 
+pub(super) fn retained_graph_root(root: &KernelTerm) -> KernelTerm {
+    let mut import = crate::kernel::KernelTermImport::default();
+    graph_root(root, |format, term| import.open_machine_input(format, term))
+}
+
 /// Only paths to a generic slot need new graph coordinates. Preserve the
 /// written operation and carrier on each such path, including repeated children.
 pub(super) fn graph_root(
     root: &KernelTerm,
-    mut import_slot: impl FnMut(MachineIntegerType, &OldMachineTerm) -> KernelTerm,
+    mut import_slot: impl FnMut(MachineIntegerType, &KernelTerm) -> KernelTerm,
 ) -> KernelTerm {
     use std::collections::HashMap;
     let mut ready = HashMap::<u64, KernelTerm>::new();
@@ -47,10 +46,10 @@ pub(super) fn graph_root(
             continue;
         }
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(source) = term
-            .written_machine_slot()
-            .and_then(|slot| slot.written_operand_root())
-            .filter(|source| source.ty() == term.ty() && source.id() != term.id())
+        if let Some(MachineOperandView::Shared(source)) =
+            MachineOperandView::Shared(term).written_argument_operand()
+            && source.ty() == term.ty()
+            && source.id() != term.id()
         {
             if finish {
                 ready.insert(term.id(), ready[&source.id()].clone());
@@ -65,7 +64,7 @@ pub(super) fn graph_root(
             Node::MachineUnary { operand, .. } | Node::MachineCast { operand, .. } => {
                 std::slice::from_ref(operand)
             }
-            Node::MachineIf { arguments } => &arguments[1..],
+            Node::If { arguments } => &arguments[1..],
             Node::Fold(fold) => &fold.arguments,
             Node::Match(matched) => &matched.arguments[1..],
             _ => &[],
@@ -105,39 +104,38 @@ pub(super) fn graph_root(
                 operand,
             } => KernelTerm::machine_cast_shared(*encoding, *source, *destination, get(operand))
                 .with_machine_observation_type(carrier),
-            Node::MachineIf {
+            Node::If {
                 arguments: [guard, yes, no],
             } => KernelTerm::machine_if_shared(carrier, [guard.clone(), get(yes), get(no)]),
             Node::Fold(fold) => {
-                let mut fold = fold.clone();
-                fold.arguments = fold.arguments.each_ref().map(get);
+                let fold = fold
+                    .with_arguments(fold.arguments.each_ref().map(get))
+                    .expect("typed fold inputs");
                 fold.into_term().with_machine_observation_type(carrier)
             }
-            Node::Match(matched) => {
-                let mut matched = matched.clone();
-                for arm in &mut matched.arguments[1..] {
-                    *arm = get(arm);
-                }
-                matched.into_term().with_machine_observation_type(carrier)
-            }
+            Node::Match(matched) => matched
+                .observe_bodies(carrier, get)
+                .expect("typed match inputs")
+                .into_term(),
             // The conversion consumes one mathematical Integer handle. This
             // graph coordinate can keep it without expanding its observations.
             Node::IntegerToMachine {
                 destination,
                 operand,
-            } => KernelTerm::owned_written_machine_operand(
+            } => KernelTerm::from_written_word_slot(
                 carrier,
-                OldMachineTerm::IntegerToMachine {
-                    destination: *destination,
-                    value: crate::kernel::SharedIntegerTerm::from_root(operand.clone()),
-                },
+                crate::kernel::WrittenWordSlot::IntegerConversion(
+                    crate::kernel::SharedIntegerTerm::from_root(operand.clone()),
+                    *destination,
+                    Default::default(),
+                ),
             ),
-            _ => {
-                let word = term
-                    .written_machine_input()
-                    .expect("generic machine graph slot");
-                import_slot(carrier, word)
+            Node::ImportedScalar(input)
+                if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
+            {
+                import_slot(carrier, term)
             }
+            _ => unreachable!("generic machine graph slot"),
         };
         ready.insert(term.id(), prepared);
     }

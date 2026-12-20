@@ -5,6 +5,26 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The shared UTF-8 operations `utf8::continuation`, `utf8::multibyte`, `utf8::valid_range`, `utf8::valid`, `utf8::ascii`, `utf8::boundary`, `utf8::ascii_valid`, `utf8::empty`, `utf8::endpoints`, `utf8::cover`, `utf8::single`, `utf8::interior`, `utf8::ascii_boundaries`, `utf8::slice`, `utf8::concat` are exercised in
+[utf8_ranges.md](utf8_ranges.md).
+
+The Rust import test `charon_str_parse_u32` checks `Result<u32, ParseIntError>`.
+
+[ASCII trimming](ascii_trim.md) checks `bytes::ascii_trim` and `str::trimmed_ascii`.
+
+The C `strcmp` contract is exercised in [strcmp_content.md](strcmp_content.md).
+
+The range fold laws `fold::int32_empty`,
+`fold::int32_append`,
+`fold::int32_last`,
+`fold::uint64_empty`,
+`fold::uint64_append`,
+`fold::uint64_last`,
+`fold::integer_empty`,
+`fold::integer_append`,
+`fold::integer_last` are exercised in
+[fold_library_laws.md](fold_library_laws.md).
+
 The `snprintf` interface exercises the `PrintField` and `PrintByte` plans,
 `stdio::buffer_fields`, `stdio::conversion`, `stdio::invalid_format`,
 `stdio::print_length`, `stdio::output_size`, `stdio::output_byte`,
@@ -943,12 +963,110 @@ predicate docs_use_bytes_equal(left: uint8[], left_lo: uint64, right: uint8[], r
     bytes::equal(left, left_lo, right, right_lo, len)
 }
 
+theorem docs_use_bytes_content(left: uint8[], n: uint64, right: uint8[], m: uint64, i: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    requires i < n;
+    ensures n == m by {
+        apply(bytes::same_content_length(left, n, right, m));
+    }
+    ensures left[i] == right[i] by {
+        apply(bytes::same_content_byte(left, n, right, m, i));
+    }
+}
+
+theorem docs_use_starts_with(s: Str, p: Str) {
+    requires str::starts_with(s, p);
+    ensures str::len(p) <= str::len(s) by {
+        reveal(str::starts_with(s, p));
+        reveal(bytes::starts_with(str::as_ptr(s), str::len(s), str::as_ptr(p), str::len(p)));
+        close();
+    }
+}
+
+theorem docs_use_ends_with(s: Str, p: Str) {
+    requires str::ends_with(s, p);
+    ensures str::len(p) <= str::len(s) by {
+        reveal(str::ends_with(s, p));
+        reveal(bytes::ends_with(str::as_ptr(s), str::len(s), str::as_ptr(p), str::len(p)));
+        close();
+    }
+}
+
+theorem lone_plus_is_not_a_number(s: Str) {
+    requires str::len(s) == 1u64;
+    requires str::as_ptr(s)[0u64] == 43u8;
+    ensures str::valid_u32(s) implies false by {
+        intro() {
+            reveal(str::valid_u32(s));
+            reveal(str::u32_start(s));
+            have str::u32_start(s) == 1u64;
+            have str::len(s) - str::u32_start(s) == 0u64;
+            reveal(bytes::valid_decimal_u32(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s)));
+            close();
+        }
+    }
+}
+
+theorem plus_skips_one_byte(s: Str) {
+    requires str::len(s) == 2u64;
+    requires str::as_ptr(s)[0u64] == 43u8;
+    ensures str::u32_value(s) == bytes::decimal_value(str::as_ptr(s) + 1u64, str::len(s) - 1u64) by {
+        reveal(str::u32_value(s));
+        reveal(str::u32_start(s));
+        have str::len(s) > 0u64;
+        have str::u32_start(s) == 1u64;
+        close();
+    }
+}
+
+predicate docs_use_str_equal(a: Str, b: Str) {
+    str::equal(a, b)
+}
+
 predicate docs_use_bytes_equal_range(left: uint8[], right: uint8[], lo: uint64, hi: uint64) {
     bytes::equal_range(left, right, lo, hi)
 }
 
 predicate docs_use_bytes_all_equal(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
     bytes::all_equal(bytes, lo, hi, value)
+}
+
+theorem empty_decimal_input(data: uint8[]) {
+    ensures bytes::decimal_value(data, 0u64) == 0 by {
+        reveal(bytes::decimal_value(data, 0u64));
+        close();
+    }
+    ensures bytes::decimal_u32_prefix(data, 0u64) by {
+        reveal(bytes::decimal_u32_prefix(data, 0u64));
+        close();
+    }
+    ensures not bytes::valid_decimal_u32(data, 0u64) by {
+        reveal(bytes::valid_decimal_u32(data, 0u64));
+        if bytes::valid_decimal_u32(data, 0u64) { close(); } else { close(); }
+    }
+}
+
+theorem ascii_digits() {
+    ensures not bytes::ascii_digit(47u8) by { reveal(bytes::ascii_digit(47u8)); if bytes::ascii_digit(47u8) { close(); } else { close(); } }
+    ensures bytes::ascii_digit(48u8) by { reveal(bytes::ascii_digit(48u8)); close(); }
+    ensures bytes::ascii_digit(57u8) by { reveal(bytes::ascii_digit(57u8)); close(); }
+    ensures not bytes::ascii_digit(58u8) by { reveal(bytes::ascii_digit(58u8)); if bytes::ascii_digit(58u8) { close(); } else { close(); } }
+}
+
+theorem ascii_spaces() {
+    ensures bytes::ascii_whitespace(9u8) by { reveal(bytes::ascii_whitespace(9u8)); close(); }
+    ensures bytes::ascii_whitespace(10u8) by { reveal(bytes::ascii_whitespace(10u8)); close(); }
+    ensures bytes::ascii_whitespace(12u8) by { reveal(bytes::ascii_whitespace(12u8)); close(); }
+    ensures bytes::ascii_whitespace(13u8) by { reveal(bytes::ascii_whitespace(13u8)); close(); }
+    ensures bytes::ascii_whitespace(32u8) by { reveal(bytes::ascii_whitespace(32u8)); close(); }
+    ensures not bytes::ascii_whitespace(11u8) by {
+        reveal(bytes::ascii_whitespace(11u8));
+        close();
+    }
+    ensures not bytes::ascii_whitespace(160u8) by {
+        reveal(bytes::ascii_whitespace(160u8));
+        close();
+    }
 }
 
 predicate docs_use_bytes_contains(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
@@ -1343,6 +1461,13 @@ theorem use_rust_i8_checked_add() {
     }
 }
 
+theorem use_rust_i8_checked_mul() {
+    ensures i8::checked_mul((127i64 as int8), (2i64 as int8)) == Option<int8>::None by {
+        reveal(i8::checked_mul((127i64 as int8), (2i64 as int8)));
+        close();
+    }
+}
+
 theorem use_rust_i8_checked_sub() {
     ensures i8::checked_sub((-128i64 as int8), (1i64 as int8)) == Option<int8>::None by {
         reveal(i8::checked_sub((-128i64 as int8), (1i64 as int8)));
@@ -1416,6 +1541,13 @@ theorem use_rust_i16_saturating_sub() {
 theorem use_rust_i16_checked_add() {
     ensures i16::checked_add((32767i64 as int16), (1i64 as int16)) == Option<int16>::None by {
         reveal(i16::checked_add((32767i64 as int16), (1i64 as int16)));
+        close();
+    }
+}
+
+theorem use_rust_i16_checked_mul() {
+    ensures i16::checked_mul((32767i64 as int16), (2i64 as int16)) == Option<int16>::None by {
+        reveal(i16::checked_mul((32767i64 as int16), (2i64 as int16)));
         close();
     }
 }
@@ -1497,6 +1629,13 @@ theorem use_rust_i32_checked_add() {
     }
 }
 
+theorem use_rust_i32_checked_mul() {
+    ensures i32::checked_mul(2147483647, 2) == Option<int32>::None by {
+        reveal(i32::checked_mul(2147483647, 2));
+        close();
+    }
+}
+
 theorem use_rust_i32_checked_sub() {
     ensures i32::checked_sub((-2147483648i64 as int32), 1) == Option<int32>::None by {
         reveal(i32::checked_sub((-2147483648i64 as int32), 1));
@@ -1570,6 +1709,13 @@ theorem use_rust_i64_saturating_sub() {
 theorem use_rust_i64_checked_add() {
     ensures i64::checked_add(9223372036854775807i64, 1i64) == Option<int64>::None by {
         reveal(i64::checked_add(9223372036854775807i64, 1i64));
+        close();
+    }
+}
+
+theorem use_rust_i64_checked_mul() {
+    ensures i64::checked_mul(9223372036854775807i64, 2i64) == Option<int64>::None by {
+        reveal(i64::checked_mul(9223372036854775807i64, 2i64));
         close();
     }
 }
@@ -1651,6 +1797,13 @@ theorem use_rust_isize_checked_add() {
     }
 }
 
+theorem use_rust_isize_checked_mul() {
+    ensures isize::checked_mul(9223372036854775807i64, 2i64) == Option<int64>::None by {
+        reveal(isize::checked_mul(9223372036854775807i64, 2i64));
+        close();
+    }
+}
+
 theorem use_rust_isize_checked_sub() {
     ensures isize::checked_sub(-9223372036854775808i64, 1i64) == Option<int64>::None by {
         reveal(isize::checked_sub(-9223372036854775808i64, 1i64));
@@ -1728,6 +1881,13 @@ theorem use_rust_u8_checked_add() {
     }
 }
 
+theorem use_rust_u8_checked_mul() {
+    ensures u8::checked_mul((255u32 as uint8), (2u32 as uint8)) == Option<uint8>::None by {
+        reveal(u8::checked_mul((255u32 as uint8), (2u32 as uint8)));
+        close();
+    }
+}
+
 theorem use_rust_u8_checked_sub() {
     ensures u8::checked_sub((0u32 as uint8), (1u32 as uint8)) == Option<uint8>::None by {
         reveal(u8::checked_sub((0u32 as uint8), (1u32 as uint8)));
@@ -1798,6 +1958,13 @@ theorem use_rust_u16_checked_add() {
     }
 }
 
+theorem use_rust_u16_checked_mul() {
+    ensures u16::checked_mul((65535u32 as uint16), (2u32 as uint16)) == Option<uint16>::None by {
+        reveal(u16::checked_mul((65535u32 as uint16), (2u32 as uint16)));
+        close();
+    }
+}
+
 theorem use_rust_u16_checked_sub() {
     ensures u16::checked_sub((0u32 as uint16), (1u32 as uint16)) == Option<uint16>::None by {
         reveal(u16::checked_sub((0u32 as uint16), (1u32 as uint16)));
@@ -1864,6 +2031,13 @@ theorem use_rust_u32_saturating_sub() {
 theorem use_rust_u32_checked_add() {
     ensures u32::checked_add(4294967295u32, 1u32) == Option<uint32>::None by {
         reveal(u32::checked_add(4294967295u32, 1u32));
+        close();
+    }
+}
+
+theorem use_rust_u32_checked_mul() {
+    ensures u32::checked_mul(4294967295u32, 2u32) == Option<uint32>::None by {
+        reveal(u32::checked_mul(4294967295u32, 2u32));
         close();
     }
 }
@@ -1943,6 +2117,13 @@ theorem use_rust_u64_checked_add() {
     }
 }
 
+theorem use_rust_u64_checked_mul() {
+    ensures u64::checked_mul(18446744073709551615u64, 2u64) == Option<uint64>::None by {
+        reveal(u64::checked_mul(18446744073709551615u64, 2u64));
+        close();
+    }
+}
+
 theorem use_rust_u64_checked_sub() {
     ensures u64::checked_sub(0u64, 1u64) == Option<uint64>::None by {
         reveal(u64::checked_sub(0u64, 1u64));
@@ -2009,6 +2190,13 @@ theorem use_rust_usize_saturating_sub() {
 theorem use_rust_usize_checked_add() {
     ensures usize::checked_add(18446744073709551615u64, 1u64) == Option<uint64>::None by {
         reveal(usize::checked_add(18446744073709551615u64, 1u64));
+        close();
+    }
+}
+
+theorem use_rust_usize_checked_mul() {
+    ensures usize::checked_mul(18446744073709551615u64, 2u64) == Option<uint64>::None by {
+        reveal(usize::checked_mul(18446744073709551615u64, 2u64));
         close();
     }
 }

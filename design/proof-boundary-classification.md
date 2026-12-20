@@ -19,6 +19,13 @@ primitive certificate application is unchanged. Registering these helpers expose
 existing search-only callers without adding runtime work. Invariant-bundle
 closure, its scope wrapper and member solve dispatch now live on the driver;
 selected-obligation diagnostics and explicit Both/Intro certificates are preserved.
+At loop entry, `try_solve_closure_strategies` dispatches to
+`ProofDriver::close_loop_entry` after exact closure misses. The driver
+closes missing members and checks the final conjunction from facts.
+On an impossible reading it checks for a contradiction at the root and
+reports the original refusal if that fails.
+The fast path never invokes member search. The old per-invariant script
+dispatch and its scope wrapper are gone.
 Resource-opening candidate selection now lives on `ProofSearch`; explicit
 unfold and statement operations are unchanged. Live-state transport premise
 planning and returned-state transport planning are also on `ProofSearch`.
@@ -94,7 +101,7 @@ not eliminate the four kernel bridges, their 17 caller records, or the 6
 Surface operation/search records at the time of this audit. Internal
 transport frame checks can call `derive_atomic_proposition`. Written
 `transport(...)` is a smart tactic that can discover frame evidence.
-`preserve(...)` is a different operation and must be audited separately.
+The direct footprint rule is now part of checked `close()` replay.
 
 ## The 16 mixed reference records
 
@@ -102,8 +109,7 @@ Paths below are relative to `src/surface/`.
 
 | Caller | Records | Classification and source evidence |
 | --- | ---: | --- |
-| `check_initialization_body` | 2 | Driver dispatch. In `proof/execution_planning/loop_planning.rs`, omitted/written solve calls the solver; a written script calls the script interpreter. |
-| `verify_loop_initialization_pure_proof` | 1 | Driver dispatch. Executes explicit phase-helper unfolds and `have` bodies. |
+| `verify_loop_initialization_pure_proof` | 2 | Driver dispatch. Checks one addressed proposition script. Checked-only replay may end with exact fact closure. |
 | `verify_one_loop_preservation_proof` | 2 | Driver dispatch. Invariant search is under `region_solve.is_some()`; retained bodies take a different route. Also prepares invariant obligations through the driver. The surrounding state-join/revalidation work still needs its own cost audit. |
 | `check_direct_pure_goal_with_proof` | 2 | Driver dispatch. Discharges entry obligations, then runs ordinary solve for an omitted or written solver proof. |
 | `check_pure_script_with_proof` | 1 | Driver dispatch. Runs written proof steps and discharges outstanding entry obligations. |
@@ -199,7 +205,7 @@ The operation records group by caller:
 | --- | ---: | --- |
 | Theorem application on `ProofDriver` | 1 | Pure, fixed-state, live and returned-outcome named applications retain arguments and conclusions while the driver solves their obligations. Population-member-count-zero and Integer range-fold built-ins use that same obligation route. The selector edge remains for unsupported outcome dispatch. Migrated primitives have test-build discovery guards; generic applications instantiate checked statements without re-running declaration proofs. The guard does not certify unregistered helper loops as fast. ArithmeticUsing remains smart and dispatches through search. |
 | Internal transport checking | 2 | `certified_fact_transport_reaches` and `check_fixed_state_fact_transport_inner` call atomic derivation. |
-| Definition validation | 2 | `symbolic_segment_covers_index` and `symbolic_segment_covers_range` join the mixed `segment_contains_pointer` record in one declaration-validation concern. There is no ordinary user obligation/expansion boundary established for these checks. |
+| Definition validation | 1 | `symbolic_segment_covers` checks both ranges and indices and joins the mixed `segment_contains_pointer` record in one declaration-validation concern. There is no ordinary user obligation/expansion boundary established for these checks. |
 
 At this audit baseline, four kernel bridges mapped to three groups: loan
 aliases and access (L1), ownership candidates (R2), and call framing (C1). The
@@ -217,13 +223,12 @@ aliases and access (L1), ownership candidates (R2), and call framing (C1). The
   fast-checking guarantee; being called from search grants no exemption.
 - **Unmeasured/coverage work:** the three bridge groups, transition checks, declaration validation, and operation-map growth axes.
   An unresolved label is an investigation task, not proof of a bug.
-- **Owned elsewhere:** `roadmap/kernel-term-split.md` owns the remaining
-  shared-term representation boundaries. Its original R1–R7 reproductions are
-  closed; use its current closure checklist rather than reopening those groups.
-  Representation costs can occur without any `ProofSearch` call; do not duplicate
-  their fixes here.
-  Memory-history coverage M1 belongs with the program-point memory migration in `roadmap/smart-tactics.md`;
-  scaling lifecycle E1 and quantifier Q1 retain their existing deferred owners.
+- The [value storage identity contracts](../docs/internals/kernel.md#value-storage-identity-contracts)
+  describe how the kernel retains typed producers and compares their observations.
+  Track the cost of representing a term at the kernel operation that builds or
+  reads it. This work can occur without calling `ProofSearch`.
+  The [operation audit ledger](../docs/internals/verification-efficiency.md#operation-audit-ledger)
+  tracks memory-history coverage M1. Scaling lifecycle E1 and quantifier Q1 retain their existing deferred owners.
 
 The inventory contains 662 reference records, not 662 obligations to remove.
 The classified mixed records are no longer an unknown pile. What remains

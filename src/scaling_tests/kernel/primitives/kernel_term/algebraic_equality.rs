@@ -2,10 +2,7 @@
 fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let key = AlgebraicValueType::Algebraic {
-            name: "EqualityTree".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("EqualityTree".into(), vec![]);
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
             AlgebraicVariantType {
                 name: "Leaf".into(),
@@ -17,15 +14,7 @@ fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
             },
         ]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "EqualityTree".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(key, variants)],
-            ))),
-        };
+        let ty = AlgebraicType::test_definition(key, variants);
         // Two producers of one logical pointer: distinct handles.
         let pointer = || {
             Pointer::new(
@@ -44,12 +33,8 @@ fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
         });
         for _ in 0..size {
             roots = roots.map(|root| {
-                KernelConstructor {
-                    algebraic_type: ty.clone(),
-                    variant: "Branch".into(),
-                    fields: vec![root.clone(), root],
-                }
-                .into_term()
+                KernelConstructor::fixture(ty.clone(), "Branch".into(), vec![root.clone(), root])
+                    .into_term()
             });
         }
         assert_ne!(roots[0], roots[1]);
@@ -100,28 +85,40 @@ fn exact_call_carrier_equality_and_hash_are_constant_in_carrier_depth_once_keyed
             };
             let mut carrier = exact(SharedPureApplication::intern_fixture(
                 "carrier_pointer".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                vec![PureFunctionArgument::from(ProgramValue::Pointer(pointer))],
             ));
             for _ in 0..size {
                 carrier = exact(SharedPureApplication::intern_fixture(
                     "step".into(),
-                    vec![PureFunctionArgument::SharedMachine(carrier)],
+                    vec![PureFunctionArgument::from(carrier)],
                 ));
             }
             let root = KernelTermImport::default().algebraic(&AlgebraicTerm {
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::PureFunctionApplication {
                     name: "wrap_word".into(),
-                    arguments: vec![PureFunctionArgument::SharedMachine(carrier.clone())],
+                    arguments: vec![PureFunctionArgument::from(carrier.clone())],
                 },
             });
-            (root, PureFunctionArgument::SharedMachine(carrier))
+            (root, PureFunctionArgument::from(carrier))
         });
         let [(left, left_argument), (right, right_argument)] = pairs;
         let roots = [left, right];
         assert_ne!(roots[0], roots[1]);
+        // Carriers that differ only in declaration metadata are one Click
+        // call identity, as their native keys are equal.
+        let (
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(left_carrier)),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(right_carrier)),
+        ) = (&left_argument, &right_argument)
+        else {
+            panic!("machine word carriers");
+        };
+        assert_eq!(left_carrier.id(), right_carrier.id());
         let (equal, first) = crate::instrumentation::measure_deterministic_work(|| {
-            roots[0].algebraic_syntax_equal(&roots[1])
+            use crate::kernel::execution_value::storage_keys::ArgumentKey;
+            let keyed = ArgumentKey::native(&left_argument) == ArgumentKey::native(&right_argument);
+            keyed && roots[0].algebraic_syntax_equal(&roots[1])
         });
         assert!(equal);
         // Keying each carrier is linear in its depth, once per session.

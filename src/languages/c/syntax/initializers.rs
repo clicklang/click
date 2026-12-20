@@ -2,7 +2,55 @@
 
 use super::*;
 
+// Explicit initializers and implicit zero stores use the same field layout.
+// Only explicit initializers require a matching brace group.
+enum FieldShape {
+    StructArray(&'static str, Vec<u32>, u32),
+    Struct(&'static str),
+    ScalarArray(InterfaceType, Vec<u32>),
+    Scalar,
+}
+
+fn field_shape(field: &RecordField) -> FieldShape {
+    let ty = field.interface_type;
+    if let Some(shape) = ty.array_shape() {
+        let element = ty.without_array_bounds();
+        if let Some(name) = element.struct_name() {
+            return FieldShape::StructArray(
+                name,
+                shape,
+                field
+                    .array_element_width()
+                    .expect("validated struct array width"),
+            );
+        }
+        return FieldShape::ScalarArray(element, shape);
+    }
+    ty.struct_name()
+        .map_or(FieldShape::Scalar, FieldShape::Struct)
+}
+
 impl Parser {
+    fn initializer_shape(&self, field: &RecordField) -> Result<FieldShape, CSyntaxError> {
+        let shape = field_shape(field);
+        if self.peek() != Some(&Token::LBrace) {
+            let message = match shape {
+                FieldShape::StructArray(..) => {
+                    "embedded struct array initializers require nested `{...}` groups"
+                }
+                FieldShape::Struct(_) => {
+                    "embedded struct initializers require a nested `{...}` group"
+                }
+                FieldShape::ScalarArray(..) => {
+                    "inline scalar array initializers require a nested `{...}` group"
+                }
+                FieldShape::Scalar => return Ok(shape),
+            };
+            return Err(self.error_here(message));
+        }
+        Ok(shape)
+    }
+
     /// The stores of an automatic scalar array's initializer. When `compact`
     /// (the object is not volatile), the declaration can zero-fill the
     /// array instead of one store per element: the zero fill is returned
@@ -23,7 +71,6 @@ impl Parser {
         self.parse_sparse_array_initializer_level(
             name.source_name(),
             &dimensions,
-            0,
             &mut written,
             &mut next,
         )?;
@@ -119,30 +166,15 @@ impl Parser {
             .filter(|_| stores_do_not_read_the_object(name, &written_stores))
             {
                 let stores = zero_fill.without_its_own_stores(name, written_stores);
-                return (
-                    Some(zero_fill),
-                    balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-                );
+                return (Some(zero_fill), statement_sequence(stores));
             }
         }
 
-        let mut values = Vec::with_capacity(length as usize);
-        for (index, value) in written {
-            values.resize(index as usize, zero.clone());
-            values.push(value);
-        }
-        let mut stores = Vec::with_capacity(length as usize);
-        for index in 0..length {
-            let value = values
-                .get(index as usize)
-                .cloned()
-                .unwrap_or_else(|| zero.clone());
-            stores.push(store(index, value));
-        }
-        (
-            None,
-            balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-        )
+        let stores = (0u32..)
+            .zip(dense_array_values(written, length, zero))
+            .map(|(index, value)| store(index, value))
+            .collect();
+        (None, statement_sequence(stores))
     }
 
     /// The stores of an automatic struct array's initializer, zero-filled by
@@ -169,9 +201,7 @@ impl Parser {
             .size_bytes();
         let zero_fill = compact
             .then(|| {
-                let count = array_shape
-                    .iter()
-                    .try_fold(1u32, |count, dimension| count.checked_mul(*dimension))?;
+                let count = array_shape_element_count(array_shape)?;
                 CZeroFill::from_element_stores(
                     name,
                     element_width,
@@ -196,10 +226,7 @@ impl Parser {
             )?;
             if stores_do_not_read_the_object(name, &stores) {
                 let stores = zero_fill.without_its_own_stores(name, stores);
-                return Ok((
-                    Some(zero_fill),
-                    balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-                ));
+                return Ok((Some(zero_fill), statement_sequence(stores)));
             }
             // An initializer that reads the array keeps every store in
             // element order: parse it again with the omitted elements' zeros.
@@ -214,37 +241,25 @@ impl Parser {
             element_width,
             true,
         )?;
-        Ok((
-            None,
-            balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-        ))
+        Ok((None, statement_sequence(stores)))
     }
 
-    /// One brace level of a nested array initializer, appended to `values`
-    /// with every element it leaves out as `zero`.
-    pub(super) fn parse_array_initializer_level(
+    fn parse_scalar_array_field(
         &mut self,
         name: &str,
         dimensions: &[u32],
-        depth: usize,
-        values: &mut Vec<CExpression>,
-        zero: &CExpression,
-    ) -> Result<(), CSyntaxError> {
-        let mut next = u32::try_from(values.len()).expect("validated array initializer length");
+        element_type: InterfaceType,
+    ) -> Result<impl Iterator<Item = (u32, CExpression)> + use<>, CSyntaxError> {
+        let mut next = 0;
         let mut written = Vec::new();
-        self.parse_sparse_array_initializer_level(
-            name,
-            dimensions,
-            depth,
-            &mut written,
-            &mut next,
-        )?;
-        for (index, value) in written {
-            values.resize(index as usize, zero.clone());
-            values.push(value);
-        }
-        values.resize(next as usize, zero.clone());
-        Ok(())
+        self.parse_sparse_array_initializer_level(name, dimensions, &mut written, &mut next)?;
+        let values = dense_array_values(written, next, zero_initializer(element_type));
+        Ok((0u32..).zip(values).map(move |(index, value)| {
+            (
+                field_element_offset(index, element_type.abi_size_bytes()),
+                value,
+            )
+        }))
     }
 
     /// One brace level of a nested array initializer whose first element is
@@ -256,14 +271,13 @@ impl Parser {
         &mut self,
         name: &str,
         dimensions: &[u32],
-        depth: usize,
         values: &mut Vec<(u32, CExpression)>,
         next: &mut u32,
     ) -> Result<(), CSyntaxError> {
         self.parse_array_initializer_elements(
             name,
-            Some(dimensions[depth]),
-            &dimensions[depth + 1..],
+            Some(dimensions[0]),
+            &dimensions[1..],
             values,
             next,
         )?;
@@ -281,11 +295,8 @@ impl Parser {
         values: &mut Vec<(u32, CExpression)>,
         next: &mut u32,
     ) -> Result<u32, CSyntaxError> {
-        let child_width = inner_shape.iter().copied().fold(1u32, |width, dimension| {
-            width
-                .checked_mul(dimension)
-                .expect("validated array shape has a representable width")
-        });
+        let child_width = array_shape_element_count(inner_shape)
+            .expect("validated array shape has a representable width");
         let start = *next;
         self.expect(Token::LBrace)?;
         let mut children = 0u32;
@@ -320,25 +331,8 @@ impl Parser {
                     self.error_here(format!("array dimensions are too large for `{name}`"))
                 })?;
                 crate::instrumentation::record_deterministic_work(1);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `{name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `{name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!("`{name}` initializer"))? {
+                    break;
                 }
             }
         }
@@ -401,9 +395,6 @@ impl Parser {
                     self.position += 1;
                     let index = self.parse_aggregate_array_designator(object_name, length)?;
                     self.expect(Token::Equal)?;
-                    next_element_index = index
-                        .checked_add(1)
-                        .expect("validated aggregate array designator index");
                     index
                 } else {
                     if self.peek() == Some(&Token::Dot) {
@@ -411,12 +402,11 @@ impl Parser {
                             "aggregate array initializers support only array index designators",
                         ));
                     }
-                    let index = next_element_index;
-                    next_element_index = next_element_index.checked_add(1).ok_or_else(|| {
-                        self.error_here("aggregate array initializer length overflows")
-                    })?;
-                    index
+                    next_element_index
                 };
+                next_element_index = element_index.checked_add(1).ok_or_else(|| {
+                    self.error_here("aggregate array initializer length overflows")
+                })?;
                 if length.is_some_and(|length| element_index >= length) {
                     return Err(self.error_here(format!(
                         "too many initializers for aggregate array `{object_name}`"
@@ -438,25 +428,10 @@ impl Parser {
                     struct_name,
                     base_offset,
                 )?);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate array initializer for `{object_name}`, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate array initializer for `{object_name}`, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!(
+                    "aggregate array initializer for `{object_name}`"
+                ))? {
+                    break;
                 }
             }
         }
@@ -470,38 +445,43 @@ impl Parser {
         Ok((length, initializers))
     }
 
-    pub(super) fn parse_aggregate_array_designator(
-        &mut self,
-        object_name: &str,
-        length: u32,
-    ) -> Result<u32, CSyntaxError> {
+    fn parse_literal_designator_index(&mut self, kind: &str) -> Result<u32, CSyntaxError> {
         let index = match self.next() {
             Some(Token::Number(number)) => {
                 let magnitude = parse_integer_literal_magnitude(&number).map_err(|reason| {
                     self.error_at_previous(format!(
-                        "invalid aggregate array designator index `{number}`: {reason}"
+                        "invalid {kind} designator index `{number}`: {reason}"
                     ))
                 })?;
                 u32::try_from(magnitude).map_err(|_| {
                     self.error_at_previous(format!(
-                        "aggregate array designator index `{number}` is out of range"
+                        "{kind} designator index `{number}` is out of range"
                     ))
                 })?
             }
             Some(Token::CharLiteral(value)) => self.character_designator_index(value)?,
             Some(token) => {
                 return Err(self.error_at_previous(format!(
-                    "aggregate array designators currently require integer literals, got {}",
+                    "{kind} designators currently require integer literals, got {}",
                     token.describe()
                 )));
             }
             None => {
-                return Err(self.error_here(
-                    "aggregate array designators currently require an integer literal",
-                ));
+                return Err(self.error_here(format!(
+                    "{kind} designators currently require an integer literal"
+                )));
             }
         };
         self.expect(Token::RBracket)?;
+        Ok(index)
+    }
+
+    pub(super) fn parse_aggregate_array_designator(
+        &mut self,
+        object_name: &str,
+        length: u32,
+    ) -> Result<u32, CSyntaxError> {
+        let index = self.parse_literal_designator_index("aggregate array")?;
         if index >= length {
             return Err(self.error_here(format!(
                 "aggregate array designator index `{index}` is out of bounds for `{object_name}[{length}]`"
@@ -516,15 +496,11 @@ impl Parser {
         struct_name: &str,
         base_offset: u32,
     ) -> Result<Vec<CAggregateInitializer>, CSyntaxError> {
-        let mut fields = self
-            .structs
+        let structs = self.structs.clone();
+        let fields = structs
             .get(struct_name)
             .expect("validated aggregate initializer has a layout")
-            .fields
-            .iter()
-            .map(|(name, field)| (name.clone(), field.clone()))
-            .collect::<Vec<_>>();
-        fields.sort_by_key(|(_, field)| field.offset_bytes());
+            .fields_in_order();
 
         self.expect(Token::LBrace)?;
         let mut initializers = Vec::new();
@@ -535,15 +511,12 @@ impl Parser {
                     self.position += 1;
                     let field_name = self.expect_ident("aggregate field name")?;
                     self.expect(Token::Equal)?;
-                    let Some(index) = fields.iter().position(|(name, _)| name == &field_name)
+                    let Some(index) = fields.iter().position(|(name, _)| *name == field_name)
                     else {
                         return Err(self.error_here(format!(
                             "unknown field `{field_name}` in `struct {struct_name}` initializer"
                         )));
                     };
-                    next_field_index = index
-                        .checked_add(1)
-                        .expect("validated aggregate field index");
                     index
                 } else {
                     if self.peek() == Some(&Token::LBracket) {
@@ -551,12 +524,11 @@ impl Parser {
                             "struct aggregate initializers support only field designators",
                         ));
                     }
-                    let index = next_field_index;
-                    next_field_index = next_field_index
-                        .checked_add(1)
-                        .expect("validated aggregate field index");
-                    index
+                    next_field_index
                 };
+                next_field_index = field_index
+                    .checked_add(1)
+                    .expect("validated aggregate field index");
                 let Some((_, field)) = fields.get(field_index) else {
                     return Err(self
                         .error_here(format!("too many initializers for `struct {struct_name}`")));
@@ -566,25 +538,10 @@ impl Parser {
                     base_offset,
                     field,
                 )?);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate initializer for `{object_name}`, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate initializer for `{object_name}`, got end of input"
-                        )));
-                    }
+                if !self
+                    .more_braced_items(format_args!("aggregate initializer for `{object_name}`"))?
+                {
+                    break;
                 }
             }
         }
@@ -601,72 +558,40 @@ impl Parser {
         let field_offset = base_offset
             .checked_add(field.offset_bytes())
             .expect("validated aggregate initializer field offset");
-        if let Some(element_width) = field.array_element_width() {
-            let nested_name = field
-                .interface_type
-                .base_type()
-                .struct_name()
-                .expect("embedded struct array has a struct name");
-            let dimensions = &field
-                .array_shape()
-                .expect("embedded struct array has a shape");
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "embedded struct array initializers require nested `{...}` groups",
-                ));
-            }
-            return self.parse_embedded_struct_array_aggregate_initializer_level(
-                object_name,
-                nested_name,
-                dimensions,
-                0,
-                0,
-                field_offset,
-                element_width,
-            );
-        }
-        if matches!(field.interface_type, InterfaceType::Struct(_))
-            && let Some(nested_name) = field.interface_type.base_type().struct_name()
-        {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(
-                    self.error_here("embedded struct initializers require a nested `{...}` group")
+        match self.initializer_shape(field)? {
+            FieldShape::StructArray(struct_name, dimensions, element_width) => {
+                return self.parse_embedded_struct_array_aggregate_initializer_level(
+                    object_name,
+                    struct_name,
+                    &dimensions,
+                    0,
+                    0,
+                    field_offset,
+                    element_width,
                 );
             }
-            return self.parse_aggregate_initializer_level(object_name, nested_name, field_offset);
-        }
-
-        if let Some((element_type, dimensions)) = struct_scalar_array_shape(field) {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "inline scalar array initializers require a nested `{...}` group",
-                ));
+            FieldShape::Struct(struct_name) => {
+                return self.parse_aggregate_initializer_level(
+                    object_name,
+                    struct_name,
+                    field_offset,
+                );
             }
-            let zero = zero_initializer(element_type);
-            let mut values = Vec::new();
-            self.parse_array_initializer_level(
-                "aggregate field",
-                &dimensions,
-                0,
-                &mut values,
-                &zero,
-            )?;
-            let mut initializers = Vec::with_capacity(values.len());
-            for (index, value) in values.into_iter().enumerate() {
-                validate_aggregate_initializer(self, element_type, &value)?;
-                let offset = field_offset
-                    .checked_add(
-                        u32::try_from(index)
-                            .expect("validated aggregate initializer index")
-                            .checked_mul(element_type.abi_size_bytes())
-                            .expect("validated aggregate initializer offset"),
-                    )
-                    .expect("validated aggregate initializer offset");
-                initializers.push(CAggregateInitializer::new(offset, element_type, value));
+            FieldShape::ScalarArray(element_type, dimensions) => {
+                let values =
+                    self.parse_scalar_array_field("aggregate field", &dimensions, element_type)?;
+                return values
+                    .map(|(offset, value)| {
+                        validate_aggregate_initializer(self, element_type, &value)?;
+                        let offset = field_offset
+                            .checked_add(offset)
+                            .expect("validated aggregate initializer offset");
+                        Ok(CAggregateInitializer::new(offset, element_type, value))
+                    })
+                    .collect();
             }
-            return Ok(initializers);
+            FieldShape::Scalar => {}
         }
-
         let mut value = self.parse_expression()?;
         // A callback field takes a function address or the null pointer. The
         // field's own signature is the expected one, so the check is the same
@@ -711,14 +636,8 @@ impl Parser {
         element_width: u32,
     ) -> Result<Vec<CAggregateInitializer>, CSyntaxError> {
         let child_count = dimensions[depth];
-        let child_width = dimensions[depth + 1..]
-            .iter()
-            .copied()
-            .fold(1u32, |width, dimension| {
-                width
-                    .checked_mul(dimension)
-                    .expect("validated embedded struct array initializer width")
-            });
+        let child_width = array_shape_element_count(&dimensions[depth + 1..])
+            .expect("validated embedded struct array initializer width");
         self.expect(Token::LBrace)?;
         let mut initializers = Vec::new();
         let mut child_index = 0u32;
@@ -773,25 +692,10 @@ impl Parser {
                     );
                 }
                 child_index += 1;
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in embedded struct array initializer for `{object_name}`, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in embedded struct array initializer for `{object_name}`, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!(
+                    "embedded struct array initializer for `{object_name}`"
+                ))? {
+                    break;
                 }
             }
         }
@@ -806,7 +710,7 @@ impl Parser {
     ) -> Result<CStatement, CSyntaxError> {
         let stores = self
             .parse_struct_initializer_level(CExpression::Variable(target.clone()), struct_name)?;
-        Ok(balanced_statement_sequence(stores).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(stores))
     }
 
     pub(super) fn parse_struct_initializer_level(
@@ -814,18 +718,11 @@ impl Parser {
         target_pointer: CExpression,
         struct_name: &str,
     ) -> Result<Vec<CStatement>, CSyntaxError> {
-        let mut fields = self
-            .structs
+        let structs = self.structs.clone();
+        let fields = structs
             .get(struct_name)
             .expect("validated struct initializer has a layout")
-            .fields
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        // `fields` is a BTreeMap for name lookup, but C initializer order is
-        // declaration order. ABI offsets are already assigned in declaration
-        // order, so they provide the stable source-order key here.
-        fields.sort_by_key(|field| field.offset_bytes());
+            .fields_in_order();
 
         self.expect(Token::LBrace)?;
         let mut stores = Vec::new();
@@ -852,7 +749,7 @@ impl Parser {
                             "array designators in struct initializers are not supported",
                         ));
                     }
-                    let Some(field) = fields.get(field_index) else {
+                    let Some((_, field)) = fields.get(field_index) else {
                         return Err(self.error_here(format!(
                             "too many initializers for `struct {struct_name}`"
                         )));
@@ -862,25 +759,8 @@ impl Parser {
                     );
                     field_index += 1;
                 }
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `struct {struct_name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `struct {struct_name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!("`struct {struct_name}` initializer"))? {
+                    break;
                 }
             }
         }
@@ -896,7 +776,7 @@ impl Parser {
             zero_stores.extend(stores);
             stores = zero_stores;
         } else {
-            for field in fields.iter().skip(field_index) {
+            for (_, field) in fields.into_iter().skip(field_index) {
                 stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field));
             }
         }
@@ -911,7 +791,7 @@ impl Parser {
         &mut self,
         target_pointer: CExpression,
         struct_name: &str,
-        root_fields: &[RecordField],
+        root_fields: &[(&str, &RecordField)],
     ) -> Result<(usize, CExpression, RecordField), CSyntaxError> {
         let mut current_struct_name = struct_name.to_string();
         let mut parent_pointer = target_pointer;
@@ -934,7 +814,7 @@ impl Parser {
             if root_index.is_none() {
                 root_index = root_fields
                     .iter()
-                    .position(|candidate| candidate.offset_bytes() == field.offset_bytes());
+                    .position(|(_, candidate)| candidate.offset_bytes() == field.offset_bytes());
             }
 
             if self.peek() == Some(&Token::LBracket) {
@@ -971,86 +851,49 @@ impl Parser {
         field: &RecordField,
     ) -> Result<Vec<CStatement>, CSyntaxError> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
-        if let Some(element_width) = field.array_element_width() {
-            let struct_name = field
-                .interface_type
-                .base_type()
-                .struct_name()
-                .expect("embedded struct array has a struct name");
-            let shape = &field
-                .array_shape()
-                .expect("embedded struct array has a shape");
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "embedded struct array initializers require nested `{...}` groups",
-                ));
-            }
-            return self.parse_embedded_struct_array_initializer_level(
-                field_pointer,
-                struct_name,
-                shape,
-                0,
-                0,
-                element_width,
-                true,
-            );
-        }
-        if matches!(field.interface_type, InterfaceType::Struct(_))
-            && let Some(struct_name) = field.interface_type.base_type().struct_name()
-        {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(
-                    self.error_here("embedded struct initializers require a nested `{...}` group")
+        match self.initializer_shape(field)? {
+            FieldShape::StructArray(struct_name, dimensions, element_width) => {
+                return self.parse_embedded_struct_array_initializer_level(
+                    field_pointer,
+                    struct_name,
+                    &dimensions,
+                    0,
+                    0,
+                    element_width,
+                    true,
                 );
             }
-            return self.parse_struct_initializer_level(field_pointer, struct_name);
-        }
-
-        if let Some((element_type, dimensions)) = struct_scalar_array_shape(field) {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "inline scalar array initializers require a nested `{...}` group",
-                ));
+            FieldShape::Struct(struct_name) => {
+                return self.parse_struct_initializer_level(field_pointer, struct_name);
             }
-            let mut values = Vec::new();
-            let zero = zero_initializer(element_type);
-            self.parse_array_initializer_level("struct field", &dimensions, 0, &mut values, &zero)?;
-            return Ok(values
-                .into_iter()
-                .enumerate()
-                .map(|(index, value)| CStatement::Store {
-                    pointer: offset_field_pointer(
-                        field_pointer.clone(),
-                        u32::try_from(index)
-                            .expect("validated struct array initializer index")
-                            .checked_mul(element_type.abi_size_bytes())
-                            .expect("validated struct array initializer offset"),
-                    ),
-                    value,
-                    value_type: Some(element_type),
-                    lvalue_class: None,
-                    volatile: false,
-                    pointee_constant: false,
-                    site: CSite::NONE,
-                })
-                .collect());
+            FieldShape::ScalarArray(element_type, dimensions) => {
+                let values =
+                    self.parse_scalar_array_field("struct field", &dimensions, element_type)?;
+                return Ok(values
+                    .map(|(offset, value)| {
+                        field_store(
+                            offset_field_pointer(field_pointer.clone(), offset),
+                            element_type,
+                            false,
+                            value,
+                        )
+                    })
+                    .collect());
+            }
+            FieldShape::Scalar => {}
         }
-
         let mut value = self.parse_expression()?;
         self.reject_discarded_const_pointer(
             field.interface_type,
             field.pointee_constant,
             &mut value,
         )?;
-        Ok(vec![CStatement::Store {
-            pointer: field_pointer,
+        Ok(vec![field_store(
+            field_pointer,
+            field.interface_type,
+            field.pointee_constant,
             value,
-            value_type: Some(field.interface_type),
-            lvalue_class: None,
-            volatile: false,
-            pointee_constant: field.pointee_constant,
-            site: CSite::NONE,
-        }])
+        )])
     }
 
     /// The stores of one brace level of a struct array's initializer: the
@@ -1079,23 +922,21 @@ impl Parser {
                     let index =
                         self.parse_local_struct_array_designator(struct_name, depth, child_count)?;
                     self.expect(Token::Equal)?;
-                    next_child_index = index
-                        .checked_add(1)
-                        .expect("validated local struct array designator index");
                     index
                 } else {
-                    let index = next_child_index;
-                    next_child_index = next_child_index
-                        .checked_add(1)
-                        .expect("validated local struct array initializer index");
-                    index
+                    next_child_index
                 };
+                next_child_index = child_index
+                    .checked_add(1)
+                    .expect("validated local struct array initializer index");
                 if child_index >= child_count {
                     return Err(
                         self.error_here("too many initializers for an embedded struct array")
                     );
                 }
-                initialized_children.insert(child_index);
+                if zero_omitted {
+                    initialized_children.insert(child_index);
+                }
                 let flat_index = flat_prefix
                     .checked_mul(child_count)
                     .and_then(|index| index.checked_add(child_index))
@@ -1133,63 +974,23 @@ impl Parser {
                         zero_omitted,
                     )?);
                 }
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in embedded struct array initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(
-                            "expected `,` or `}` in embedded struct array initializer, got end of input",
-                        ));
-                    }
+                if !self.more_braced_items(format_args!("embedded struct array initializer"))? {
+                    break;
                 }
             }
         }
         self.expect(Token::RBrace)?;
 
-        if !zero_omitted {
-            return Ok(stores);
-        }
-        for child_index in 0..child_count {
-            if initialized_children.contains(&child_index) {
-                continue;
-            }
-            let flat_index = flat_prefix
-                .checked_mul(child_count)
-                .and_then(|index| index.checked_add(child_index))
-                .expect("validated embedded struct array initializer index");
-            if depth + 1 == dimensions.len() {
-                stores.extend(
-                    self.zero_struct_initializer_level(
-                        offset_field_pointer(
-                            target_pointer.clone(),
-                            flat_index
-                                .checked_mul(element_width)
-                                .expect("validated embedded struct array initializer offset"),
-                        ),
-                        struct_name,
-                    ),
-                );
-            } else {
-                stores.extend(self.zero_embedded_struct_array_initializer_level(
-                    target_pointer.clone(),
-                    struct_name,
-                    dimensions,
-                    depth + 1,
-                    flat_index,
-                    element_width,
-                ));
-            }
+        if zero_omitted {
+            self.zero_embedded_struct_array_initializer_level(
+                &target_pointer,
+                struct_name,
+                &dimensions[depth..],
+                flat_prefix,
+                element_width,
+                &initialized_children,
+                &mut stores,
+            );
         }
         Ok(stores)
     }
@@ -1200,33 +1001,7 @@ impl Parser {
         depth: usize,
         length: u32,
     ) -> Result<u32, CSyntaxError> {
-        let index = match self.next() {
-            Some(Token::Number(number)) => {
-                let magnitude = parse_integer_literal_magnitude(&number).map_err(|reason| {
-                    self.error_at_previous(format!(
-                        "invalid local struct array designator index `{number}`: {reason}"
-                    ))
-                })?;
-                u32::try_from(magnitude).map_err(|_| {
-                    self.error_at_previous(format!(
-                        "local struct array designator index `{number}` is out of range"
-                    ))
-                })?
-            }
-            Some(Token::CharLiteral(value)) => self.character_designator_index(value)?,
-            Some(token) => {
-                return Err(self.error_at_previous(format!(
-                    "local struct array designators currently require integer literals, got {}",
-                    token.describe()
-                )));
-            }
-            None => {
-                return Err(self.error_here(
-                    "local struct array designators currently require an integer literal",
-                ));
-            }
-        };
-        self.expect(Token::RBracket)?;
+        let index = self.parse_literal_designator_index("local struct array")?;
         if index >= length {
             return Err(self.error_here(format!(
                 "local struct array designator index `{index}` is out of bounds for `struct {struct_name}` dimension {depth} of length {length}"
@@ -1240,18 +1015,14 @@ impl Parser {
         target_pointer: CExpression,
         struct_name: &str,
     ) -> Vec<CStatement> {
-        let mut fields = self
-            .structs
+        self.structs
             .get(struct_name)
             .expect("validated struct initializer has a layout")
-            .fields
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        fields.sort_by_key(|field| field.offset_bytes());
-        fields
-            .iter()
-            .flat_map(|field| self.zero_struct_initializer_field(target_pointer.clone(), field))
+            .fields_in_order()
+            .into_iter()
+            .flat_map(|(_, field)| {
+                self.zero_struct_initializer_field(target_pointer.clone(), field)
+            })
             .collect()
     }
 
@@ -1261,100 +1032,114 @@ impl Parser {
         field: &RecordField,
     ) -> Vec<CStatement> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
-        if let Some(element_width) = field.array_element_width() {
-            let struct_name = field
-                .interface_type
-                .base_type()
-                .struct_name()
-                .expect("embedded struct array has a struct name");
-            let shape = &field
-                .array_shape()
-                .expect("embedded struct array has a shape");
-            return self.zero_embedded_struct_array_initializer_level(
-                field_pointer,
-                struct_name,
-                shape,
-                0,
-                0,
-                element_width,
-            );
+        match field_shape(field) {
+            FieldShape::StructArray(struct_name, dimensions, element_width) => {
+                let mut stores = Vec::new();
+                self.zero_embedded_struct_array_initializer_level(
+                    &field_pointer,
+                    struct_name,
+                    &dimensions,
+                    0,
+                    element_width,
+                    &BTreeSet::new(),
+                    &mut stores,
+                );
+                return stores;
+            }
+            FieldShape::Struct(struct_name) => {
+                return self.zero_struct_initializer_level(field_pointer, struct_name);
+            }
+            FieldShape::ScalarArray(element_type, dimensions) => {
+                let element_count = dimensions.iter().product::<u32>();
+                return (0..element_count)
+                    .map(|index| {
+                        field_store(
+                            offset_field_pointer(
+                                field_pointer.clone(),
+                                field_element_offset(index, element_type.abi_size_bytes()),
+                            ),
+                            element_type,
+                            false,
+                            zero_initializer_value(element_type),
+                        )
+                    })
+                    .collect();
+            }
+            FieldShape::Scalar => {}
         }
-        if matches!(field.interface_type, InterfaceType::Struct(_))
-            && let Some(struct_name) = field.interface_type.base_type().struct_name()
-        {
-            return self.zero_struct_initializer_level(field_pointer, struct_name);
-        }
-
-        if let Some((element_type, dimensions)) = struct_scalar_array_shape(field) {
-            let element_count = dimensions.iter().product::<u32>();
-            return (0..element_count)
-                .map(|index| CStatement::Store {
-                    pointer: offset_field_pointer(
-                        field_pointer.clone(),
-                        index
-                            .checked_mul(element_type.abi_size_bytes())
-                            .expect("validated struct array initializer offset"),
-                    ),
-                    value: zero_initializer_value(element_type),
-                    value_type: Some(element_type),
-                    lvalue_class: None,
-                    volatile: false,
-                    pointee_constant: false,
-                    site: CSite::NONE,
-                })
-                .collect();
-        }
-
-        vec![CStatement::Store {
-            pointer: field_pointer,
-            value: zero_initializer_value(field.interface_type),
-            value_type: Some(field.interface_type),
-            lvalue_class: None,
-            volatile: false,
-            pointee_constant: field.pointee_constant,
-            site: CSite::NONE,
-        }]
+        vec![field_store(
+            field_pointer,
+            field.interface_type,
+            field.pointee_constant,
+            zero_initializer_value(field.interface_type),
+        )]
     }
 
-    pub(super) fn zero_embedded_struct_array_initializer_level(
+    fn zero_embedded_struct_array_initializer_level(
         &self,
-        target_pointer: CExpression,
+        target_pointer: &CExpression,
         struct_name: &str,
         dimensions: &[u32],
-        depth: usize,
         flat_prefix: u32,
         element_width: u32,
-    ) -> Vec<CStatement> {
-        let child_count = dimensions[depth];
-        let mut stores = Vec::new();
-        for child_index in 0..child_count {
-            let flat_index = flat_prefix
-                .checked_mul(child_count)
-                .and_then(|index| index.checked_add(child_index))
+        initialized_children: &BTreeSet<u32>,
+        stores: &mut Vec<CStatement>,
+    ) {
+        // Each omitted child covers a contiguous run of row-major elements.
+        let width = array_shape_element_count(&dimensions[1..]).expect("validated child width");
+        for child in 0..dimensions[0] {
+            if initialized_children.contains(&child) {
+                continue;
+            }
+            let start = flat_prefix
+                .checked_mul(dimensions[0])
+                .and_then(|base| base.checked_add(child))
+                .and_then(|index| index.checked_mul(width))
                 .expect("validated embedded struct array initializer index");
-            if depth + 1 == dimensions.len() {
-                stores.extend(
-                    self.zero_struct_initializer_level(
-                        offset_field_pointer(
-                            target_pointer.clone(),
-                            flat_index
-                                .checked_mul(element_width)
-                                .expect("validated embedded struct array initializer offset"),
-                        ),
-                        struct_name,
-                    ),
-                );
-            } else {
-                stores.extend(self.zero_embedded_struct_array_initializer_level(
+            for index in start..start + width {
+                let pointer = offset_field_pointer(
                     target_pointer.clone(),
-                    struct_name,
-                    dimensions,
-                    depth + 1,
-                    flat_index,
-                    element_width,
-                ));
+                    field_element_offset(index, element_width),
+                );
+                stores.extend(self.zero_struct_initializer_level(pointer, struct_name));
             }
         }
-        stores
     }
+}
+
+fn field_element_offset(index: u32, width: u32) -> u32 {
+    index
+        .checked_mul(width)
+        .expect("validated struct array initializer offset")
+}
+
+fn field_store(
+    pointer: CExpression,
+    ty: InterfaceType,
+    pointee_constant: bool,
+    value: CExpression,
+) -> CStatement {
+    CStatement::Store {
+        pointer,
+        value,
+        value_type: Some(ty),
+        lvalue_class: None,
+        volatile: false,
+        pointee_constant,
+        site: CSite::NONE,
+    }
+}
+
+fn dense_array_values(
+    written: Vec<(u32, CExpression)>,
+    length: u32,
+    zero: CExpression,
+) -> Vec<CExpression> {
+    let mut values = Vec::with_capacity(length as usize);
+    for (index, value) in written {
+        values.resize(index as usize, zero.clone());
+        values.push(value);
+    }
+    values.resize(length as usize, zero);
+    values
 }

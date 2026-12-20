@@ -39,6 +39,7 @@ how far it is trusted:
 | [`click::list`](#clicklist) | implicit | specification |
 | [`click::option`](#clickoption) | implicit | specification |
 | [`click::result`](#clickresult) | implicit | specification |
+| [`click::fold`](#clickfold) | `import click::fold;` | specification |
 | [`click::integer`](#clickinteger) | `import click::integer;` | specification |
 | [`click::float_order`](#floating-point-order) | `import click::float_order;` | specification, with trusted axioms |
 | [`click::permutation`](#clickpermutation) | `import click::permutation;` | specification |
@@ -688,6 +689,135 @@ spec enum Result<T, E> {
 **Meaning:** A value or an error. A Rust `Result<u32, u8>` parameter or result
 is this value in a contract: `ensures result == Result<u32, u8>::Ok(x);`. As
 for `Option`, the importer lays the Rust value out itself.
+
+## `click::fold`
+
+The range fold laws in `library/fold.click` use a mathematical
+`Integer` accumulator. The name prefix selects the index type. Pass the
+start, exclusive end, initial value and step function in that order.
+An empty range returns the initial value. For a nonempty range, use
+`last` to separate its final item. Use `append` to extend a prefix by one.
+Machine endpoints must have room for that increment.
+
+### `fold::int32_empty`
+
+```click
+theorem int32_empty(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::int32_append`
+
+```click
+theorem int32_append(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires lo <= hi;
+    requires hi < 2147483647;
+    ensures (lo..hi + 1).fold(init, step) == step((lo..hi).fold(init, step), hi) by {
+        apply(integer_range_fold_append((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::int32_last`
+
+```click
+theorem int32_last(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires lo < hi;
+    ensures (lo..hi).fold(init, step) == step((lo..hi - 1).fold(init, step), hi - 1) by {
+        apply(integer_range_fold_append((lo..hi - 1).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::uint64_empty`
+
+```click
+theorem uint64_empty(lo: uint64, hi: uint64, init: Integer, step: fn(Integer, uint64) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::uint64_append`
+
+```click
+theorem uint64_append(lo: uint64, hi: uint64, init: Integer, step: fn(Integer, uint64) -> Integer) {
+    requires lo <= hi;
+    requires hi < 18446744073709551615u64;
+    ensures (lo..hi + 1u64).fold(init, step) == step((lo..hi).fold(init, step), hi) by {
+        apply(integer_range_fold_append((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::uint64_last`
+
+```click
+theorem uint64_last(lo: uint64, hi: uint64, init: Integer, step: fn(Integer, uint64) -> Integer) {
+    requires lo < hi;
+    ensures (lo..hi).fold(init, step) == step((lo..hi - 1u64).fold(init, step), hi - 1u64) by {
+        apply(integer_range_fold_append((lo..hi - 1u64).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::integer_empty`
+
+```click
+theorem integer_empty(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, Integer) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::integer_append`
+
+```click
+theorem integer_append(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, Integer) -> Integer) {
+    requires lo <= hi;
+    ensures (lo..hi + 1).fold(init, step) == step((lo..hi).fold(init, step), hi) by {
+        apply(integer_range_fold_append((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::integer_last`
+
+```click
+theorem integer_last(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, Integer) -> Integer) {
+    requires lo < hi;
+    ensures (lo..hi).fold(init, step) == step((lo..hi - 1).fold(init, step), hi - 1) by {
+        apply(integer_range_fold_append((lo..hi - 1).fold(init, step)));
+        have hi - 1 + 1 == hi;
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
 
 ## `click::integer`
 
@@ -4615,6 +4745,396 @@ predicate permutation(a: int32[], b: int32[], lo: int32, hi: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(permutation::permutation(args))` when a proof needs the predicate body.
 
+## `click::utf8`
+
+Source: `library/utf8.click`, `import click::utf8;`.
+
+Use these predicates on readable, initialized bytes. Lengths and offsets
+count bytes, including embedded zeros. All ranges are half-open. The
+encoding follows [RFC 3629, section 4](https://www.rfc-editor.org/rfc/rfc3629#section-4).
+Each non-ASCII byte must belong to a complete encoding within the range.
+A lead byte determines the width and cannot occur inside another encoding,
+so the witnesses agree wherever they overlap.
+
+### `utf8::continuation`
+
+```click
+predicate continuation(b: uint8) {
+    128u8 <= b and b <= 191u8
+}
+```
+
+Recognizes a byte between 0x80 and 0xBF inclusive.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::multibyte`
+
+```click
+predicate multibyte(data: uint8[], a: uint64, b: uint64) {
+    a < b and
+    ((b - a == 2u64 and 194u8 <= data[a] and data[a] <= 223u8) or
+     (b - a == 3u64 and 224u8 <= data[a] and data[a] <= 239u8) or
+     (b - a == 4u64 and 240u8 <= data[a] and data[a] <= 244u8)) and
+    (data[a] == 224u8 implies 160u8 <= data[a + 1u64]) and
+    (data[a] == 237u8 implies data[a + 1u64] <= 159u8) and
+    (data[a] == 240u8 implies 144u8 <= data[a + 1u64]) and
+    (data[a] == 244u8 implies data[a + 1u64] <= 143u8) and
+    forall (j: uint64) { a < j and j < b implies utf8::continuation(data[j]) }
+}
+```
+
+Recognizes one two-, three- or four-byte scalar. Restrictions on the second byte after E0, ED, F0 and F4 exclude overlong forms, surrogates and values above U+10FFFF.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::valid_range`
+
+```click
+predicate valid_range(data: uint8[], lo: uint64, hi: uint64) {
+    lo <= hi and forall (i: uint64) {
+        lo <= i and i < hi and 128u8 <= data[i] implies
+        exists (a: uint64, b: uint64) {
+            lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+        }
+    }
+}
+```
+
+Checks an ordered range independently of the bytes on either side.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::valid`
+
+```click
+predicate valid(data: uint8[], len: uint64) {
+    utf8::valid_range(data, 0u64, len)
+}
+```
+
+Checks the first `len` bytes.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::ascii`
+
+```click
+predicate ascii(data: uint8[], len: uint64) {
+    forall (i: uint64) { i < len implies data[i] < 128u8 }
+}
+```
+
+All bytes are below 0x80.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::boundary`
+
+```click
+predicate boundary(data: uint8[], len: uint64, i: uint64) {
+    i <= len and (i == 0u64 or i == len or not utf8::continuation(data[i]))
+}
+```
+
+For valid UTF-8, identifies code point boundaries. The endpoints always qualify and out-of-range indices always fail. This test alone does not certify validity.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::ascii_valid`
+
+```click
+theorem ascii_valid(data: uint8[], len: uint64) {
+    requires utf8::ascii(data, len);
+    ensures utf8::valid(data, len) by {
+        reveal(utf8::ascii(data, len));
+        reveal(utf8::valid(data, len));
+        reveal(utf8::valid_range(data, 0u64, len));
+        have forall (i: uint64) {
+            0u64 <= i and i < len and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                0u64 <= a and a <= i and i < b and b <= len and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                instantiate(forall (j: uint64) { j < len implies data[j] < 128u8 }, i);
+                close();
+            } }
+        }
+        close();
+    }
+}
+```
+
+ASCII input is valid UTF-8.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::empty`
+
+```click
+theorem empty(data: uint8[]) {
+    ensures utf8::valid(data, 0u64) by {
+        reveal(utf8::ascii(data, 0u64));
+        have utf8::ascii(data, 0u64) by { close(); }
+        apply(utf8::ascii_valid(data, 0u64));
+    }
+}
+```
+
+The empty sequence is valid.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::endpoints`
+
+```click
+theorem endpoints(data: uint8[], len: uint64) {
+    ensures utf8::boundary(data, len, 0u64) by {
+        reveal(utf8::boundary(data, len, 0u64));
+        close();
+    }
+    ensures utf8::boundary(data, len, len) by {
+        reveal(utf8::boundary(data, len, len));
+        close();
+    }
+}
+```
+
+Both endpoints are boundaries, including for empty input.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::cover`
+
+```click
+theorem cover(data: uint8[], lo: uint64, hi: uint64, i: uint64) {
+    requires utf8::valid_range(data, lo, hi);
+    requires lo <= i;
+    requires i < hi;
+    requires 128u8 <= data[i];
+    ensures exists (a: uint64, b: uint64) {
+        lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+    } by {
+        reveal(utf8::valid_range(data, lo, hi));
+        instantiate(forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        }, i);
+        close();
+    }
+}
+```
+
+Obtain the complete encoding containing a non-ASCII byte in a valid range.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::single`
+
+```click
+theorem single(data: uint8[], lo: uint64, hi: uint64) {
+    requires utf8::multibyte(data, lo, hi);
+    ensures utf8::valid_range(data, lo, hi) by {
+        reveal(utf8::valid_range(data, lo, hi));
+        have forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                witness(lo, hi);
+                close();
+            } }
+        }
+        reveal(utf8::multibyte(data, lo, hi));
+        have lo <= hi by { close(); }
+        close();
+    }
+}
+```
+
+One multibyte encoding forms a valid range.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::interior`
+
+```click
+theorem interior(data: uint8[], a: uint64, b: uint64, i: uint64) {
+    requires utf8::multibyte(data, a, b);
+    requires a < i;
+    requires i < b;
+    ensures utf8::continuation(data[i]) by {
+        reveal(utf8::multibyte(data, a, b));
+        instantiate(forall (j: uint64) { a < j and j < b implies utf8::continuation(data[j]) }, i);
+        close();
+    }
+}
+```
+
+Every byte after the lead in an encoding is a continuation.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::ascii_boundaries`
+
+```click
+theorem ascii_boundaries(data: uint8[], len: uint64, i: uint64) {
+    requires utf8::valid(data, len);
+    requires i < len;
+    requires data[i] < 128u8;
+    ensures utf8::boundary(data, len, i) by {
+        reveal(utf8::boundary(data, len, i));
+        reveal(utf8::continuation(data[i]));
+        if utf8::continuation(data[i]) { have 128u8 <= data[i]; close(); } else { close(); }
+    }
+    ensures utf8::boundary(data, len, i + 1u64) by {
+        reveal(utf8::boundary(data, len, i + 1u64));
+        have ((i + 1u64) as uint64) <= len;
+        if ((i + 1u64) as uint64) < len and utf8::continuation(data[i + 1u64]) {
+            reveal(utf8::valid(data, len));
+            reveal(utf8::continuation(data[i + 1u64]));
+            apply(utf8::cover(data, 0u64, len, i + 1u64));
+            let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                0u64 <= a and a <= ((i + 1u64) as uint64) and
+                ((i + 1u64) as uint64) < b and b <= len and utf8::multibyte(data, a, b)
+            });
+            reveal(utf8::multibyte(data, a, b));
+            have 194u8 <= data[a];
+            have data[i + 1u64] <= 191u8;
+            have a != ((i + 1u64) as uint64) by {
+                if a == ((i + 1u64) as uint64) {
+                    have data[a] <= 191u8 by { rewrite(a, ((i + 1u64) as uint64)); close(); }
+                    close();
+                } else { close(); }
+            }
+            have a != i by {
+                if a == i {
+                    have data[a] < 128u8 by { rewrite(a, i); close(); }
+                    close();
+                } else { close(); }
+            }
+            have a < i;
+            apply(utf8::interior(data, a, b, i));
+            reveal(utf8::continuation(data[i]));
+            close();
+        } else {
+            if ((i + 1u64) as uint64) == len { close(); } else {
+                have ((i + 1u64) as uint64) < len;
+                have not utf8::continuation(data[i + 1u64]);
+                close();
+            }
+        }
+    }
+}
+```
+
+An ASCII byte in valid UTF-8 has a character boundary on each side.
+A byte scan can therefore split around an ASCII delimiter even when the
+surrounding text contains multibyte characters.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::slice`
+
+```click
+theorem slice(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
+    requires utf8::valid(data, len);
+    requires lo <= hi;
+    requires utf8::boundary(data, len, lo);
+    requires utf8::boundary(data, len, hi);
+    ensures utf8::valid_range(data, lo, hi) by {
+        reveal(utf8::valid(data, len));
+        reveal(utf8::boundary(data, len, lo));
+        reveal(utf8::boundary(data, len, hi));
+        reveal(utf8::valid_range(data, lo, hi));
+        have forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                apply(utf8::cover(data, 0u64, len, i));
+                let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                    0u64 <= a and a <= i and i < b and b <= len and utf8::multibyte(data, a, b)
+                });
+                have lo <= a by {
+                    if a < lo {
+                        have lo != 0u64 by { close(); }
+                        have lo != len by { close(); }
+                        apply(utf8::interior(data, a, b, lo));
+                        close();
+                    } else { close(); }
+                }
+                have b <= hi by {
+                    if hi < b {
+                        have hi != 0u64 by { close(); }
+                        have hi != len by { close(); }
+                        apply(utf8::interior(data, a, b, hi));
+                        close();
+                    } else { close(); }
+                }
+                witness(a, b);
+                close();
+            } }
+        }
+        close();
+    }
+}
+```
+
+Any slice between ordered boundaries of a valid input is valid. Apply twice at a split to obtain both halves.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
+### `utf8::concat`
+
+```click
+theorem concat(data: uint8[], lo: uint64, mid: uint64, hi: uint64) {
+    requires utf8::valid_range(data, lo, mid);
+    requires utf8::valid_range(data, mid, hi);
+    ensures utf8::valid_range(data, lo, hi) by {
+        reveal(utf8::valid_range(data, lo, mid));
+        reveal(utf8::valid_range(data, mid, hi));
+        reveal(utf8::valid_range(data, lo, hi));
+        have forall (i: uint64) {
+            lo <= i and i < hi and 128u8 <= data[i] implies
+            exists (a: uint64, b: uint64) {
+                lo <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+            }
+        } by {
+            intro(i) { intro() {
+                if i < mid {
+                    apply(utf8::cover(data, lo, mid, i));
+                    let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                        lo <= a and a <= i and i < b and b <= mid and utf8::multibyte(data, a, b)
+                    });
+                    witness(a, b);
+                    close();
+                } else {
+                    apply(utf8::cover(data, mid, hi, i));
+                    let (a, b) = obtain(exists (a: uint64, b: uint64) {
+                        mid <= a and a <= i and i < b and b <= hi and utf8::multibyte(data, a, b)
+                    });
+                    witness(a, b);
+                    close();
+                }
+            } }
+        }
+        close();
+    }
+}
+```
+
+Join adjacent valid ranges in the same buffer. The shared offset may equal either endpoint.
+
+**Verified use:** `mdtests/utf8_ranges.md`.
+
 ## `click::bytes`
 
 Source: `library/bytes.click`, `import click::bytes;`, or brought by `click::c::string`, in which case a sidecar without the import writes the full `click::bytes::` path.
@@ -4651,6 +5171,53 @@ predicate equal(left: uint8[], left_lo: uint64, right: uint8[], right_lo: uint64
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::equal(args))` when a proof needs the predicate body.
 
+### `bytes::same_content`
+
+```click
+predicate same_content(left: uint8[], left_len: uint64, right: uint8[], right_len: uint64) {
+    left_len == right_len and bytes::equal(left, 0u64, right, 0u64, left_len)
+}
+```
+
+Two ranges have the same length and corresponding bytes. Zeros count as ordinary bytes. Their addresses can differ.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
+
+### `bytes::same_content_length`
+
+```click
+theorem same_content_length(left: uint8[], n: uint64, right: uint8[], m: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    ensures n == m by {
+        reveal(bytes::same_content(left, n, right, m));
+        close();
+    }
+}
+```
+
+Equal content gives equal lengths.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
+
+### `bytes::same_content_byte`
+
+```click
+theorem same_content_byte(left: uint8[], n: uint64, right: uint8[], m: uint64, i: uint64) {
+    requires bytes::same_content(left, n, right, m);
+    requires i < n;
+    ensures left[i] == right[i] by {
+        reveal(bytes::same_content(left, n, right, m));
+        reveal(bytes::equal(left, 0u64, right, 0u64, n));
+        instantiate((0u64..n).all(|k| { left[0u64 + k] == right[0u64 + k] }), i);
+        close();
+    }
+}
+```
+
+Equal content gives equality at each index below the length.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
+
 ### `bytes::equal_range`
 
 ```click
@@ -4682,6 +5249,119 @@ predicate all_equal(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::all_equal(args))` when a proof needs the predicate body.
+
+### `bytes::decimal_value`
+
+```click
+function decimal_value(data: uint8[], end: uint64) -> Integer {
+    (0u64..end).fold(0, |acc, k| {
+        acc * 10 + (to_integer(data[k]) - 48)
+    })
+}
+```
+
+Accumulate the first `end` bytes as decimal digits in an unbounded integer.
+The empty prefix has value zero. This function computes a value even for
+non-digits, so check validity separately.
+
+**Verified use:** [Rust decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click).
+
+### `bytes::decimal_u32_prefix`
+
+```click
+predicate decimal_u32_prefix(data: uint8[], n: uint64) {
+    (forall (k: uint64) {
+        k < n implies bytes::ascii_digit(data[k]) and bytes::decimal_value(data, k + 1u64) <= 4294967295
+    })
+}
+```
+
+Every byte is an ASCII digit and the value after each digit fits in a
+32-bit unsigned integer. The empty prefix qualifies.
+
+**Verified use:** [Rust decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click).
+
+### `bytes::valid_decimal_u32`
+
+```click
+predicate valid_decimal_u32(data: uint8[], n: uint64) {
+    n != 0u64 and bytes::decimal_u32_prefix(data, n)
+}
+```
+
+A nonempty decimal numeral that fits in a 32-bit unsigned integer.
+Leading zeros are allowed. Signs, whitespace and non-ASCII digits fail.
+
+**Verified use:** [Rust decimal parser](https://github.com/clicklang/click/blob/master/examples/rust-parse-u32/parse.click).
+
+### `bytes::ascii_digit`
+
+```click
+predicate ascii_digit(b: uint8) {
+    48u8 <= b and b <= 57u8
+}
+```
+
+The byte encodes an ASCII decimal digit from `0` through `9`.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `bytes::ascii_whitespace`
+
+```click
+predicate ascii_whitespace(b: uint8) {
+    b == 9u8 or b == 10u8 or b == 12u8 or b == 13u8 or b == 32u8
+}
+```
+
+The ASCII whitespace set used by Rust and the Infra standard includes tab,
+line feed, form feed, carriage return and space. It excludes vertical tab.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `bytes::starts_with`
+
+```click
+predicate starts_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
+    n <= len and bytes::equal(data, 0u64, pattern, 0u64, n)
+}
+```
+
+Tests whether the prefix of length `n` equals the pattern byte for byte.
+An empty pattern matches and a pattern longer than the input fails.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `bytes::ends_with`
+
+```click
+predicate ends_with(data: uint8[], len: uint64, pattern: uint8[], n: uint64) {
+    n <= len and bytes::equal(data, len - n, pattern, 0u64, n)
+}
+```
+
+Tests whether the suffix of length `n` equals the pattern byte for byte.
+An empty pattern matches and a pattern longer than the input fails.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `bytes::ascii_trim`
+
+```click
+predicate ascii_trim(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
+    lo <= hi and hi <= len and
+    (forall (i: uint64) { i < lo implies bytes::ascii_whitespace(data[i]) }) and
+    (forall (i: uint64) { hi <= i and i < len implies bytes::ascii_whitespace(data[i]) }) and
+    (lo == hi or
+        (not bytes::ascii_whitespace(data[lo]) and not bytes::ascii_whitespace(data[hi - 1u64])))
+}
+```
+
+The retained range is `[lo, hi)`. Every discarded byte is ASCII whitespace
+and a nonempty result starts and ends with a non-whitespace byte.
+For all-whitespace input any empty subrange qualifies.
+
+**Verified use:** `mdtests/ascii_trim.md`.
 
 ### `bytes::contains`
 
@@ -7355,6 +8035,27 @@ it modulo 256: `-1` fills with 255 and `300` fills with 44.
 
 **Verified use:** [`mdtests/memset_converts_fill_value_to_unsigned_char.md`](https://github.com/clicklang/click/blob/master/mdtests/memset_converts_fill_value_to_unsigned_char.md) checks negative, large and symbolic fill values over a symbolic length. [`mdtests/c_builtin_memset_header_checks_its_contract.md`](https://github.com/clicklang/click/blob/master/mdtests/c_builtin_memset_header_checks_its_contract.md) checks the built-in header's binding to this contract.
 
+### `strcmp`
+
+```click
+int32 strcmp(const uint8* left, const uint8* right) {
+    let n: uint64;
+    let m: uint64;
+    views cstr_at(left, n);
+    views cstr_at(right, m);
+    ensures result == 0 implies bytes::same_content(left, n, right, m);
+    ensures result != 0 implies not bytes::same_content(left, n, right, m);
+}
+```
+
+Each input lends a readable C string through its first zero. The return
+value is zero exactly when the two prefixes have equal lengths and bytes.
+The contract leaves the sign of a nonzero result unspecified.
+
+**Verified use:** `mdtests/strcmp_content.md` compares strings with embedded
+zeros, empty strings and strings of different lengths.
+`mdtests/strcmp_requires_strings.md` checks the required string view.
+
 ### `strlen`
 
 ```click
@@ -7667,6 +8368,25 @@ names, `std::span<int>::size`. Its name table,
 `src/languages/cpp/standard_library.rs`, lists the functions and element
 types it maps to them. The model accessors `std_span_data`,
 `std_span_size` and `std_array_data` name a span's or array's state.
+
+### C++ `memcmp`
+
+```click
+int32 memcmp(const void* first, const void* second, unsigned long bytes) {
+    views (first as (const uint8*))[0..bytes];
+    views (second as (const uint8*))[0..bytes];
+    requires forall (k: uint64) { k < bytes implies defined((first as (const uint8*))[k]) and defined((second as (const uint8*))[k]) };
+    ensures bytes::comparison(first as (const uint8*), second as (const uint8*), bytes, result);
+}
+```
+
+The global C library declaration compares all requested bytes, including
+zeros. Both ranges must be readable and initialized. The common
+`bytes::comparison` predicate relates zero to content equality and
+the sign to the first differing byte.
+
+**Verified use:** [C++ importer tests](https://github.com/clicklang/click/blob/master/tests/cpp_import.rs)
+verify equality of a two-byte range and reject a short view or uninitialized storage.
 
 ### C++ `memcpy`
 
@@ -7986,7 +8706,7 @@ Source: `library/rust/i8.click` through `library/rust/usize.click`, one module p
 `click::rust::i8` through `click::rust::usize` define, for each Rust integer
 type, the core methods the Rust importer specifies: `min`, `max`,
 `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`,
-`saturating_sub`, `checked_add`, `checked_sub`, `abs_diff`, and, for a signed
+`saturating_sub`, `checked_add`, `checked_mul`, `checked_sub`, `abs_diff`, and, for a signed
 type, `unsigned_abs`. A call of one of these methods in imported Rust calls an
 external function whose contract is the library's
 ([Rust integer methods](#rust-integer-methods)), `ensures result ==
@@ -8084,6 +8804,18 @@ function saturating_sub(a: int8, b: int8) -> int8 {
 function checked_add(a: int8, b: int8) -> Option<int8> {
     if -128 <= to_integer(a) + to_integer(b) and to_integer(a) + to_integer(b) <= 127 {
         Option<int8>::Some(((a as uint8) + (b as uint8)) as int8)
+    } else {
+        Option<int8>::None
+    }
+}
+```
+
+### `i8::checked_mul`
+
+```click
+function checked_mul(a: int8, b: int8) -> Option<int8> {
+    if -128 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 127 {
+        Option<int8>::Some(((a as uint8) * (b as uint8)) as int8)
     } else {
         Option<int8>::None
     }
@@ -8202,6 +8934,18 @@ function checked_add(a: int16, b: int16) -> Option<int16> {
 }
 ```
 
+### `i16::checked_mul`
+
+```click
+function checked_mul(a: int16, b: int16) -> Option<int16> {
+    if -32768 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 32767 {
+        Option<int16>::Some(((a as uint16) * (b as uint16)) as int16)
+    } else {
+        Option<int16>::None
+    }
+}
+```
+
 ### `i16::checked_sub`
 
 ```click
@@ -8308,6 +9052,18 @@ function saturating_sub(a: int32, b: int32) -> int32 {
 function checked_add(a: int32, b: int32) -> Option<int32> {
     if -2147483648 <= to_integer(a) + to_integer(b) and to_integer(a) + to_integer(b) <= 2147483647 {
         Option<int32>::Some(((a as uint32) + (b as uint32)) as int32)
+    } else {
+        Option<int32>::None
+    }
+}
+```
+
+### `i32::checked_mul`
+
+```click
+function checked_mul(a: int32, b: int32) -> Option<int32> {
+    if -2147483648 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 2147483647 {
+        Option<int32>::Some(((a as uint32) * (b as uint32)) as int32)
     } else {
         Option<int32>::None
     }
@@ -8426,6 +9182,18 @@ function checked_add(a: int64, b: int64) -> Option<int64> {
 }
 ```
 
+### `i64::checked_mul`
+
+```click
+function checked_mul(a: int64, b: int64) -> Option<int64> {
+    if -9223372036854775808 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 9223372036854775807 {
+        Option<int64>::Some(((a as uint64) * (b as uint64)) as int64)
+    } else {
+        Option<int64>::None
+    }
+}
+```
+
 ### `i64::checked_sub`
 
 ```click
@@ -8538,6 +9306,18 @@ function checked_add(a: int64, b: int64) -> Option<int64> {
 }
 ```
 
+### `isize::checked_mul`
+
+```click
+function checked_mul(a: int64, b: int64) -> Option<int64> {
+    if -9223372036854775808 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 9223372036854775807 {
+        Option<int64>::Some(((a as uint64) * (b as uint64)) as int64)
+    } else {
+        Option<int64>::None
+    }
+}
+```
+
 ### `isize::checked_sub`
 
 ```click
@@ -8634,6 +9414,18 @@ function checked_add(a: uint8, b: uint8) -> Option<uint8> {
 }
 ```
 
+### `u8::checked_mul`
+
+```click
+function checked_mul(a: uint8, b: uint8) -> Option<uint8> {
+    if to_integer(a) * to_integer(b) <= 255 {
+        Option<uint8>::Some((a * b) as uint8)
+    } else {
+        Option<uint8>::None
+    }
+}
+```
+
 ### `u8::checked_sub`
 
 ```click
@@ -8718,6 +9510,18 @@ function checked_add(a: uint16, b: uint16) -> Option<uint16> {
 }
 ```
 
+### `u16::checked_mul`
+
+```click
+function checked_mul(a: uint16, b: uint16) -> Option<uint16> {
+    if to_integer(a) * to_integer(b) <= 65535 {
+        Option<uint16>::Some((a * b) as uint16)
+    } else {
+        Option<uint16>::None
+    }
+}
+```
+
 ### `u16::checked_sub`
 
 ```click
@@ -8796,6 +9600,18 @@ function saturating_sub(a: uint32, b: uint32) -> uint32 {
 function checked_add(a: uint32, b: uint32) -> Option<uint32> {
     if to_integer(a) + to_integer(b) <= 4294967295 {
         Option<uint32>::Some(a + b)
+    } else {
+        Option<uint32>::None
+    }
+}
+```
+
+### `u32::checked_mul`
+
+```click
+function checked_mul(a: uint32, b: uint32) -> Option<uint32> {
+    if to_integer(a) * to_integer(b) <= 4294967295 {
+        Option<uint32>::Some(a * b)
     } else {
         Option<uint32>::None
     }
@@ -8901,6 +9717,18 @@ function checked_add(a: uint64, b: uint64) -> Option<uint64> {
 }
 ```
 
+### `u64::checked_mul`
+
+```click
+function checked_mul(a: uint64, b: uint64) -> Option<uint64> {
+    if to_integer(a) * to_integer(b) <= 18446744073709551615 {
+        Option<uint64>::Some(a * b)
+    } else {
+        Option<uint64>::None
+    }
+}
+```
+
 ### `u64::checked_sub`
 
 ```click
@@ -8979,6 +9807,18 @@ function saturating_sub(a: uint64, b: uint64) -> uint64 {
 function checked_add(a: uint64, b: uint64) -> Option<uint64> {
     if to_integer(a) + to_integer(b) <= 18446744073709551615 {
         Option<uint64>::Some(a + b)
+    } else {
+        Option<uint64>::None
+    }
+}
+```
+
+### `usize::checked_mul`
+
+```click
+function checked_mul(a: uint64, b: uint64) -> Option<uint64> {
+    if to_integer(a) * to_integer(b) <= 18446744073709551615 {
+        Option<uint64>::Some(a * b)
     } else {
         Option<uint64>::None
     }
@@ -9286,9 +10126,9 @@ own type. A `Str` is no `Slice<T>`: a generic `Slice<T>` parameter, a slice
 method other than `len` and `as_ptr`, an index and a comparison with a byte
 slice each refuse it, and `str::as_bytes` gives its bytes as a
 `Slice<uint8>`. `==` on string slices is identity. A string slice grants no
-access. The UTF-8 validity Rust's `str` holds is not modeled: no function
-here states or requires it, and nothing proved about a string's bytes
-depends on it. None has a body: `len` and `as_ptr` read the component in
+access. [Rust core calls](#rust-string-slice-methods) provide UTF-8
+validity for their string arguments. The four component operations below
+have no body. `len` and `as_ptr` read the component in
 place, and `as_bytes` and `from_utf8_unchecked` are casts between the two
 slice types, which keep the data pointer and the length, so
 `str::as_bytes(s).len()` is `s.len()` and
@@ -9333,9 +10173,114 @@ function from_utf8_unchecked(v: Slice<uint8>) -> Str;
 
 The byte slice `v` as a string slice, Rust's
 `core::str::from_utf8_unchecked(v)`: the same data pointer and length at the
-type `Str`. Rust requires `v` to be valid UTF-8; the requirement is not
-modeled, so building one owes nothing.
+type `Str`. This logical retyping alone supplies no proof of UTF-8 validity.
 
+
+### `str::equal`
+
+```click
+predicate equal(left: Str, right: Str) {
+    bytes::same_content(str::as_ptr(left), str::len(left), str::as_ptr(right), str::len(right))
+}
+```
+
+Compares all UTF-8 bytes, including embedded zeros. Logical equality of string slices also requires equal data pointers. The caller needs access to the bytes.
+
+**Verified use:** `mdtests/byte_content_equality.md`.
+
+### `str::starts_with`
+
+```click
+predicate starts_with(s: Str, pattern: Str) {
+    bytes::starts_with(str::as_ptr(s), str::len(s), str::as_ptr(pattern), str::len(pattern))
+}
+```
+
+Apply [`bytes::starts_with`](#bytesstarts_with) to both UTF-8 byte sequences.
+The slices can come from different allocations.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `str::ends_with`
+
+```click
+predicate ends_with(s: Str, pattern: Str) {
+    bytes::ends_with(str::as_ptr(s), str::len(s), str::as_ptr(pattern), str::len(pattern))
+}
+```
+
+Apply [`bytes::ends_with`](#bytesends_with) to both UTF-8 byte sequences.
+The slices can come from different allocations.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `ParseIntError`
+
+```click
+spec enum ParseIntError { Empty, InvalidDigit, PosOverflow, NegOverflow, Zero }
+```
+
+This Rust error type is imported with the core type of the same name. Each variant models one `IntErrorKind` in the supported toolchain. The [`str::parse` contract](#rust-string-slice-methods) leaves the kind unspecified.
+
+**Verified use:** `tests/rust_import.rs::charon_str_parse_u32`.
+
+### `str::u32_start`
+
+```click
+function u32_start(s: Str) -> uint64 {
+    if str::len(s) > 0u64 and str::as_ptr(s)[0u64] == 43u8 {
+        1u64
+    } else {
+        0u64
+    }
+}
+```
+
+Return the offset of the digits, one after a leading ASCII plus and zero otherwise.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `str::valid_u32`
+
+```click
+predicate valid_u32(s: Str) {
+    bytes::valid_decimal_u32(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s))
+}
+```
+
+Check for a nonempty decimal digit sequence after an optional plus, with every prefix in range for `u32`.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `str::u32_value`
+
+```click
+function u32_value(s: Str) -> Integer {
+    bytes::decimal_value(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s))
+}
+```
+
+Compute the mathematical decimal value after the optional plus. Use [`str::valid_u32`](#strvalid_u32) to check that parsing succeeds.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `str::trimmed_ascii`
+
+```click
+predicate trimmed_ascii(s: Str, trimmed: Str) {
+    exists (lo: uint64, hi: uint64) {
+        lo <= hi and hi <= str::len(s) and
+        bytes::ascii_trim(str::as_ptr(s), str::len(s), lo, hi) and
+        str::len(trimmed) == hi - lo and str::as_ptr(trimmed) == str::as_ptr(s) + lo
+    }
+}
+```
+
+The result borrows the exact [trimmed byte range](#bytesascii_trim)
+of the input. Its pointer and length identify the entire interior, including
+any whitespace between two non-whitespace bytes.
+
+**Verified use:** `mdtests/ascii_trim.md`.
 
 ## Rust core interfaces
 
@@ -9585,10 +10530,31 @@ Source: `library/rust/integers.interface.click`, one contract per Rust integer c
 method and type, each on one line. This file is not a module: the Rust
 importer appends to a sidecar the line of each method an import calls, and
 only those, so a contract at a type no call names, `Option<i8>`, is never
-read. Each states its result with the specification function of the same
+read. Arithmetic methods state their results with the specification function of the same
 path in [`click::rust::i8` through `click::rust::usize`](#clickrusti8-through-clickrustusize);
 the `extern`'s own path, `u32::min`, names the program's function, never the
 library function ([core library methods](../rust.md#core-library-methods)).
+
+### ASCII digits
+
+```click
+fn u8::is_ascii_digit(b: &u8) -> bool { views *b; ensures result implies click::bytes::ascii_digit(*b); ensures not result implies not click::bytes::ascii_digit(*b); }
+```
+
+The method reads the receiver and tests [`bytes::ascii_digit`](#bytesascii_digit).
+
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) checks both outcomes in `charon_byte_ascii_digit`.
+
+### ASCII whitespace
+
+```click
+fn u8::is_ascii_whitespace(b: &u8) -> bool { views *b; ensures result implies click::bytes::ascii_whitespace(*b); ensures not result implies not click::bytes::ascii_whitespace(*b); }
+```
+
+The method reads a shared byte and reports whether it satisfies
+[`bytes::ascii_whitespace`](#bytesascii_whitespace).
+
+**Verified use:** `charon_byte_ascii_whitespace` in [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
 ### Integer `min` and `max`
 
@@ -9700,34 +10666,44 @@ differences clamped to the type's range.
 
 ```click
 fn i8::checked_add(a: i8, b: i8) -> Option<i8> { ensures result == click::rust::i8::checked_add(a, b); }
+fn i8::checked_mul(a: i8, b: i8) -> Option<i8> { ensures result == click::rust::i8::checked_mul(a, b); }
 fn i8::checked_sub(a: i8, b: i8) -> Option<i8> { ensures result == click::rust::i8::checked_sub(a, b); }
 fn i16::checked_add(a: i16, b: i16) -> Option<i16> { ensures result == click::rust::i16::checked_add(a, b); }
+fn i16::checked_mul(a: i16, b: i16) -> Option<i16> { ensures result == click::rust::i16::checked_mul(a, b); }
 fn i16::checked_sub(a: i16, b: i16) -> Option<i16> { ensures result == click::rust::i16::checked_sub(a, b); }
 fn i32::checked_add(a: i32, b: i32) -> Option<i32> { ensures result == click::rust::i32::checked_add(a, b); }
+fn i32::checked_mul(a: i32, b: i32) -> Option<i32> { ensures result == click::rust::i32::checked_mul(a, b); }
 fn i32::checked_sub(a: i32, b: i32) -> Option<i32> { ensures result == click::rust::i32::checked_sub(a, b); }
 fn i64::checked_add(a: i64, b: i64) -> Option<i64> { ensures result == click::rust::i64::checked_add(a, b); }
+fn i64::checked_mul(a: i64, b: i64) -> Option<i64> { ensures result == click::rust::i64::checked_mul(a, b); }
 fn i64::checked_sub(a: i64, b: i64) -> Option<i64> { ensures result == click::rust::i64::checked_sub(a, b); }
 fn isize::checked_add(a: isize, b: isize) -> Option<isize> { ensures result == click::rust::isize::checked_add(a, b); }
+fn isize::checked_mul(a: isize, b: isize) -> Option<isize> { ensures result == click::rust::isize::checked_mul(a, b); }
 fn isize::checked_sub(a: isize, b: isize) -> Option<isize> { ensures result == click::rust::isize::checked_sub(a, b); }
 fn u8::checked_add(a: u8, b: u8) -> Option<u8> { ensures result == click::rust::u8::checked_add(a, b); }
+fn u8::checked_mul(a: u8, b: u8) -> Option<u8> { ensures result == click::rust::u8::checked_mul(a, b); }
 fn u8::checked_sub(a: u8, b: u8) -> Option<u8> { ensures result == click::rust::u8::checked_sub(a, b); }
 fn u16::checked_add(a: u16, b: u16) -> Option<u16> { ensures result == click::rust::u16::checked_add(a, b); }
+fn u16::checked_mul(a: u16, b: u16) -> Option<u16> { ensures result == click::rust::u16::checked_mul(a, b); }
 fn u16::checked_sub(a: u16, b: u16) -> Option<u16> { ensures result == click::rust::u16::checked_sub(a, b); }
 fn u32::checked_add(a: u32, b: u32) -> Option<u32> { ensures result == click::rust::u32::checked_add(a, b); }
+fn u32::checked_mul(a: u32, b: u32) -> Option<u32> { ensures result == click::rust::u32::checked_mul(a, b); }
 fn u32::checked_sub(a: u32, b: u32) -> Option<u32> { ensures result == click::rust::u32::checked_sub(a, b); }
 fn u64::checked_add(a: u64, b: u64) -> Option<u64> { ensures result == click::rust::u64::checked_add(a, b); }
+fn u64::checked_mul(a: u64, b: u64) -> Option<u64> { ensures result == click::rust::u64::checked_mul(a, b); }
 fn u64::checked_sub(a: u64, b: u64) -> Option<u64> { ensures result == click::rust::u64::checked_sub(a, b); }
 fn usize::checked_add(a: usize, b: usize) -> Option<usize> { ensures result == click::rust::usize::checked_add(a, b); }
+fn usize::checked_mul(a: usize, b: usize) -> Option<usize> { ensures result == click::rust::usize::checked_mul(a, b); }
 fn usize::checked_sub(a: usize, b: usize) -> Option<usize> { ensures result == click::rust::usize::checked_sub(a, b); }
 ```
 
-**Meaning:** `checked_add` and `checked_sub` return the library's `Option` of the
-type: `Some` of the sum or difference when it is in range, `None`
+**Meaning:** `checked_add`, `checked_mul` and `checked_sub` return the library's `Option` of the
+type: `Some` of the sum, product or difference when it is in range, `None`
 otherwise.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `clamp_add` and `spend` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs), and refuses a fitting sum claimed `None`.
+**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `clamp_add`, `product` and `spend` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs), and refuses a fitting sum claimed `None`.
 
 ### Integer `abs_diff` and `unsigned_abs`
 
@@ -9764,19 +10740,58 @@ method, each on one line. This file is not a module: the Rust importer
 appends to a sidecar the line of each method an import calls, and only those.
 A `&str` is a shared slice of the UTF-8 bytes it refers to
 ([string slices](../rust.md#string-slices)), so each contract states its
-method over the slice's length.
+method over the slice's bytes. Each supported call supplies
+[`utf8::valid`](#utf8valid) for its string inputs. `str::is_char_boundary`
+returns true exactly at [code point boundaries](#utf8boundary), including
+the byte length. Indices past the end return false. `str::is_ascii`
+returns true exactly when every byte is below 128, including for an empty
+string, as defined by [`utf8::ascii`](#utf8ascii). The result of
+`str::trim_ascii` satisfies [`str::trimmed_ascii`](#strtrimmed_ascii)
+and is valid UTF-8. The contract for `str::parse` covers only
+[`s.parse::<u32>()`](../rust.md#string-slices). The error type in
+`library/rust/num.interface.click` represents the five kinds of
+`ParseIntError` in the supported Rust toolchain. The contract leaves the
+kind unspecified. See `tests/rust_import.rs::charon_str_parse_u32`.
 
 ```click
-fn str::len(s: &str) -> usize { ensures result == s.len(); }
-fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); }
-fn str::as_bytes(s: &str) -> &[u8] { ensures result == click::rust::str::as_bytes(s); }
+fn str::len(s: &str) -> usize { ensures result == s.len(); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::starts_with(s: &str, pattern: &str) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(pattern.as_ptr(), pattern.len()); ensures result implies click::rust::str::starts_with(s, pattern); ensures not result implies not click::rust::str::starts_with(s, pattern); }
+fn str::ends_with(s: &str, pattern: &str) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(pattern.as_ptr(), pattern.len()); ensures result implies click::rust::str::ends_with(s, pattern); ensures not result implies not click::rust::str::ends_with(s, pattern); }
+fn str::strip_prefix(s: &str, pattern: &str) -> Option<&str> { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(pattern.as_ptr(), pattern.len()); ensures result == Option<&str>::None implies not click::rust::str::starts_with(s, pattern); ensures result != Option<&str>::None implies click::rust::str::starts_with(s, pattern); ensures result != Option<&str>::None implies pattern.len() <= s.len(); ensures result != Option<&str>::None implies (match result { Option::Some(rest) => click::rust::str::len(rest), Option::None => 0u64 }) + pattern.len() == s.len(); ensures pattern.len() <= s.len() and result != Option<&str>::None implies result == Option<&str>::Some(click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), pattern.len(), s.len()))); }
+fn str::parse(s: &str) -> Result<u32, ParseIntError> { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::rust::str::valid_u32(s) implies (match result { Result::Ok(n) => true, Result::Err(e) => false }); ensures click::rust::str::valid_u32(s) implies (match result { Result::Ok(n) => to_integer(n), Result::Err(e) => 0 }) == click::rust::str::u32_value(s); ensures not click::rust::str::valid_u32(s) implies (match result { Result::Ok(n) => false, Result::Err(e) => true }); }
+fn str::trim_ascii(s: &str) -> &str { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(result.as_ptr(), result.len()); ensures result.len() <= s.len(); ensures click::rust::str::trimmed_ascii(s, result); }
+fn str::is_ascii(s: &str) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result implies click::utf8::ascii(s.as_ptr(), s.len()); ensures not result implies not click::utf8::ascii(s.as_ptr(), s.len()); }
+fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::as_bytes(s: &str) -> &[u8] { ensures result == click::rust::str::as_bytes(s); ensures click::utf8::valid(s.as_ptr(), s.len()); }
+fn str::eq(left: &str, right: &str) -> bool { ensures result implies click::rust::str::equal(left, right); ensures not result implies not click::rust::str::equal(left, right); ensures click::utf8::valid(left.as_ptr(), left.len()); ensures click::utf8::valid(right.as_ptr(), right.len()); }
+fn str::ne(left: &str, right: &str) -> bool { ensures result implies not click::rust::str::equal(left, right); ensures not result implies click::rust::str::equal(left, right); ensures click::utf8::valid(left.as_ptr(), left.len()); ensures click::utf8::valid(right.as_ptr(), right.len()); }
+fn str::is_char_boundary(s: &str, index: usize) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result implies click::utf8::boundary(s.as_ptr(), s.len(), index); ensures not result implies not click::utf8::boundary(s.as_ptr(), s.len(), index); }
+fn str::split_at(s: &str, mid: usize) -> (&str, &str) { requires click::utf8::boundary(s.as_ptr(), s.len(), mid); ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result == (click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), 0u64, mid)), click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), mid, s.len()))); }
+fn str::index(s: &str, start: usize, end: usize) -> &str { requires start <= end; requires click::utf8::boundary(s.as_ptr(), s.len(), start); requires click::utf8::boundary(s.as_ptr(), s.len(), end); ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result == click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), start, end)); }
+fn str::index_from(s: &str, start: usize) -> &str { requires click::utf8::boundary(s.as_ptr(), s.len(), start); ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result == click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), start, s.len())); }
+fn str::index_to(s: &str, end: usize) -> &str { requires click::utf8::boundary(s.as_ptr(), s.len(), end); ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result == click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), 0u64, end)); }
+fn str::index_full(s: &str) -> &str { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result == s; }
+fn str::index_inclusive(s: &str, start: usize, end: usize) -> &str { requires end < s.len(); requires start <= end + 1u64; requires click::utf8::boundary(s.as_ptr(), s.len(), start); requires click::utf8::boundary(s.as_ptr(), s.len(), end + 1u64); ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result == click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), start, end + 1u64)); }
+fn str::index_to_inclusive(s: &str, end: usize) -> &str { requires end < s.len(); requires click::utf8::boundary(s.as_ptr(), s.len(), end + 1u64); ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result == click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), 0u64, end + 1u64)); }
 ```
 
 `str::as_bytes` gives the string slice's bytes as a byte slice, the
 [`str::as_bytes`](#stras_bytes) retyping of the same data pointer and length,
 so a caller reads the result with the byte slice's own methods.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty.
+`split_at` uses the same boundary predicate and returns two borrowed
+string slices. The `index` contracts correspond to Rust's standard
+`Index` implementations for half-open, one-sided, full and inclusive
+ranges. The importer passes the supplied endpoints as `usize` arguments. Each
+contract reads only the endpoints present in its range form.
+Inclusive ranges require the last included byte to be in bounds before
+advancing to the exclusive end. The returned string reuses the selected
+bytes. No call transfers ownership.
+
+The standard `PartialEq` calls compare content through [`str::equal`](#strequal).
+The caller can use the result without assuming pointer identity.
+
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) checks `s.starts_with(pattern)` in `charon_str_starts_with`, checks `s.ends_with(pattern)` in `charon_str_ends_with`, checks `s.strip_prefix(pattern)` in `charon_str_strip_prefix`, checks `s.trim_ascii()` in `charon_str_trim_ascii` and verifies both outcomes of `s.is_ascii()` in `charon_str_ascii_uses_declared_interface`. It verifies `byte_len`, `blank`, `longer` and `width` in [`tests/fixtures/rust-verification/str-views/strs.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-views/strs.rs) in `charon_str_views_read_as_byte_slices`, and refuses claims about a length the calls do not give. It verifies `byte_count` and `first_byte` in [`tests/fixtures/rust-verification/str-bytes/bytes.rs`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-bytes/bytes.rs), which read a string's length and index its first byte through `s.as_bytes()`, in `charon_str_as_bytes_reads_the_same_bytes`, and refuses a claim about a length the view does not have and an index into a string that may be empty. The test `charon_str_comparisons_use_contents_without_implying_identity` verifies [string comparisons](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-equality/eq.rs). The [boundary fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-boundary/checks.rs) checks validity and byte offsets inside, at the end of and past a two-byte character. The [range fixture](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/str-ranges/ranges.rs) exercises `split_at` and all six forms of range indexing.
 
 ## `click::separation`
 

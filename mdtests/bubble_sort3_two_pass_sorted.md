@@ -5,7 +5,7 @@ sortedness from loop VCs and quantified invariants, without bounded execution.
 
 The proof below is a saved expansion of explicit branch arguments and invariant
 closure bodies. Each swap preserves untouched cells with explicit separation
-and one-store `preserve` steps. The two stored-value equalities name the
+and one-store `close()` steps. The two stored-value equalities name the
 respective store exits, and ordinary arithmetic combines the resulting facts.
 No written or expanded `transport` is needed; the C and invariants are unchanged.
 
@@ -94,6 +94,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
         }
         maintain by {
             if p[(j + 1)] < p[j] {
+                finish();
                 step();
                 step();
                 step();
@@ -113,7 +114,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     deduce(at(region(4).entry, separate(memory(p[j]), memory(p[k]))));
                                 }
                                 have at(statement(3).statement(0).statement(1).exit, p[k]) == at(statement(3).statement(0).statement(1).entry, p[k]) by {
-                                    preserve(memory(p[k]), statement(3).statement(0).statement(1));
+                                    close();
                                 }
                                 have j != k by { close(); }
                                 have separate(memory(p[j]), memory(p[k])) by {
@@ -123,7 +124,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     deduce(separate(memory(p[j]), memory(p[k])));
                                 }
                                 have at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k]) by {
-                                    preserve(memory(p[k]), statement(3).statement(0).statement(2));
+                                    close();
                                 }
                                 close();
                             } else {
@@ -137,7 +138,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     deduce(separate(memory(p[j]), memory(p[k])));
                                 }
                                 have at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k]) by {
-                                    preserve(memory(p[k]), statement(3).statement(0).statement(2));
+                                    close();
                                 }
 
                                 have at(statement(3).statement(0).statement(1).exit, p[k])
@@ -163,6 +164,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     }
                 }
             } else {
+                finish();
                 step();
                 step();
                 step();
@@ -225,14 +227,14 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                             deduce(separate(memory(j), memory(p[k])));
                         }
                         have p[k] == at(statement(4).entry, p[k]) by {
-                            preserve(memory(p[k]), statement(4));
+                            close();
                         }
                         have separate(memory(j), memory(p[2])) by close();
                         have separate(statement(4).footprint, memory(p[2])) by {
                             deduce(separate(memory(j), memory(p[2])));
                         }
                         have p[2] == at(statement(4).entry, p[2]) by {
-                            preserve(memory(p[2]), statement(4));
+                            close();
                         }
                         rewrite(p[k], at(statement(4).entry, p[k]));
                         rewrite(p[2], at(statement(4).entry, p[2]));
@@ -247,6 +249,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
         }
         maintain by {
             if p[(j + 1)] < p[j] {
+                finish();
                 have j == 0 by {
                     have j <= 0;
                     deduce(
@@ -285,7 +288,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     deduce(at(before_swap, separate(memory(p[j]), memory(p[2]))));
                 }
                 have at(statement(5).statement(0).statement(1).exit, p[2]) == at(statement(5).statement(0).statement(1).entry, p[2]) by {
-                    preserve(memory(p[2]), statement(5).statement(0).statement(1));
+                    close();
                 }
                 have j != 2 by { close(); }
                 have separate(memory(p[j]), memory(p[2])) by {
@@ -295,7 +298,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     deduce(separate(memory(p[j]), memory(p[2])));
                 }
                 have at(statement(5).statement(0).statement(2).exit, p[2]) == at(statement(5).statement(0).statement(2).entry, p[2]) by {
-                    preserve(memory(p[2]), statement(5).statement(0).statement(2));
+                    close();
                 }
                 have j != 0 by { close(); }
                 have separate(memory(p[j]), memory(p[0])) by {
@@ -305,7 +308,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     deduce(separate(memory(p[j]), memory(p[0])));
                 }
                 have at(statement(5).statement(0).statement(2).exit, p[0]) == at(statement(5).statement(0).statement(2).entry, p[0]) by {
-                    preserve(memory(p[0]), statement(5).statement(0).statement(2));
+                    close();
                 }
                 have at(statement(5).statement(0).statement(1).exit, p[j]) == at(before_swap, p[j + 1]);
                 have at(statement(5).statement(0).statement(1).exit, p[j]) == at(statement(5).statement(0).statement(1).exit, p[0]);
@@ -360,6 +363,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     }
                 }
             } else {
+                finish();
                 have j == 0 by {
                     have j <= 0;
                     deduce(

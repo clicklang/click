@@ -82,11 +82,18 @@ where the input genuinely comes from outside the session, such as expansion
 checks, audits, and certificates read back from disk, which run off the
 simple-checking path.
 
+Execution evidence records what the kernel constructed. Each transition
+advances the execution state and its continuation together. A join reads
+those endpoints and checks what relates the arms, including their common
+origin, control destination and compatible facts and resources. It must
+never interpret the event history to recover the state or continuation
+it just constructed. Nested joins share their arm histories for publication,
+including case coverage and call and tactic dependencies.
+
 The review question for any change is: does this re-validate something the
 same session produced? If so, restructure it so the producing operation is the
-only one. Existing produce-then-check code is a defect, tracked in
-[`roadmap/scaling.md`](https://github.com/clicklang/click/blob/master/roadmap/scaling.md)
-cause 4.
+only one. The [operation audit ledger](#operation-audit-ledger) tracks
+remaining evidence lifecycle checks.
 
 ### Ownership construction and raw admission
 
@@ -463,8 +470,12 @@ charged to visible semantic output rather than hidden ambient state:
   copied steps, and case traversal
   (`path_certificate_merge_work_is_bounded_by_its_input_steps`). Checked loop
   exits share immutable fact lists and their indexed context.
-- A finite quantified proof may enumerate its declared finite range. The range
-  and its bound must be explicit and enforced.
+- Explicit `enumerate()` may visit the product of the guard intervals
+  merged per binder. A wider gap between disjoint intervals must cost no
+  extra instances. Each tuple pays for substitution and structural checking,
+  including indexed fact lookups. Automatic enumeration in `close()` checks
+  the table size before instantiation and declines tables over 256 tuples.
+  Larger symbolic proofs can still use `intro` and targeted instantiation.
 - Unfolding or folding may visit every member of the named definition, but not
   every definition in the project.
 - A resource operation may inspect every resource explicitly consumed or
@@ -514,21 +525,27 @@ charged to visible semantic output rather than hidden ambient state:
   kernel extends a `CheckedPathContext` at each recorded transition by its
   context's projection diff, admitted case facts, and retained effects, and
   records it when a statement completes; kernel facts name their states,
-  so earlier facts hold at the path's end. A dropped or changed fact, a
-  changed reasoning policy or resource composition (a join, `branch
-  ensuring`, a heap operation, a call), or a diff larger than the case facts
-  and effects a restart would fold restarts it, and the restart defers that
-  fold until as many transitions have recorded since or the path completes.
+  so earlier facts hold at the path's end. A verified loop can prefer
+  symbolic external loads and defer checks of conditions and memory reads
+  that need more than an exact fact. A prepared step can retain obligations
+  for the driver. The kernel keeps the checked prefix and installs the next
+  policy before admitting new facts
+  (`returns_after_loops_reuse_the_checked_path`).
+  Calls can add resource compositions outside the pure fact projection.
+  The kernel admits those additions under the same budget as ordinary
+  facts. A removed composition, dropped or changed fact, incompatible
+  policy, or diff larger than the case facts and effects to fold restarts
+  the context. The restart defers that fold until as many
+  transitions have recorded since or the path completes.
   The surface `EffectLeaf` holds each statement's facts with the path's
   effects, extended through `PureFactStore::introduced_since_within` up to the
   effects a rebuild refolds. Retained-trace walks visit each shared node once;
   surface path synthesis advances cursors instead of renumbering choices.
   Each path theorem still lists its own `k` premises, which is its output,
   charged to `path theorem premises` (62 to 8,642 units at 8 to 128 returns).
-  Net of it, at 8 to 128 returns `proof completion` costs 298 to 4,498 units
-  (663 to 110,163 before), `contract path preparation` 918 to 13,158 (1,843 to
-  96,583), and `proof context finishing` 6,896 to 99,656
-  (`early_return_finishing_shares_path_prefixes`, nightly through 64).
+  `early_return_finishing_shares_path_prefixes` measures completion net
+  of that output and checks that closed propositions do no contract path
+  preparation. The nightly version runs through 64 returns.
   Checking those paths shares what used to be copied per join or per path.
   A terminal join nests its arms' deferred post-execution tactics under one
   node whose arms are shared (`DeferredArm`), not deep copies of every deeper
@@ -572,30 +589,61 @@ grows both same-base separation facts and aliases at 4, 16, 64, and 256
 entries. Establishing a missing symbolic separation uses ordinary tactics.
 The legacy interval and alias write guard remains test-only.
 
-The following are known violations of the fast-part rule (see also the
-[operation audit ledger](#operation-audit-ledger)).
-Their mechanisms are described here; their cost is not accepted.
+Open traces maintain ordered projections for public premises and memory
+effects. A fact can belong to both. Each append preserves the original
+fact object and occurrence order, and a return shares both projections
+and their membership indexes. Edits and context blocks use the ordinary
+filter when a projection is unavailable.
+`early_return_publication_does_not_read_the_shared_prefix` checks four
+forks at 4, 16, 64 and 256 facts and effects apiece.
 
-- **Uncharged transport contexts.** Explicit transport planning still builds
-  contexts through `assume_proposition_uncharged`, counted separately by
-  `count_uncharged_context_entries`. It admits the path's memory-effect facts
-  and available premises afresh, so that preparation grows with the path.
-  Carrying an indexed context with the proof state would avoid rebuilding it.
-  This is separate from statement-result publication, which retains producer
-  facts and does not construct a bonus-fact transport context.
-- **Early-return statement checking.** Under callgrind, checking the
-  128-return expansion executes 3.12 billion instructions and the 64-return
-  one 1.43 billion (2.2x; 5.85 and 2.07 billion, 2.8x, before the sharing
-  above). The rest is per-path or per-step work over the prefix: each step
-  still lists every case fact of its path, each return filters its path's
-  whole fact and effect history into the candidate's public and memory
-  streams, each terminal join visits every path of its arms to record its
-  route decision, and completion walks each path's trace from entry. The
-  post-execution `have` closers of the claim expansion grow
-  `post-execution claim tactics` 2.6x per doubling: each path imports all of
-  its store equations.
-  Multi-outcome statement producers, summarized loop returns, incompatible
-  premise lineages, and legacy producers also keep their ordered path import.
+### Early returns
+
+The initial checked context folds the entry facts before paths fork.
+Terminal joins share route decisions
+(`terminal_route_joins_share_publication_along_an_early_return_chain`).
+At function exit the driver keeps the caller snapshot separate from the
+returned facts. The selected outcome synchronizes its own memory equalities.
+A contract records which output instance families occur exactly once, so
+adopting unheld binders visits only those outputs. With 33 owners and
+4, 8, 16 or 32 linked stores and returns, the most expensive return takes
+36 units. Holding four returns fixed and varying owners from 5 to 33 gives
+the same bound. `pointer_returns_ignore_previous_links_and_unrelated_owners`
+also inserts a call halfway through the chain to check that later returns
+share the prefix across the call. The first return after the call costs
+181 units at each size, followed by 42 and then 21 for later branches.
+
+Each program point records the start of its suffix of direct nonstatic
+writes. When that start is the caller, the framed static-storage check
+costs 7 units at all four sizes
+(`closing_framed_returns_ignores_the_nonstatic_store_prefix`). Empty frames
+still check preexisting memory. Static writes, summarized effects and
+joins retain the region check. Multi-outcome producers, summarized loop
+returns and incompatible premise histories can still require ordered
+fact import.
+
+### Reproducing the simple-step audit
+
+```sh
+cargo build --profile profiling --bin click
+python3 scripts/step-scaling-hunt.py --steps --sizes 4,8,16,32,64,128
+python3 scripts/step-scaling-hunt.py loops order_chain --steps --sizes 8,32,64,128
+cargo nextest run --lib -E 'test(/scaling_tests/)'
+```
+
+Inspect the growing statement and its own inputs and effects. In
+`aliases` the sum reads N terms. In `deep_chain` the assignment follows
+N links. Replacing the read with a literal keeps the assignment fixed
+(`first_private_assignment_ignores_prior_pointer_stores`). Each store
+updates the reachable cell indexes at the changed address. After a bulk
+edit or addressability change, the next update reconciles the indexes
+against the current cell map. In
+`straight_line` and `heap_objects` the final return ends N local lifetimes.
+Measure individual assignments and releases separately. For `order_chain`
+compare exclusive step time under isolated load and measure implicit
+closers separately. After the first store proves the upper bound, later
+stores extend the previous lower bound by one transitivity proof
+(`ordered_index_lower_bounds_extend_the_previous_store`).
 
 ## Execution capacity follows selected syntax
 
@@ -732,7 +780,7 @@ Terms have one canonical identity and state changes are explicit:
   write set contains through one alias and a constant displacement is decided
   before any separation search runs.
 - **Explicit proof steps remain the completeness escape hatch.** `rewrite`
-  uses a proved equality and `preserve` uses checked frame evidence. Both
+  uses a proved equality and `close()` uses checked frame evidence. Both
   steps apply outside canonical comparison.
 
 ## Indexed contradiction and premise search
@@ -874,6 +922,14 @@ After checking each `int32` addition's overflow guard, execution combines a
 trailing constant offset with the next constant when the sum fits, so a chain
 of increments stays shallow and later overflow decisions do not walk every
 earlier increment (`signed_increment_overflow_checks_stay_flat_per_assignment`).
+
+A left-associated sum of exact `int32` loads keeps its written operands.
+On a single path, each load's certified equality to a literal can establish
+the next sum's value and definedness by checked addition. The evaluator
+carries the admitted prefix into the next operand. It retains the ordinary
+overflow split when the addition fails and keeps written obligations on
+the written proof path (`summing_exact_alias_reads_tracks_the_number_of_terms`,
+`alias_sum_checks_the_result_and_the_final_overflow`).
 
 The graph decides difference constraints only. Non-linear arithmetic,
 relations between sums of variables, and an overflow bound resting on a guard
@@ -1027,7 +1083,7 @@ callers move to point-named reads.
 - Complete-pointer equality and provenance comparison ask the touch index for
   each endpoint's version of the cell and use no proof-context facts. A write
   to either pointer half gives a new version, and an undecided comparison
-  refuses equality. An explicit `preserve(...)` of the complete pointer read
+  refuses equality. An explicit `close()` of the complete pointer read
   supplies a fact-based crossing. Controls in
   `src/scaling_tests/kernel/tests/memory_scaling_tests.rs`:
   `cold_pointer_frame_refusals_do_not_scan_history` and
@@ -1043,7 +1099,7 @@ callers move to point-named reads.
   alias reasoning. `read_identity` is not initialization or lifetime
   authority.
 
-The explicit route across a separated transition is `preserve(...)` of the
+The explicit route across a separated transition is `close()` of the
 complete observation. A numeric word equality does not connect pointer
 provenance. Resource descriptors support `A * B` and `separation::emp`, with
 containment and separation laws in `library/separation.click`. A preserving
@@ -1163,6 +1219,13 @@ argument-direct bodies. Controls: `repeated_writing_calls_ignore_unrelated_folde
 `call_frame_preparation_must_not_open_unrelated_composites`. Resource-family
 selection and selected-address composite candidates remain.
 
+A framed call writing through symbolic pointers can select concrete
+cells from the same pointer-reachable projection as a store. Private
+scalar slots stay out of that selection. Explicit aliases and direct
+writes retain the full candidate rule
+(`releasing_one_box_ignores_private_pointer_slots`,
+`call_havoc_private_slot_selection_matches_full_invalidation`).
+
 **Statement exit.** Result publication has a test-build discovery guard;
 condition fact transport is registered as discovery. Cell-map and effect
 queries, ownership validation and composite framing during preparation still
@@ -1171,28 +1234,66 @@ need scoped checks.
 **M1, reads, caches and history (coverage gap).** Fix the read or store while
 growing prior states, cached cells, compact runs and holes independently;
 measure cold misses and repeated reads, and grow overwritten pieces as a
-separate output-sized control. The open program-point migration work is in
-[the smart-tactics roadmap item](https://github.com/clicklang/click/blob/master/roadmap/smart-tactics.md).
+separate output-sized control. The [point-named read audit](https://github.com/clicklang/click/blob/master/design/point-named-reads.md#regression-coverage)
+checks naming consistency independently of these cost measurements.
 
 **J1, branches and loops (coverage gap).**
 `interface_abstraction_work_scales_with_unrelated_locals_and_memory` allows 3x
 work per doubling of stable state: a loose check, not ambient independence.
 `abstract_execution_state_for_interface_join_across` already uses persistent
-differences for parts of the join. Writing loop heads reuse the cache's
+differences for parts of the join. An interface branch records its
+checked successor on the common trace. Each following split reads the
+difference from that context
+(`sequential_branch_work_ignores_previous_interfaces`).
+
+For [proof control flow](proof-objects.md#branching-and-shared-continuations),
+`live_scheduling_is_linear_in_siblings_and_arm_width` compares 2 and 8
+sequential splits and constructor arms, each with 0 and 8 unrelated
+premises. The nightly `live_scheduling_with_long_histories_and_wide_arms`
+runs the same comparisons at 8 and 64 with 0 and 64 unrelated premises.
+They count individual source visits and bound the work of the shared
+assertion and statement separately from coverage. A returning
+constructor shares the match plan's index of unique binder names. A
+newly completed case extends the evidence already retained at the fork.
+After return, private arms share the persistent set of source occurrences
+where another arm rejoined. A pending continuation needs one membership
+check in that set. These tests measure scheduling and evidence construction.
+The cost of memory abstraction at a join needs separate measurements.
+
+Writing loop heads reuse the cache's
 pointer-reachable projection and skip private scalar slots
 (`loop_head_havoc_ignores_private_scalar_slots`). Loop exit reconciliation
 selects changes from persistent differences
 (`a_loop_exit_join_visits_only_changed_bindings_and_cells`,
-`loop_exit_scalar_restatement_keeps_recorded_memory_effects`). The complete
-split/join and loop entry/exit at fixed arms and growing stable state is not
-measured.
+`loop_exit_scalar_restatement_keeps_recorded_memory_effects`).
+`complete_joins_ignore_untouched_state` measures a warmed split
+and join with 1, 4, 16 and 64 stable locals or cells, and a complete loop
+with the same stable cell counts. `writing_loop_havoc_ignores_untouched_scalar_slots`
+covers a warmed writing loop with 4 to 128 stable scalar slots. These
+measurements exclude one-time function annotation.
 
 **E1 and Q1, evidence lifecycle and binders (coverage gap).** Count executor
 invocations and producer/result comparisons through complete explicit steps,
 rewrites, joins and final publication, including uncharged work; reuse
-checked producer results rather than adding a checker. Step and fold
-preparation do not re-execute
-(`prepared_call_obligations_execute_once_as_contract_and_context_grow`).
+checked producer results rather than adding a checker. Direct calls with value
+arguments and no active memory borrows prepare once in
+`prepared_call_obligations_execute_once_as_contract_and_context_grow`.
+`prepared_calls_collect_domains_and_write_bounds_once` checks one execution
+for an arithmetic argument and for an explicit memory write beside a live
+view as unrelated premises grow. It replays both expansions with implicit
+solving disabled. Address-taking, inline bodies and calls that transfer
+only composite resources with live views keep the bare probe.
+
+`evidence_state_comparison_follows_changed_bindings` compares accepted and
+refused one-binding changes at 4, 16, 64 and 256 stable bindings. Independent
+reconstruction of all bindings is the linear control. A missing retained
+state fails in one unit across the same trace lengths
+(`missing_retained_state_does_not_search_the_trace`).
+`constructed_composite_observation_preserves_the_owner_beside_growing_frames`
+and `borrowed_observation_work_tracks_the_selected_body_instead_of_the_frame_or_borrow`
+cover selected observations. `instance_rewrite_certificate_rejects_unrelated_state_and_fact_changes`
+checks refusal when a rewrite changes unrelated evidence.
+
 `freshen_integer_forall_body` still collects body variables and substitutes
 on a binder collision; nested `Integer` introduction needs a complete curve
 with and without collisions. `named_unfold_constructs_the_selected_arm_once`

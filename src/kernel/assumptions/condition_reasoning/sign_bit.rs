@@ -31,7 +31,6 @@
 use super::*;
 use crate::kernel::CompareRelation as R;
 use crate::kernel::MachineIntegerType as Ty;
-use crate::kernel::OldMachineTerm;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
@@ -66,18 +65,9 @@ fn signed_maximum(bits: u32) -> i64 {
     i64::MAX >> (64 - bits)
 }
 
-fn comparison<'a>(
-    condition: impl Into<BooleanOperandView<'a>>,
-) -> Option<NativeComparisonView<'a>> {
+fn comparison<'a>(condition: impl Into<BooleanOperandView<'a>>) -> Option<NativeComparisonView> {
     let view = structural_comparison_field_view(condition.into(), true)?;
     Some(view)
-}
-
-fn retain(format: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
-    match operand {
-        View::Old(value) => ComparisonOperand::Owned(value.clone()),
-        View::Shared(_) => ComparisonOperand::Observation(operand.retain(format)),
-    }
 }
 
 /// Read only a literal root, preserving the native rule's carrier convention.
@@ -92,64 +82,48 @@ fn constant(term: View<'_>) -> Option<i64> {
 }
 
 /// The rule reads one inverse sign pair; it does not rewrite stored terms.
-fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
+fn sign_cast(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand {
     if let Some(bits) = operand.written_word32() {
-        return ComparisonOperand::Owned(OldMachineTerm::constant_at32(destination, bits));
+        return ComparisonOperand::Observation(
+            crate::kernel::SharedMachineIntegerTerm::from_shared(
+                destination,
+                crate::kernel::KernelTerm::machine_word(destination, u128::from(bits)),
+            )
+            .expect("machine literal"),
+        );
     }
     if let Some((Encoding::Generic, inner_source, inner_destination, value)) = operand.cast()
         && inner_source == destination
         && inner_destination == source
     {
-        return retain(destination, value);
+        return ComparisonOperand::retain(destination, value);
     }
-    match operand {
-        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(value.clone()),
-            from: source,
-            to: destination,
-        }),
-        View::Shared(_) => {
-            ComparisonOperand::Observation(operand.retain(source).cast_operand(destination))
-        }
-    }
+    ComparisonOperand::Observation(operand.retain(source).cast_operand(destination))
 }
 
-fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
-    match operand {
-        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::machine_integer_cast(
-            source,
-            destination,
-            value.clone(),
-        )),
-        View::Shared(_) => ComparisonOperand::Observation(
-            operand.retain(source).checking_cast_operand(destination),
-        ),
-    }
+fn converted(source: Ty, destination: Ty, operand: View<'_>) -> ComparisonOperand {
+    ComparisonOperand::Observation(operand.retain(source).checking_cast_operand(destination))
 }
 
-fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand<'static> {
-    match operand {
-        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::legacy_cast(
-            MachineCastSpelling::UInt64FromInt64,
-            Box::new(value.clone()),
-        )),
-        View::Shared(root) => ComparisonOperand::Observation(
-            crate::kernel::SharedMachineIntegerTerm::from_shared(
+fn unsigned64_wrapper(operand: View<'_>) -> ComparisonOperand {
+    let root = match operand {
+        View::Shared(root) => root.with_machine_observation_type(Ty::Int64),
+    };
+    ComparisonOperand::Observation(
+        crate::kernel::SharedMachineIntegerTerm::from_shared(
+            Ty::UInt64,
+            crate::kernel::KernelTerm::machine_cast_shared(
+                Encoding::UInt64FromInt64,
+                Ty::Int64,
                 Ty::UInt64,
-                crate::kernel::KernelTerm::machine_cast_shared(
-                    Encoding::UInt64FromInt64,
-                    Ty::Int64,
-                    Ty::UInt64,
-                    root.with_machine_observation_type(Ty::Int64),
-                ),
-            )
-            .expect("shared unsigned reading"),
-        ),
-    }
+                root,
+            ),
+        )
+        .expect("shared unsigned reading"),
+    )
 }
 
-fn constant_on_the_right<'a>(view: &'a NativeComparisonView<'_>) -> Option<(R, View<'a>, i64)> {
+fn constant_on_the_right<'a>(view: &'a NativeComparisonView) -> Option<(R, View<'a>, i64)> {
     let relation = match view.relation {
         Relation::Equal => R::Equal,
         Relation::Less => R::LessThan,
@@ -173,24 +147,25 @@ fn constant_on_the_right<'a>(view: &'a NativeComparisonView<'_>) -> Option<(R, V
 }
 
 fn bound(format: Ty, relation: R, operand: View<'_>, value: i64) -> StoredConditionTerm {
-    let value = match format {
-        Ty::Int64 => OldMachineTerm::int64_constant(value),
-        Ty::UInt64 => OldMachineTerm::uint64_constant(value as u64),
-        _ => OldMachineTerm::constant(value as u32),
+    let value = literal(format, value);
+    condition_for_operand_views(format, relation, [operand, View::Shared(&value)])
+}
+
+/// `value` written at `format`: a 64-bit literal, or else a 32-bit word.
+fn literal(format: Ty, value: i64) -> crate::kernel::KernelTerm {
+    let bits = match format {
+        Ty::Int64 | Ty::UInt64 => u128::from(value as u64),
+        _ => u128::from(value as u32),
     };
-    condition_for_operand_views(format, relation, [operand, View::Old(&value)])
+    crate::kernel::KernelTerm::machine_word(format, bits)
 }
 
 fn sign_condition(format: Ty, operand: View<'_>, negative: bool) -> StoredConditionTerm {
     if negative {
         return bound(format, R::LessThan, operand, 0);
     }
-    let zero = if format == Ty::Int64 {
-        OldMachineTerm::int64_constant(0)
-    } else {
-        OldMachineTerm::constant(0)
-    };
-    condition_for_operand_views(format, R::LessEqual, [View::Old(&zero), operand])
+    let zero = literal(format, 0);
+    condition_for_operand_views(format, R::LessEqual, [View::Shared(&zero), operand])
 }
 
 /// A sign test `negative` (`< 0`, or `>= 0` when false) or a half-range
@@ -288,16 +263,16 @@ impl PureFactContext {
 
     fn sign_bit_equivalents_for_view(
         &self,
-        view: NativeComparisonView<'_>,
+        view: NativeComparisonView,
     ) -> Option<Vec<StoredConditionTerm>> {
         let widened = view.widened();
         let view = widened.as_ref().unwrap_or(&view);
         let (relation, operand, value) = constant_on_the_right(view)?;
         let format = view.format;
         let in_range = |term: View<'_>, lower: i64, upper: i64| {
-            let lower = OldMachineTerm::constant(lower as u32);
+            let lower = literal(Ty::Int32, lower);
             self.decide_boolean_operand(
-                condition_for_operand_views(Ty::Int32, R::LessEqual, [View::Old(&lower), term])
+                condition_for_operand_views(Ty::Int32, R::LessEqual, [View::Shared(&lower), term])
                     .producer_view(),
             ) == Some(true)
                 && self.decide_boolean_operand(
@@ -310,15 +285,15 @@ impl PureFactContext {
                 operand.cast()
             && let Some((Encoding::Generic, source, destination, inner)) = converted_operand.cast()
             && widened_from == destination
-            && source.format().bits() == destination.format().bits()
-            && source.format().bits() < 32
-            && source.format().is_signed() != destination.format().is_signed()
+            && source.bits() == destination.bits()
+            && source.bits() < 32
+            && source.is_signed() != destination.is_signed()
         {
-            let maximum = signed_maximum(source.format().bits());
+            let maximum = signed_maximum(source.bits());
             let inner = converted(source, Ty::Int32, inner);
             let inner = inner.operand_view();
             return Some(match test(relation, value, maximum)? {
-                Test::Sign { negative } if destination.format().is_signed() => {
+                Test::Sign { negative } if destination.is_signed() => {
                     vec![bound(
                         Ty::Int32,
                         if negative {
@@ -330,7 +305,7 @@ impl PureFactContext {
                         maximum,
                     )]
                 }
-                Test::Half { above } if !destination.format().is_signed() => {
+                Test::Half { above } if !destination.is_signed() => {
                     vec![sign_condition(Ty::Int32, inner, above)]
                 }
                 _ => return None,
@@ -339,13 +314,13 @@ impl PureFactContext {
         // A narrow conversion of a 32-bit carrier needs its original range guards.
         if format == Ty::Int32
             && let Some((Encoding::Generic, source, destination, inner)) = operand.cast()
-            && source.format().bits() == destination.format().bits()
-            && source.format().bits() < 32
-            && source.format().is_signed() != destination.format().is_signed()
+            && source.bits() == destination.bits()
+            && source.bits() < 32
+            && source.is_signed() != destination.is_signed()
         {
-            let maximum = signed_maximum(source.format().bits());
+            let maximum = signed_maximum(source.bits());
             return Some(match test(relation, value, maximum)? {
-                Test::Sign { negative } if destination.format().is_signed() => {
+                Test::Sign { negative } if destination.is_signed() => {
                     let unsigned_bound = self.decide_boolean_operand(
                         bound(Ty::UInt32, R::LessEqual, inner, 2 * maximum + 1).producer_view(),
                     ) == Some(true);
@@ -363,7 +338,7 @@ impl PureFactContext {
                         maximum,
                     )]
                 }
-                Test::Half { above } if !destination.format().is_signed() => {
+                Test::Half { above } if !destination.is_signed() => {
                     if !in_range(inner, -maximum - 1, maximum) {
                         return None;
                     }
@@ -378,8 +353,8 @@ impl PureFactContext {
             _ => return None,
         };
         match (
-            format.format().is_signed(),
-            test(relation, value, signed_maximum(format.format().bits()))?,
+            format.is_signed(),
+            test(relation, value, signed_maximum(format.bits()))?,
         ) {
             (true, Test::Sign { negative }) => Some(if wide {
                 let wrapped = unsigned64_wrapper(operand);
@@ -440,15 +415,15 @@ impl BooleanOperandView<'_> {
         let Some(view) = comparison(self) else {
             return false;
         };
-        if view.format != Ty::Int32 && view.format.format().bits() >= 32 {
+        if view.format != Ty::Int32 && view.format.bits() >= 32 {
             return false;
         }
         let sign_cast = |term: View<'_>| {
             matches!(term.cast(),
             Some((Encoding::Generic, source, destination, _))
-                if source.format().bits() == destination.format().bits()
-                    && source.format().bits() < 32
-                    && source.format().is_signed() != destination.format().is_signed())
+                if source.bits() == destination.bits()
+                    && source.bits() < 32
+                    && source.is_signed() != destination.is_signed())
         };
         view.operands.iter().any(|side| {
             let side = side.operand_view();
@@ -460,62 +435,42 @@ impl BooleanOperandView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp as Op, Variable};
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp as Op, Variable,
+    };
 
-    fn variable(n: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(n))
+    fn variable(format: Ty, n: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(format.program_type()), Variable(n))
     }
-    fn sum(format: Ty) -> OldMachineTerm {
-        OldMachineTerm::written_binary(format, Op::Add, variable(189201), variable(189202))
-    }
-    fn shape(condition: StoredConditionTerm) -> (Ty, Relation, [OldMachineTerm; 2]) {
-        let view = comparison(condition.producer_view()).unwrap();
-        (
-            view.format,
-            view.relation,
-            view.operands.each_ref().map(|operand| {
-                operand
-                    .operand_view()
-                    .retain(view.format)
-                    .value()
-                    .clone()
-                    .constant_in32(view.format)
-            }),
+    fn sum(format: Ty) -> KernelTerm {
+        KernelTerm::machine_binary_shared(
+            format,
+            Op::Add,
+            [variable(format, 189201), variable(format, 189202)],
         )
     }
-    fn shared_equivalents(
+    fn generic_cast(source: Ty, destination: Ty, operand: &KernelTerm) -> KernelTerm {
+        KernelTerm::machine_cast_shared(
+            Encoding::Generic,
+            source,
+            destination,
+            KernelTerm::retained_machine_operand(source, View::Shared(operand)),
+        )
+    }
+    fn int32_compare(relation: R, left: &KernelTerm, right: &KernelTerm) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            Ty::Int32,
+            relation,
+            [View::Shared(left), View::Shared(right)],
+        )
+    }
+    fn equivalents(
         context: &PureFactContext,
-        native: &StoredConditionTerm,
+        query: &StoredConditionTerm,
     ) -> Option<Vec<StoredConditionTerm>> {
-        let (format, relation, [left, right]) = native.written_comparison_operands()?;
-        let expected = context
-            .sign_bit_equivalents(native.producer_view())
-            .map(|conditions| conditions.into_iter().map(shape).collect::<Vec<_>>());
-        let roots = [left, right].map(|term| {
-            KernelTermImport::default()
-                .machine_arithmetic(format, term)
-                .unwrap()
-        });
-        let shared =
-            condition_for_operand_views(format, relation, roots.each_ref().map(View::Shared));
-        assert_eq!(
-            shared.producer_view().names_sign_cast32(),
-            native.producer_view().names_sign_cast32()
-        );
-        assert_eq!(
-            shared.producer_view().names_narrow_signedness_cast(),
-            native.producer_view().names_narrow_signedness_cast()
-        );
         let exports = KernelTermExport::machine_export_count();
-        let actual = context.sign_bit_equivalents(shared.producer_view());
+        let actual = context.sign_bit_equivalents(query.producer_view());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(
-            actual
-                .clone()
-                .map(|conditions| conditions.into_iter().map(shape).collect::<Vec<_>>()),
-            expected,
-            "{native:?}"
-        );
         actual
     }
 
@@ -525,38 +480,40 @@ mod tests {
         let context = PureFactContext::new();
         for format in [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64] {
             let mut operands = vec![sum(format)];
-            if format.format().bits() == 32 {
+            if format.bits() == 32 {
                 let other = if format == Ty::Int32 {
                     Ty::UInt32
                 } else {
                     Ty::Int32
                 };
-                operands.push(OldMachineTerm::sign_cast32(other, format, sum(other)));
-                operands.push(OldMachineTerm::sign_cast32(
+                operands.push(generic_cast(other, format, &sum(other)));
+                operands.push(generic_cast(
                     other,
                     format,
-                    OldMachineTerm::sign_cast32(format, other, sum(format)),
+                    &generic_cast(format, other, &sum(format)),
                 ));
             } else if format == Ty::UInt64 {
-                operands.push(OldMachineTerm::legacy_cast(
-                    MachineCastSpelling::UInt64FromInt64,
-                    Box::new(sum(Ty::Int64)),
+                operands.push(KernelTerm::machine_cast_shared(
+                    Encoding::UInt64FromInt64,
+                    Ty::Int64,
+                    Ty::UInt64,
+                    sum(Ty::Int64),
                 ));
             }
-            let (relations, threshold) = if format.format().is_signed() {
+            let (relations, threshold) = if format.is_signed() {
                 ([R::LessThan, R::GreaterEqual], 0)
             } else {
                 (
                     [R::GreaterThan, R::LessEqual],
-                    signed_maximum(format.format().bits()),
+                    signed_maximum(format.bits()),
                 )
             };
-            for operand in operands {
+            let threshold_literal = literal(format, threshold);
+            for operand in &operands {
                 for relation in relations {
-                    let native = bound(format, relation, View::Old(&operand), threshold);
-                    let result = shared_equivalents(&context, &native).unwrap();
+                    let query = bound(format, relation, View::Shared(operand), threshold);
+                    let result = equivalents(&context, &query).unwrap();
                     assert_eq!(result.len(), if format == Ty::Int64 { 2 } else { 1 });
-                    let (_, _, [left, right]) = native.written_comparison_operands().unwrap();
                     let mirrored = match relation {
                         R::LessThan => R::GreaterThan,
                         R::LessEqual => R::GreaterEqual,
@@ -564,16 +521,15 @@ mod tests {
                         R::GreaterEqual => R::LessEqual,
                         _ => unreachable!(),
                     };
-                    shared_equivalents(
-                        &context,
-                        &StoredConditionTerm::machine_compare(
-                            format,
-                            mirrored,
-                            right.clone(),
-                            left.clone(),
-                        ),
-                    )
-                    .unwrap();
+                    let mirrored = condition_for_operand_views(
+                        format,
+                        mirrored,
+                        [View::Shared(&threshold_literal), View::Shared(operand)],
+                    );
+                    assert_eq!(
+                        equivalents(&context, &mirrored).unwrap().len(),
+                        result.len()
+                    );
                 }
             }
         }
@@ -581,27 +537,21 @@ mod tests {
 
     #[test]
     fn fresh_shared_sign_bit_decisions_do_not_export_arithmetic() {
-        use crate::kernel::{KernelTerm, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = KernelTerm::variable(
-            KernelType::Program(Ty::UInt32.program_type()),
-            Variable(189211),
-        );
+        let variable = variable(Ty::UInt32, 189211);
         let prefix =
             KernelTerm::machine_binary_shared(Ty::UInt32, Op::Add, [variable.clone(), variable]);
-        let mask = KernelTermImport::default()
-            .machine_arithmetic(Ty::UInt32, &OldMachineTerm::uint32_constant(255))
-            .unwrap();
+        let mask = KernelTerm::machine_word(Ty::UInt32, 255);
         let masked = KernelTerm::machine_binary_shared(Ty::UInt32, Op::BitwiseAnd, [prefix, mask]);
         let cast =
             KernelTerm::machine_cast_shared(Encoding::Generic, Ty::UInt32, Ty::Int32, masked);
-        let zero = OldMachineTerm::constant(0);
+        let zero = literal(Ty::Int32, 0);
         let context = PureFactContext::new();
         for (relation, expected) in [(R::LessThan, false), (R::GreaterEqual, true)] {
             let query = condition_for_operand_views(
                 Ty::Int32,
                 relation,
-                [View::Shared(&cast), View::Old(&zero)],
+                [View::Shared(&cast), View::Shared(&zero)],
             );
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
@@ -615,41 +565,21 @@ mod tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
         let unsupported = bound(Ty::Int32, R::LessEqual, View::Shared(&cast), 42);
-        let exports = KernelTermExport::machine_export_count();
-        assert!(
-            context
-                .sign_bit_equivalents(unsupported.producer_view())
-                .is_none()
-        );
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(equivalents(&context, &unsupported).is_none());
     }
 
     #[test]
     fn shared_signed_narrow_half_range_requires_both_carrier_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
         for (source, destination, maximum) in [
-            (Ty::Int8, Ty::UInt8, 127i32),
-            (Ty::Int16, Ty::UInt16, 32767i32),
+            (Ty::Int8, Ty::UInt8, 127i64),
+            (Ty::Int16, Ty::UInt16, 32767i64),
         ] {
             let operand = sum(Ty::Int32);
-            let cast = OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                from: source,
-                to: destination,
-                value: Box::new(operand.clone()),
-            };
-            let query = StoredConditionTerm::signed_greater_than(
-                cast,
-                OldMachineTerm::constant(maximum as u32),
-            );
-            let lower = StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant((-maximum - 1) as u32),
-                operand.clone(),
-            );
-            let upper = StoredConditionTerm::signed_less_equal(
-                operand,
-                OldMachineTerm::constant(maximum as u32),
-            );
+            let cast = generic_cast(source, destination, &operand);
+            let query = int32_compare(R::GreaterThan, &cast, &literal(Ty::Int32, maximum));
+            let lower = int32_compare(R::LessEqual, &literal(Ty::Int32, -maximum - 1), &operand);
+            let upper = int32_compare(R::LessEqual, &operand, &literal(Ty::Int32, maximum));
             for (has_lower, has_upper) in
                 [(false, false), (true, false), (false, true), (true, true)]
             {
@@ -661,7 +591,7 @@ mod tests {
                     context = context.assume_condition_field(upper.clone(), true);
                 }
                 assert_eq!(
-                    shared_equivalents(&context, &query).is_some(),
+                    equivalents(&context, &query).is_some(),
                     has_lower && has_upper
                 );
             }
@@ -671,34 +601,30 @@ mod tests {
     #[test]
     fn shared_narrow_sign_bit_readings_require_carrier_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
-        for (source, destination, max) in
-            [(Ty::UInt8, Ty::Int8, 255), (Ty::UInt16, Ty::Int16, 65535)]
-        {
+        for (source, destination, max) in [
+            (Ty::UInt8, Ty::Int8, 255i64),
+            (Ty::UInt16, Ty::Int16, 65535i64),
+        ] {
             let operand = sum(Ty::Int32);
-            let converted = OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                from: source,
-                to: destination,
-                value: Box::new(operand.clone()),
+            let converted = generic_cast(source, destination, &operand);
+            let query = int32_compare(R::LessThan, &converted, &literal(Ty::Int32, 0));
+            assert!(equivalents(&PureFactContext::new(), &query).is_none());
+            let unsigned_le = |bound: i64| {
+                StoredConditionTerm::word32_compare_views(
+                    Ty::UInt32,
+                    R::LessEqual,
+                    [
+                        View::Shared(&operand),
+                        View::Shared(&literal(Ty::UInt32, bound)),
+                    ],
+                )
             };
-            let query =
-                StoredConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
-            assert!(shared_equivalents(&PureFactContext::new(), &query).is_none());
-            let source = Proposition::condition_is(
-                StoredConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),
-                true,
-            );
+            let source = Proposition::condition_is(unsigned_le(max), true);
             let facts = PureFactContext::new().assume_proposition(source.clone());
-            assert!(shared_equivalents(&facts, &query).is_some());
+            assert!(equivalents(&facts, &query).is_some());
             // Use an independently weaker context for the missing-bound control.
-            let weak = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::unsigned_less_equal(
-                    sum(Ty::Int32),
-                    OldMachineTerm::constant(max + 1),
-                ),
-                true,
-            );
-            assert!(shared_equivalents(&weak, &query).is_none());
+            let weak = PureFactContext::new().assume_condition_field(unsigned_le(max + 1), true);
+            assert!(equivalents(&weak, &query).is_none());
         }
     }
 }

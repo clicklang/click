@@ -13,7 +13,7 @@ mod quantifier_polarity;
 pub(in crate::kernel) mod required_constructions;
 mod shared_machine;
 pub(in crate::kernel) use shared_machine::{
-    ShiftOperands, bitwise_not, bitwise_tag_equation, execution_machine_cast,
+    ShiftOperands, bitwise_not, bitwise_tag_equation, cast_machine_root, execution_machine_cast,
     execution_narrow_binary, execution_narrow_not, execution_rust_shift,
     execution_rust_shift_with_uint64_count, logical_int64_binary, promoted_machine_operands,
 };
@@ -56,10 +56,10 @@ use result::{SpecCallArgument, SpecValue, call_arguments};
 /// One lowering path: a typed result plus its separately scoped facts and debts.
 /// Mapping the representation of a result does not evaluate or discharge either.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct LoweredTermPath<T = KernelTerm> {
-    pub(crate) value: T,
+pub struct LoweredTermPath<T = KernelTerm> {
+    pub value: T,
     pub(crate) facts: ExecutionFacts,
-    pub(crate) obligations: Vec<ProofObligation>,
+    pub obligations: Vec<ProofObligation>,
 }
 
 impl<T> LoweredTermPath<T> {
@@ -199,7 +199,7 @@ struct SpecEvaluation<'a> {
 /// ([`ExecutionLimit::LoopIterationsUnbound`]): an unbound placeholder in
 /// both a head assumption and a back-edge goal would prove an invariant
 /// preserved without the pass it counts.
-pub(crate) const LOOP_ITERATIONS_VARIABLE: Variable = Variable(1 << 44);
+pub const LOOP_ITERATIONS_VARIABLE: Variable = Variable(1 << 44);
 
 std::thread_local! {
     static LOOP_ITERATIONS: std::cell::RefCell<Option<IntegerResult>> =
@@ -315,7 +315,7 @@ impl<'a> SpecEvaluation<'a> {
     ) -> ExecutionResult<T> {
         if variables.len() != fields.len()
             || variables.iter().zip(fields).any(|(variable, field)| {
-                variable.is_some() && !field.has_type(&AlgebraicValueType::Integer)
+                variable.is_some() && field.root().ty() != &KernelType::Integer
             })
         {
             return Err(ExecutionLimit::Paths);
@@ -620,7 +620,7 @@ pub(super) fn evaluate_spec_expression_checked_paths_with_loop_entry(
 
 /// Capture a symbolic ADT value without admitting case assumptions or
 /// unresolved arithmetic obligations into a resource initializer.
-pub(crate) fn capture_spec_algebraic_value(
+pub fn capture_spec_algebraic_value(
     state: &ExecutionState,
     expression: &SpecAlgebraicExpression,
     entry_state: Option<&ExecutionState>,
@@ -671,7 +671,7 @@ pub(crate) fn capture_spec_algebraic_value(
 /// selected model argument. This query grants no value or proof authority:
 /// the explicit application still checks the selected premises. Evaluate with
 /// those premises, not ambient facts, so discharged ambient guards are retained.
-pub(crate) fn algebraic_argument_evaluation_guards(
+pub fn algebraic_argument_evaluation_guards(
     state: &ExecutionState,
     expression: &SpecAlgebraicExpression,
     entry_state: Option<&ExecutionState>,
@@ -703,8 +703,8 @@ pub(crate) fn algebraic_argument_evaluation_guards(
                 | SpecAlgebraicExpressionNode::Binding(_)
                 | SpecAlgebraicExpressionNode::ResourceField(_) => return Visit::Skip,
                 SpecAlgebraicExpressionNode::Constructor { .. } => return Visit::Descend,
-                SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                    if name != "to_nat" =>
+                SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                    if call.name() != "to_nat" =>
                 {
                     return Visit::Descend;
                 }
@@ -836,12 +836,12 @@ impl From<String> for SpecCaptureRefusal {
 
 /// Capture a symbolic Integer value without admitting case assumptions or
 /// unresolved arithmetic obligations into a resource initializer.
-pub(crate) fn capture_spec_integer_value(
+pub fn capture_spec_integer_value(
     state: &ExecutionState,
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<IntegerTerm, SpecCaptureRefusal> {
+) -> Result<SharedIntegerTerm, SpecCaptureRefusal> {
     capture_spec_integer_value_with_guards(state, expression, entry_state, assumptions)
         .map(|(value, _)| value)
 }
@@ -849,23 +849,23 @@ pub(crate) fn capture_spec_integer_value(
 /// Retain non-certified guards and obligations carried by the captured path.
 /// Conditions already discharged during evaluation may no longer occur here;
 /// consumers must recheck argument capture with the selected explicit evidence.
-pub(crate) fn capture_spec_integer_value_with_guards(
+pub fn capture_spec_integer_value_with_guards(
     state: &ExecutionState,
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<(IntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
+) -> Result<(SharedIntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
     capture_spec_integer_argument(state, expression, entry_state, assumptions, false)
 }
 
 /// Captures a conditional argument once. Its guards must be proved before the
 /// caller publishes any theorem conclusion using the returned value.
-pub(crate) fn prepare_spec_integer_argument(
+pub fn prepare_spec_integer_argument(
     state: &ExecutionState,
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<(IntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
+) -> Result<(SharedIntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
     capture_spec_integer_argument(state, expression, entry_state, assumptions, true)
 }
 
@@ -875,7 +875,7 @@ fn capture_spec_integer_argument(
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
     retain_obligations: bool,
-) -> Result<(IntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
+) -> Result<(SharedIntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
     let paths = evaluate_spec_integer_expression_paths_in(
         SpecScope::unbound(state, entry_state),
         expression,
@@ -944,7 +944,7 @@ fn capture_spec_integer_argument(
         .map(|fact| fact.proposition().clone())
         .chain(path.obligations.iter().map(|o| o.proposition().clone()))
         .collect();
-    Ok((path.value.clone().into_native_compat(), guards))
+    Ok((path.value.old_form(), guards))
 }
 
 /// Which written subterm contributed `proposition` to a capture path.
@@ -1073,9 +1073,6 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_in(
     if let Some(paths) =
         lower_spec_conjunction_left_spine_in(scope, proposition, assumptions, budget)?
     {
-        return Ok(paths);
-    }
-    if let Some(paths) = lower_spec_universal_chain_in(scope, proposition, assumptions, budget)? {
         return Ok(paths);
     }
     if let Some(paths) =
@@ -1323,159 +1320,21 @@ struct SpecUniversalBinder {
     name: BindingName,
     variable: Variable,
     sort: Sort,
-    pointer: bool,
-    integer: bool,
-}
-
-/// Lowers a run of written universal quantifiers without putting one Rust
-/// stack frame around each binder. Surface syntax deliberately supports deep
-/// propositions, and the state extensions for C-valued binders can be
-/// accumulated before lowering the innermost body.
-fn lower_spec_universal_chain_in(
-    scope: SpecScope<'_>,
-    proposition: &SpecProposition,
-    assumptions: &PureFactContext,
-    budget: &mut SpecEvaluation<'_>,
-) -> ExecutionResult<Option<Vec<SpecPropositionPath>>> {
-    let mut binders = Vec::new();
-    let mut body = proposition;
-    // A binder is bound by its `Variable` alone, here and in the quantifier
-    // arms of `lower_spec_proposition_at_state_with_algebraic_bindings_one_in`.
-    // The Surface resolves every bound occurrence to that variable before the
-    // kernel sees the body, so the body is lowered at `state` unchanged.
-    // Binding the source spelling as a local would shadow a C local of that
-    // spelling, such as a predicate argument substituted under a same-named
-    // binder, and read it as the bound variable (regression:
-    // `mdtests/an_unfolded_quantifier_does_not_capture_a_same_named_argument.md`).
-    let mut quantified_assumptions = assumptions.clone();
-
-    loop {
-        let quantifier = body;
-        let (binder, next_body) = match body {
-            SpecProposition::ForAllInteger {
-                name,
-                variable,
-                body,
-            } => (
-                SpecUniversalBinder {
-                    name: name.clone(),
-                    variable: *variable,
-                    sort: Sort::Integer,
-                    pointer: false,
-                    integer: true,
-                },
-                body.as_ref(),
-            ),
-            SpecProposition::ForAllAlgebraic {
-                name,
-                variable,
-                algebraic_type,
-                body,
-            } => (
-                SpecUniversalBinder {
-                    name: name.clone(),
-                    variable: *variable,
-                    sort: Sort::Algebraic(algebraic_type.clone()),
-                    pointer: false,
-                    integer: false,
-                },
-                body.as_ref(),
-            ),
-            SpecProposition::ForAllMachineInteger {
-                name,
-                variable,
-                body,
-                ..
-            }
-            | SpecProposition::ForAllInt32 {
-                name,
-                variable,
-                body,
-            } => {
-                let integer_type = match quantifier {
-                    SpecProposition::ForAllMachineInteger { integer_type, .. } => *integer_type,
-                    _ => MachineIntegerType::Int32,
-                };
-                (
-                    SpecUniversalBinder {
-                        name: name.clone(),
-                        variable: *variable,
-                        sort: Sort::machine_integer(integer_type),
-                        pointer: false,
-                        integer: false,
-                    },
-                    body.as_ref(),
-                )
-            }
-            SpecProposition::ForAllPointer {
-                name,
-                variable,
-                program_type,
-                body,
-            } => (
-                SpecUniversalBinder {
-                    name: name.clone(),
-                    variable: *variable,
-                    sort: Sort::ProgramPointer(*program_type),
-                    pointer: true,
-                    integer: false,
-                },
-                body.as_ref(),
-            ),
-            _ => break,
-        };
-        for fact in machine_quantifier_range_facts(&binder.sort, binder.variable) {
-            quantified_assumptions =
-                quantified_assumptions.assume_proposition(fact.proposition().clone());
-        }
-        binders.push(binder);
-        body = next_body;
-    }
-
-    if binders.is_empty() {
-        return Ok(None);
-    }
-
-    let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-        scope,
-        body,
-        &quantified_assumptions,
-        budget,
-    )?;
-    for binder in binders.into_iter().rev() {
-        paths = paths
-            .into_iter()
-            .map(|path| {
-                wrap_spec_universal_path(
-                    path,
-                    &binder,
-                    assumptions,
-                    budget.budget.binder_obligation_facts.as_ref(),
-                )
-            })
-            .collect::<ExecutionResult<_>>()?;
-    }
-    Ok(Some(paths))
-}
-
-/// A machine binder's range is its format's: an 8- or 16-bit binder is a
-/// value of its own format, so no fact states it.
-fn machine_quantifier_range_facts(_sort: &Sort, _variable: Variable) -> ExecutionFacts {
-    ExecutionFacts::default()
+    range: bool,
 }
 
 fn wrap_spec_universal_path(
     path: SpecPropositionPath,
     binder: &SpecUniversalBinder,
-    assumptions: &PureFactContext,
-    obligation_facts: Option<&PureFactContext>,
+    known: &[Option<&PureFactContext>],
 ) -> ExecutionResult<SpecPropositionPath> {
     let (body, guards) = wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
     let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
         name: binder.name.clone(),
         variable: binder.variable,
-        pointer: binder.pointer,
-        integer: binder.integer,
+        pointer: matches!(binder.sort, Sort::Pointer(_)),
+        integer: matches!(binder.sort, Sort::Integer),
+        range: binder.range,
     }];
     introductions.extend(guards);
     introductions.extend(path.introductions);
@@ -1504,15 +1363,12 @@ fn wrap_spec_universal_path(
             // or its assumable obligations.
             .filter(|obligation| {
                 obligation.is_assumable()
-                    || !(ProofObligation::evaluation_requirement_is_established(
-                        assumptions,
-                        obligation.proposition(),
-                    ) || obligation_facts.is_some_and(|facts| {
+                    || !known.iter().flatten().any(|facts| {
                         ProofObligation::evaluation_requirement_is_established(
                             facts,
                             obligation.proposition(),
                         )
-                    }))
+                    })
             })
             .map(|obligation| {
                 let closed = close(&wrap_path_context(
@@ -1766,28 +1622,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 budget,
             )?
             .into_iter()
-            .map(|path| {
-                // A negated condition is the condition with the other value,
-                // as an execution spells the branch it did not take. Only the
-                // remaining shape keeps an explicit `Not` node.
-                let (proposition, introductions) = match path.proposition {
-                    Proposition::ConditionIs(condition, value) => (
-                        Proposition::condition_is(condition, !value),
-                        LoweringIntroductions::new(),
-                    ),
-                    proposition => (
-                        Proposition::Not(Box::new(proposition)),
-                        vec![LoweringIntroduction::WrittenNegation],
-                    ),
-                };
-                SpecPropositionPath {
-                    conjuncts: None,
-                    proposition,
-                    facts: path.facts,
-                    obligations: path.obligations,
-                    introductions,
-                }
-            })
+            .map(wrap_spec_negation_path)
             .collect())
         }
         SpecProposition::Implies(left, right) => {
@@ -1836,314 +1671,17 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             }
             Ok(paths)
         }
-        SpecProposition::ForAllInteger {
-            name,
-            variable,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: false,
-                integer: true,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::Integer,
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ForAllAlgebraic {
-            name,
-            variable,
-            algebraic_type,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: false,
-                integer: false,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::Algebraic(algebraic_type.clone()),
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ForAllMachineInteger {
-            name,
-            variable,
-            body,
-            ..
-        }
-        | SpecProposition::ForAllInt32 {
-            name,
-            variable,
-            body,
-        } => {
-            let integer_type = match proposition {
-                SpecProposition::ForAllMachineInteger { integer_type, .. } => *integer_type,
-                _ => MachineIntegerType::Int32,
-            };
-            let range_facts =
-                machine_quantifier_range_facts(&Sort::machine_integer(integer_type), *variable);
-            let mut quantified_assumptions = assumptions.clone();
-            for fact in &range_facts {
-                quantified_assumptions =
-                    quantified_assumptions.assume_proposition(fact.proposition().clone());
-            }
-            Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                &quantified_assumptions,
-                budget,
-            )?
-            .into_iter()
-            .map(|path| {
-                wrap_spec_universal_path(
-                    path,
-                    &SpecUniversalBinder {
-                        name: name.clone(),
-                        variable: *variable,
-                        sort: Sort::machine_integer(integer_type),
-                        pointer: false,
-                        integer: false,
-                    },
-                    assumptions,
-                    budget.budget.binder_obligation_facts.as_ref(),
-                )
-            })
-            .collect::<ExecutionResult<_>>()?)
-        }
-        SpecProposition::ForAllPointer {
-            name,
-            variable,
-            program_type,
-            body,
-        } => Ok(lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            body,
-            assumptions,
-            budget,
-        )?
-        .into_iter()
-        .map(|path| {
-            let (body, guards) =
-                wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
-            let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
-                name: name.clone(),
-                variable: *variable,
-                pointer: true,
-                integer: false,
-            }];
-            introductions.extend(guards);
-            introductions.extend(path.introductions);
-            let close = |body: &Proposition| {
-                crate::kernel::quantifiers::close_forall(
-                    BinderName::binding(name),
-                    *variable,
-                    Sort::ProgramPointer(*program_type),
-                    body,
-                )
-                .ok_or(ExecutionLimit::QuantifierDoesNotClose)
-            };
-            Ok(SpecPropositionPath {
-                conjuncts: None,
-                proposition: close(&body)?,
-                facts: Vec::new().into(),
-                obligations: path
-                    .obligations
-                    .into_iter()
-                    .map(|obligation| {
-                        let closed = close(&wrap_path_context(
-                            obligation.proposition().clone(),
-                            &path.facts,
-                            &[],
-                        ))?;
-                        Ok(obligation.map_proposition(|_| closed))
-                    })
-                    .collect::<ExecutionResult<_>>()?,
-                introductions,
-            })
-        })
-        .collect::<ExecutionResult<_>>()?),
-        SpecProposition::ExistsInteger {
-            name,
-            variable,
-            body,
-        } => {
-            let body_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::Integer,
-                    body_paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsAlgebraic {
-            name,
-            variable,
-            algebraic_type,
-            body,
-        } => {
-            let body_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::Algebraic(algebraic_type.clone()),
-                    body_paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsMachineInteger {
-            name,
-            variable,
-            body,
-            ..
-        }
-        | SpecProposition::ExistsInt32 {
-            name,
-            variable,
-            body,
-        } => {
-            let integer_type = match proposition {
-                SpecProposition::ExistsMachineInteger { integer_type, .. } => *integer_type,
-                _ => MachineIntegerType::Int32,
-            };
-            let range_facts =
-                machine_quantifier_range_facts(&Sort::machine_integer(integer_type), *variable);
-            let mut quantified_assumptions = assumptions.clone();
-            for fact in &range_facts {
-                quantified_assumptions =
-                    quantified_assumptions.assume_proposition(fact.proposition().clone());
-            }
-            let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                &quantified_assumptions,
-                budget,
-            )?;
-            for path in &mut paths {
-                let mut facts = range_facts.clone();
-                facts.append(&mut path.facts);
-                path.facts = facts;
-            }
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::machine_integer(integer_type),
-                    paths,
-                )
-                .into_checked_path()?,
-            ])
-        }
-        SpecProposition::ExistsPointer {
-            name,
-            variable,
-            program_type,
-            body,
-        } => {
-            let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                scope,
-                body,
-                assumptions,
-                budget,
-            )?;
-            Ok(vec![
-                existential::ScopedExistential::new(
-                    name.clone(),
-                    *variable,
-                    Sort::ProgramPointer(*program_type),
-                    paths,
-                )
-                .into_checked_path()?,
-            ])
+        SpecProposition::ForAllInteger { .. }
+        | SpecProposition::ForAllAlgebraic { .. }
+        | SpecProposition::ForAllMachineInteger { .. }
+        | SpecProposition::ForAllInt32 { .. }
+        | SpecProposition::ForAllPointer { .. }
+        | SpecProposition::ExistsInteger { .. }
+        | SpecProposition::ExistsAlgebraic { .. }
+        | SpecProposition::ExistsMachineInteger { .. }
+        | SpecProposition::ExistsInt32 { .. }
+        | SpecProposition::ExistsPointer { .. } => {
+            quantifier_polarity::lower_single(scope, proposition, assumptions, budget)
         }
         SpecProposition::MutexHeld(mutex) => {
             lower_mutex_held_at_state_in(scope, mutex, assumptions, budget)
@@ -2428,11 +1966,10 @@ fn evaluate_spec_integer_expression_paths_in(
                 obligations: Vec::new(),
             }])
         }
-        SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
+        SpecIntegerExpression::PureFunctionApplication { call } => {
             evaluate_spec_integer_pure_function_application_paths_in(
                 scope,
-                name,
-                arguments,
+                call,
                 assumptions,
                 budget,
             )
@@ -2846,9 +2383,7 @@ fn integer_carrier_in_pointer(pointer: &Address, variable: Variable) -> bool {
 fn integer_carrier_in_pointer_offset(offset: &AddressOffset, variable: Variable) -> bool {
     match offset.view() {
         OffsetView::Constant(_) => false,
-        OffsetView::Variable(load) => {
-            integer_carrier_in_bitvector(&OldMachineTerm::var(load), variable)
-        }
+        OffsetView::Variable(load) => integer_carrier_in_machine_name(&load, variable),
         OffsetView::Add(left, right) => {
             integer_carrier_in_pointer_offset(left, variable)
                 || integer_carrier_in_pointer_offset(right, variable)
@@ -2864,9 +2399,7 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
     let root = offset.root();
     !root.visit_root_while(|node| {
         let carries_integer = match node {
-            KernelAddressOffset::Variable(load) => {
-                integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
-            }
+            KernelAddressOffset::Variable(load) => integer_carrier_in_machine_name(load, variable),
             node => node.index().is_some_and(|index| {
                 integer_carrier_in_machine_operand(
                     SharedAddressOffset::exact_index(index).operand_view(),
@@ -2880,7 +2413,7 @@ fn integer_carrier_in_stored_offset(offset: &StoredPointerOffset, variable: Vari
 
 fn integer_carrier_in_machine_operand(operand: MachineOperandView<'_>, variable: Variable) -> bool {
     if let Some(load) = operand.variable() {
-        integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
+        integer_carrier_in_machine_name(load, variable)
     } else {
         // A composite can hide a registered read carrying the accumulator.
         operand.written_literal_bits().is_none()
@@ -2905,28 +2438,24 @@ fn pointer_offset_contains_registered_load(offset: &AddressOffset) -> bool {
     }
 }
 
-/// Use the checked carrier collector for ordinary machine payloads, then
-/// inspect only a registered load's selected pointer.  The memory state is
-/// deliberately never traversed.  Unknown registry entries are treated as a
-/// dependency so a missing pointer cannot drop an accumulator quantifier.
-fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bool {
-    let mut variables = BTreeSet::new();
-    collect_bitvector_integer_variables(term, &mut variables);
-    if variables.contains(&variable) {
-        return true;
+fn integer_carrier_in_float(
+    operand: crate::kernel::FloatOperandView<'_>,
+    variable: Variable,
+) -> bool {
+    if let Some(load) = operand.variable() {
+        integer_carrier_in_machine_name(&load, variable)
+    } else {
+        operand.literal().is_none()
     }
-    let Some(load) = term.written_variable() else {
-        // The shared collector covers known Integer-to-machine payloads.  A
-        // composite machine expression can still hide a registered load
-        // whose pointer carries an Integer, so retain the scope rather than
-        // returning an unsound negative for that opaque case.
-        return !term.written_literal_bits().is_some();
-    };
+}
+
+/// Inspect only the registered load's selected pointer. A missing entry
+/// keeps the accumulator in scope, as does a nested or compound load.
+fn integer_carrier_in_machine_name(load: &Variable, variable: Variable) -> bool {
     if !crate::kernel::is_load_variable(load) {
         return false;
     }
-    let Some((registered, pointer)) = crate::kernel::eval::registered_load_point_for_variable(load)
-    else {
+    let Some((_, pointer)) = crate::kernel::eval::registered_load_point_for_variable(load) else {
         return true;
     };
     if pointer_offset_contains_registered_load(&pointer.offset) {
@@ -2937,7 +2466,7 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
         if let Some(variable) = operand.variable() {
             crate::kernel::is_load_variable(variable)
         } else {
-            operand.literal().is_none()
+            operand.direct_literal().is_none()
         }
     }) {
         // A nested registered load is an opaque pointer payload here.  Its
@@ -2945,22 +2474,10 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
         // conservatively without expanding the registry DAG.
         return true;
     }
-    let Some(kind) = crate::kernel::eval::registered_load_kind_for_variable(load) else {
-        return true;
-    };
-    let selected_load =
-        crate::kernel::KernelMemoryRead::at(registered, &pointer).written_scalar(kind);
-    let mut pointer_variables = BTreeSet::new();
-    collect_bitvector_integer_variables(&selected_load, &mut pointer_variables);
-    if pointer_variables.contains(&variable) {
-        true
-    } else {
-        // The shared collector intentionally does not expand registered
-        // variables nested below an arbitrary machine expression.  Keep
-        // those opaque payloads sound by retaining the accumulator scope;
-        // direct registered roots above still get the precise pointer query.
-        false
-    }
+    crate::kernel::eval::registered_load_kind_for_variable(load).is_none()
+        || crate::kernel::reasoning::variable_collection::pointer_mentions_integer_variable(
+            &pointer, variable,
+        )
 }
 
 fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) -> bool {
@@ -2997,9 +2514,11 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
                 .expect("retained integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
-        ProgramValue::Bool(term) => integer_carrier_in_bitvector(term.old_form(), variable),
-        ProgramValue::Float32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
-        ProgramValue::Float64(term) => integer_carrier_in_bitvector(term.old_form(), variable),
+        ProgramValue::Bool(term) => {
+            integer_carrier_in_machine_operand(term.operand_view(), variable)
+        }
+        ProgramValue::Float32(term) => integer_carrier_in_float(term.float_view(), variable),
+        ProgramValue::Float64(term) => integer_carrier_in_float(term.float_view(), variable),
     }
 }
 
@@ -3017,12 +2536,12 @@ fn integer_carrier_in_integer(term: &IntegerTerm, variable: Variable) -> bool {
         IntegerTerm::Machine(machine) => {
             let view = machine.operand_view();
             if let Some(load) = view.variable() {
-                integer_carrier_in_bitvector(&OldMachineTerm::var(*load), variable)
+                integer_carrier_in_machine_name(load, variable)
             } else {
                 // The existing conservative rule keeps every composite carrier.
                 // Only a literal can be discarded here; inspecting descendants
                 // first cannot improve this answer and re-walks growing DAGs.
-                view.literal().is_none()
+                view.direct_literal().is_none()
             }
         }
         // A composite Integer payload may contain a registered machine load
@@ -3055,7 +2574,7 @@ fn integer_carrier_in_algebraic(value: &AlgebraicTerm, _variable: Variable) -> b
 }
 
 fn sequence_contains_integer_variable(sequence: &SequenceTerm, variable: Variable) -> bool {
-    match sequence.node.as_ref() {
+    match sequence.node().as_ref() {
         SequenceTermNode::Literal(values) => values
             .iter()
             .any(|value| integer_carrier_in_program_value(value, variable)),
@@ -3076,7 +2595,9 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
     fn term_contains(term: &Term, variable: Variable) -> bool {
         match term {
             Term::Integer(term) => integer_carrier_in_integer(term.old_form(), variable),
-            Term::Bitvector32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
+            Term::Bitvector32(term) => {
+                integer_carrier_in_machine_operand(term.operand_view(), variable)
+            }
             Term::Condition(condition) => condition_contains(condition, variable),
             Term::ProgramValue(value) => integer_carrier_in_stored_program_value(value, variable),
             Term::Sequence(sequence) => sequence_contains_integer_variable(sequence, variable),
@@ -3104,31 +2625,14 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                     .any(|operand| integer_carrier_in_integer(operand, variable));
             }
             if let Some((_, operands)) = leaf.machine_arguments() {
-                return operands.into_iter().any(|operand| {
-                    if let MachineOperandView::Shared(root) = operand
-                        && matches!(
-                            root.node(),
-                            KernelTermNode::MachineCast { .. }
-                                | KernelTermNode::IntegerToMachine { .. }
-                                | KernelTermNode::BoolCast { .. }
-                                | KernelTermNode::MachineIf { .. }
-                        )
-                    {
-                        // The written carrier check keeps every composite in
-                        // scope even if its Integer-variable scan finds no
-                        // match. These roots need no scan or native output.
-                        return true;
-                    }
-                    integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
-                });
+                return operands
+                    .into_iter()
+                    .any(|operand| integer_carrier_in_machine_operand(operand, variable));
             }
             if let Some(predicate) = leaf.float_predicate() {
-                return predicate.operands().any(|operand| {
-                    integer_carrier_in_bitvector(
-                        operand.written_operand().expect("float operand"),
-                        variable,
-                    )
-                });
+                return predicate
+                    .operands()
+                    .any(|operand| integer_carrier_in_float(operand, variable));
             }
             if let Some(sides) = leaf.written_algebraic_equality() {
                 return sides
@@ -3194,7 +2698,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             integer_carrier_in_pointer(pointer, variable)
         }
         Proposition::MemoryLoadable { base, bytes, .. } => {
-            integer_carrier_in_bitvector(bytes.old_form(), variable)
+            integer_carrier_in_machine_operand(bytes.operand_view(), variable)
                 || integer_carrier_in_pointer(base, variable)
         }
         Proposition::And(left, right)
@@ -3377,42 +2881,24 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    let selected = scrutinee
+        .algebraic_type
+        .match_variants(
+            arms,
+            |arm| &arm.variant,
+            |arm, schema| spec_integer_match_arm_is_well_formed(schema, arm),
+        )
+        .ok_or(ExecutionLimit::Paths)?;
     let scrutinee_paths =
         evaluate_spec_algebraic_at_state_with_bindings_in(scope, scrutinee, assumptions, budget)?;
     let mut result = Vec::new();
     for scrutinee_path in scrutinee_paths {
         let mut facts = scrutinee_path.facts;
         let mut obligations = scrutinee_path.obligations;
-        if arms.len() != scrutinee_path.value.algebraic_type().variants.len()
-            || scrutinee_path
-                .value
-                .algebraic_type()
-                .variants
-                .iter()
-                .any(|schema| arms.iter().filter(|arm| arm.variant == schema.name).count() != 1)
-            || arms.iter().any(|arm| {
-                scrutinee_path
-                    .value
-                    .algebraic_type()
-                    .variants
-                    .iter()
-                    .find(|schema| schema.name == arm.variant)
-                    .is_none_or(|schema| !spec_integer_match_arm_is_well_formed(schema, arm))
-            })
-        {
-            return Err(ExecutionLimit::Paths);
-        }
         let mut lowered_arms = Vec::with_capacity(arms.len());
         let binder_level = budget.match_binder_level();
-        for arm in arms {
+        for &(arm, schema) in &selected {
             budget.restore_match_binder_level(binder_level);
-            let schema = scrutinee_path
-                .value
-                .algebraic_type()
-                .variants
-                .iter()
-                .find(|schema| schema.name == arm.variant)
-                .ok_or(ExecutionLimit::Paths)?;
             let bindings = symbolic_algebraic_match_binders_in(
                 scrutinee_path.value.algebraic_type(),
                 schema,
@@ -3482,12 +2968,9 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
         budget.restore_match_binder_level(binder_level);
         // A constructor scrutinee keeps the match as written; checking
         // selects its arm.
-        let matched = KernelMatch::new(
-            KernelType::Integer,
-            scrutinee_path.value.clone().into_kernel(),
-            lowered_arms,
-        )
-        .map_err(|_| ExecutionLimit::Paths)?;
+        let matched =
+            KernelMatch::from_selected_arms(scrutinee_path.value.into_kernel(), lowered_arms)
+                .map_err(|_| ExecutionLimit::Paths)?;
         let value = IntegerResult::from_kernel(matched.into_term());
         result.push(SpecIntegerPath {
             value,
@@ -3639,6 +3122,29 @@ enum IntegerBinaryOperation {
     TruncatingRemainder,
 }
 
+fn comparison_path(
+    equality: Proposition,
+    equal: bool,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+) -> SpecPropositionPath {
+    let (proposition, introductions) = if equal {
+        (equality, Vec::new())
+    } else {
+        (
+            Proposition::Not(Box::new(equality)),
+            vec![LoweringIntroduction::ComparisonNegation],
+        )
+    };
+    SpecPropositionPath {
+        conjuncts: None,
+        proposition,
+        introductions,
+        facts,
+        obligations,
+    }
+}
+
 fn lower_spec_algebraic_comparison_at_state_in(
     scope: SpecScope<'_>,
     left: &SpecAlgebraicExpression,
@@ -3685,21 +3191,7 @@ fn lower_spec_algebraic_comparison_at_state_in(
                 algebraic_output(left_path.value.root().clone()),
                 algebraic_output(right_path.value.into_kernel()),
             );
-            paths.push(SpecPropositionPath {
-                conjuncts: None,
-                introductions: if equal {
-                    Vec::new()
-                } else {
-                    vec![LoweringIntroduction::ComparisonNegation]
-                },
-                proposition: if equal {
-                    equality
-                } else {
-                    Proposition::Not(Box::new(equality))
-                },
-                facts,
-                obligations,
-            });
+            paths.push(comparison_path(equality, equal, facts, obligations));
         }
     }
     Ok(paths)
@@ -3762,14 +3254,11 @@ fn evaluate_spec_algebraic_at_state_with_bindings_in(
     budget.consume_expression_step()?;
     // Keep recursive pure calls outside the larger constructor/match evaluator's
     // stack frame. The same expression step and path rules apply to both routes.
-    if let SpecAlgebraicExpressionNode::PureFunctionApplication { name, arguments } =
-        &expression.node
-    {
+    if let SpecAlgebraicExpressionNode::PureFunctionApplication { call } = &expression.node {
         evaluate_spec_algebraic_call_in(
             scope,
             &expression.algebraic_type,
-            name,
-            arguments,
+            call,
             assumptions,
             budget,
         )
@@ -3781,13 +3270,16 @@ fn evaluate_spec_algebraic_at_state_with_bindings_in(
 fn evaluate_spec_algebraic_call_in(
     scope: SpecScope<'_>,
     algebraic_type: &AlgebraicType,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
+    call: &crate::kernel::SpecPureCall,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecAlgebraicPath>> {
+    let name = call.name();
+    if !matches!(call.function().result(), KernelType::Algebraic(ty) if ty == algebraic_type) {
+        return Err(ExecutionLimit::Paths);
+    }
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -3809,6 +3301,12 @@ fn evaluate_spec_algebraic_call_in(
             let mut argument_paths = argument_paths.into_iter().peekable();
             let mut prefix = Some(values);
             while let Some(argument_path) = argument_paths.next() {
+                if !argument_path
+                    .value
+                    .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations_under(
                         &facts,
@@ -4013,9 +3511,12 @@ fn evaluate_spec_algebraic_non_call_in(
             false,
         ),
         SpecAlgebraicExpressionNode::Match { scrutinee, arms } => {
-            if !spec_algebraic_result_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
-                return Err(ExecutionLimit::Paths);
-            }
+            let selected = select_algebraic_match_arms(
+                &scrutinee.algebraic_type,
+                &expression.algebraic_type,
+                arms,
+            )
+            .ok_or(ExecutionLimit::Paths)?;
             let mut result = Vec::new();
             let mut pure_match = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
@@ -4040,17 +3541,8 @@ fn evaluate_spec_algebraic_non_call_in(
                     let facts = scrutinee_path.facts.clone();
                     let obligations = scrutinee_path.obligations.clone();
                     let binder_level = budget.match_binder_level();
-                    for arm in arms {
+                    for &(arm, schema) in &selected {
                         budget.restore_match_binder_level(binder_level);
-                        let Some(schema) = scrutinee_path
-                            .value
-                            .algebraic_type()
-                            .variants
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
-                        else {
-                            return Err(ExecutionLimit::Paths);
-                        };
                         let bindings = symbolic_algebraic_match_binders_in(
                             scrutinee_path.value.algebraic_type(),
                             schema,
@@ -4105,12 +3597,11 @@ fn evaluate_spec_algebraic_non_call_in(
                     budget.restore_match_binder_level(binder_level);
                     result.push(SpecAlgebraicPath {
                         value: AlgebraicResult::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Algebraic(expression.algebraic_type.clone()),
+                            KernelMatch::from_selected_arms(
                                 scrutinee_path.value.into_kernel(),
                                 lowered_arms,
                             )
-                            .expect("algebraic match producer")
+                            .map_err(|_| ExecutionLimit::Paths)?
                             .into_term(),
                         ),
                         facts,
@@ -4180,80 +3671,78 @@ fn evaluate_spec_algebraic_non_call_in(
             Ok(result)
         }
         SpecAlgebraicExpressionNode::Constructor { variant, fields } => {
-            let Some(schema) = expression
-                .algebraic_type
-                .variants
-                .iter()
-                .find(|schema| schema.name == *variant)
-            else {
-                return Err(ExecutionLimit::Paths);
-            };
-            if schema.fields.len() != fields.len() {
-                return Err(ExecutionLimit::Paths);
-            }
-            let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-            for (field, expected) in fields.iter().zip(&schema.fields) {
+            let constructor = crate::kernel::KernelConstructor::select(
+                &expression.algebraic_type,
+                variant,
+                fields.len(),
+            )
+            .ok_or(ExecutionLimit::Paths)?;
+            let mut paths = vec![(constructor, ExecutionFacts::new(), Vec::new())];
+            for field in fields {
                 let mut next = Vec::new();
                 for (values, facts, obligations) in paths {
                     let path_assumptions =
                         assumptions_with_path_context(assumptions, &facts, &obligations);
-                    for mut field_path in evaluate_spec_algebraic_value_at_state_in(
+                    let mut choices = evaluate_spec_algebraic_value_at_state_in(
                         scope,
                         field,
                         &path_assumptions,
                         budget,
-                    )? {
-                        if !field_path.value.has_type(expected) {
-                            // The same original-class check governs model
-                            // fields and calls. It also handles known null
-                            // aliases and a declared object's block class.
-                            let (AlgebraicValueType::ObjectPointer(ty, class), Some(mut value)) =
-                                (expected, field_path.value.program_compat())
-                            else {
-                                continue;
-                            };
-                            if value.program_type() != *ty {
-                                continue;
-                            }
-                            let context = assumptions_with_path_context(
-                                &path_assumptions,
-                                &field_path.facts,
-                                &field_path.obligations,
-                            );
-                            if !refine_object_pointer_argument(
-                                &mut value,
-                                class,
-                                scope.state.memory(),
-                                &context,
-                            ) {
-                                if !matches!(&value, ProgramValue::Pointer(pointer)
-                                    if pointer.object_type_evidence().is_none())
-                                {
-                                    budget.record_dropped_object_pointer_class(class);
-                                    continue;
+                    )?
+                    .into_iter()
+                    .peekable();
+                    let mut prefix = Some(values);
+                    while let Some(mut field_path) = choices.next() {
+                        let mut next_values = if choices.peek().is_none() {
+                            prefix
+                                .take()
+                                .expect("last constructor path owns its prefix")
+                        } else {
+                            prefix.as_ref().unwrap().clone()
+                        };
+                        let attached = next_values.push(
+                            field_path.value.into_kernel(),
+                            |original, class, refined| {
+                                if budget.recover_resource_call_types {
+                                    field_path.facts.push(ExecutionPureFact::certified(
+                                        crate::kernel::object_types::checked_call_type_fact(
+                                            &ProgramValue::Pointer(refined.clone()),
+                                            class,
+                                        ),
+                                    ));
+                                    return Some(());
                                 }
-                                // Require the input's domain before attaching
-                                // the checked type to the constructor field.
-                                if !budget.recover_resource_call_types {
+                                let context = assumptions_with_path_context(
+                                    &path_assumptions,
+                                    &field_path.facts,
+                                    &field_path.obligations,
+                                );
+                                if !object_class_at_point(
+                                    original,
+                                    class,
+                                    scope.state.memory(),
+                                    &context,
+                                    proves_null_argument,
+                                ) {
                                     let domain =
                                         crate::kernel::object_types::checked_call_type_fact(
-                                            &value, class,
+                                            &ProgramValue::Pointer(original.clone()),
+                                            class,
                                         );
                                     field_path
                                         .obligations
                                         .push(ProofObligation::evaluation_domain(domain));
                                 }
-                                value =
-                                    value.clone().with_pointer_object_class(Some(class.clone()));
+                                Some(())
+                            },
+                        );
+                        if attached.is_none() {
+                            if let Some(AlgebraicValueType::ObjectPointer(_, class)) =
+                                next_values.next_field()
+                            {
+                                budget.record_dropped_object_pointer_class(class);
                             }
-                            if budget.recover_resource_call_types {
-                                field_path.facts.push(ExecutionPureFact::certified(
-                                    crate::kernel::object_types::checked_call_type_fact(
-                                        &value, class,
-                                    ),
-                                ));
-                            }
-                            field_path.value = field_path.value.with_checked_program(value);
+                            continue;
                         }
                         let Some((merged_facts, merged_obligations)) =
                             merge_execution_pure_facts_and_obligations_under(
@@ -4267,12 +3756,6 @@ fn evaluate_spec_algebraic_non_call_in(
                         else {
                             continue;
                         };
-                        let mut next_values = values.clone();
-                        // A field's type is a pointer type with no qualifier,
-                        // so the stored pointer carries none: a `const`
-                        // parameter and a plain one build the same value,
-                        // whichever route evaluated the field.
-                        next_values.push(field_path.value);
                         next.push((next_values, merged_facts, merged_obligations));
                     }
                 }
@@ -4280,33 +3763,22 @@ fn evaluate_spec_algebraic_non_call_in(
             }
             let paths = paths
                 .into_iter()
-                .map(|(fields, facts, obligations)| SpecAlgebraicPath {
-                    value: if budget.machine_result_production_disabled {
-                        AlgebraicResult::from(AlgebraicTerm {
-                            algebraic_type: expression.algebraic_type.clone(),
-                            node: AlgebraicTermNode::Constructor {
-                                variant: variant.clone(),
-                                fields: fields
-                                    .into_iter()
-                                    .map(AlgebraicFieldResult::into_native)
-                                    .collect(),
-                            },
-                        })
-                    } else {
-                        AlgebraicResult::Shared(
-                            crate::kernel::KernelConstructor {
-                                algebraic_type: expression.algebraic_type.clone(),
-                                variant: variant.clone(),
-                                fields: fields
-                                    .into_iter()
-                                    .map(AlgebraicFieldResult::into_kernel)
-                                    .collect(),
-                            }
-                            .into_term(),
-                        )
-                    },
-                    facts,
-                    obligations,
+                .map(|(builder, facts, obligations)| {
+                    let root = builder
+                        .finish()
+                        .expect("one operand per constructor field")
+                        .into_term();
+                    // The origin still selects the existing equality policy.
+                    // Each field already retained its own exact producer.
+                    SpecAlgebraicPath {
+                        value: if budget.machine_result_production_disabled {
+                            AlgebraicResult::Imported(root)
+                        } else {
+                            AlgebraicResult::Shared(root)
+                        },
+                        facts,
+                        obligations,
+                    }
                 })
                 .collect::<Vec<_>>();
             budget.check_path_width(paths.len())?;
@@ -4367,23 +3839,16 @@ fn symbolic_algebraic_fields(
         .map(|(index, value_type)| {
             let variable = allocate()?;
             match value_type {
-                AlgebraicValueType::Program(program_type)
-                | AlgebraicValueType::ObjectPointer(program_type, _) => {
-                    Ok(AlgebraicValue::Program(
-                        algebraic_type
-                            .symbolic_program_field_value(
-                                &variant.name,
-                                index,
-                                *program_type,
-                                variable,
-                            )
-                            .with_pointer_object_class(value_type.object_class()),
-                    ))
+                AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                    algebraic_type
+                        .symbolic_program_field_value(variant, index, variable)
+                        .map(AlgebraicValue::Program)
+                        .ok_or(ExecutionLimit::Paths)
                 }
                 AlgebraicValueType::Integer => {
                     Ok(AlgebraicValue::Integer(IntegerTerm::var(variable)))
                 }
-                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
                     algebraic_type
                         .resolve_nested_type(value_type)
                         .map(|nested_type| {
@@ -4413,7 +3878,7 @@ pub(in crate::kernel) fn one_variant_field_match(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<SpecValue>> {
-    let [variant] = term.algebraic_type.variants.as_ref() else {
+    let [variant] = term.algebraic_type.variants() else {
         return Ok(None);
     };
     if index >= variant.fields.len() {
@@ -4500,24 +3965,20 @@ fn evaluate_spec_algebraic_value_at_state_in(
     }
 }
 
-fn spec_algebraic_result_match_arms_are_well_formed(
-    algebraic_type: &AlgebraicType,
-    arms: &[SpecAlgebraicResultMatchArm],
-) -> bool {
-    !algebraic_type.rigid
-        && arms.len() == algebraic_type.variants.len()
-        && algebraic_type.variants.iter().all(|variant| {
-            arms.iter()
-                .filter(|arm| arm.variant == variant.name)
-                .count()
-                == 1
-                && arms
-                    .iter()
-                    .find(|arm| arm.variant == variant.name)
-                    .is_some_and(|arm| {
-                        arm.binding_types == variant.fields && arm.bindings_are_well_formed()
-                    })
-        })
+fn select_algebraic_match_arms<'d, 'a>(
+    algebraic_type: &'d AlgebraicType,
+    result: &AlgebraicType,
+    arms: &'a [SpecAlgebraicResultMatchArm],
+) -> Option<Vec<(&'a SpecAlgebraicResultMatchArm, &'d AlgebraicVariantType)>> {
+    algebraic_type.match_variants(
+        arms,
+        |arm| &arm.variant,
+        |arm, variant| {
+            arm.body.algebraic_type == *result
+                && arm.binding_types == variant.fields
+                && arm.bindings_are_well_formed()
+        },
+    )
 }
 
 /// Store evaluated operands and newly produced arm witnesses in their common form.
@@ -4589,26 +4050,16 @@ fn guard_match_arm_proposition(
         let sort = match binding {
             AlgebraicValue::Integer(_) => Sort::Integer,
             AlgebraicValue::Algebraic(value) => Sort::Algebraic(value.algebraic_type.clone()),
+            AlgebraicValue::Program(ProgramValue::Parameter(value)) => {
+                Sort::Algebraic(value.algebraic_type.clone())
+            }
             AlgebraicValue::Program(value) => {
                 let ty = value.program_type();
-                if let Some(integer) = MachineIntegerType::from_program_type(ty) {
-                    Sort::machine_integer(integer)
-                } else if ty == ProgramType::Bool {
-                    Sort::Condition
-                } else if let ProgramValue::Parameter(value) = value {
-                    Sort::Algebraic(value.algebraic_type.clone())
-                } else if ty.is_thin_pointer() {
-                    match arm.binding_types[index].object_class() {
-                        Some(class) => Sort::ProgramObjectPointer(ty, class),
-                        None => Sort::ProgramPointer(ty),
-                    }
-                } else if ty.is_slice_pointer() {
-                    // A slice binder closes with its count
-                    // (`design/rust-slice-values.md`, step 2b-iii-b-i).
-                    Sort::ProgramPointer(ty)
-                } else {
-                    return Err(ExecutionLimit::Paths);
+                match arm.binding_types[index].object_class() {
+                    Some(class) => Sort::for_pointer(ty, Some(class)),
+                    None => Sort::for_program_value(ty),
                 }
+                .ok_or(ExecutionLimit::Paths)?
             }
         };
         let closed = crate::kernel::quantifiers::close_forall(
@@ -4649,25 +4100,20 @@ fn spec_scalar_match_is_pure_int32(
         && super::functions::spec_algebraic_expression_is_obligation_free(scrutinee)
 }
 
-fn spec_scalar_match_arms_are_well_formed(
-    algebraic_type: &AlgebraicType,
-    arms: &[SpecAlgebraicMatchArm],
-) -> bool {
-    !algebraic_type.rigid
-        && arms.len() == algebraic_type.variants.len()
-        && algebraic_type.variants.iter().all(|variant| {
-            arms.iter()
-                .filter(|arm| arm.variant == variant.name)
-                .count()
-                == 1
-                && arms
-                    .iter()
-                    .find(|arm| arm.variant == variant.name)
-                    .is_some_and(|arm| {
-                        arm.bindings.len() == variant.fields.len()
-                            && arm.binding_types == variant.fields
-                    })
-        })
+fn select_scalar_match_arms<'d, 'a>(
+    algebraic_type: &'d AlgebraicType,
+    arms: &'a [SpecAlgebraicMatchArm],
+) -> Option<Vec<(&'a SpecAlgebraicMatchArm, &'d AlgebraicVariantType)>> {
+    algebraic_type.match_variants(
+        arms,
+        |arm| &arm.variant,
+        |arm, variant| {
+            let mut names = BTreeSet::new();
+            arm.bindings.len() == variant.fields.len()
+                && arm.binding_types == variant.fields
+                && arm.bindings.iter().all(|name| names.insert(name))
+        },
+    )
 }
 
 fn algebraic_case_paths_in(
@@ -4706,8 +4152,8 @@ fn algebraic_case_paths_in(
         }]);
     }
     let ty = value.algebraic_type();
-    let mut paths = Vec::with_capacity(ty.variants.len());
-    for variant in ty.variants.iter() {
+    let mut paths = Vec::with_capacity(ty.variants().len());
+    for variant in ty.variants().iter() {
         let fields = symbolic_algebraic_case_witnesses_in(ty, variant, budget)?;
         let equation = algebraic_arm_equation(value, &variant.name, &fields);
         paths.push(SpecAlgebraicCasePath {
@@ -4752,10 +4198,10 @@ fn lower_spec_sequence_membership_at_state_in(
             budget,
             retain && retained_sequence_element_type(element_path.value.program_type()),
         )? {
-            if sequence_path
+            if !sequence_path
                 .value
-                .element_type
-                .is_some_and(|element_type| element_type != element_path.value.program_type())
+                .ty()
+                .accepts(element_path.value.program_type())
             {
                 continue;
             }
@@ -4822,7 +4268,14 @@ fn sequence_member_wide_pointer_equality(
             .node()
             .program_type
             .pointer_types_compatible(right.node().program_type)
-        || (left.element_count_operand().is_none() && right.element_count_operand().is_none())
+        || (left
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .is_none()
+            && right
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .is_none())
     {
         return None;
     }
@@ -4861,10 +4314,7 @@ fn sequence_member_comparisons<'a>(
                 };
                 KernelTermImport::for_exact_field_inputs().algebraic(term)
             };
-            if left.ty() != right.ty() {
-                return None;
-            }
-            let equality = KernelTerm::algebraic_equal_raw([left, right]);
+            let equality = KernelTerm::try_algebraic_equal([left, right]).ok()?;
             return Some(Proposition::condition_is(
                 StoredConditionTerm::from_root(equality)?,
                 true,
@@ -4892,7 +4342,7 @@ fn sequence_membership_disjunction(
         })
 }
 
-pub(crate) fn sequence_membership_view(proposition: &Proposition) -> Option<Proposition> {
+pub fn sequence_membership_view(proposition: &Proposition) -> Option<Proposition> {
     let Proposition::SequenceMembership { element, sequence } = proposition else {
         return None;
     };
@@ -4935,7 +4385,7 @@ impl<'a> SequenceElements<'a> {
                 }
                 self.current = None;
             }
-            let node = self.pending.pop()?.node.as_ref();
+            let node = self.pending.pop()?.node().as_ref();
             crate::instrumentation::record_deterministic_work(1);
             match node {
                 SequenceTermNode::Literal(values) => self.current = Some((values, 0..values.len())),
@@ -4974,10 +4424,7 @@ fn lower_spec_sequence_comparison_at_state_in(
         for right_path in
             evaluate_spec_sequence_at_state_in(scope, right, &right_assumptions, budget, retain)?
         {
-            if !sequence_element_types_compatible(
-                left_path.value.element_type,
-                right_path.value.element_type,
-            ) {
+            if left_path.value.ty().common(right_path.value.ty()).is_none() {
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4999,21 +4446,7 @@ fn lower_spec_sequence_comparison_at_state_in(
             } else {
                 finite_sequence_equality(&left_path.value, &right_path.value)
             };
-            paths.push(SpecPropositionPath {
-                conjuncts: None,
-                introductions: if equal {
-                    Vec::new()
-                } else {
-                    vec![LoweringIntroduction::ComparisonNegation]
-                },
-                proposition: if equal {
-                    equality
-                } else {
-                    Proposition::Not(Box::new(equality))
-                },
-                facts,
-                obligations,
-            });
+            paths.push(comparison_path(equality, equal, facts, obligations));
         }
     }
     Ok(paths)
@@ -5024,9 +4457,10 @@ pub(crate) fn retained_sequence_element_type(ty: ProgramType) -> bool {
 }
 
 fn retained_sequence_types(left: &SequenceTerm, right: &SequenceTerm) -> bool {
-    [left, right]
-        .iter()
-        .all(|term| term.element_type.is_none_or(retained_sequence_element_type))
+    [left, right].iter().all(|term| {
+        term.element_type()
+            .is_none_or(retained_sequence_element_type)
+    })
 }
 
 /// Scalar consequences of one explicitly selected finite sequence equation.
@@ -5041,7 +4475,7 @@ pub(crate) fn retained_sequence_equalities(proposition: &Proposition) -> Option<
     finite_sequence_equalities(left, right)
 }
 
-pub(crate) fn retained_sequence_equality_view(proposition: &Proposition) -> Option<Proposition> {
+pub fn retained_sequence_equality_view(proposition: &Proposition) -> Option<Proposition> {
     retained_sequence_equalities(proposition).map(balance_sequence_equalities)
 }
 
@@ -5122,7 +4556,7 @@ fn sequence_machine_equality(
     if format != other_format {
         return None;
     }
-    let condition = if format.format().bits() == 128 {
+    let condition = if format.bits() == 128 {
         // Wide equality uses the bounded mathematical Integer observation.
         crate::kernel::IntegerComparisonOperator::Equal
             .condition(left.observe(format)?, right.observe(format)?)
@@ -5157,7 +4591,7 @@ fn integer_sequence_slot_equality(
     // The refinement rule admits a plain integer in its left slot. Once
     // admitted, program comparison projects the numeric value on the right.
     let left = left.machine_operand(left_index)?;
-    if left.0.format().bits() > 64 {
+    if left.0.bits() > 64 {
         return None;
     }
     if let Some(right) = right.machine_operand(right_index) {
@@ -5232,20 +4666,11 @@ fn evaluate_spec_sequence_at_state_in(
             Ok(paths
                 .into_iter()
                 .filter_map(|(values, facts, obligations)| {
-                    let element_type = values.first().map(ExecutionValue::program_type);
-                    values
-                        .iter()
-                        .all(|value| Some(value.program_type()) == element_type)
-                        .then(|| SpecSequencePath {
-                            value: SequenceTerm {
-                                element_type,
-                                node: std::sync::Arc::new(SequenceTermNode::Literal(
-                                    SequenceValues::from_values(values),
-                                )),
-                            },
-                            facts,
-                            obligations,
-                        })
+                    Some(SpecSequencePath {
+                        value: SequenceTerm::literal(values)?,
+                        facts,
+                        obligations,
+                    })
                 })
                 .collect())
         }
@@ -5266,12 +4691,15 @@ fn evaluate_spec_sequence_at_state_in(
                     budget,
                     retain_concat,
                 )? {
-                    if !sequence_element_types_compatible(
-                        left_path.value.element_type,
-                        right_path.value.element_type,
-                    ) {
+                    let retain = retain_concat
+                        && retained_sequence_types(&left_path.value, &right_path.value);
+                    let Some(value) = SequenceTerm::concatenate(
+                        left_path.value.clone(),
+                        right_path.value,
+                        retain,
+                    ) else {
                         continue;
-                    }
+                    };
                     let Some((facts, obligations)) =
                         merge_execution_pure_facts_and_obligations_under(
                             &left_path.facts,
@@ -5285,13 +4713,7 @@ fn evaluate_spec_sequence_at_state_in(
                         continue;
                     };
                     paths.push(SpecSequencePath {
-                        value: if retain_concat
-                            && retained_sequence_types(&left_path.value, &right_path.value)
-                        {
-                            sequence_concat_node(left_path.value.clone(), right_path.value)
-                        } else {
-                            concatenate_sequence_terms(left_path.value.clone(), right_path.value)
-                        },
+                        value,
                         facts,
                         obligations,
                     });
@@ -5299,30 +4721,6 @@ fn evaluate_spec_sequence_at_state_in(
             }
             Ok(paths)
         }
-    }
-}
-
-fn sequence_element_types_compatible(
-    left: Option<ProgramType>,
-    right: Option<ProgramType>,
-) -> bool {
-    left.is_none() || right.is_none() || left == right
-}
-
-fn concatenate_sequence_terms(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-    if matches!(left.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty()) {
-        return right;
-    }
-    if matches!(right.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty()) {
-        return left;
-    }
-    sequence_concat_node(left, right)
-}
-
-fn sequence_concat_node(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-    SequenceTerm {
-        element_type: left.element_type.or(right.element_type),
-        node: std::sync::Arc::new(SequenceTermNode::Concat(left, right)),
     }
 }
 
@@ -5362,7 +4760,7 @@ fn literal_float_predicate_operand(
         operand.literal_bits()?;
         Some((
             operand.format(),
-            KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone())),
+            KernelTermImport::default().program_value(value),
         ))
     }
 
@@ -5889,18 +5287,14 @@ fn lower_spec_memory_loadable_at_state_in(
             MemoryRange::from_retained_address_bounds(base.clone(), start, end, element_width)?;
         let mut obligations = path.obligations;
         if range.kind() == RangeIndexKind::UInt64 {
-            let canonical_bound = |bound: &StoredMachineTerm| match bound.operand_view() {
-                MachineOperandView::Shared(_) => bound.clone(),
-                MachineOperandView::Old(word) => StoredMachineTerm::new(
-                    MachineIntegerType::UInt64,
-                    crate::kernel::eval::canonical_term(word),
-                ),
-            };
+            // Both bounds are stored roots (`from_retained_address_bounds`
+            // stores each through `StoredMachineTerm::from_value`), which the
+            // range keeps as written.
             let (start, end) = range.retained_bounds();
             let range = MemoryRange::from_bound_operands(
                 base.with_offset(crate::kernel::eval::canonical_offset_term(&base.offset)),
-                canonical_bound(start),
-                canonical_bound(end),
+                start.clone(),
+                end.clone(),
                 element_width,
                 RangeIndexKind::UInt64,
             );
@@ -5921,21 +5315,19 @@ fn lower_spec_memory_loadable_at_state_in(
         let base = if start.operand_view().written_input_view().written_word32() == Some(0) {
             base
         } else {
-            let mut discarded_facts = ExecutionFacts::new();
-            let start_offset = crate::kernel::canonicalized_offset_index_term(
-                start.old_form().clone(),
-                &mut discarded_facts,
-            );
             base.with_offset(canonical_offset_sum(
                 base.offset.clone(),
-                canonical_scaled_offset(start_offset, i64::from(element_width)),
+                crate::kernel::eval::canonical_int32_offset(
+                    start.operand_view(),
+                    i64::from(element_width),
+                ),
             ))
         };
         if enforce_range_guards {
-            let (range_start, range_end) = (start.old_form().clone(), end.old_form().clone());
-            match crate::kernel::memory_range_byte_count_span(
-                range_start.clone(),
-                range_end.clone(),
+            let endpoints = [start.operand_view(), end.operand_view()];
+            match crate::kernel::memory_range_byte_count_span_views(
+                endpoints[0],
+                endpoints[1],
                 element_width,
             ) {
                 crate::kernel::MemoryRangeSpan::ConstantValid => {}
@@ -5958,21 +5350,15 @@ fn lower_spec_memory_loadable_at_state_in(
                     // the signed count bound, which is the spelling a
                     // proof can write and a refusal can print.
                     let guards = if element_width > 1 {
-                        crate::kernel::memory_range_span_guards(
-                            &MemoryRange::new_with_element_width(
-                                base.clone(),
-                                range_start.clone(),
-                                range_end.clone(),
-                                element_width,
-                            ),
-                        )
+                        crate::kernel::memory_range_span_guards(&range)
                     } else {
                         guards
                     };
                     let ordered = Proposition::condition_is(
-                        StoredConditionTerm::signed_less_equal(
-                            range_start.clone(),
-                            range_end.clone(),
+                        StoredConditionTerm::word32_compare_views(
+                            MachineIntegerType::Int32,
+                            CompareRelation::LessEqual,
+                            endpoints,
                         ),
                         true,
                     );
@@ -6007,13 +5393,16 @@ fn lower_spec_memory_loadable_at_state_in(
 
 fn evaluate_spec_integer_pure_function_application_paths_in(
     scope: SpecScope<'_>,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
+    call: &crate::kernel::SpecPureCall,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    let name = call.name();
+    if call.function().result() != &KernelType::Integer {
+        return Err(ExecutionLimit::Paths);
+    }
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -6050,7 +5439,13 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                 .collect::<Vec<_>>();
             let single_path = argument_paths.len() == 1;
             let mut prefix = Some(values);
-            for (index, argument_path) in argument_paths.into_iter().enumerate() {
+            for (path_index, argument_path) in argument_paths.into_iter().enumerate() {
+                if !argument_path
+                    .value
+                    .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 if let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations(
                         &facts,
@@ -6060,7 +5455,7 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                         assumptions,
                     )
                 {
-                    let mut merged_values = if single_path && index == 0 {
+                    let mut merged_values = if single_path && path_index == 0 {
                         prefix.take().expect("single argument path owns its prefix")
                     } else {
                         prefix
@@ -6090,17 +5485,7 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
         .collect())
 }
 
-/// An element index scaled to bytes, folded when the index is a constant.
-fn canonical_scaled_offset(value: OldMachineTerm, byte_width: i64) -> AddressOffset {
-    match value {
-        literal_word if let Some(value) = literal_word.written_word32_bits() => {
-            AddressOffset::constant((constant_u32(value) as i32 as i64) * byte_width)
-        }
-        value => AddressOffset::scaled_int32_node(value, byte_width),
-    }
-}
-
-/// `left + right` on offsets with constants folded and zero addends dropped.
+/// Fold constant byte offsets and preserve a nonconstant offset added to zero.
 fn canonical_offset_sum(left: AddressOffset, right: AddressOffset) -> AddressOffset {
     if let (OffsetView::Constant(left), OffsetView::Constant(right)) = (left.view(), right.view()) {
         return AddressOffset::constant(left + right);
@@ -6247,12 +5632,7 @@ fn evaluate_spec_comparison_operand_in(
             && matches!(operand, SpecExpression::AlgebraicMatch { scrutinee, arms }
                 if matches!(scrutinee.node, SpecAlgebraicExpressionNode::Constructor { .. })
                     && spec_scalar_match_is_pure_int32(scrutinee, arms)));
-    let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
-        scope,
-        operand,
-        assumptions,
-        budget,
-    );
+    let paths = evaluate_spec_result_in(scope, operand, assumptions, budget, true);
     budget.retain_known_matches = previous;
     paths
 }
@@ -6348,7 +5728,13 @@ fn lower_spec_comparison_proposition_at_state_in(
                 merge_failure_count = merge_failure_count.saturating_add(1);
                 continue;
             };
-            let proposition = if ieee_equality {
+            let proposition = if left_path.value.pointer_arms().is_some()
+                || right_path.value.pointer_arms().is_some()
+            {
+                left_path
+                    .value
+                    .compare_pointer_choices(operator, &right_path.value)?
+            } else if ieee_equality {
                 left_path.value.ieee_float_equality(&right_path.value)
             } else {
                 left_path.value.comparison_in(
@@ -6750,6 +6136,19 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    evaluate_spec_result_in(scope, expression, assumptions, budget, false)
+}
+
+// Equality can observe a symbolic pointer without needing a single address.
+// Propagate this permission through result positions (including the lexical
+// bindings introduced by reveal), never into loads or intermediate values.
+fn evaluate_spec_result_in(
+    scope: SpecScope<'_>,
+    expression: &SpecExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
+) -> ExecutionResult<Vec<SpecExpressionPath>> {
     // Attempt one complete arithmetic tree. If it contains a deferred operand,
     // do not repeatedly prepare its growing prefixes during legacy evaluation.
     let candidate = !budget.machine_preparation_disabled
@@ -6775,7 +6174,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_in(
         }
         budget.machine_preparation_disabled = true;
     }
-    let paths = evaluate_spec_expression_dispatch(scope, expression, assumptions, budget);
+    let paths = evaluate_spec_expression_dispatch(
+        scope,
+        expression,
+        assumptions,
+        budget,
+        comparison_operand,
+    );
     if candidate {
         budget.machine_preparation_disabled = false;
     }
@@ -6787,6 +6192,7 @@ fn evaluate_spec_expression_dispatch(
     expression: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let mut steps = Vec::new();
     let mut current = expression;
@@ -6801,7 +6207,7 @@ fn evaluate_spec_expression_dispatch(
             SpecExpression::Cast(operand, target)
                 if !budget.pointer_cast_operand
                     && matches!(
-                        target,
+                        *target,
                         ProgramType::Int32
                             | ProgramType::UInt32
                             | ProgramType::Int64
@@ -6850,6 +6256,7 @@ fn evaluate_spec_expression_dispatch(
         expression,
         assumptions,
         budget,
+        comparison_operand,
     );
     budget.pointer_cast_operand = saved;
     let paths = paths?;
@@ -7048,6 +6455,17 @@ fn aggregate_projection_pointer(
                 layout.address_type(),
             )))
         }
+        // Inline arrays decay to a pointer to their first element. Rebase
+        // that direct projection without dropping its element type. The
+        // recursive check still rejects a loaded or aliased pointer.
+        SpecExpression::PointerCoercion(pointer, ty) if ty.is_object_pointer() => {
+            Some(SpecExpression::PointerCoercion(
+                Box::new(aggregate_projection_pointer(
+                    pointer, parameter, slot, layout,
+                )?),
+                *ty,
+            ))
+        }
         SpecExpression::Subobject { pointer, width } => Some(SpecExpression::Subobject {
             pointer: Box::new(aggregate_projection_pointer(
                 pointer, parameter, slot, layout,
@@ -7077,13 +6495,7 @@ fn combine_resource_count(
     operands: [MachineOperandView<'_>; 2],
 ) -> KernelTerm {
     let format = MachineIntegerType::Int32;
-    let children = operands.map(|operand| match operand {
-        MachineOperandView::Shared(root) => root.clone(),
-        MachineOperandView::Old(word) => {
-            let word = OldMachineTerm::operand32(format, word.clone());
-            KernelTerm::retained_native_machine_operand(format, &word)
-        }
-    });
+    let children = operands.map(|operand| shared_machine::retained_operand(format, operand));
     let written = KernelTerm::machine_binary_shared(format, operator, children.clone());
     crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(&written, &children)
         .expect("signed count addition or subtraction")
@@ -7299,8 +6711,11 @@ fn evaluate_resource_count_paths(
                     if let Some((true, quantity)) = &symbolic.symbolic_delta
                         && symbolic.delta > 0
                     {
-                        let numerical = OldMachineTerm::constant(symbolic.delta as u32);
-                        let [left, right] = [quantity.operand_view(), (&numerical).into()];
+                        let numerical = KernelTerm::int32_literal(symbolic.delta as u32);
+                        let [left, right] = [
+                            quantity.operand_view(),
+                            MachineOperandView::Shared(&numerical),
+                        ];
                         let overflow = StoredConditionTerm::machine_overflows_views(
                             MachineIntegerType::Int32,
                             OverflowOperation::Add,
@@ -7335,7 +6750,7 @@ fn evaluate_resource_count_paths(
                             obligations,
                         });
                     };
-                    let operands = [symbolic.entry_count.operand_view(), (&quantity).into()];
+                    let operands = [symbolic.entry_count.operand_view(), quantity.operand_view()];
                     let [entry, quantity] = operands;
                     let operator = match produce {
                         true => {
@@ -7410,16 +6825,16 @@ fn evaluate_resource_count_paths(
                 if let Some((base, quantity)) = creation.observed_symbolic_batch(&anchor.base, name)
                 {
                     facts.push(ExecutionPureFact::certified(
-                        Proposition::signed_arithmetic_domain(
+                        Proposition::signed_arithmetic_domain_views(
                             MachineIntegerType::Int32,
                             MachineBinaryOp::Add,
-                            &OldMachineTerm::constant(base),
-                            quantity.old_form(),
+                            MachineOperandView::Shared(&KernelTerm::int32_literal(base)),
+                            quantity.operand_view(),
                         ),
                     ));
                 }
                 Ok(SpecExpressionPath {
-                    value: crate::kernel::int32(count).into(),
+                    value: count.into_value(),
                     facts,
                     obligations,
                 })
@@ -7433,10 +6848,62 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
     expression: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let state = scope.state;
     let loop_entry_state = scope.loop_entry_state;
     budget.consume_expression_step()?;
+    type BinaryOp = fn(
+        ProgramValue,
+        ProgramValue,
+        ExecutionFacts,
+        Vec<ProofObligation>,
+        &PureFactContext,
+    ) -> Vec<ExpressionPath>;
+    let arithmetic = |left: &SpecExpression,
+                      right: &SpecExpression,
+                      op,
+                      apply: BinaryOp,
+                      budget: &mut SpecEvaluation<'_>| {
+        let division = match op {
+            MachineBinaryOp::Divide | MachineBinaryOp::Remainder => SpecDivision::of(budget),
+            _ => SpecDivision::Total,
+        };
+        evaluate_spec_scalar_binary_paths_in(
+            expression,
+            scope,
+            left,
+            right,
+            assumptions,
+            budget,
+            |left, right, facts, obligations| {
+                apply_spec_arithmetic_with(
+                    op,
+                    division,
+                    left,
+                    right,
+                    facts,
+                    obligations,
+                    assumptions,
+                    apply,
+                )
+            },
+        )
+    };
+    let bitwise =
+        |left: &SpecExpression, right: &SpecExpression, op, budget: &mut SpecEvaluation<'_>| {
+            evaluate_spec_scalar_binary_paths_in(
+                expression,
+                scope,
+                left,
+                right,
+                assumptions,
+                budget,
+                |left, right, facts, obligations| {
+                    apply_program_bitwise_binary(left, right, facts, obligations, assumptions, op)
+                },
+            )
+        };
     let paths = match expression {
         SpecExpression::Requires { requirement, value } => evaluate_spec_requires_paths_in(
             SpecScope { state, ..scope },
@@ -7444,6 +6911,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             value,
             assumptions,
             budget,
+            comparison_operand,
         )?,
         SpecExpression::AggregateFieldValue {
             parameter,
@@ -7508,7 +6976,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 let mut obligations = path.obligations;
                 let operand = path.value.into_kernel();
                 if let KernelTermNode::IntegerLiteral(literal) = operand.node() {
-                    MachineIntegerConstant::from_integer(destination.format(), literal)
+                    MachineIntegerConstant::from_integer(*destination, literal)
                         .ok_or(ExecutionLimit::Paths)?;
                 } else {
                     let source = SharedIntegerTerm::from_root(
@@ -7621,9 +7089,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             obligations: Vec::new(),
         }],
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
-            if !spec_scalar_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
-                return Err(ExecutionLimit::Paths);
-            }
+            let selected = select_scalar_match_arms(&scrutinee.algebraic_type, arms)
+                .ok_or(ExecutionLimit::Paths)?;
             let mut paths = Vec::new();
             let mut pure_int32 = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
@@ -7645,17 +7112,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     let facts = scrutinee_path.facts.clone();
                     let mut obligations = scrutinee_path.obligations.clone();
                     let binder_level = budget.match_binder_level();
-                    for arm in arms {
+                    for &(arm, schema) in &selected {
                         budget.restore_match_binder_level(binder_level);
-                        let Some(schema) = scrutinee_path
-                            .value
-                            .algebraic_type()
-                            .variants
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
-                        else {
-                            return Err(ExecutionLimit::Paths);
-                        };
                         let mut variables = Vec::with_capacity(schema.fields.len());
                         let bindings = symbolic_algebraic_fields(
                             scrutinee_path.value.algebraic_type(),
@@ -7740,7 +7198,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             value => value,
                         };
                         let body = if let Some((format, operand)) = value.machine() {
-                            KernelTerm::retained_machine_operand(format, operand)
+                            operand.with_machine_observation_type(format)
                         } else if let Some(float) = value.float() {
                             float.retained_operand()
                         } else if body_type == ProgramType::Bool {
@@ -7767,18 +7225,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         return Err(ExecutionLimit::Paths);
                     };
                     let value = if let ProgramType::Parameter(name) = result_type
-                        && !budget.machine_result_production_disabled
+                        && budget.machine_result_production_disabled
                     {
-                        SpecValue::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Algebraic(name.algebraic_type()),
-                                scrutinee_path.value.into_kernel(),
-                                lowered_arms,
-                            )
-                            .expect("algebraic program match producer")
-                            .into_term(),
-                        )
-                    } else if let ProgramType::Parameter(name) = result_type {
                         SpecValue::from(ProgramValue::Parameter(Box::new(AlgebraicTerm {
                             algebraic_type: name.algebraic_type(),
                             node: AlgebraicTermNode::Match {
@@ -7789,13 +7237,9 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     } else {
                         let scrutinee = scrutinee_path.value.into_kernel();
                         SpecValue::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Program(result_type),
-                                scrutinee,
-                                lowered_arms,
-                            )
-                            .expect("scalar match producer")
-                            .into_term(),
+                            KernelMatch::from_selected_arms(scrutinee, lowered_arms)
+                                .map_err(|_| ExecutionLimit::Paths)?
+                                .into_term(),
                         )
                     };
                     paths.push(SpecExpressionPath {
@@ -7896,9 +7340,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
             )?
         }
-        SpecExpression::ProgramExpression(expression) => {
-            evaluate_spec_program_expression_paths_in(scope, expression, assumptions, budget)?
-        }
+        SpecExpression::ProgramExpression(expression) => evaluate_spec_program_expression_paths_in(
+            scope,
+            expression,
+            assumptions,
+            budget,
+            comparison_operand,
+        )?,
         SpecExpression::CountedResourceCount { name, arguments } => evaluate_resource_count_paths(
             SpecScope { state, ..scope },
             name,
@@ -8011,71 +7459,27 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 },
             )?
         }
-        SpecExpression::Multiply(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
+        SpecExpression::Multiply(left, right) => arithmetic(
             left,
             right,
-            assumptions,
+            MachineBinaryOp::Multiply,
+            apply_program_multiply,
             budget,
-            |left, right, facts, obligations| {
-                apply_spec_arithmetic(
-                    crate::kernel::MachineBinaryOp::Multiply,
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    apply_program_multiply,
-                )
-            },
         )?,
-        SpecExpression::Divide(left, right) => {
-            let division = SpecDivision::of(budget);
-            evaluate_spec_scalar_binary_paths_in(
-                expression,
-                SpecScope { state, ..scope },
-                left,
-                right,
-                assumptions,
-                budget,
-                |left, right, facts, obligations| {
-                    apply_spec_arithmetic_with(
-                        crate::kernel::MachineBinaryOp::Divide,
-                        division,
-                        left,
-                        right,
-                        facts,
-                        obligations,
-                        assumptions,
-                        apply_program_divide,
-                    )
-                },
-            )?
-        }
-        SpecExpression::Remainder(left, right) => {
-            let division = SpecDivision::of(budget);
-            evaluate_spec_scalar_binary_paths_in(
-                expression,
-                SpecScope { state, ..scope },
-                left,
-                right,
-                assumptions,
-                budget,
-                |left, right, facts, obligations| {
-                    apply_spec_arithmetic_with(
-                        crate::kernel::MachineBinaryOp::Remainder,
-                        division,
-                        left,
-                        right,
-                        facts,
-                        obligations,
-                        assumptions,
-                        apply_program_remainder,
-                    )
-                },
-            )?
-        }
+        SpecExpression::Divide(left, right) => arithmetic(
+            left,
+            right,
+            MachineBinaryOp::Divide,
+            apply_program_divide,
+            budget,
+        )?,
+        SpecExpression::Remainder(left, right) => arithmetic(
+            left,
+            right,
+            MachineBinaryOp::Remainder,
+            apply_program_remainder,
+            budget,
+        )?,
         SpecExpression::RustShiftLeft(left, right)
         | SpecExpression::RustShiftRight(left, right) => evaluate_spec_scalar_binary_paths_in(
             expression,
@@ -8112,98 +7516,29 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 vec![path]
             },
         )?,
-        SpecExpression::ShiftLeft(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
+        SpecExpression::ShiftLeft(left, right) => arithmetic(
             left,
             right,
-            assumptions,
+            MachineBinaryOp::ShiftLeft,
+            apply_program_shift_left,
             budget,
-            |left, right, facts, obligations| {
-                apply_spec_arithmetic(
-                    crate::kernel::MachineBinaryOp::ShiftLeft,
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    apply_program_shift_left,
-                )
-            },
         )?,
-        SpecExpression::ShiftRight(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
+        SpecExpression::ShiftRight(left, right) => arithmetic(
             left,
             right,
-            assumptions,
+            MachineBinaryOp::ShiftRight,
+            apply_program_shift_right,
             budget,
-            |left, right, facts, obligations| {
-                apply_spec_arithmetic(
-                    crate::kernel::MachineBinaryOp::ShiftRight,
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    apply_program_shift_right,
-                )
-            },
         )?,
-        SpecExpression::BitwiseAnd(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::And,
-                )
-            },
-        )?,
-        SpecExpression::BitwiseOr(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::Or,
-                )
-            },
-        )?,
-        SpecExpression::BitwiseXor(left, right) => evaluate_spec_scalar_binary_paths_in(
-            expression,
-            SpecScope { state, ..scope },
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::Xor,
-                )
-            },
-        )?,
+        SpecExpression::BitwiseAnd(left, right) => {
+            bitwise(left, right, BitwiseOperation::And, budget)?
+        }
+        SpecExpression::BitwiseOr(left, right) => {
+            bitwise(left, right, BitwiseOperation::Or, budget)?
+        }
+        SpecExpression::BitwiseXor(left, right) => {
+            bitwise(left, right, BitwiseOperation::Xor, budget)?
+        }
         SpecExpression::PointerCoercion(expression, target_type) => {
             evaluate_spec_scalar_unary_paths_in(
                 SpecScope { state, ..scope },
@@ -8454,6 +7789,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             else_branch,
             assumptions,
             budget,
+            comparison_operand,
         )?,
         SpecExpression::RangeFold {
             start,
@@ -8476,18 +7812,16 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         SpecExpression::ObjectAddress(address) => {
             object_address::evaluate(scope, address, assumptions, budget)?
         }
-        SpecExpression::Let { .. } => bindings::evaluate(scope, expression, assumptions, budget)?,
+        SpecExpression::Let { .. } => {
+            bindings::evaluate(scope, expression, assumptions, budget, comparison_operand)?
+        }
         SpecExpression::PureFunctionApplication {
-            name,
-            arguments,
-            result_type,
+            call,
             pointer_result,
             result_object_class,
         } => evaluate_spec_pure_function_application_paths_in(
             SpecScope { state, ..scope },
-            name,
-            arguments,
-            *result_type,
+            call,
             pointer_result.as_deref(),
             result_object_class.as_ref(),
             assumptions,
@@ -8495,7 +7829,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         )?,
         SpecExpression::LoopEntryState(expression) => {
             if let Some(loop_entry_state) = loop_entry_state {
-                evaluate_spec_expression_paths_with_algebraic_bindings_in(
+                evaluate_spec_result_in(
                     SpecScope {
                         state: loop_entry_state,
                         loop_entry_state: Some(loop_entry_state),
@@ -8505,6 +7839,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     expression,
                     assumptions,
                     budget,
+                    comparison_operand,
                 )?
             } else {
                 Vec::new()
@@ -8536,7 +7871,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     return None;
                 };
                 path.value = ProgramValue::Pointer(value.clone().with_bounds(Some(
-                    SubobjectBounds::new(value.address().clone(), (*width).into()),
+                    SubobjectBounds::constant(value.address().clone(), *width),
                 )))
                 .into();
                 Some(path)
@@ -8677,8 +8012,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 } else {
                     None
                 };
-                let observation = crate::kernel::eval::typed_reads::is_active()
-                    .then(|| (read_point.clone(), pointer.clone()));
                 if *exact || version.is_some() {
                     let path = match version {
                         Some(version) => crate::kernel::eval::evaluate_retained_indexed_read(
@@ -8702,13 +8035,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     } else {
                         path
                     };
-                    if let Some((point, address)) = observation
-                        && let ExpressionOutcome::Value(value) = &path.outcome
-                    {
-                        crate::kernel::eval::typed_reads::record_execution_at(
-                            &point, &address, value,
-                        );
-                    }
+
                     if value_type.is_thin_pointer() {
                         path = path.map_value(SpecValue::retain_pointer_result);
                     }
@@ -8740,12 +8067,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         assumptions,
                     )
                 };
-                if let Some((point, address)) = observation
-                    && let [read] = read_paths.as_slice()
-                    && let ExpressionOutcome::Value(value) = &read.outcome
-                {
-                    crate::kernel::eval::typed_reads::record_at(&point, &address, value);
-                }
                 paths.extend(spec_value_paths_in(read_paths, budget));
             }
             paths
@@ -8757,16 +8078,23 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
 
 fn evaluate_spec_pure_function_application_paths_in(
     scope: SpecScope<'_>,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
-    result_type: ProgramType,
+    call: &crate::kernel::SpecPureCall,
     pointer_result: Option<&PurePointerResult>,
     result_object_class: Option<&crate::kernel::effective_type::CAccessClass>,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    let name = call.name();
+    let KernelType::Program(result_type) = *call.function().result() else {
+        return Err(ExecutionLimit::Paths);
+    };
+    // Common scalar operands are typed as they enter KernelTerm::call.
+    // Native and evidence-bearing applications select the descriptor here.
+    let scalar_call = !budget.machine_result_production_disabled
+        && (result_type == ProgramType::Bool
+            || MachineIntegerType::from_program_type(result_type).is_some());
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -8779,6 +8107,13 @@ fn evaluate_spec_pure_function_application_paths_in(
             let mut argument_paths = argument_paths.into_iter().peekable();
             let mut prefix = Some(values);
             while let Some(argument_path) = argument_paths.next() {
+                if !scalar_call
+                    && !argument_path
+                        .value
+                        .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 if let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations_under(
                         &facts,
@@ -8803,15 +8138,9 @@ fn evaluate_spec_pure_function_application_paths_in(
     }
     let mut results = Vec::new();
     for (arguments, facts, obligations) in paths {
-        if !budget.machine_result_production_disabled
-            && MachineIntegerType::from_program_type(result_type).is_some()
-        {
-            let value = KernelTerm::declared_call(
-                KernelType::Program(result_type),
-                name.to_owned(),
-                SpecCallArgument::call_operands(arguments),
-                KernelType::Program(result_type),
-            );
+        if scalar_call {
+            let value =
+                KernelTerm::call(call.function(), SpecCallArgument::call_operands(arguments))?;
             results.push(SpecExpressionPath {
                 value: value.into(),
                 facts,
@@ -8819,44 +8148,31 @@ fn evaluate_spec_pure_function_application_paths_in(
             });
             continue;
         }
-        if !budget.machine_result_production_disabled
-            && let Some(format) = KernelFloatType::from_program_type(result_type)
-        {
+        if let Some(format) = MachineIntegerType::from_program_type(result_type) {
+            let value = SpecValue::Native(
+                ProgramValue::machine_call(format, name.to_owned(), call_arguments(arguments))
+                    .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?,
+            );
             results.push(SpecExpressionPath {
-                value: KernelTerm::float_call(
-                    format,
-                    name.to_owned(),
-                    arguments
-                        .into_iter()
-                        .map(SpecCallArgument::into_typed_call_operand)
-                        .collect(),
-                )
-                .into(),
+                value,
                 facts,
                 obligations,
             });
             continue;
         }
-        if result_type == ProgramType::Bool {
+        if let Some(format) = KernelFloatType::from_program_type(result_type) {
+            let root = KernelTerm::float_call(
+                format,
+                name.to_owned(),
+                arguments
+                    .into_iter()
+                    .map(SpecCallArgument::into_typed_call_operand)
+                    .collect(),
+            );
             let value = if budget.machine_result_production_disabled {
-                // Keep the native byte result while retaining the Boolean call and its written arguments.
-                let application = SharedPureApplication::intern_declared(
-                    name.to_owned(),
-                    call_arguments(arguments),
-                    crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
-                );
-                ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::from_written_call(&application),
-                ))
-                .into()
+                SpecValue::Native(format.retain(root))
             } else {
-                KernelTerm::checked_call(
-                    KernelType::Bool,
-                    name.to_owned(),
-                    SpecCallArgument::call_operands(arguments),
-                )
-                .into()
+                root.into()
             };
             results.push(SpecExpressionPath {
                 value,
@@ -8865,13 +8181,28 @@ fn evaluate_spec_pure_function_application_paths_in(
             });
             continue;
         }
+        if result_type == ProgramType::Bool {
+            let application = SharedPureApplication::intern_declared(
+                name.to_owned(),
+                call_arguments(arguments),
+                crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
+            );
+            let value =
+                ProgramValue::of_stored_bool(StoredConditionTerm::from_written_call(&application))
+                    .into();
+            results.push(SpecExpressionPath {
+                value,
+                facts,
+                obligations,
+            });
+            continue;
+        }
         if result_type.is_thin_pointer() {
-            let (all_null, object_class) =
-                pure_pointer_result_class_from(pointer_result, |index| {
-                    arguments
-                        .get(index)
-                        .and_then(SpecCallArgument::pointer_result_descriptor)
-                });
+            let (all_null, object_class) = pure_pointer_result_class(pointer_result, |index| {
+                arguments
+                    .get(index)
+                    .and_then(SpecCallArgument::pointer_result_descriptor)
+            });
             let retained = arguments
                 .iter()
                 .map(|argument| match argument {
@@ -8921,7 +8252,7 @@ fn evaluate_spec_pure_function_application_paths_in(
             // (`design/rust-slice-values.md`, step 2b-iii-b-ii): its thin part
             // is based on the application, as a pointer-valued one is, and
             // its count is the application's count, `f(x).len()`.
-            let (_, object_class) = pure_pointer_result_class_from(pointer_result, |index| {
+            let (_, object_class) = pure_pointer_result_class(pointer_result, |index| {
                 arguments
                     .get(index)
                     .and_then(SpecCallArgument::pointer_result_descriptor)
@@ -8984,17 +8315,7 @@ fn evaluate_spec_pure_function_application_paths_in(
                 },
             }))
         } else {
-            program_value_from_bitvector_term(
-                result_type,
-                OldMachineTerm::ClickFunctionApplication {
-                    name: name.to_string(),
-                    arguments: call_arguments(arguments),
-                    declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
-                        result_type,
-                    )),
-                },
-            )
-            .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?
+            return Err(ExecutionLimit::UnsupportedPureFunctionResult(result_type));
         };
         results.push(SpecExpressionPath {
             value: value.into(),
@@ -9010,7 +8331,7 @@ fn evaluate_spec_pure_function_application_paths_in(
 /// thin part is based on the application at the element's thin pointer type
 /// and whose count is the application's count. Both components are named by
 /// the application alone, so building it reads no fact or state.
-pub(crate) fn pure_slice_application_value(
+pub fn pure_slice_application_value(
     application: &SharedPureApplication,
     result_type: ProgramType,
 ) -> Pointer {
@@ -9025,18 +8346,23 @@ pub(crate) fn pure_slice_application_value(
     .with_type(result_type)
 }
 
-/// Instantiate the body's pointer origins with this call's actual values.
-/// A missing or conflicting origin keeps the result opaque and unclassified.
-pub(super) fn pure_pointer_result_class(
-    result: Option<&PurePointerResult>,
-    arguments: &[PureFunctionArgument],
-) -> (bool, Option<ObjectTypeEvidence>) {
-    pure_pointer_result_class_from(result, |index| arguments.get(index))
-}
-
-fn pure_pointer_result_class_from<'a>(
+/// Resolve the selected descriptor without materializing its siblings.
+pub(super) fn pure_pointer_result_class<'a>(
     result: Option<&PurePointerResult>,
     argument: impl Fn(usize) -> Option<&'a PureFunctionArgument>,
+) -> (bool, Option<ObjectTypeEvidence>) {
+    pure_pointer_result_class_from(result, |index| match argument(index)? {
+        crate::kernel::program_argument!(value)
+        | PureFunctionArgument::ArrayRef { pointer: value, .. } => Some(value),
+        _ => None,
+    })
+}
+
+/// Instantiate the body's pointer origins with this call's actual values.
+/// A missing or conflicting origin keeps the result opaque and unclassified.
+pub(super) fn pure_pointer_result_class_from<'a>(
+    result: Option<&PurePointerResult>,
+    argument: impl Fn(usize) -> Option<&'a ProgramValue>,
 ) -> (bool, Option<ObjectTypeEvidence>) {
     let Some(result) = result else {
         return (false, None);
@@ -9051,14 +8377,7 @@ fn pure_pointer_result_class_from<'a>(
         .map(ObjectTypeEvidence::from);
     let mut all_null = class.is_none();
     for index in &result.arguments {
-        let Some(
-            PureFunctionArgument::Value(ProgramValue::Pointer(pointer))
-            | PureFunctionArgument::ArrayRef {
-                pointer: ProgramValue::Pointer(pointer),
-                ..
-            },
-        ) = argument(*index)
-        else {
+        let Some(ProgramValue::Pointer(pointer)) = argument(*index) else {
             return (false, None);
         };
         if pointer.is_null() {
@@ -9082,9 +8401,14 @@ fn pure_pointer_result_class_from<'a>(
     (all_null, class)
 }
 
+fn proves_null_argument(facts: &PureFactContext, pointer: &Address) -> bool {
+    facts.decide_boolean_operand(
+        StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
+    ) == Some(true)
+}
+
 /// Retain original-class evidence, recover it at an exact declared block
-/// base, or prove null. Incompatible evidence is replaced only for null;
-/// a destination cast supplies no class.
+/// base, or prove null. A destination cast supplies no class.
 pub(crate) fn refine_object_pointer_argument(
     value: &mut ProgramValue,
     object_class: &crate::kernel::effective_type::CAccessClass,
@@ -9096,17 +8420,13 @@ pub(crate) fn refine_object_pointer_argument(
         object_class,
         memory,
         assumptions,
-        |facts, pointer| {
-            facts.decide_boolean_operand(
-                StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
-            ) == Some(true)
-        },
+        proves_null_argument,
     )
 }
 
 /// The explicit theorem operation may use recorded null equality, not search
 /// ownership anchors to decide an argument's nominal object class.
-pub(crate) fn refine_object_pointer_argument_using_facts(
+pub fn refine_object_pointer_argument_using_facts(
     value: &mut ProgramValue,
     object_class: &crate::kernel::effective_type::CAccessClass,
     memory: &SymbolicMemory,
@@ -9143,6 +8463,26 @@ fn refine_object_pointer_argument_with_null(
     {
         return true;
     }
+    if pointer.object_type_evidence().is_some()
+        || !object_class_at_point(pointer, object_class, memory, assumptions, proves_null)
+    {
+        return false;
+    }
+    *pointer = pointer
+        .clone()
+        .with_object_class(Some(object_class.clone()));
+    true
+}
+
+/// Discharge a missing domain from its selected memory and path facts.
+/// Callers retain the original address and supply the applicable null rule.
+fn object_class_at_point(
+    pointer: &Pointer,
+    object_class: &crate::kernel::effective_type::CAccessClass,
+    memory: &SymbolicMemory,
+    assumptions: &PureFactContext,
+    proves_null: impl FnOnce(&PureFactContext, &Address) -> bool,
+) -> bool {
     let names_declared_object = |value: &Pointer| {
         [value.address(), value.provenance()]
             .into_iter()
@@ -9151,40 +8491,31 @@ fn refine_object_pointer_argument_with_null(
                     && memory.declared_class(object).as_ref() == Some(object_class)
             })
     };
-    if pointer.object_type_evidence().is_none()
-        && (assumptions
-            .equality_graph
-            .has_object_type(pointer.address(), object_class)
-            || names_declared_object(pointer)
-            || {
-                // Complete-value equality can identify the declared object
-                // even when strict replay carries a symbolic result. Use
-                // the retained witness only for this class check.
-                let witness = assumptions
-                    .equality_graph
-                    .admitted
-                    .pointer_value_classes
-                    .representative(pointer);
-                witness != *pointer && names_declared_object(&witness)
-            }
-            // A proved `is_a<T>(p)` names its pointer without evidence of its
-            // own, so it is found as that exact fact, in its pointer's class.
-            || assumptions.equality_graph.knows_pointer_predicate(
-                &crate::kernel::object_types::checked_call_type_fact(
-                    &ProgramValue::Pointer(pointer.clone()),
-                    object_class,
-                ),
-            )
-            // A pointer the facts prove null meets the requirement too. It
-            // keeps its written address rather than being respelled as null.
-            || proves_null(assumptions, pointer.address()))
+    if assumptions
+        .equality_graph
+        .has_object_type(pointer.address(), object_class)
+        || names_declared_object(pointer)
     {
-        *pointer = pointer
-            .clone()
-            .with_object_class(Some(object_class.clone()));
         return true;
     }
-    false
+    // Complete-value equality can identify the declared object even when
+    // strict replay carries a symbolic result. Only this class query uses it.
+    let witness = assumptions
+        .equality_graph
+        .admitted
+        .pointer_value_classes
+        .representative(pointer);
+    if witness != *pointer && names_declared_object(&witness) {
+        return true;
+    }
+    // A proved `is_a<T>(p)` names its pointer without evidence of its own.
+    // A proved null keeps its written address.
+    assumptions.equality_graph.knows_pointer_predicate(
+        &crate::kernel::object_types::checked_call_type_fact(
+            &ProgramValue::Pointer(pointer.clone()),
+            object_class,
+        ),
+    ) || proves_null(assumptions, pointer.address())
 }
 
 fn evaluate_spec_algebraic_argument_paths_in(
@@ -9243,7 +8574,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
                     }
                     let value = match &mut path.value {
                         SpecCallArgument::Native(
-                            PureFunctionArgument::Value(value)
+                            crate::kernel::program_argument!(value)
                             | PureFunctionArgument::ArrayRef { pointer: value, .. },
                         ) => value,
                         _ => return None,
@@ -9349,7 +8680,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
                 }
                 Some(SpecPoint::At(point)) => Some(point.clone()),
             };
-            Ok(evaluate_spec_expression_paths_with_algebraic_bindings_in(
+            evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 scope,
                 pointer,
                 assumptions,
@@ -9369,19 +8700,22 @@ fn evaluate_spec_pure_function_argument_paths_in(
                         element_type: *element_type,
                     })
                 } else {
-                    SpecCallArgument::Shared(KernelTerm::shared_array_reference(
-                        version,
-                        path.value.common_operand(),
-                        *element_type,
-                    ))
+                    SpecCallArgument::Shared(
+                        KernelTerm::shared_array_reference(
+                            version,
+                            path.value.common_operand(),
+                            *element_type,
+                        )
+                        .ok_or(ExecutionLimit::Paths)?,
+                    )
                 };
-                SpecPureFunctionArgumentPath {
+                Ok(SpecPureFunctionArgumentPath {
                     value,
                     facts: path.facts,
                     obligations: path.obligations,
-                }
+                })
             })
-            .collect())
+            .collect()
         }
     }
 }
@@ -9390,7 +8724,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
 /// it, including across calls confined to automatic objects.
 fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> ProgramPoint {
     let pointer = value.shared_pointer().or_else(|| {
-        let PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) =
+        let crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) =
             value.shared()?.written_argument()?
         else {
             return None;
@@ -9425,10 +8759,7 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
 }
 
 /// The array version a predicate argument selects when evaluated at `source`.
-pub(crate) fn predicate_array_read_point(
-    source: ProgramPoint,
-    pointer: Option<&Pointer>,
-) -> ProgramPoint {
+pub fn predicate_array_read_point(source: ProgramPoint, pointer: Option<&Pointer>) -> ProgramPoint {
     // With no earlier indexed version, the array is read at the source itself.
     pointer
         .and_then(|pointer| indexed_array_version(&source, &pointer.address().base))
@@ -9448,40 +8779,23 @@ fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<P
     )
 }
 
-pub(in crate::kernel) fn program_value_bitvector_term(
-    value: &ProgramValue,
-) -> Option<OldMachineTerm> {
-    match program_value_bitvector_input(value.numeric_value())? {
-        MachineOperandView::Old(word) => Some(word.clone()),
-        MachineOperandView::Shared(root) => KernelTermExport::condition_machine_operand(root).ok(),
-    }
-}
-
-/// Borrow the scalar's written bitvector, including the legacy Bool and float
-/// bit patterns. A caller must explicitly project a complete pointer word.
 pub(in crate::kernel) fn program_value_bitvector_input(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
-    match value {
-        ProgramValue::Bool(word) => Some(word.operand_view()),
-        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
-        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
-        _ => value.written_integer_operand().map(|(_, word)| word),
-    }
+    let root = match value {
+        ProgramValue::Bool(word) => word.operand_root(),
+        ProgramValue::Float32(word) => word.root(),
+        ProgramValue::Float64(word) => word.root(),
+        _ => value.written_integer_root()?.1,
+    };
+    Some(MachineOperandView::Shared(root))
 }
 
 pub(super) fn integer_machine_bounds(
     destination: MachineIntegerType,
 ) -> (IntegerTerm, IntegerTerm) {
-    let (lower, upper) = destination.format().bounds();
+    let (lower, upper) = destination.bounds();
     (IntegerTerm::constant(lower), IntegerTerm::constant(upper))
-}
-
-fn program_value_from_bitvector_term(
-    program_type: ProgramType,
-    term: OldMachineTerm,
-) -> Option<ProgramValue> {
-    ProgramValue::from_bitvector_term(program_type, term)
 }
 
 fn evaluate_spec_pointer_offset_paths_in(
@@ -9790,19 +9104,20 @@ fn apply_held_resource_domain_policy(
     }
 }
 
-fn evaluate_spec_scalar_binary_paths_in(
-    expression: &SpecExpression,
+fn evaluate_spec_binary_paths_in(
     scope: SpecScope<'_>,
     left: &SpecExpression,
     right: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
-    apply: impl Fn(
-        ProgramValue,
-        ProgramValue,
+    emit: impl Fn(
+        &SpecValue,
+        SpecValue,
         ExecutionFacts,
         Vec<ProofObligation>,
-    ) -> Vec<ExpressionPath>,
+        &mut SpecEvaluation<'_>,
+        &mut Vec<SpecExpressionPath>,
+    ) -> ExecutionResult<()>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let mut paths = Vec::new();
     for left_path in
@@ -9826,18 +9141,48 @@ fn evaluate_spec_scalar_binary_paths_in(
             ) else {
                 continue;
             };
-            if left_path.value.program_type() == ProgramType::Bool
-                || right_path.value.program_type() == ProgramType::Bool
+            emit(
+                &left_path.value,
+                right_path.value,
+                facts,
+                obligations,
+                budget,
+                &mut paths,
+            )?;
+        }
+    }
+    Ok(paths)
+}
+
+fn evaluate_spec_scalar_binary_paths_in(
+    expression: &SpecExpression,
+    scope: SpecScope<'_>,
+    left: &SpecExpression,
+    right: &SpecExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    apply: impl Fn(
+        ProgramValue,
+        ProgramValue,
+        ExecutionFacts,
+        Vec<ProofObligation>,
+    ) -> Vec<ExpressionPath>,
+) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    evaluate_spec_binary_paths_in(
+        scope,
+        left,
+        right,
+        assumptions,
+        budget,
+        |left, right, facts, obligations, budget, paths| {
+            if left.program_type() == ProgramType::Bool || right.program_type() == ProgramType::Bool
             {
                 // Decision D2: a `Bool` is not a number.
                 return Err(ExecutionLimit::BoolArithmetic);
             }
-            if let Some(mut result) = shared_machine::apply_expression_values(
-                expression,
-                &left_path.value,
-                &right_path.value,
-                budget,
-            ) {
+            if let Some(mut result) =
+                shared_machine::apply_expression_values(expression, left, &right, budget)
+            {
                 apply_held_resource_domain_policy(&mut result.obligations, assumptions);
                 let mut obligations = obligations;
                 obligations.extend(result.obligations);
@@ -9851,20 +9196,20 @@ fn evaluate_spec_scalar_binary_paths_in(
                     value: result.value.into(),
                     obligations,
                 });
-                continue;
+                return Ok(());
             }
             paths.extend(spec_value_paths_in(
                 apply(
-                    left_path.value.clone().into_native(),
-                    right_path.value.into_native(),
+                    left.clone().into_native(),
+                    right.into_native(),
                     facts,
                     obligations,
                 ),
                 budget,
             ));
-        }
-    }
-    Ok(paths)
+            Ok(())
+        },
+    )
 }
 
 fn evaluate_spec_scalar_unary_paths_in(
@@ -9952,7 +9297,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
                 path.value.machine()
         {
             let outcome = crate::kernel::eval::cast_plain_lp64_operand_to_pointer(
-                word,
+                word.into(),
                 target,
                 &mut path.obligations,
                 assumptions,
@@ -10045,50 +9390,32 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
-    let mut paths = Vec::new();
-    for data_path in
-        evaluate_spec_expression_paths_with_algebraic_bindings_in(scope, data, assumptions, budget)?
-    {
-        let count_assumptions =
-            assumptions_with_path_context(assumptions, &data_path.facts, &data_path.obligations);
-        for count_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
-            scope,
-            count,
-            &count_assumptions,
-            budget,
-        )? {
-            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-                &data_path.facts,
-                &data_path.obligations,
-                &count_path.facts,
-                &count_path.obligations,
-                assumptions,
-                &count_assumptions,
-            ) else {
-                continue;
-            };
-            let data_type = data_path.value.program_type();
+    evaluate_spec_binary_paths_in(
+        scope,
+        data,
+        count,
+        assumptions,
+        budget,
+        |data, count, facts, obligations, budget, paths| {
+            let data_type = data.program_type();
             let outcome = if data_type.is_slice_pointer() {
                 ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
                     operation: "`slice::from_raw_parts`",
                 })
             } else if ProgramType::widened(data_type).is_none()
-                || count_path.value.program_type() != ProgramType::UInt64
+                || count.program_type() != ProgramType::UInt64
             {
                 ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
             } else if !budget.machine_result_production_disabled
-                && let Some(count) = count_path.value.shared()
-                && let Some(data) = data_path.value.shared_pointer()
+                && let Some(count) = count.shared()
+                && let Some(data) = data.shared_pointer()
             {
                 ExpressionOutcome::Value(
                     KernelTerm::shared_pointer_value(data.with_element_count(count.clone())).into(),
                 )
             } else {
-                slice_from_raw_parts_outcome(
-                    data_path.value.clone().into_native(),
-                    count_path.value.into_native(),
-                )
-                .map_value(SpecValue::Native)
+                slice_from_raw_parts_outcome(data.clone().into_native(), count.into_native())
+                    .map_value(SpecValue::Native)
             };
             paths.extend(spec_execution_value_paths_in(
                 [ExpressionPath {
@@ -10098,9 +9425,9 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
                 }],
                 budget,
             ));
-        }
-    }
-    Ok(paths)
+            Ok(())
+        },
+    )
 }
 
 fn evaluate_spec_pointer_with_address_paths_in(
@@ -10110,39 +9437,16 @@ fn evaluate_spec_pointer_with_address_paths_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
-    let mut paths = Vec::new();
-    for pointer_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
+    evaluate_spec_binary_paths_in(
         scope,
         pointer,
+        address,
         assumptions,
         budget,
-    )? {
-        let address_assumptions = assumptions_with_path_context(
-            assumptions,
-            &pointer_path.facts,
-            &pointer_path.obligations,
-        );
-        for address_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
-            scope,
-            address,
-            &address_assumptions,
-            budget,
-        )? {
-            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-                &pointer_path.facts,
-                &pointer_path.obligations,
-                &address_path.facts,
-                &address_path.obligations,
-                assumptions,
-                &address_assumptions,
-            ) else {
-                continue;
-            };
-            let outcome = pointer_with_address_outcome(
-                pointer_path.value.clone().into_native(),
-                address_path.value.into_native(),
-            )
-            .map_value(SpecValue::Native);
+        |pointer, address, facts, obligations, budget, paths| {
+            let outcome =
+                pointer_with_address_outcome(pointer.clone().into_native(), address.into_native())
+                    .map_value(SpecValue::Native);
             paths.extend(spec_execution_value_paths_in(
                 [ExpressionPath {
                     outcome,
@@ -10151,9 +9455,9 @@ fn evaluate_spec_pointer_with_address_paths_in(
                 }],
                 budget,
             ));
-        }
-    }
-    Ok(paths)
+            Ok(())
+        },
+    )
 }
 
 /// `with_address(pointer, address)` of evaluated operands: the pointer at
@@ -10217,6 +9521,7 @@ fn evaluate_spec_requires_paths_in(
     value: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let mut paths = Vec::new();
     let requirement_paths = {
@@ -10236,12 +9541,9 @@ fn evaluate_spec_requires_paths_in(
         }
         let value_assumptions =
             assumptions_with_path_context(assumptions, &requirement_path.facts, &obligations);
-        for value_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
-            scope,
-            value,
-            &value_assumptions,
-            budget,
-        )? {
+        for value_path in
+            evaluate_spec_result_in(scope, value, &value_assumptions, budget, comparison_operand)?
+        {
             // A slice built under a requirement, a Rust subslice, is named
             // here as the form that built it.
             if matches!(value, SpecExpression::SliceFromRawParts { .. })
@@ -10276,6 +9578,7 @@ fn evaluate_spec_program_expression_paths_in(
     expression: &ProgramExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     if let ProgramExpression::Ternary {
         condition,
@@ -10285,10 +9588,16 @@ fn evaluate_spec_program_expression_paths_in(
     {
         budget.consume_expression_step()?;
         let evaluate_operand = |operand: &ProgramExpression,
+                                comparison_operand: bool,
                                 assumptions: &PureFactContext,
                                 budget: &mut SpecEvaluation<'_>| {
-            let paths =
-                evaluate_spec_program_expression_paths_in(scope, operand, assumptions, budget)?;
+            let paths = evaluate_spec_program_expression_paths_in(
+                scope,
+                operand,
+                assumptions,
+                budget,
+                comparison_operand,
+            )?;
             // An executable guard must stay scoped to its own case.
             if paths.iter().any(|path| {
                 path.facts
@@ -10299,7 +9608,7 @@ fn evaluate_spec_program_expression_paths_in(
             }
             Ok(paths)
         };
-        let condition_paths = evaluate_operand(condition, assumptions, budget)?
+        let condition_paths = evaluate_operand(condition, false, assumptions, budget)?
             .into_iter()
             .map(|path| {
                 Ok(SpecPropositionPath {
@@ -10313,11 +9622,12 @@ fn evaluate_spec_program_expression_paths_in(
             .collect::<ExecutionResult<Vec<_>>>()?;
         return join_spec_if_paths_in(
             condition_paths,
+            comparison_operand,
             assumptions,
             budget,
             |truth, assumptions, budget| {
                 let branch = if truth { then_branch } else { else_branch };
-                evaluate_operand(branch, assumptions, budget)
+                evaluate_operand(branch, comparison_operand, assumptions, budget)
             },
         );
     }
@@ -10359,6 +9669,7 @@ fn evaluate_spec_if_paths_in(
     else_branch: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let previous_guard = std::mem::replace(&mut budget.conditional_guard, true);
     let condition_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
@@ -10370,16 +9681,12 @@ fn evaluate_spec_if_paths_in(
     budget.conditional_guard = previous_guard;
     join_spec_if_paths_in(
         condition_paths?,
+        comparison_operand,
         assumptions,
         budget,
         |truth, assumptions, budget| {
             let branch = if truth { then_branch } else { else_branch };
-            evaluate_spec_expression_paths_with_algebraic_bindings_in(
-                scope,
-                branch,
-                assumptions,
-                budget,
-            )
+            evaluate_spec_result_in(scope, branch, assumptions, budget, comparison_operand)
         },
     )
 }
@@ -10427,7 +9734,7 @@ fn spec_if_comparison_retention(
     if matches!((left.variable(), right.variable()), (Some(a), Some(b)) if a == b) {
         return (true, false);
     }
-    if format.format().bits() == 64 && relation == CompareRelation::Equal {
+    if format.bits() == 64 && relation == CompareRelation::Equal {
         return (
             [left, right].into_iter().all(|operand| {
                 operand.uint64_constant().is_some() || operand.int64_constant().is_some()
@@ -10435,8 +9742,7 @@ fn spec_if_comparison_retention(
             false,
         );
     }
-    let closed_word_equality =
-        closed && format.format().bits() == 32 && relation == CompareRelation::Equal;
+    let closed_word_equality = closed && format.bits() == 32 && relation == CompareRelation::Equal;
     (
         closed && (!closed_word_equality || !checked_reads),
         closed_word_equality,
@@ -10470,6 +9776,7 @@ pub(in crate::kernel) fn logical_spec_if_arm(condition: &StoredConditionTerm) ->
 
 fn join_spec_if_paths_in(
     condition_paths: Vec<SpecPropositionPath>,
+    comparison_operand: bool,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
     mut evaluate_branch: impl FnMut(
@@ -10583,16 +9890,24 @@ fn join_spec_if_paths_in(
                             else {
                                 continue;
                             };
-                            let Some(value) = SpecValue::conditional(
-                                &condition_path.proposition,
-                                &then_path.value,
-                                &else_path.value,
-                                !budget.machine_result_production_disabled,
-                            )?
-                            else {
-                                if then_path.value.program_type().is_thin_pointer()
-                                    && else_path.value.program_type().is_thin_pointer()
-                                {
+                            let pointer_arm = then_path.value.program_type().is_pointer()
+                                || else_path.value.program_type().is_pointer();
+                            let joined = if pointer_arm && comparison_operand {
+                                SpecValue::pointer_choice(
+                                    condition,
+                                    &then_path.value,
+                                    &else_path.value,
+                                )
+                            } else {
+                                SpecValue::conditional(
+                                    condition,
+                                    &then_path.value,
+                                    &else_path.value,
+                                    !budget.machine_result_production_disabled,
+                                )?
+                            };
+                            let Some(value) = joined else {
+                                if pointer_arm {
                                     budget.dropped_symbolic_pointer_conditional = true;
                                 }
                                 continue;
@@ -10682,8 +9997,8 @@ fn simple_algebraic_if_arm(expression: &SpecAlgebraicExpression) -> bool {
                 SpecAlgebraicExpressionNode::Variable(_)
                 | SpecAlgebraicExpressionNode::Binding(_) => Visit::Skip,
                 SpecAlgebraicExpressionNode::Constructor { .. } => Visit::Descend,
-                SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                    if name != "to_nat" =>
+                SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                    if call.name() != "to_nat" =>
                 {
                     Visit::Descend
                 }
@@ -10724,6 +10039,104 @@ fn evaluate_spec_algebraic_if_paths_in(
     {
         return Err(ExecutionLimit::Paths);
     }
+    evaluate_spec_value_if_paths_in(
+        scope,
+        condition,
+        assumptions,
+        budget,
+        retain_closed,
+        |truth, context, budget| {
+            evaluate_spec_algebraic_at_state_with_bindings_in(
+                scope,
+                if truth { then_branch } else { else_branch },
+                context,
+                budget,
+            )
+        },
+        |condition, retain_closed, budget| {
+            let shared_guard = (retain_closed || !budget.machine_result_production_disabled)
+                .then(|| condition.kernel_operand());
+            move |then_value: AlgebraicResult, else_value: AlgebraicResult| {
+                if let Some(guard) = &shared_guard {
+                    let arguments = [
+                        guard.clone(),
+                        then_value.into_kernel(),
+                        else_value.into_kernel(),
+                    ];
+                    AlgebraicResult::Shared(if retain_closed {
+                        KernelTerm::written_conditional(arguments).expect("typed algebraic arms")
+                    } else {
+                        KernelTerm::algebraic_if(arguments)
+                    })
+                } else {
+                    AlgebraicTerm::if_then_else_stored(
+                        condition.clone(),
+                        then_value.into_native_compat(),
+                        else_value.into_native_compat(),
+                    )
+                    .into()
+                }
+            }
+        },
+    )
+}
+
+/// Preserve a closed guard over simple arms in a logical comparison.
+fn evaluate_spec_integer_if_paths_in(
+    scope: SpecScope<'_>,
+    condition: &SpecProposition,
+    then_branch: &SpecIntegerExpression,
+    else_branch: &SpecIntegerExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    retain_closed: bool,
+) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    evaluate_spec_value_if_paths_in(
+        scope,
+        condition,
+        assumptions,
+        budget,
+        retain_closed,
+        |truth, context, budget| {
+            evaluate_spec_integer_expression_paths_in(
+                scope,
+                if truth { then_branch } else { else_branch },
+                context,
+                budget,
+            )
+        },
+        |condition, retain_closed, _| {
+            let condition = condition.kernel_operand();
+            move |then_value: IntegerResult, else_value: IntegerResult| {
+                if retain_closed {
+                    IntegerResult::from_kernel(KernelTerm::integer_if_raw([
+                        condition.clone(),
+                        then_value.into_kernel(),
+                        else_value.into_kernel(),
+                    ]))
+                } else {
+                    IntegerResult::conditional(condition.clone(), then_value, else_value)
+                }
+            }
+        },
+    )
+}
+
+/// Select a constant arm, or prepare the typed guard once before evaluating
+/// both arms. Only the selected arm owes its obligations on each path.
+fn evaluate_spec_value_if_paths_in<T: Clone, Join: Fn(T, T) -> T>(
+    scope: SpecScope<'_>,
+    condition: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    retain_closed: bool,
+    evaluate_branch: impl Fn(
+        bool,
+        &PureFactContext,
+        &mut SpecEvaluation<'_>,
+    ) -> ExecutionResult<Vec<LoweredTermPath<T>>>,
+    prepare_join: impl Fn(StoredConditionTerm, bool, &SpecEvaluation<'_>) -> Join,
+) -> ExecutionResult<Vec<LoweredTermPath<T>>> {
     let mut paths = Vec::new();
     for condition_path in lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
@@ -10741,33 +10154,17 @@ fn evaluate_spec_algebraic_if_paths_in(
             .then(|| constant_spec_condition_value(&condition_path.proposition))
             .flatten()
         {
-            Some(truth) => evaluate_spec_algebraic_at_state_with_bindings_in(
-                scope,
-                if truth { then_branch } else { else_branch },
-                &branch_assumptions,
-                budget,
-            )?,
+            Some(truth) => evaluate_branch(truth, &branch_assumptions, budget)?,
             None => {
                 let (condition, expected) =
                     conditional_guard(&condition_path.proposition).ok_or(ExecutionLimit::Paths)?;
-                let shared_guard = (retain_closed || !budget.machine_result_production_disabled)
-                    .then(|| condition.kernel_operand());
+                let join = prepare_join(condition, retain_closed, budget);
                 // Each arm's obligations are owed only where it is selected,
                 // as [`evaluate_spec_if_paths_in`] scopes a scalar arm's.
                 let lowered_condition = &condition_path.proposition;
                 let negated_condition = negated_lowered_condition(lowered_condition);
-                let then_paths = evaluate_spec_algebraic_at_state_with_bindings_in(
-                    scope,
-                    then_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
-                let else_paths = evaluate_spec_algebraic_at_state_with_bindings_in(
-                    scope,
-                    else_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
+                let then_paths = evaluate_branch(true, &branch_assumptions, budget)?;
+                let else_paths = evaluate_branch(false, &branch_assumptions, budget)?;
                 let mut branch_paths = Vec::new();
                 for then_path in then_paths {
                     let then_obligations = obligations_owed_under(
@@ -10797,26 +10194,8 @@ fn evaluate_spec_algebraic_if_paths_in(
                         } else {
                             (else_path.value.clone(), then_path.value.clone())
                         };
-                        branch_paths.push(SpecAlgebraicPath {
-                            value: if let Some(guard) = &shared_guard {
-                                let arguments = [
-                                    guard.clone(),
-                                    then_value.into_kernel(),
-                                    else_value.into_kernel(),
-                                ];
-                                AlgebraicResult::Shared(if retain_closed {
-                                    KernelTerm::algebraic_if_raw(algebraic_type.clone(), arguments)
-                                } else {
-                                    KernelTerm::algebraic_if(arguments)
-                                })
-                            } else {
-                                AlgebraicTerm::if_then_else_stored(
-                                    condition.clone(),
-                                    then_value.into_native_compat(),
-                                    else_value.into_native_compat(),
-                                )
-                                .into()
-                            },
+                        branch_paths.push(LoweredTermPath {
+                            value: join(then_value, else_value),
                             facts,
                             obligations,
                         });
@@ -10834,133 +10213,7 @@ fn evaluate_spec_algebraic_if_paths_in(
                 assumptions,
                 &branch_assumptions,
             ) {
-                paths.push(SpecAlgebraicPath {
-                    value: branch_path.value,
-                    facts,
-                    obligations,
-                });
-            }
-        }
-    }
-    Ok(paths)
-}
-
-/// Preserve a closed guard over simple arms in a logical comparison.
-fn evaluate_spec_integer_if_paths_in(
-    scope: SpecScope<'_>,
-    condition: &SpecProposition,
-    then_branch: &SpecIntegerExpression,
-    else_branch: &SpecIntegerExpression,
-    assumptions: &PureFactContext,
-    budget: &mut SpecEvaluation<'_>,
-    retain_closed: bool,
-) -> ExecutionResult<Vec<SpecIntegerPath>> {
-    let mut paths = Vec::new();
-    for condition_path in {
-        lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            condition,
-            assumptions,
-            budget,
-        )
-    }? {
-        let branch_assumptions = assumptions_with_path_context(
-            assumptions,
-            &condition_path.facts,
-            &condition_path.obligations,
-        );
-        let retain_closed = retain_closed && retains_closed_value_if(&condition_path.proposition);
-        let branch_paths = match (!retain_closed)
-            .then(|| constant_spec_condition_value(&condition_path.proposition))
-            .flatten()
-        {
-            Some(truth) => evaluate_spec_integer_expression_paths_in(
-                scope,
-                if truth { then_branch } else { else_branch },
-                &branch_assumptions,
-                budget,
-            )?,
-            None => {
-                let (condition, expected) =
-                    conditional_guard(&condition_path.proposition).ok_or(ExecutionLimit::Paths)?;
-                let condition = condition.kernel_operand();
-                // Each arm's obligations are owed only where it is selected,
-                // as [`evaluate_spec_if_paths_in`] scopes a scalar arm's.
-                let lowered_condition = &condition_path.proposition;
-                let negated_condition = negated_lowered_condition(lowered_condition);
-                let then_paths = evaluate_spec_integer_expression_paths_in(
-                    scope,
-                    then_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
-                let else_paths = evaluate_spec_integer_expression_paths_in(
-                    scope,
-                    else_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
-                let mut branch_paths = Vec::new();
-                for then_path in then_paths {
-                    let then_obligations = obligations_owed_under(
-                        &then_path.obligations,
-                        lowered_condition,
-                        |guard, owed| Proposition::Implies(Box::new(guard), Box::new(owed)),
-                    );
-                    for else_path in &else_paths {
-                        let else_obligations = obligations_owed_under(
-                            &else_path.obligations,
-                            &negated_condition,
-                            |_, owed| {
-                                Proposition::Or(Box::new(lowered_condition.clone()), Box::new(owed))
-                            },
-                        );
-                        let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                            &then_path.facts,
-                            &then_obligations,
-                            &else_path.facts,
-                            &else_obligations,
-                            &branch_assumptions,
-                        ) else {
-                            continue;
-                        };
-                        let (then_value, else_value) = if expected {
-                            (then_path.value.clone(), else_path.value.clone())
-                        } else {
-                            (else_path.value.clone(), then_path.value.clone())
-                        };
-                        branch_paths.push(SpecIntegerPath {
-                            value: if retain_closed {
-                                IntegerResult::from_kernel(KernelTerm::integer_if_raw([
-                                    condition.clone(),
-                                    then_value.into_kernel(),
-                                    else_value.into_kernel(),
-                                ]))
-                            } else {
-                                IntegerResult::conditional(
-                                    condition.clone(),
-                                    then_value,
-                                    else_value,
-                                )
-                            },
-                            facts,
-                            obligations,
-                        });
-                    }
-                }
-                branch_paths
-            }
-        };
-        for branch_path in branch_paths {
-            if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-                &condition_path.facts,
-                &condition_path.obligations,
-                &branch_path.facts,
-                &branch_path.obligations,
-                assumptions,
-                &branch_assumptions,
-            ) {
-                paths.push(SpecIntegerPath {
+                paths.push(LoweredTermPath {
                     value: branch_path.value,
                     facts,
                     obligations,
@@ -11101,7 +10354,8 @@ fn evaluate_spec_range_fold_body_path_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Option<SpecExpressionPath>> {
-    let constant = |value: &SpecValue| value.machine()?.1.written_word32();
+    let constant =
+        |value: &SpecValue| MachineOperandView::Shared(value.machine()?.1).written_word32();
     let endpoints = (constant(&start), constant(&end));
     let same_bound = || {
         int32_fold_operand(&start)
@@ -11310,8 +10564,7 @@ pub(super) fn spec_fold_bound_variable(name: &BindingName, salt: u64) -> Variabl
 
 fn int32_fold_operand(value: &SpecValue) -> Option<KernelTerm> {
     let (format, operand) = value.machine()?;
-    (format == MachineIntegerType::Int32)
-        .then(|| KernelTerm::retained_machine_operand(format, operand))
+    (format == MachineIntegerType::Int32).then(|| operand.with_machine_observation_type(format))
 }
 
 pub(super) fn symbolic_spec_range_fold_value(
@@ -11341,90 +10594,59 @@ pub(super) fn symbolic_spec_range_fold_value(
 
 /// Preserve the producer's selected guard and carry outer negations in its polarity.
 fn conditional_guard(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
-    fold_conditional_guard(proposition, |conjunction, left, right| {
-        let word = |value| KernelTerm::int32_literal(u32::from(value));
-        let select = |guard: StoredConditionTerm, yes, no| match guard.operand_view().constant() {
-            Some(true) => yes,
-            Some(false) => no,
-            None if yes == no => yes,
-            None => KernelTerm::machine_if_shared(
-                MachineIntegerType::Int32,
-                [guard.kernel_operand(), yes, no],
-            ),
-        };
-        let value = compound_guard_word(conjunction, left, right, word, select);
-        let root = KernelTerm::boolean_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [value, word(true)],
-        );
-        StoredConditionTerm::from_root(root).expect("logical compound guard")
-    })
+    // All logical nodes select between the same two words. A single
+    // condition needs neither word.
+    let words =
+        std::cell::LazyCell::new(|| [KernelTerm::int32_literal(0), KernelTerm::int32_literal(1)]);
+    fold_conditional_guard(proposition, &|value| words[usize::from(value)].clone())
 }
 
 fn fold_conditional_guard(
     proposition: &Proposition,
-    combine: fn(
-        bool,
-        (StoredConditionTerm, bool),
-        (StoredConditionTerm, bool),
-    ) -> StoredConditionTerm,
+    word: &impl Fn(bool) -> KernelTerm,
 ) -> Option<(StoredConditionTerm, bool)> {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::Not(body) => {
-            let (condition, expected) = fold_conditional_guard(body, combine)?;
+            let (condition, expected) = fold_conditional_guard(body, word)?;
             Some((condition, !expected))
         }
-        Proposition::And(left, right) | Proposition::Or(left, right) => Some((
-            combine(
-                matches!(proposition, Proposition::And(..)),
-                fold_conditional_guard(left, combine)?,
-                fold_conditional_guard(right, combine)?,
-            ),
-            true,
-        )),
+        Proposition::And(left, right) | Proposition::Or(left, right) => {
+            let conjunction = matches!(proposition, Proposition::And(..));
+            let (left, left_expected) = fold_conditional_guard(left, word)?;
+            let (right, right_expected) = fold_conditional_guard(right, word)?;
+            let select = |guard: StoredConditionTerm, yes, no| match guard.operand_view().constant()
+            {
+                Some(true) => yes,
+                Some(false) => no,
+                None if yes == no => yes,
+                None => KernelTerm::machine_if_shared(
+                    MachineIntegerType::Int32,
+                    [guard.kernel_operand(), yes, no],
+                ),
+            };
+            let right = select(right, word(right_expected), word(!right_expected));
+            let short_circuit = word(!conjunction);
+            let value = if conjunction == left_expected {
+                select(left, right, short_circuit)
+            } else {
+                select(left, short_circuit, right)
+            };
+            let root = KernelTerm::boolean_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [value, word(true)],
+            );
+            Some((
+                StoredConditionTerm::from_root(root).expect("logical compound guard"),
+                true,
+            ))
+        }
         Proposition::SequenceMembership { .. } => {
-            fold_conditional_guard(&sequence_membership_view(proposition)?, combine)
+            fold_conditional_guard(&sequence_membership_view(proposition)?, word)
         }
         _ => proposition_as_stored_single_condition(proposition),
     }
-}
-
-/// Encode a compound guard as the int32 word tested against one. Both
-/// representations use the same arm order and short-circuit value.
-fn compound_guard_word<C, W>(
-    conjunction: bool,
-    (left, left_expected): (C, bool),
-    (right, right_expected): (C, bool),
-    word: impl Fn(bool) -> W,
-    select: impl Fn(C, W, W) -> W,
-) -> W {
-    let right = select(right, word(right_expected), word(!right_expected));
-    let short_circuit = word(!conjunction);
-    if conjunction == left_expected {
-        select(left, right, short_circuit)
-    } else {
-        select(left, short_circuit, right)
-    }
-}
-
-/// Turn a compound scalar guard into one existing condition without changing
-/// its meaning under ambient facts. Each logical node owns its children once;
-/// the selected value's arms are not copied through the guard tree.
-#[cfg(test)]
-fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
-    fold_conditional_guard(proposition, |conjunction, left, right| {
-        let word = |value| OldMachineTerm::constant(u32::from(value));
-        let value = compound_guard_word(
-            conjunction,
-            left,
-            right,
-            word,
-            OldMachineTerm::if_then_else_stored,
-        );
-        StoredConditionTerm::int32_equal(value, word(true))
-    })
 }
 
 /// The only mixed integer arms admitted by a specification conditional are
@@ -11443,56 +10665,15 @@ fn conditional_machine_format(
 
 fn native_boolean_conditional(
     proposition: &Proposition,
-    yes: &OldMachineTerm,
-    no: &OldMachineTerm,
+    yes: &crate::kernel::RetainedBool,
+    no: &crate::kernel::RetainedBool,
 ) -> Option<ProgramValue> {
     let (guard, expected) = conditional_guard(proposition)?;
     let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-    let mut import = KernelTermImport::for_exact_field_inputs();
-    let root = KernelTerm::boolean_if([
-        guard.kernel_operand(),
-        import.truth_of_bool_word(yes),
-        import.truth_of_bool_word(no),
-    ]);
+    let root = KernelTerm::boolean_if([guard.kernel_operand(), yes.truth(), no.truth()]);
     Some(ProgramValue::of_stored_bool(
         StoredConditionTerm::from_root(root).expect("Boolean conditional"),
     ))
-}
-
-/// Written reference for the specification conditional parity tests.
-#[cfg(test)]
-pub(super) fn conditional_spec_value(
-    proposition: &Proposition,
-    then_value: ProgramValue,
-    else_value: ProgramValue,
-) -> Option<ProgramValue> {
-    if then_value == else_value {
-        return Some(then_value);
-    }
-    let guard = || {
-        proposition_as_stored_single_condition(proposition)
-            .or_else(|| compound_spec_value_condition(proposition))
-    };
-    let integer_arm = |value: ProgramValue| {
-        let format = MachineIntegerType::from_program_type(value.program_type())?;
-        Some((format, program_value_bitvector_term(&value)?))
-    };
-    match (then_value, else_value) {
-        (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            native_boolean_conditional(proposition, yes.old_form(), no.old_form())
-        }
-        (left, right) => {
-            let (left_format, yes) = integer_arm(left)?;
-            let (right_format, no) = integer_arm(right)?;
-            let format = conditional_machine_format(left_format, right_format)?;
-            let (condition, expected) = guard()?;
-            let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            crate::kernel::wrap_exact_machine_value(
-                format,
-                OldMachineTerm::if_then_else_stored(condition, yes, no),
-            )
-        }
-    }
 }
 
 // A single-condition probe retains the producer handles. Only consumers that
@@ -11567,7 +10748,7 @@ pub(super) fn single_condition(proposition: &Proposition) -> Option<(SingleCondi
     }
 }
 
-pub(crate) fn is_single_normalization_condition(proposition: &Proposition) -> bool {
+pub fn is_single_normalization_condition(proposition: &Proposition) -> bool {
     single_condition(proposition).is_some()
 }
 
@@ -11696,10 +10877,8 @@ fn bool_word_truth_proposition(word: &ProgramValue, value: bool) -> Option<Propo
     // A word that is not a cast (a havocked carrier) holds C's test
     // `w != 0` at `uint8`: the claim is that test, the very condition the
     // program's own test of the local decides, so the two are one fact.
-    Some(StoredConditionTerm::bool_word_truth_claim(
-        term.old_form(),
-        value,
-    ))
+    let truth = term.operand_root().bool_word_truth();
+    Some(crate::kernel::BooleanOperandView::Shared(&truth).truth_claim(value))
 }
 
 /// A comparison with a `bool` operand (Stage 5). `Bool` has equality and
@@ -11733,10 +10912,9 @@ fn bool_comparison_proposition(
     let (ProgramValue::Bool(left_term), ProgramValue::Bool(right_term)) = (left, right) else {
         unreachable!("both operands are `bool`");
     };
-    let literal = OldMachineTerm::bool_constant_value;
     match (
-        literal(left_term.old_form()),
-        literal(right_term.old_form()),
+        left_term.bool_constant_value(),
+        right_term.bool_constant_value(),
     ) {
         // Two literals keep their comparison; checking decides it
         // (`closed_condition_value`).
@@ -11760,7 +10938,7 @@ fn bool_comparison_proposition(
     // Rule L-Eq over the operands' truths, each read at its root. Two casts
     // compare their `Bool`s. When either word is not a cast (a `match` whose
     // arms are carriers, a havocked carrier), both truths are C's test
-    // `w != 0` at `uint8` (`nonzero_bool_word`), exact for a cast by rule
+    // `w != 0` at `uint8` (`nonzero_byte`), exact for a cast by rule
     // C1a: the two tests are then one class once their words are, as when
     // the `match` reduces to the other side's cast, and the `match` stays
     // inside its test for that reduction.
@@ -11768,7 +10946,12 @@ fn bool_comparison_proposition(
     let operands = if words.iter().all(|word| word.cast_operand().is_some()) {
         words.map(|word| word.truth())
     } else {
-        words.map(|word| StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
+        words.map(|word| {
+            KernelTerm::nonzero_byte(
+                word.operand_root()
+                    .with_machine_observation_type(MachineIntegerType::UInt8),
+            )
+        })
     };
     let condition = KernelTerm::boolean_equal(operands);
     Some(Ok(Proposition::condition_is(
@@ -11852,9 +11035,14 @@ pub(super) fn pointer_comparison_proposition(
         | ComparisonOperator::GreaterEqual
             if left.base == right.base =>
         {
-            let left = byte_offset_from_pointer_offset(&left.offset)?;
-            let right = byte_offset_from_pointer_offset(&right.offset)?;
-            (pointer_order_condition(left, right, operator), true)
+            let left =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&left.offset)?;
+            let right =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&right.offset)?;
+            (
+                pointer_order_condition(left.operand_view(), right.operand_view(), operator),
+                true,
+            )
         }
         ComparisonOperator::LessThan
         | ComparisonOperator::LessEqual
@@ -11898,29 +11086,13 @@ pub(super) fn program_value_comparison_proposition(
         // 128-bit value takes that value's format, by C's conversion, as it
         // does against a 64-bit value: `0 < v` is `0i128 < v`.
         let wide_literal = |value: &ProgramValue, other: &ProgramValue| -> Option<ProgramValue> {
-            let ProgramValue::Int32(word) = value else {
-                return None;
+            let target = match other {
+                ProgramValue::Int128(_) => MachineIntegerType::Int128,
+                ProgramValue::UInt128(_) => MachineIntegerType::UInt128,
+                _ => return None,
             };
-            let word = word.export_written_word()?;
-            word.as_const()?;
-            let convert = |ty| {
-                crate::kernel::machine_integer::conversion::convert_term(
-                    MachineIntegerType::Int32,
-                    ty,
-                    word.clone(),
-                )
-            };
-            match other {
-                ProgramValue::Int128(_) => crate::kernel::wrap_exact_machine_value(
-                    MachineIntegerType::Int128,
-                    convert(MachineIntegerType::Int128),
-                ),
-                ProgramValue::UInt128(_) => crate::kernel::wrap_exact_machine_value(
-                    MachineIntegerType::UInt128,
-                    convert(MachineIntegerType::UInt128),
-                ),
-                _ => None,
-            }
+            let literal = MachineIntegerType::Int32.constant_from_value(value)?;
+            target.constant_value(literal.convert_modulo(target))
         };
         let (left, right) = match (wide_literal(left, right), wide_literal(right, left)) {
             (Some(literal), _) => (literal, right.clone()),
@@ -11995,7 +11167,7 @@ pub(super) fn program_value_comparison_proposition(
         return program_float_comparison(left, operator, right);
     }
 
-    let (relation, value) = comparison_relation(operator);
+    let (relation, value) = operator.relation_and_truth();
     // A 64-bit comparison reads each operand at its format: its own word,
     // or its C conversion built on its root.
     let either = |test: fn(&ProgramValue) -> bool| test(left) || test(right);
@@ -12055,23 +11227,8 @@ pub(super) fn program_value_comparison_proposition(
     ))
 }
 
-/// The machine relation a specification comparison builds and the truth
-/// value it asserts: `!=` is a false equality.
-fn comparison_relation(operator: ComparisonOperator) -> (CompareRelation, bool) {
-    match operator {
-        ComparisonOperator::Equal => (CompareRelation::Equal, true),
-        ComparisonOperator::NotEqual => (CompareRelation::Equal, false),
-        ComparisonOperator::LessThan => (CompareRelation::LessThan, true),
-        ComparisonOperator::LessEqual => (CompareRelation::LessEqual, true),
-        ComparisonOperator::GreaterThan => (CompareRelation::GreaterThan, true),
-        ComparisonOperator::GreaterEqual => (CompareRelation::GreaterEqual, true),
-    }
-}
-
-/// An integer operand of a 32- or 64-bit specification comparison at the
-/// comparison's format: the value's own operand when it has that format,
-/// else its C conversion built on its root (σ, a widening, a `Bool`'s
-/// word). Neither exports the operand.
+/// A specification comparison uses the value's own operand at its format
+/// or the converted root, including a fitting literal at a narrow width.
 enum ComparisonOperandAt<'a> {
     Own(MachineOperandView<'a>),
     Converted(KernelTerm),
@@ -12100,22 +11257,6 @@ fn comparison_operand_at(
         .map(ComparisonOperandAt::Converted)
 }
 
-/// An operand of a native narrow specification comparison: a value's own
-/// operand root, or the narrow literal an `int32` literal becomes.
-enum NarrowComparisonOperand<'a> {
-    Value(MachineOperandView<'a>),
-    Literal(OldMachineTerm),
-}
-
-impl NarrowComparisonOperand<'_> {
-    fn view(&self) -> MachineOperandView<'_> {
-        match self {
-            Self::Value(view) => *view,
-            Self::Literal(word) => MachineOperandView::Old(word),
-        }
-    }
-}
-
 /// The format and operands of a specification comparison made natively at
 /// 8 or 16 bits: two values of one narrow format, or a narrow value and an
 /// `int32` literal its format holds, which becomes that format's constant.
@@ -12123,17 +11264,17 @@ impl NarrowComparisonOperand<'_> {
 fn native_narrow_comparison_operands<'a>(
     left: &'a ProgramValue,
     right: &'a ProgramValue,
-) -> Option<(MachineIntegerType, [NarrowComparisonOperand<'a>; 2])> {
+) -> Option<(MachineIntegerType, [ComparisonOperandAt<'a>; 2])> {
     let narrow = |value: &'a ProgramValue| {
         let (format, operand) = value.written_integer_operand()?;
-        (format.format().bits() < 32).then_some((format, NarrowComparisonOperand::Value(operand)))
+        (format.bits() < 32).then_some((format, ComparisonOperandAt::Own(operand)))
     };
     let literal = |format: MachineIntegerType, value: &ProgramValue| match value {
         ProgramValue::Int32(literal_word)
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
                 &MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits() =>
         {
-            narrow_comparison_literal(format, *bits).map(NarrowComparisonOperand::Literal)
+            narrow_comparison_literal(format, *bits).map(ComparisonOperandAt::Converted)
         }
         _ => None,
     };
@@ -12145,11 +11286,11 @@ fn native_narrow_comparison_operands<'a>(
     }
 }
 
-fn narrow_comparison_literal(format: MachineIntegerType, bits: u128) -> Option<OldMachineTerm> {
+fn narrow_comparison_literal(format: MachineIntegerType, bits: u128) -> Option<KernelTerm> {
     let value = i128::from(constant_u32(bits) as i32);
-    let (low, high) = format.format().bounds();
+    let (low, high) = format.bounds();
     (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high)
-        .then(|| OldMachineTerm::narrow_constant(format, value as u128))
+        .then(|| KernelTerm::written_machine_literal(format, value as u128 & format.mask()))
 }
 
 #[cfg(test)]
@@ -12293,8 +11434,7 @@ mod assumed_arithmetic_domain_tests {
 mod shared_fold_operand_tests {
     use super::*;
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineBinaryOp,
-        VerificationSession,
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, VerificationSession,
     };
 
     #[test]
@@ -12307,15 +11447,8 @@ mod shared_fold_operand_tests {
             (MachineIntegerType::UInt64, 1, 2, false),
         ] {
             let endpoint = |value| {
-                let literal = if format == MachineIntegerType::UInt64 {
-                    OldMachineTerm::uint64_constant(value)
-                } else {
-                    OldMachineTerm::constant(value as u32)
-                };
-                let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &literal);
-                SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(998000)))
-                    .with_shared_operand(root)
-                    .unwrap()
+                let root = crate::kernel::test_terms::machine_literal(format, value);
+                SharedIntegerRangeEndpoint::from_shared(root).unwrap()
             };
             let (start, end) = (endpoint(start), endpoint(end));
             let index = if format == MachineIntegerType::UInt64 {
@@ -12420,9 +11553,11 @@ mod shared_fold_operand_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let tagged = ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_numeric_address_word(OldMachineTerm::var(
-                dependent_name,
-            ))
+            crate::kernel::RetainedUInt64::from_numeric_address_word(
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::machine_variable(format, dependent_name),
+                ),
+            )
             .expect("written numeric address name"),
         )
         .complete_word(plain);
@@ -12430,6 +11565,40 @@ mod shared_fold_operand_tests {
             &goal(tagged.into()),
             accumulator
         ));
+    }
+
+    #[test]
+    fn fold_scope_classifies_scalar_names_and_compounds_without_writing_words() {
+        use crate::kernel::{RetainedBool, RetainedFloat, test_terms as t};
+
+        let _session = VerificationSession::enter();
+        let name = Variable(998_008);
+        let missing = Variable(crate::kernel::eval::LOAD_VARIABLE_RANGE.end - 1);
+        let exports = KernelTermExport::machine_export_count();
+        for (id, expected) in [(name, false), (missing, true)] {
+            let boolean = ProgramValue::Bool(RetainedBool::byte_variable(id));
+            let single = ProgramValue::Float32(RetainedFloat::variable(id));
+            let double = ProgramValue::Float64(RetainedFloat::variable(id));
+            for value in [&boolean, &single, &double] {
+                assert_eq!(integer_carrier_in_program_value(value, name), expected);
+            }
+            let ProgramValue::Bool(word) = &boolean else {
+                unreachable!()
+            };
+            assert!(!word.operand_root().has_exported_machine_leaf());
+        }
+
+        let sum = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [t::int32_var(name), t::int32_literal(1)],
+        );
+        let condition = t::root_condition::signed_less_equal(sum, t::int32_literal(3));
+        assert!(proposition_mentions_integer_variable(
+            &Proposition::condition_is(condition, true),
+            name,
+        ));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

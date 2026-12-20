@@ -74,7 +74,7 @@ impl TacticClass {
         match self {
             Self::Simple => "a refusal within its documented behavior is a bug",
             Self::Smart => "it may miss; if the goal holds, prove it through smaller steps",
-            Self::Control => "the refusal is in the tactics it contains",
+            Self::Control => "check the surrounding proof and any nested steps",
         }
     }
 }
@@ -135,62 +135,61 @@ fn tactic_entries() -> Vec<TacticEntry> {
             }
         }
     }
-    // The summary table: `| form | class | audience | purpose | details |`.
-    for line in &lines {
-        if !line.starts_with("| `") || line.matches('|').count() < 6 {
-            continue;
+    // The details links, not the layout of the prose below them, associate
+    // each form with its sections. A section can document several tactics.
+    let headings = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| heading_level(line).is_some())
+        .map(|(number, line)| {
+            let anchor = line
+                .split_whitespace()
+                .flat_map(|word| word.split(|c: char| !c.is_ascii_alphanumeric()))
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join("-")
+                .to_ascii_lowercase();
+            (anchor, number)
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let add_section = |entry: &mut TacticEntry, anchor: &str| {
+        if let Some(&start) = headings.get(anchor) {
+            let text = section(&lines, start);
+            if !entry.sections.contains(&text) {
+                entry.sections.push(text);
+            }
         }
-        let mut cells = line.split('|').map(str::trim).skip(1);
-        let (Some(form), Some(class)) = (cells.next(), cells.next()) else {
+    };
+    for line in &lines {
+        let Some(row) = line.strip_prefix("| ") else {
+            continue;
+        };
+        let mut cells = row.split('|').map(str::trim);
+        let (Some(form), Some(class), Some(details)) = (cells.next(), cells.next(), cells.nth(2))
+        else {
             continue;
         };
         let (Some(name), Some(class)) = (tactic_identifier(form), TacticClass::parse(class)) else {
             continue;
         };
-        // `name(args, ...)` is the row for user-defined tactics.
-        if name == "name" {
-            continue;
-        }
+        let name = if name == "name" { "user-tactics" } else { name };
         let index = entry(&mut entries, name);
-        let forms = &mut entries[index].forms;
-        if !forms.iter().any(|(existing, _)| existing == form) {
-            forms.push((form.to_owned(), class));
+        let item = &mut entries[index];
+        item.forms.push((form.to_owned(), class));
+        for link in details.split("](#").skip(1) {
+            if let Some((anchor, _)) = link.split_once(')') {
+                add_section(item, anchor);
+            }
         }
     }
-    // Each `**Form:**` belongs to the section of the heading above it.
-    let mut heading = None;
-    for (number, line) in lines.iter().enumerate() {
-        if heading_level(line).is_some() {
-            heading = Some(number);
-        }
-        let Some(form) = line.strip_prefix("**Form:** ") else {
-            continue;
-        };
-        let (Some(name), Some(start)) = (tactic_identifier(form), heading) else {
-            continue;
-        };
-        if name == "name" {
-            continue;
-        }
-        let index = entry(&mut entries, name);
-        let text = section(&lines, start);
-        if !entries[index].sections.contains(&text) {
-            entries[index].sections.push(text);
-        }
-    }
-    // The implicit tail ends every script and is written as nothing, so it
-    // is not a form in the table; its reference is the automation section.
-    if let Some(start) = lines
-        .iter()
-        .position(|line| *line == "## Automation and search")
-    {
-        let index = entry(&mut entries, "implicit");
-        entries[index].forms.push((
-            "the implicit tail, written as nothing at the end of a script".to_owned(),
-            TacticClass::Smart,
-        ));
-        entries[index].sections.push(section(&lines, start));
-    }
+    // The implicit tail has no written form.
+    let index = entry(&mut entries, "implicit");
+    entries[index].forms.push((
+        "the implicit tail, written as nothing at the end of a script".to_owned(),
+        TacticClass::Smart,
+    ));
+    add_section(&mut entries[index], "automation-and-search");
+    add_section(&mut entries[index], "execution-to-function-exit");
     entries
 }
 
@@ -463,6 +462,42 @@ mod tests {
             "{step}"
         );
         assert!(lookup("auto").unwrap().contains("## Automation and search"));
+    }
+
+    #[test]
+    fn every_indexed_tactic_has_explanations_and_examples() {
+        for entry in tactic_entries() {
+            let help = entry.sections.join("\n");
+            assert!(
+                help.contains("mdtests/") || help.contains("```click"),
+                "missing example for {}",
+                entry.name,
+            );
+        }
+        assert!(lookup("none").is_err());
+        assert!(
+            lookup("intro")
+                .unwrap()
+                .contains("Introducing a binder or premise")
+        );
+        assert!(lookup("finish").unwrap().contains("Finishing an arm"));
+        assert!(
+            lookup("user-tactics")
+                .unwrap()
+                .contains("User-defined tactic calls")
+        );
+        for name in ["fold", "unfold"] {
+            let help = lookup(name).unwrap();
+            assert!(help.contains("Indexed resource unfolding and folding"));
+            assert!(help.contains("Whole-clause resource unfolding and folding"));
+        }
+        assert!(
+            lookup("create")
+                .unwrap()
+                .contains("Creating abstract tokens")
+        );
+        assert!(lookup("induct").unwrap().contains("Algebraic induction"));
+        assert!(lookup("branch").unwrap().contains("Source switch branches"));
     }
 
     #[test]

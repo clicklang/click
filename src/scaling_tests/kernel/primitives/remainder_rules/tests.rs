@@ -3,42 +3,41 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::binary_node;
 
 #[test]
 fn uint64_small_remainder_requires_the_strict_full_width_guard() {
-    let n = B::var(Variable(120));
-    let d = B::var(Variable(121));
-    let input = B::uint64_remainder(n.clone(), d.clone());
-    let guard = StoredConditionTerm::uint64_less_than(n.clone(), d.clone());
+    let _session = crate::kernel::VerificationSession::enter();
+    let n = uint64_var(Variable(120));
+    let d = uint64_var(Variable(121));
+    let input = binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Remainder,
+        n.clone(),
+        d.clone(),
+    );
+    let guard = conditions::uint64_less_than(n.clone(), d.clone());
     for facts in [
         HashMap::new(),
         HashMap::from([(guard.clone(), false)]),
+        HashMap::from([(conditions::uint64_less_equal(n.clone(), d.clone()), true)]),
         HashMap::from([(
-            StoredConditionTerm::uint64_less_equal(n.clone(), d.clone()),
-            true,
-        )]),
-        HashMap::from([(
-            StoredConditionTerm::signed_less_than(n.clone(), d.clone()),
+            conditions::signed_less_than(int32_var(Variable(120)), int32_var(Variable(121))),
             true,
         )]),
     ] {
-        assert_eq!(
-            TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input),
-            input
-        );
+        assert_eq!(rewrite_remainder(&input, &facts), input);
     }
     let mut measured = Vec::new();
     for count in [0, 32, 128, 512] {
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                StoredConditionTerm::int32_equal(B::var(Variable(2000 + i)), B::constant(i as u32)),
+                conditions::int32_equal(int32_var(Variable(2000 + i)), int32_literal(i as u32)),
                 true,
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input)
+            rewrite_remainder(&input, &facts)
         });
         assert_eq!(result, n);
         measured.push(work);
@@ -60,11 +59,12 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
 
 #[test]
 fn division_bound_lookup_ignores_unrelated_conditions() {
-    let n = B::var(Variable(100));
-    let d = B::var(Variable(101));
-    let goal = StoredConditionTerm::signed_less_equal(
-        binary_node!(UInt32, Divide, n, d),
-        B::constant(65535),
+    let _session = crate::kernel::VerificationSession::enter();
+    let n = int32_var(Variable(100));
+    let d = int32_var(Variable(101));
+    let goal = conditions::signed_less_equal(
+        binary(MachineIntegerType::UInt32, MachineBinaryOp::Divide, n, d),
+        int32_literal(65535),
     );
     let mut measured = Vec::new();
     for count in [0, 32, 128, 512] {
@@ -77,7 +77,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
             .collect();
         for i in 0..count {
             facts.insert(
-                StoredConditionTerm::int32_equal(B::var(Variable(1000 + i)), B::constant(i as u32)),
+                conditions::int32_equal(int32_var(Variable(1000 + i)), int32_literal(i as u32)),
                 true,
             );
         }
@@ -94,16 +94,65 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
 }
 
 #[test]
+fn division_bound_probes_against_leaf_guards_skip_the_dividend() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let bound = int32_literal(65535);
+    for count in [0, 4, 16, 64] {
+        let mut n = int32_var(Variable(100));
+        for i in 0..count {
+            n = binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                n,
+                int32_var(Variable(1000 + i)),
+            );
+        }
+        let goal = conditions::signed_less_equal(
+            binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Divide,
+                n,
+                int32_var(Variable(101)),
+            ),
+            bound.clone(),
+        );
+        // Force both probe directions independently of the map's random seed.
+        for leaf in [int32_literal(0), int32_var(Variable(100))] {
+            let guard = conditions::signed_less_equal(leaf, bound.clone());
+            let (order, work) = crate::instrumentation::measure_deterministic_work(|| {
+                (goal.cmp(&guard), guard.cmp(&goal))
+            });
+            assert_eq!(
+                order,
+                (std::cmp::Ordering::Greater, std::cmp::Ordering::Less)
+            );
+            assert_eq!(work, 0, "dividend with {count} additions");
+        }
+    }
+}
+
+#[test]
 fn division_bound_work_scales_with_its_selected_expression() {
+    let _session = crate::kernel::VerificationSession::enter();
     let mut measured = Vec::new();
     for count in [16, 32, 64, 128] {
-        let mut n = B::var(Variable(100));
+        let mut n = int32_var(Variable(100));
         for i in 0..count {
-            n = binary_node!(Int32, Add, n, B::var(Variable(1000 + i)));
+            n = binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                n,
+                int32_var(Variable(1000 + i)),
+            );
         }
-        let goal = StoredConditionTerm::signed_less_equal(
-            binary_node!(UInt32, Divide, n, B::var(Variable(101))),
-            B::constant(65535),
+        let goal = conditions::signed_less_equal(
+            binary(
+                MachineIntegerType::UInt32,
+                MachineBinaryOp::Divide,
+                n,
+                int32_var(Variable(101)),
+            ),
+            int32_literal(65535),
         );
         let facts: HashMap<_, _> = goal
             .producer_view()
@@ -126,22 +175,42 @@ fn division_bound_work_scales_with_its_selected_expression() {
 
 #[test]
 fn remainder_guard_lookup_ignores_unrelated_conditions() {
-    let n = B::var(Variable(100));
-    let input = B::remainder(B::subtract(n.clone(), B::constant(4)), B::constant(4));
-    let guard = StoredConditionTerm::signed_less_equal(B::constant(4), n.clone());
     let mut measured = Vec::new();
     for count in [0, 32, 128, 512] {
+        // Start with the same cold syntax caches at every context size.
+        let _session = crate::kernel::VerificationSession::enter();
+        let n = int32_var(Variable(100));
+        let input = binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Remainder,
+            binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Subtract,
+                n.clone(),
+                int32_literal(4),
+            ),
+            int32_literal(4),
+        );
+        let guard = conditions::signed_less_equal(int32_literal(4), n.clone());
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                StoredConditionTerm::int32_equal(B::var(Variable(1000 + i)), B::constant(i as u32)),
+                conditions::int32_equal(int32_var(Variable(1000 + i)), int32_literal(i as u32)),
                 true,
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input)
+            rewrite_remainder(&input, &facts)
         });
-        assert_eq!(result, B::remainder(n.clone(), B::constant(4)));
+        assert_eq!(
+            result,
+            binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Remainder,
+                n.clone(),
+                int32_literal(4)
+            )
+        );
         measured.push(work);
     }
     assert!(
@@ -161,7 +230,7 @@ fn division_guards_retain_shared_prefixes_in_linear_work() {
         let format = MachineIntegerType::Int32;
         let mut n = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(990201));
         let d = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(990202));
-        let zero = B::constant(0);
+        let zero = int32_literal(0);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -182,7 +251,7 @@ fn division_guards_retain_shared_prefixes_in_linear_work() {
                     let query = condition_for_operand_views(
                         format,
                         relation,
-                        [V::Old(&zero), V::Shared(&q)],
+                        [V::Shared(&zero), V::Shared(&q)],
                     );
                     assert_eq!(
                         query
@@ -197,10 +266,7 @@ fn division_guards_retain_shared_prefixes_in_linear_work() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -219,7 +285,7 @@ fn division_guard_casts_reuse_growing_composition_prefixes() {
         let mut n =
             KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(990211));
         let d = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(990212));
-        let zero = B::constant(0);
+        let zero = int32_literal(0);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -238,7 +304,7 @@ fn division_guard_casts_reuse_growing_composition_prefixes() {
                 let query = condition_for_operand_views(
                     signed,
                     CompareRelation::LessEqual,
-                    [V::Old(&zero), V::Shared(&q)],
+                    [V::Shared(&zero), V::Shared(&q)],
                 );
                 assert_eq!(
                     query
@@ -253,10 +319,7 @@ fn division_guard_casts_reuse_growing_composition_prefixes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }

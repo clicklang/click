@@ -1,37 +1,7 @@
 //! Float-producing numeric conversions. Construction and import/export are
 //! structural; the native producer owns constant normalization and obligations.
 use super::*;
-use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
-
-#[derive(Clone, Copy)]
-pub(crate) enum FloatConversionOperand<'a> {
-    Native(ProgramType, &'a OldMachineTerm),
-    Shared(&'a KernelTerm),
-}
-impl<'a> FloatConversionOperand<'a> {
-    pub(crate) fn shared(self) -> Option<&'a KernelTerm> {
-        match self {
-            Self::Shared(root) => Some(root),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn source_type(self) -> ProgramType {
-        match self {
-            Self::Native(source, _) => source,
-            Self::Shared(root) => match root.ty() {
-                KernelType::Program(source) => *source,
-                _ => unreachable!("numeric conversion operand"),
-            },
-        }
-    }
-    pub(crate) fn native(self) -> Option<&'a OldMachineTerm> {
-        match self {
-            Self::Native(_, value) => Some(value),
-            _ => None,
-        }
-    }
-}
+use crate::kernel::primitives::float_conversion::numeric_float_conversion_name;
 
 impl<'a> FloatOperandView<'a> {
     pub(crate) fn widened_float32(self) -> Option<Self> {
@@ -50,59 +20,52 @@ impl<'a> FloatOperandView<'a> {
         if self.format() != target {
             return None;
         }
-        match self.conversion()? {
-            FloatConversionOperand::Native(ty, operand) if ty == source.program_type() => {
-                Some(Self::Native(source, operand))
-            }
-            FloatConversionOperand::Shared(root) => {
-                Some(Self::from_shared(root)?).filter(|operand| operand.format() == source)
-            }
-            _ => None,
-        }
+        let (_, root) = self.conversion()?;
+        Self::from_shared(root).filter(|operand| operand.format() == source)
     }
 
     /// A retained conversion's C name and source operand.
-    pub(crate) fn written_conversion(self) -> Option<(String, &'a KernelTerm)> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
-        let KernelTermNode::FloatConvert {
-            source,
-            destination,
-            operand,
-        } = root.node()
-        else {
-            return None;
-        };
-        Some((
-            numeric_float_conversion_name(*source, *destination),
-            operand,
-        ))
+    pub fn written_conversion(self) -> Option<(String, &'a KernelTerm)> {
+        let Self::Shared(root) = self;
+        root.numeric_conversion_parts()
     }
 
-    pub(crate) fn conversion(self) -> Option<FloatConversionOperand<'a>> {
-        match self {
-            Self::Native(format, OldMachineTerm::PureFunctionApplication { name, arguments }) => {
-                let [operand] = arguments.as_slice() else {
-                    return None;
-                };
-                let (source, target) = numeric_float_conversion_types(name)?;
-                (target == format.program_type())
-                    .then_some(FloatConversionOperand::Native(source, operand))
-            }
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::FloatConvert { operand, .. } => {
-                    Some(FloatConversionOperand::Shared(operand))
-                }
-                _ => None,
-            },
+    /// The declared source type and its original operand travel together.
+    pub fn conversion(self) -> Option<(ProgramType, &'a KernelTerm)> {
+        let Self::Shared(root) = self;
+        match root.node() {
+            KernelTermNode::FloatConvert {
+                source, operand, ..
+            } => Some((*source, operand)),
             _ => None,
         }
     }
 }
 
 impl KernelTerm {
-    pub(crate) fn float_convert(
+    /// Both directions use the same C conversion name in exact word keys
+    /// and at the explicit output boundary.
+    pub fn numeric_conversion_parts(&self) -> Option<(String, &Self)> {
+        let (name, operand) = self.numeric_conversion_call()?;
+        Some((name.to_owned(), operand))
+    }
+
+    pub(in crate::kernel) fn numeric_conversion_call(&self) -> Option<(&'static str, &Self)> {
+        let KernelTermNode::FloatConvert {
+            source,
+            destination,
+            operand,
+        } = self.node()
+        else {
+            return None;
+        };
+        Some((
+            numeric_float_conversion_name(*source, *destination)?,
+            operand,
+        ))
+    }
+
+    pub fn float_convert(
         target: KernelFloatType,
         source: ProgramType,
         operand: Self,
@@ -110,13 +73,12 @@ impl KernelTerm {
         Self::numeric_float_convert(target.program_type(), source, operand)
     }
 
-    pub(crate) fn numeric_float_convert(
+    pub fn numeric_float_convert(
         target: ProgramType,
         source: ProgramType,
         operand: Self,
     ) -> Result<Self, &'static str> {
-        let name = numeric_float_conversion_name(source, target);
-        if numeric_float_conversion_types(&name) != Some((source, target))
+        if numeric_float_conversion_name(source, target).is_none()
             || operand.ty() != &KernelType::Program(source)
         {
             return Err("numeric float conversion types");
@@ -132,61 +94,6 @@ impl KernelTerm {
     }
 }
 
-pub(super) fn float_conversion_name(source: ProgramType, target: KernelFloatType) -> String {
-    numeric_float_conversion_name(source, target.program_type())
-}
-
-fn numeric_float_conversion_name(source: ProgramType, target: ProgramType) -> String {
-    format!(
-        "c_{}_to_{}",
-        crate::kernel::program_type_spelling(source),
-        crate::kernel::program_type_spelling(target)
-    )
-}
-
-impl KernelTermImport {
-    pub(crate) fn float_to_machine(
-        &mut self,
-        target: MachineIntegerType,
-        term: &OldMachineTerm,
-    ) -> Option<KernelTerm> {
-        let OldMachineTerm::PureFunctionApplication { name, arguments } = term else {
-            return None;
-        };
-        let [operand] = arguments.as_slice() else {
-            return None;
-        };
-        let (source, destination) = numeric_float_conversion_types(name)?;
-        MachineIntegerType::from_program_type(destination)?;
-        let format = KernelFloatType::from_program_type(source)?;
-        let operand = self.float(format, operand);
-        Some(
-            KernelTerm::numeric_float_convert(destination, source, operand)
-                .ok()?
-                .with_machine_observation_type(target),
-        )
-    }
-}
-
-impl KernelTermExport {
-    #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn float_to_machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
-        let _conversion = crate::omt_census::enter("float_to_machine");
-        let KernelTermNode::FloatConvert {
-            source,
-            destination,
-            operand,
-        } = term.node()
-        else {
-            return Err("float conversion root");
-        };
-        Ok(OldMachineTerm::PureFunctionApplication {
-            name: numeric_float_conversion_name(*source, *destination),
-            arguments: vec![Self::float_machine(operand)?],
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,41 +102,29 @@ mod tests {
     fn float_to_machine_conversions_preserve_types_and_invalid_literal_payloads() {
         let _session = crate::kernel::VerificationSession::enter();
         for source in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            for target in [
-                MachineIntegerType::Int8,
-                MachineIntegerType::UInt8,
-                MachineIntegerType::Int16,
-                MachineIntegerType::UInt16,
-                MachineIntegerType::Int32,
-                MachineIntegerType::UInt32,
-                MachineIntegerType::Int64,
-                MachineIntegerType::UInt64,
-            ] {
+            for target in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
                 let literals = match source {
-                    KernelFloatType::Float32 => vec![
-                        OldMachineTerm::var(Variable(999970)),
-                        OldMachineTerm::constant(0x3fc00000),
-                        OldMachineTerm::constant(0x80000000),
-                        OldMachineTerm::constant(0x7f800000),
-                        OldMachineTerm::constant(0x7fc00001),
-                    ],
-                    KernelFloatType::Float64 => vec![
-                        OldMachineTerm::var(Variable(999970)),
-                        OldMachineTerm::uint64_constant(0x3ff8000000000000),
-                        OldMachineTerm::uint64_constant(0x8000000000000000),
-                        OldMachineTerm::uint64_constant(0x7ff0000000000000),
-                        OldMachineTerm::uint64_constant(0x7ff8000000000001),
+                    KernelFloatType::Float32 => [0x3fc00000, 0x80000000, 0x7f800000, 0x7fc00001],
+                    KernelFloatType::Float64 => [
+                        0x3ff8000000000000,
+                        0x8000000000000000,
+                        0x7ff0000000000000,
+                        0x7ff8000000000001,
                     ],
                 };
-                for operand in literals {
-                    let native = OldMachineTerm::PureFunctionApplication {
-                        name: numeric_float_conversion_name(
-                            source.program_type(),
-                            target.program_type(),
-                        ),
-                        arguments: vec![operand],
-                    };
-                    let root = KernelTermImport::default().machine(target, &native);
+                let variable = KernelTerm::variable(
+                    KernelType::Program(source.program_type()),
+                    Variable(999970),
+                );
+                for input in std::iter::once(variable)
+                    .chain(literals.map(|bits| source.literal_from_bits(bits)))
+                {
+                    let root = KernelTerm::numeric_float_convert(
+                        target.program_type(),
+                        source.program_type(),
+                        input.clone(),
+                    )
+                    .unwrap();
                     let KernelTermNode::FloatConvert {
                         source: actual,
                         operand,
@@ -241,27 +136,45 @@ mod tests {
                     assert_eq!(*actual, source.program_type());
                     assert_eq!(operand.ty(), &KernelType::Program(source.program_type()));
                     assert_eq!(root.ty(), &KernelType::Program(target.program_type()));
-                    assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
+                    assert_eq!(operand, &input);
+                    let exports = KernelTermExport::machine_export_count();
+                    let (name, argument) = root.numeric_conversion_call().unwrap();
+                    let types = crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name).unwrap();
+                    assert_eq!(types, (source.program_type(), target.program_type()));
+                    let restored =
+                        KernelTerm::numeric_float_convert(types.1, types.0, argument.clone())
+                            .unwrap();
+                    assert_eq!(restored, root);
                     let observed = root.with_machine_observation_type(MachineIntegerType::UInt64);
-                    assert_eq!(KernelTermExport::machine(&observed).unwrap(), native);
+                    assert_eq!(observed.numeric_conversion_call(), Some((name, &input)));
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
             }
         }
     }
 
     #[test]
-    fn float_to_machine_import_preserves_unrecognized_signatures() {
+    fn float_to_machine_rebuild_preserves_unrecognized_signatures() {
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable, stored};
+        let _session = crate::kernel::VerificationSession::enter();
         for (name, target) in [
             ("c_float64_to_int128", MachineIntegerType::Int128),
             ("c_int32_to_int64", MachineIntegerType::Int64),
         ] {
-            let native = OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments: vec![OldMachineTerm::var(Variable(999971))],
+            let input = int32_add(int32_variable(999971), int32_literal(1));
+            let root = KernelTerm::rebuilt_machine_word_call(
+                target,
+                name.into(),
+                vec![stored(input.clone()).into()],
+            );
+            let (actual, slots) = root.node().written_word_slots().unwrap();
+            assert_eq!(actual, name);
+            let [WrittenWordSlot::Produced(arg)] = slots else {
+                panic!("one typed argument")
             };
-            let root = KernelTermImport::default().machine(target, &native);
-            assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
-            assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
+            assert_eq!(arg.producer_root(), Some(input));
+            assert_eq!(root.ty(), &KernelType::Program(target.program_type()));
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 
@@ -284,79 +197,78 @@ mod tests {
                 if source == target.program_type() {
                     continue;
                 }
-                let native = OldMachineTerm::PureFunctionApplication {
-                    name: float_conversion_name(source, target),
-                    arguments: vec![OldMachineTerm::var(Variable(999960))],
-                };
-                let root = KernelTermImport::default().float(target, &native);
+                let input = KernelTerm::variable(KernelType::Program(source), Variable(999960));
+                let root = KernelTerm::float_convert(target, source, input.clone()).unwrap();
                 let count = KernelTermExport::machine_export_count();
-                let view = FloatOperandView::from_shared(&root)
+                let (format, operand) = FloatOperandView::from_shared(&root)
                     .unwrap()
                     .conversion()
                     .unwrap();
-                assert_eq!(view.source_type(), source);
+                assert_eq!(format, source);
                 assert_eq!(root.children().len(), 1);
                 assert_eq!(root.children()[0].ty(), &KernelType::Program(source));
                 assert_eq!(KernelTermExport::machine_export_count(), count);
-                assert_eq!(
-                    KernelTermExport::float(&root).unwrap(),
-                    target.value(native)
-                );
+                assert_eq!(operand, &input);
+                round_trip_float(&root);
             }
         }
-        // Structural import/export never calls the evaluating native constructor.
+        // Structural conversion preserves exact operands, including signaling NaNs.
         for (source, target, literal) in [
             (
                 ProgramType::Int32,
                 KernelFloatType::Float32,
-                OldMachineTerm::constant(1),
+                KernelTerm::int32_literal(1),
             ),
             (
                 ProgramType::Float32,
                 KernelFloatType::Float64,
-                OldMachineTerm::constant(0x7f800123),
+                KernelFloatType::Float32.literal_from_bits(0x7f800123),
             ),
             (
                 ProgramType::Float64,
                 KernelFloatType::Float32,
-                OldMachineTerm::uint64_constant(0x8000000000000000),
+                KernelFloatType::Float64.literal_from_bits(0x8000000000000000),
             ),
         ] {
-            let native = OldMachineTerm::PureFunctionApplication {
-                name: float_conversion_name(source, target),
-                arguments: vec![literal],
-            };
-            let root = KernelTermImport::default().float(target, &native);
-            assert!(matches!(root.node(), KernelTermNode::FloatConvert { .. }));
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                target.value(native)
-            );
+            let root = KernelTerm::float_convert(target, source, literal.clone()).unwrap();
+            assert_eq!(root.children(), &[literal]);
+            round_trip_float(&root);
         }
     }
 
     #[test]
     fn float_conversion_recognition_preserves_unknown_and_mismatched_calls() {
-        for (name, arguments) in [
-            ("ordinary_call", vec![OldMachineTerm::constant(1)]),
-            ("c_int128_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_float32_to_float32", vec![OldMachineTerm::constant(1)]),
-            ("c_int32_to_float64", vec![OldMachineTerm::constant(1)]),
-            (
-                "c_int32_to_float32",
-                vec![OldMachineTerm::constant(1), OldMachineTerm::constant(2)],
-            ),
+        let _session = crate::kernel::VerificationSession::enter();
+        for (name, values) in [
+            ("ordinary_call", &[1][..]),
+            ("c_int128_to_float32", &[1]),
+            ("c_bool_to_float32", &[1]),
+            ("c_int32_to_float32", &[]),
+            ("c_float32_to_float32", &[1]),
+            ("c_int32_to_float64", &[1]),
+            ("c_int32_to_float32", &[1, 2]),
         ] {
-            let native = OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments,
-            };
-            let root = KernelTermImport::default().float(KernelFloatType::Float32, &native);
+            let arguments = values.iter().map(|&v| {
+                WrittenWordSlot::rewritten_argument(KernelTerm::int32_literal(v)).unwrap()
+            });
+            let root = WrittenWordSlot::untyped_call(name.into(), arguments)
+                .numeric_operand(ProgramType::Float32);
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
-            assert_eq!(
-                KernelTermExport::float(&root).unwrap(),
-                crate::kernel::float32(native)
-            );
+            assert!(FloatOperandView::Shared(&root).conversion().is_none());
+            let (actual, slots) = root.node().written_word_slots().unwrap();
+            assert_eq!(actual, name);
+            assert_eq!(slots.len(), values.len());
+            for (slot, &bits) in slots.iter().zip(values) {
+                let Some(WrittenMachineLeaf::Literal(carrier, actual)) = slot.written_leaf() else {
+                    panic!("expected a literal")
+                };
+                assert_eq!(
+                    (carrier, actual),
+                    (MachineIntegerType::Int32, u128::from(bits))
+                );
+            }
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!root.node().written_call_has_native_output());
         }
         let operand =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999961));

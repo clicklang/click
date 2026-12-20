@@ -12,9 +12,7 @@ fn checked_loop_effect_range_keeps_its_wide_endpoint() {
     let base = Address::symbolic(Variable(984_501));
     let segment = MemorySegment::new(
         ProgramExpression::value(ProgramValue::pointer(base)),
-        ProgramExpression::value(ProgramValue::Int32(
-            crate::kernel::RetainedInt32::from_written_word(0u32.into()),
-        )),
+        ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
         ProgramExpression::value(ExecutionValue::Shared(end.clone())),
     );
     let exports = KernelTermExport::machine_export_count();
@@ -35,10 +33,10 @@ fn checked_loop_effect_range_keeps_its_wide_endpoint() {
 #[test]
 fn wide_loop_frames_cover_native_accesses_and_refuse_cross_width_ranges() {
     let base = Address::symbolic(Variable(984_500));
-    let wide = MemoryRange::new_wide(
+    let wide = crate::kernel::test_terms::wide_range(
         base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(1 << 33),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::uint64_literal(1 << 33),
         4,
     );
     let segment = wide.clone();
@@ -47,10 +45,10 @@ fn wide_loop_frames_cover_native_accesses_and_refuse_cross_width_ranges() {
     assert!(loop_effect_segment_contains_pointer(
         &segment, &base, 4, &facts
     ));
-    let bytes = MemoryRange::new_wide(
+    let bytes = crate::kernel::test_terms::wide_range(
         base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(1 << 33),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::uint64_literal(1 << 33),
         1,
     );
     assert!(!loop_effect_segment_contains_range(

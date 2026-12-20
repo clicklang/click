@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::*;
 
 fn boxed_definition() -> CompositeResourceDefinition {
@@ -62,14 +63,12 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     let object = |index| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(index)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(index), 4),
         )
     };
     let cell = object(783_901);
     let other = object(783_902);
-    let range =
-        |base: Address, start, end| MemoryRange::new_with_element_width(base, start, end, 4);
-    let flat = range(cell.clone(), 0u32.into(), 3u32.into());
+    let flat = t::int32_literal_range(cell.clone(), 0, 3);
     let boxed = |base: Address| {
         ResourceFact::own_composite(
             "boxed".into(),
@@ -103,14 +102,16 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
         1,
         "original owners are exclusion hints, not kept ranges"
     );
-    assert!(!kept.holds_access(&cell.offset_by_elements(1u32.into(), 4), 4, &assumptions));
+    assert!(!kept.holds_access(
+        &cell.offset_by_elements(t::view(&t::int32_literal(1)), 4),
+        4,
+        &assumptions
+    ));
 
-    let right = cell.offset_by_elements(2u32.into(), 4);
-    let fragments = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range(
-        cell.clone(),
-        2u32.into(),
-        3u32.into(),
-    )));
+    let right = cell.offset_by_elements(t::view(&t::int32_literal(2)), 4);
+    let fragments = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        t::int32_literal_range(cell.clone(), 2, 3),
+    ));
     assert!(
         record(&original, &fragments).holds_access(&right, 4, &assumptions),
         "a retained flat fragment wins before composite exclusion"
@@ -120,7 +121,7 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
         .clone()
         .unchecked_with_fact(ResourceFact::own_quantity(
             Resource::Memory(flat.clone()),
-            0u32.into(),
+            0u32,
         ));
     assert!(
         record(&zero, &repackaged).holds_access(&cell, 4, &assumptions),
@@ -220,25 +221,27 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let base = SymbolicMemory::new()
             .with_block("shared-counter", 4)
             .with_block("private-cell", 4);
+        use crate::kernel::test_terms::{
+            int32_literal, int32_read, int32_var, name_integer_read, root_condition, view,
+        };
         let load_in = |memory: &SymbolicMemory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-                Box::new(shared.clone()),
-                crate::kernel::LoadKind::Int32,
+            int32_read(
+                crate::kernel::ProgramPoint::at(&intern_memory_ref(memory)),
+                shared.clone(),
             )
         };
-        let (old_name, _) = crate::kernel::eval::load_variable_for_term(&load_in(&base)).unwrap();
+        let (old_name, _) = name_integer_read(&load_in(&base));
         let before = base
             .store(
                 shared.clone(),
-                crate::kernel::int32(OldMachineTerm::var(old_name)),
+                crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    old_name,
+                )),
             )
             .store(private.clone(), int32(7));
         let assumptions = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(old_name),
-                OldMachineTerm::constant(0),
-            ),
+            root_condition::int32_equal(int32_var(old_name), int32_literal(0)),
             true,
         );
         let kept = call_kept_ownership(&residual, &[population, wrapper].into(), &assumptions);
@@ -253,17 +256,16 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             "membership must not preserve the shared counter (wrapper {wrapper_kind})"
         );
         let same_load = |pointer: &Address| {
-            checked_atomic_load_equality(
-                &OldMachineTerm::read_named(
-                    ProgramPoint::at(&(intern_memory_ref(&before))),
-                    Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
-                &OldMachineTerm::read_named(
-                    ProgramPoint::at(&(intern_memory_ref(&after))),
-                    Box::new(pointer.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
+            let read = |memory| {
+                crate::kernel::KernelMemoryRead::at(
+                    ProgramPoint::at(&crate::kernel::intern_memory_ref(memory)),
+                    pointer,
+                )
+                .written_read(LoadKind::Int32)
+            };
+            crate::kernel::memory_history::checked_selected_load_equality(
+                read(&before),
+                read(&after),
             )
         };
         let recorded = CallKeptRanges::recorded_on(&after);
@@ -282,22 +284,19 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             !same_load(&shared),
             "membership cannot certify shared-body load equality across a call (wrapper {wrapper_kind})"
         );
-        let (new_name, _) = crate::kernel::eval::load_variable_for_term(&load_in(&after)).unwrap();
+        let (new_name, _) = name_integer_read(&load_in(&after));
         assert_ne!(
             new_name, old_name,
             "a population mutation must get a fresh load identity"
         );
         let post_facts = assumptions.assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(new_name),
-                OldMachineTerm::constant(1),
-            ),
+            root_condition::int32_equal(int32_var(new_name), int32_literal(1)),
             true,
         );
         assert!(
             !post_facts
                 .equality_graph
-                .are_int32_equal(&OldMachineTerm::constant(0), &OldMachineTerm::constant(1),),
+                .are_int32_equal(view(&int32_literal(0)), view(&int32_literal(1))),
             "the old and new invariants must not imply zero equals one"
         );
     }

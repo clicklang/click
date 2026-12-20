@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::proof::PureFactStore;
+use crate::kernel::test_terms as roots;
 use crate::kernel::{Address, AddressOffset, LoadKind, SymbolicMemory, intern_memory};
 
 fn loaded_fact(memory: &SharedMemory, binder: Variable, shared: bool) -> Proposition {
@@ -13,36 +14,42 @@ fn loaded_fact_of_format(
     format: MachineIntegerType,
 ) -> Proposition {
     crate::kernel::reasoning::prepare_memory_variable_index(memory.as_ref());
-    let left = OldMachineTerm::var(binder);
-    let right = OldMachineTerm::written_binary(
+    let left = roots::machine_variable(format, binder);
+    let right = roots::binary(
         format,
         MachineBinaryOp::Subtract,
-        OldMachineTerm::var(Variable(910_001)),
-        OldMachineTerm::var(Variable(910_002)),
+        roots::machine_variable(format, Variable(910_001)),
+        roots::machine_variable(format, Variable(910_002)),
     );
     let guard = if shared {
         crate::kernel::IntegerComparisonOperator::LessThan.written(
-            IntegerTerm::from_machine(format, left).unwrap().into(),
-            IntegerTerm::from_machine(format, right).unwrap().into(),
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Shared(&left))
+                .unwrap()
+                .into(),
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Shared(&right))
+                .unwrap()
+                .into(),
         )
     } else {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Shared(&left),
+                crate::kernel::MachineOperandView::Shared(&right),
+            ],
         )
     };
-    let read = OldMachineTerm::read_named(
+    let read = roots::read_root(
+        MachineIntegerType::Int32,
         ProgramPoint::at(memory),
         Box::new(Address::new(
             "loaded-quantifier".into(),
             match format {
-                MachineIntegerType::Int32 => {
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(binder), 4)
-                }
+                MachineIntegerType::Int32 => crate::kernel::test_terms::int32_var_offset(binder, 4),
                 MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-                    AddressOffset::scaled_int64_node(
-                        OldMachineTerm::var(binder),
+                    crate::kernel::test_terms::scaled_int64_root(
+                        crate::kernel::test_terms::int64_var(binder),
                         4,
                         format == MachineIntegerType::UInt64,
                     )
@@ -56,11 +63,11 @@ fn loaded_fact_of_format(
     crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::machine_integer(format),
+        Sort::ProgramInteger(format),
         Proposition::Implies(
             Box::new(Proposition::condition_is(guard, true)),
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(read, OldMachineTerm::constant(0)),
+                roots::root_condition::int32_equal(read, roots::int32_literal(0)),
                 true,
             )),
         ),
@@ -95,7 +102,7 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
             unreachable!()
         };
         if change == 0 {
-            *sort = Sort::ProgramInt64;
+            *sort = Sort::INT64;
         }
         let Proposition::Implies(guard, conclusion) = body.as_mut() else {
             unreachable!()
@@ -107,32 +114,33 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
             *truth = false;
         }
         let (format, relation, [left, right], truth) =
-            conclusion.written_machine_comparison().unwrap();
-        let right = if change == 2 {
-            OldMachineTerm::constant(1)
-        } else {
-            right.clone()
-        };
-        let OldMachineTerm::MemoryLoad(point, pointer, kind) = left else {
-            unreachable!()
-        };
-        let (mut pointer, mut kind) = (pointer.address().clone(), *kind);
+            conclusion.machine_comparison_operands().unwrap();
+        assert_eq!(
+            right.written_literal_bits(),
+            Some((MachineIntegerType::Int32, 0))
+        );
+        let right = roots::int32_literal(u32::from(change == 2));
+        let (point, mut pointer, mut kind) = left.written_read_point().unwrap();
         match change {
             3 => pointer.set_base("other-block".into()),
             4 => kind = LoadKind::UInt32,
-            5 => pointer.set_offset(AddressOffset::scaled_int32_node(
-                OldMachineTerm::var(Variable(920_003)),
+            5 => pointer.set_offset(crate::kernel::test_terms::int32_var_offset(
+                Variable(920_003),
                 4,
             )),
             _ => {}
         }
         // A changed read is a new term, built by its constructor.
-        let changed_left = OldMachineTerm::read_named(point.point().clone(), pointer, kind);
+        let changed_left =
+            roots::read_root(MachineIntegerType::Int32, point.clone(), pointer, kind);
         **conclusion = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 relation,
-                [&changed_left, &right],
+                [
+                    crate::kernel::MachineOperandView::Shared(&changed_left),
+                    crate::kernel::MachineOperandView::Shared(&right),
+                ],
             ),
             truth,
         );
@@ -150,12 +158,7 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
 
 #[test]
 fn loaded_quantifier_guard_matching_preserves_machine_binder_width() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new().with_block("loaded-quantifier", 64));
         let native = loaded_fact_of_format(&memory, Variable(940_001), false, format);
@@ -171,7 +174,7 @@ fn loaded_quantifier_guard_matching_preserves_machine_binder_width() {
             let Proposition::ForAll { sort, .. } = &mut wrong_sort else {
                 unreachable!()
             };
-            *sort = Sort::machine_integer(if format == MachineIntegerType::UInt64 {
+            *sort = Sort::ProgramInteger(if format == MachineIntegerType::UInt64 {
                 MachineIntegerType::Int32
             } else {
                 MachineIntegerType::UInt64

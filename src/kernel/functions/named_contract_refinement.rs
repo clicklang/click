@@ -148,7 +148,7 @@ pub(super) fn program_parameter_type_spelling(parameter: &ProgramParameter) -> S
 
 /// The declared type, including array bounds. A call site that performs
 /// array decay passes the resulting pointer type explicitly.
-pub(crate) fn program_type_spelling(mut program_type: ProgramType) -> &'static str {
+pub fn program_type_spelling(mut program_type: ProgramType) -> &'static str {
     let mut suffix = crate::types::Declarator::default();
     let base = loop {
         break match program_type {
@@ -160,9 +160,7 @@ pub(crate) fn program_type_spelling(mut program_type: ProgramType) -> &'static s
                     program_type_spelling(element.get())
                 )),
                 ProgramType::Opaque => "Pointer",
-                ProgramType::Function(signature) if signature.declaration().is_none() => {
-                    "void (*)()"
-                }
+                ProgramType::Function(signature) if signature.parts().is_none() => "void (*)()",
                 target => {
                     suffix.pointer();
                     program_type = target;
@@ -180,7 +178,7 @@ pub(crate) fn program_type_spelling(mut program_type: ProgramType) -> &'static s
             ProgramType::Union(id) => crate::types::intern_spelling(format!("union {}", id.name())),
             ProgramType::Opaque => "opaque",
             ProgramType::Function(signature) => {
-                let Some(declaration) = signature.declaration() else {
+                let Some(declaration) = signature.parts() else {
                     break "function";
                 };
                 let spell = |(ty, constant)| (program_type_spelling(ty), constant);
@@ -197,18 +195,7 @@ pub(crate) fn program_type_spelling(mut program_type: ProgramType) -> &'static s
             }
             ProgramType::Void => "void",
             ProgramType::Bool => "bool",
-            ProgramType::Int8 => "int8",
-            ProgramType::Int16 => "int16",
-            ProgramType::Int32 => "int32",
-            ProgramType::UInt8 => "uint8",
-            ProgramType::UInt16 => "uint16",
-            ProgramType::UInt32 => "uint32",
-            ProgramType::Int64 => "int64",
-            ProgramType::UInt64 => "uint64",
-            ProgramType::Int128 => "int128",
-            ProgramType::UInt128 => "uint128",
-            ProgramType::Float32 => "float32",
-            ProgramType::Float64 => "float64",
+            ProgramType::Number(n) => n.name(),
             ProgramType::Str => "str",
             ProgramType::Slice(element) => {
                 crate::types::intern_spelling(format!("[{}]", program_type_spelling(element.get())))
@@ -793,10 +780,10 @@ pub(super) fn forced_refinement_instance_bindings(
             || target.arguments.len() != implementation.arguments.len()
             || !target
                 .arguments
-                .iter()
-                .zip(implementation.arguments.iter())
+                .roots()
+                .zip(implementation.arguments.roots())
                 .all(|(left, right)| {
-                    crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
+                    crate::kernel::resource_field_roots_proven_equal(left, right, assumptions)
                 })
         {
             return Ok(None);
@@ -916,10 +903,10 @@ pub(super) fn refinement_bindings_at_post(
             (Some(target), Some(implementation)) => {
                 if target.len() != implementation.len()
                     || !target
-                        .iter()
-                        .zip(implementation.iter())
+                        .roots()
+                        .zip(implementation.roots())
                         .all(|(left, right)| {
-                            crate::kernel::resource_field_values_proven_equal(
+                            crate::kernel::resource_field_roots_proven_equal(
                                 left,
                                 right,
                                 assumptions,
@@ -952,23 +939,6 @@ pub(super) fn refinement_bindings_at_post(
         });
     }
     Ok(Some(at_post))
-}
-
-/// An arbitrary model field of `field_type` named by `variable`.
-pub(in crate::kernel) fn resource_instance_field_value(
-    field_type: &ResourceFieldType,
-    variable: Variable,
-) -> AlgebraicValue {
-    match field_type {
-        ResourceFieldType::Integer => AlgebraicValue::Integer(IntegerTerm::Variable(variable)),
-        ResourceFieldType::Program(program_type) => {
-            AlgebraicValue::Program(symbolic_call_result(*program_type, variable))
-        }
-        ResourceFieldType::Algebraic(algebraic_type) => AlgebraicValue::Algebraic(AlgebraicTerm {
-            algebraic_type: algebraic_type.clone(),
-            node: AlgebraicTermNode::Variable(variable),
-        }),
-    }
 }
 
 /// Which instance's model is being replaced, and why. Carried to the two
@@ -1026,13 +996,7 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
-    let mut fields = Vec::with_capacity(schema.fields().len());
-    for (_, field_type) in schema.fields() {
-        fields.push(resource_instance_field_value(
-            field_type,
-            variables.next_in(budget)?,
-        ));
-    }
+    let fields = schema.symbolic_fields(|| variables.next_in(budget))?;
     let origins = minted_model_field_origins(schema, &site, &fields);
     Ok((ResourceFieldValues::from_minted(fields), origins))
 }
@@ -1043,7 +1007,7 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
 /// the joined state.
 /// The fields depend on nothing but the arguments, so the proof side and the
 /// kernel's check of the join arrive at the same fields.
-pub(crate) fn interface_join_instance_fields(
+pub fn interface_join_instance_fields(
     schema: &ResourceFieldSchema,
     identity: InstanceId,
     next_kernel_variable: u64,
@@ -1074,13 +1038,7 @@ pub(in crate::kernel) fn arbitrary_resource_instance_fields(
     site: ModelFieldMintSite<'_>,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
-    let mut fields = Vec::with_capacity(schema.fields().len());
-    for (_, field_type) in schema.fields() {
-        fields.push(resource_instance_field_value(
-            field_type,
-            budget.allocate_kernel_variable()?,
-        ));
-    }
+    let fields = schema.symbolic_fields(|| budget.allocate_kernel_variable())?;
     let origins = minted_model_field_origins(schema, &site, &fields);
     Ok((ResourceFieldValues::from_minted(fields), origins))
 }

@@ -32,9 +32,7 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
         let format = MachineIntegerType::Int32;
         let base =
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(997631));
-        let zero = KernelTermImport::default()
-            .machine_arithmetic(format, &0u32.into())
-            .unwrap();
+        let zero = int32_literal(0);
         let right = if unresolved {
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(997632))
         } else {
@@ -59,9 +57,9 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
                     KernelTerm::machine_binary_shared(format, Op::Add, [root.clone(), zero.clone()])
                 };
                 context = context.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(997640 + n as u64)),
-                        (n as u32).into(),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        crate::kernel::test_terms::int32_var(Variable(997640 + n as u64)),
+                        crate::kernel::test_terms::int32_literal(n as u32),
                     ),
                     true,
                 );

@@ -704,14 +704,6 @@ pub(super) fn link_c_units(
         })?;
     }
 
-    for (name, _) in external_functions {
-        if parsed.contains_key(*name) {
-            return Err(ClickError::new(format!(
-                "external function `{name}` is also defined by a `verifying` source"
-            )));
-        }
-    }
-
     if parsed.contains_key("main") {
         let mut storage_functions = if build_storage {
             parsed
@@ -746,21 +738,18 @@ pub(super) fn link_c_units(
             }
         }
         if build_storage {
+            let _timing = VerificationTimingPhase::new("program-entry storage");
             parsed
                 .get_mut("main")
                 .expect("main was found")
                 .1
-                .program_entry_state = Some(std::sync::Arc::new({
-                let _timing = VerificationTimingPhase::new("program-entry storage");
-                crate::kernel::initialize_program_program_storage(storage_functions).ok_or_else(
-                    || {
-                        ClickError::new(format!(
-                            "verification budget exhausted inside {}",
-                            instrumentation::deadline_context()
-                        ))
-                    },
-                )?
-            }));
+                .initialize_program_storage(storage_functions)
+                .ok_or_else(|| {
+                    ClickError::new(format!(
+                        "verification budget exhausted inside {}",
+                        instrumentation::deadline_context()
+                    ))
+                })?;
         }
     }
     Ok(parsed)
@@ -938,18 +927,28 @@ pub(super) fn c_layouts(
         tables.register_file_static_bindings(&unit);
         tables.register_string_literals(&unit.file_literals);
         record_declaration_tables(&mut tables, &unit);
-        let execution_names = unit
-            .functions
-            .iter()
-            .map(|function| (function.source_name(), function.name()))
-            .collect::<BTreeMap<_, _>>();
+        for function in &unit.functions {
+            tables.qualified_functions.insert(
+                (source_path.clone(), function.source_name().to_string()),
+                parser::QualifiedFunction {
+                    execution: function.name().to_string(),
+                    signature: None,
+                },
+            );
+        }
         for (name, header) in &unit.function_declarations {
             let Some(signature) = syntax::function_address_signature(header) else {
                 continue;
             };
-            let execution = execution_names
-                .get(name.as_str())
-                .map_or_else(|| name.clone(), |execution| (*execution).to_string());
+            let execution = if let Some(target) = tables
+                .qualified_functions
+                .get_mut(&(source_path.clone(), name.clone()))
+            {
+                target.signature = Some(signature);
+                target.execution.clone()
+            } else {
+                name.clone()
+            };
             let address = Some((execution, signature));
             tables
                 .function_addresses
@@ -964,14 +963,10 @@ pub(super) fn c_layouts(
         for function in unit.functions {
             tables.register_local_bindings(&function);
             tables.register_string_literals(function.string_literals());
-            tables.qualified_functions.insert(
-                (source_path.clone(), function.source_name().to_string()),
-                function.name().to_string(),
-            );
             calls
                 .entry(function.source_name().to_string())
                 .or_default()
-                .extend(super::c_statement_calls(&function).into_iter().flatten());
+                .extend(super::c_statement_calls(&function));
             record_function_tables(&mut tables, function);
         }
     }
@@ -1053,21 +1048,31 @@ pub(super) fn parse_c_source_unit(
             let header_line_map = header
                 .line_map()
                 .in_containers(&c_sources.c_source_containers);
-            syntax::validate_header_for_target(header.source(), &header_line_map, target).map_err(
-                |error| {
-                    ClickError::new(format!("failed to parse C header `{header_path}`: {error}"))
-                        .with_kind(c_parse_error_kind(&error))
-                },
-            )?;
+            syntax::validate_header_with_interfaces(
+                header.source(),
+                &header_line_map,
+                target,
+                &c_sources.interface_candidates,
+            )
+            .map_err(|error| {
+                ClickError::new(format!("failed to parse C header `{header_path}`: {error}"))
+                    .with_kind(c_parse_error_kind(&error))
+            })?;
         }
         let line_map = expanded
             .line_map()
             .in_containers(&c_sources.c_source_containers);
-        syntax::parse_translation_unit_for_target(expanded.source(), source_path, &line_map, target)
-            .map_err(|error| {
-                ClickError::new(format!("failed to parse C source `{source_path}`: {error}"))
-                    .with_kind(c_parse_error_kind(&error))
-            })?
+        syntax::parse_translation_unit_for_target(
+            expanded.source(),
+            source_path,
+            &line_map,
+            target,
+            &c_sources.interface_candidates,
+        )
+        .map_err(|error| {
+            ClickError::new(format!("failed to parse C source `{source_path}`: {error}"))
+                .with_kind(c_parse_error_kind(&error))
+        })?
     } else {
         #[cfg(test)]
         c_sources
@@ -1084,6 +1089,7 @@ pub(super) fn parse_c_source_unit(
             import.source_map(),
             import.promise_attributes(),
             target,
+            &c_sources.interface_candidates,
         )
         .map_err(|error| {
             ClickError::new(format!(
@@ -1585,6 +1591,7 @@ pub(super) fn validate_modeled_pthread_binding(
         "__click_modeled_pthread_reference.c",
         reference.line_map(),
         CTarget::X86_64LinuxUserspace,
+        &BTreeSet::new(),
     )
     .map_err(|error| {
         ClickError::new(format!("invalid built-in pthread model: {error}"))

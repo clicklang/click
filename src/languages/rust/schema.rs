@@ -408,6 +408,7 @@ pub struct Function {
     pub name: String,
     pub return_type: Type,
     pub parameters: Vec<Place>,
+    /// Retained for export compatibility. Compiler definitions use MIR and leave this empty.
     pub body: Vec<Statement>,
     pub mir: Option<MirBody>,
     /// A `safe fn` declared in an `unsafe extern` block, with no body: its
@@ -447,6 +448,11 @@ fn is_zero(count: &usize) -> bool {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expression {
+    /// One constant occurrence, retained across MIR operand substitutions.
+    StringLiteral {
+        ordinal: u32,
+        text: String,
+    },
     IntegerFrom {
         value: Box<Self>,
         source_type: Type,
@@ -454,6 +460,11 @@ pub enum Expression {
     },
     SharedArrayHasNext {
         iterator: MirLocalId,
+    },
+    /// Read one evaluated endpoint of the range used for indexing.
+    RangeBound {
+        range: MirLocalId,
+        end: bool,
     },
     /// Whether range `iterator` has a next value, `start < end`.
     RangeHasNext {
@@ -746,6 +757,19 @@ pub struct MirBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminator_site: Option<u32>,
 }
+
+impl MirBlock {
+    pub(super) fn last_statement_site(&self) -> Option<u32> {
+        self.statements
+            .iter()
+            .rev()
+            .find_map(|statement| match statement {
+                MirStatement::Site { site } => Some(*site),
+                _ => None,
+            })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MirStatement {
@@ -986,6 +1010,34 @@ pub enum MirTerminator {
         optional: bool,
         target: usize,
     },
+}
+
+impl MirTerminator {
+    /// Preserve edge order and multiplicity. Only terminal instructions
+    /// lead to the optional synthetic exit used by move analysis.
+    pub(super) fn successors(&self, exit: Option<usize>) -> Vec<usize> {
+        match self {
+            Self::Goto { target }
+            | Self::Drop { target, .. }
+            | Self::Call { target, .. }
+            | Self::BoxFree { target, .. } => vec![*target],
+            Self::If {
+                then_target,
+                else_target,
+                ..
+            } => vec![*then_target, *else_target],
+            Self::Switch {
+                cases, otherwise, ..
+            } => cases
+                .iter()
+                .map(|case| case.target)
+                .chain(*otherwise)
+                .collect(),
+            Self::Return | Self::ReturnValue { .. } | Self::Unreachable | Self::Panic { .. } => {
+                exit.into_iter().collect()
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

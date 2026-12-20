@@ -224,8 +224,8 @@ existing references, supported pointer dereferences, and direct calls with
 matching native reference results. Assignment through a mutable reference local
 writes its referent; it does not rebind the alias.
 
-Native element references are `int&`, `unsigned int&`, `unsigned char&` and
-`std::byte&`, each possibly `const`, written `int32&`, `uint32&` and `uint8&`
+Native element references are `int&`, `unsigned int&`, `char&`, `unsigned char&` and
+`std::byte&`, each possibly `const`, written `int32&`, `uint32&`, `int8&` (or `uint8&` for unsigned plain `char`) and `uint8&`
 in the sidecar. A C++ sidecar may also write `std::byte` itself, in a head,
 contract or `sizeof`: it is `uint8`, and `const std::byte` is `const uint8`. They are admitted as parameters, results and locals. A call
 that returns one can also be read or written directly, as in `return s[0];`
@@ -570,6 +570,16 @@ points can be named in proofs. Construction-return calls instead use
 `CallConstruct` to initialize the supplied destination directly, without a copy.
 Later reads and assignments use the existing scalar rules. This makes call results usable
 without treating a compiler-resolved C++ expression as C source text.
+
+Ordinary narrow string literals can decay to `const char*` in expressions.
+Clang supplies up to 4096 bytes after escape processing and concatenation.
+Click preserves embedded zeros and appends the array's trailing zero, so
+`"a\0b"` has four readable elements. Literal storage is immutable and
+may overlap other literals. Clang determines plain `char` signedness
+under the unit's flags. Spell `const char*` as `const int8*` for signed
+`char` and `const uint8*` for unsigned `char`.
+Prefixed literals such as `L"x"` and `u8"x"` are outside this profile.
+See `mdtests/cpp_string_literals.md`.
 
 Native `unsigned char` values use `uint8` contracts, preserving Clang's
 resolved promotions and modulo narrowing conversions. Parameters, returns,

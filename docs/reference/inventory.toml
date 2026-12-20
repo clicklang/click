@@ -854,10 +854,6 @@ id = "language.word.predicate"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
-id = "language.word.preserve"
-path = "reference/language/grammar.md#word-index"
-
-[[item]]
 id = "language.word.produces"
 path = "reference/language/grammar.md#word-index"
 
@@ -2088,6 +2084,42 @@ id = "library.function.integer::uint64_wrapping_mul"
 path = "reference/library/index.md#integeruint64_wrapping_mul"
 
 [[item]]
+id = "library.theorem.fold::int32_empty"
+path = "reference/library/index.md#foldint32_empty"
+
+[[item]]
+id = "library.theorem.fold::int32_append"
+path = "reference/library/index.md#foldint32_append"
+
+[[item]]
+id = "library.theorem.fold::int32_last"
+path = "reference/library/index.md#foldint32_last"
+
+[[item]]
+id = "library.theorem.fold::uint64_empty"
+path = "reference/library/index.md#folduint64_empty"
+
+[[item]]
+id = "library.theorem.fold::uint64_append"
+path = "reference/library/index.md#folduint64_append"
+
+[[item]]
+id = "library.theorem.fold::uint64_last"
+path = "reference/library/index.md#folduint64_last"
+
+[[item]]
+id = "library.theorem.fold::integer_empty"
+path = "reference/library/index.md#foldinteger_empty"
+
+[[item]]
+id = "library.theorem.fold::integer_append"
+path = "reference/library/index.md#foldinteger_append"
+
+[[item]]
+id = "library.theorem.fold::integer_last"
+path = "reference/library/index.md#foldinteger_last"
+
+[[item]]
 id = "library.theorem.integer::int32_add_one_le_of_lt"
 path = "reference/library/index.md#integerint32_add_one_le_of_lt"
 
@@ -2232,6 +2264,10 @@ id = "library.type.Option"
 path = "reference/library/index.md#option"
 
 [[item]]
+id = "library.type.ParseIntError"
+path = "reference/library/index.md#parseinterror"
+
+[[item]]
 id = "library.type.Result"
 path = "reference/library/index.md#result"
 
@@ -2284,12 +2320,88 @@ id = "library.predicate.permutation::permutation"
 path = "reference/library/index.md#permutationpermutation"
 
 [[item]]
+id = "library.function.bytes::decimal_value"
+path = "reference/library/index.md#bytesdecimal_value"
+
+[[item]]
 id = "library.function.bytes::count"
 path = "reference/library/index.md#bytescount"
 
 [[item]]
+id = "library.predicate.utf8::continuation"
+path = "reference/library/index.md#utf8continuation"
+
+[[item]]
+id = "library.predicate.utf8::multibyte"
+path = "reference/library/index.md#utf8multibyte"
+
+[[item]]
+id = "library.predicate.utf8::valid_range"
+path = "reference/library/index.md#utf8valid_range"
+
+[[item]]
+id = "library.predicate.utf8::valid"
+path = "reference/library/index.md#utf8valid"
+
+[[item]]
+id = "library.predicate.utf8::ascii"
+path = "reference/library/index.md#utf8ascii"
+
+[[item]]
+id = "library.predicate.utf8::boundary"
+path = "reference/library/index.md#utf8boundary"
+
+[[item]]
+id = "library.theorem.utf8::ascii_valid"
+path = "reference/library/index.md#utf8ascii_valid"
+
+[[item]]
+id = "library.theorem.utf8::empty"
+path = "reference/library/index.md#utf8empty"
+
+[[item]]
+id = "library.theorem.utf8::endpoints"
+path = "reference/library/index.md#utf8endpoints"
+
+[[item]]
+id = "library.theorem.utf8::cover"
+path = "reference/library/index.md#utf8cover"
+
+[[item]]
+id = "library.theorem.utf8::single"
+path = "reference/library/index.md#utf8single"
+
+[[item]]
+id = "library.theorem.utf8::interior"
+path = "reference/library/index.md#utf8interior"
+
+[[item]]
+id = "library.theorem.utf8::ascii_boundaries"
+path = "reference/library/index.md#utf8ascii_boundaries"
+
+[[item]]
+id = "library.theorem.utf8::slice"
+path = "reference/library/index.md#utf8slice"
+
+[[item]]
+id = "library.theorem.utf8::concat"
+path = "reference/library/index.md#utf8concat"
+
+[[item]]
 id = "library.predicate.bytes::equal"
 path = "reference/library/index.md#bytesequal"
+
+[[item]]
+id = "library.predicate.bytes::same_content"
+path = "reference/library/index.md#bytessame_content"
+
+[[item]]
+id = "library.theorem.bytes::same_content_length"
+path = "reference/library/index.md#bytessame_content_length"
+
+[[item]]
+id = "library.theorem.bytes::same_content_byte"
+path = "reference/library/index.md#bytessame_content_byte"
 
 [[item]]
 id = "library.predicate.bytes::equal_range"
@@ -2298,6 +2410,34 @@ path = "reference/library/index.md#bytesequal_range"
 [[item]]
 id = "library.predicate.bytes::all_equal"
 path = "reference/library/index.md#bytesall_equal"
+
+[[item]]
+id = "library.predicate.bytes::decimal_u32_prefix"
+path = "reference/library/index.md#bytesdecimal_u32_prefix"
+
+[[item]]
+id = "library.predicate.bytes::valid_decimal_u32"
+path = "reference/library/index.md#bytesvalid_decimal_u32"
+
+[[item]]
+id = "library.predicate.bytes::ascii_digit"
+path = "reference/library/index.md#bytesascii_digit"
+
+[[item]]
+id = "library.predicate.bytes::ascii_whitespace"
+path = "reference/library/index.md#bytesascii_whitespace"
+
+[[item]]
+id = "library.predicate.bytes::starts_with"
+path = "reference/library/index.md#bytesstarts_with"
+
+[[item]]
+id = "library.predicate.bytes::ends_with"
+path = "reference/library/index.md#bytesends_with"
+
+[[item]]
+id = "library.predicate.bytes::ascii_trim"
+path = "reference/library/index.md#bytesascii_trim"
 
 [[item]]
 id = "library.predicate.bytes::contains"
@@ -2396,6 +2536,10 @@ id = "library.extern.memset"
 path = "reference/library/index.md#memset"
 
 [[item]]
+id = "library.extern.strcmp"
+path = "reference/library/index.md#strcmp"
+
+[[item]]
 id = "library.extern.strlen"
 path = "reference/library/index.md#strlen"
 
@@ -2418,6 +2562,10 @@ path = "reference/library/index.md#fabs-and-fabsf"
 [[item]]
 id = "library.extern.__builtin_isinf_sign"
 path = "reference/library/index.md#__builtin_isinf_sign"
+
+[[item]]
+id = "library.cpp.memcmp"
+path = "reference/library/index.md#c-memcmp"
 
 [[item]]
 id = "library.cpp.memcpy"
@@ -2616,6 +2764,10 @@ id = "library.rust.i16::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.i16::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.i16::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2657,6 +2809,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.i32::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i32::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -2704,6 +2860,10 @@ id = "library.rust.i64::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.i64::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.i64::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2748,6 +2908,10 @@ id = "library.rust.i8::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.i8::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.i8::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2789,6 +2953,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.isize::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.isize::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -2848,6 +3016,10 @@ id = "library.rust.u16::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.u16::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.u16::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2888,6 +3060,10 @@ id = "library.rust.u32::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.u32::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.u32::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2896,7 +3072,71 @@ id = "library.rust.u32::max"
 path = "reference/library/index.md#integer-min-and-max"
 
 [[item]]
+id = "library.rust.str::split_at"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_from"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_to"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_full"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_inclusive"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::index_to_inclusive"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
 id = "library.rust.str::as_bytes"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::eq"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::ne"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::starts_with"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::ends_with"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::strip_prefix"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::parse"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::trim_ascii"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::is_ascii"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::is_char_boundary"
 path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
@@ -2940,6 +3180,10 @@ id = "library.rust.u64::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.u64::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.u64::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2980,12 +3224,24 @@ id = "library.rust.u8::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.u8::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.u8::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
 id = "library.rust.u8::max"
 path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u8::is_ascii_digit"
+path = "reference/library/index.md#ascii-digits"
+
+[[item]]
+id = "library.rust.u8::is_ascii_whitespace"
+path = "reference/library/index.md#ascii-whitespace"
 
 [[item]]
 id = "library.rust.u8::min"
@@ -3017,6 +3273,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.usize::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.usize::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -4397,6 +4657,10 @@ id = "library.function.i8::checked_add"
 path = "reference/library/index.md#i8checked_add"
 
 [[item]]
+id = "library.function.i8::checked_mul"
+path = "reference/library/index.md#i8checked_mul"
+
+[[item]]
 id = "library.function.i8::checked_sub"
 path = "reference/library/index.md#i8checked_sub"
 
@@ -4439,6 +4703,10 @@ path = "reference/library/index.md#i16saturating_sub"
 [[item]]
 id = "library.function.i16::checked_add"
 path = "reference/library/index.md#i16checked_add"
+
+[[item]]
+id = "library.function.i16::checked_mul"
+path = "reference/library/index.md#i16checked_mul"
 
 [[item]]
 id = "library.function.i16::checked_sub"
@@ -4485,6 +4753,10 @@ id = "library.function.i32::checked_add"
 path = "reference/library/index.md#i32checked_add"
 
 [[item]]
+id = "library.function.i32::checked_mul"
+path = "reference/library/index.md#i32checked_mul"
+
+[[item]]
 id = "library.function.i32::checked_sub"
 path = "reference/library/index.md#i32checked_sub"
 
@@ -4527,6 +4799,10 @@ path = "reference/library/index.md#i64saturating_sub"
 [[item]]
 id = "library.function.i64::checked_add"
 path = "reference/library/index.md#i64checked_add"
+
+[[item]]
+id = "library.function.i64::checked_mul"
+path = "reference/library/index.md#i64checked_mul"
 
 [[item]]
 id = "library.function.i64::checked_sub"
@@ -4573,6 +4849,10 @@ id = "library.function.isize::checked_add"
 path = "reference/library/index.md#isizechecked_add"
 
 [[item]]
+id = "library.function.isize::checked_mul"
+path = "reference/library/index.md#isizechecked_mul"
+
+[[item]]
 id = "library.function.isize::checked_sub"
 path = "reference/library/index.md#isizechecked_sub"
 
@@ -4617,6 +4897,10 @@ id = "library.function.u8::checked_add"
 path = "reference/library/index.md#u8checked_add"
 
 [[item]]
+id = "library.function.u8::checked_mul"
+path = "reference/library/index.md#u8checked_mul"
+
+[[item]]
 id = "library.function.u8::checked_sub"
 path = "reference/library/index.md#u8checked_sub"
 
@@ -4657,6 +4941,10 @@ id = "library.function.u16::checked_add"
 path = "reference/library/index.md#u16checked_add"
 
 [[item]]
+id = "library.function.u16::checked_mul"
+path = "reference/library/index.md#u16checked_mul"
+
+[[item]]
 id = "library.function.u16::checked_sub"
 path = "reference/library/index.md#u16checked_sub"
 
@@ -4695,6 +4983,10 @@ path = "reference/library/index.md#u32saturating_sub"
 [[item]]
 id = "library.function.u32::checked_add"
 path = "reference/library/index.md#u32checked_add"
+
+[[item]]
+id = "library.function.u32::checked_mul"
+path = "reference/library/index.md#u32checked_mul"
 
 [[item]]
 id = "library.function.u32::checked_sub"
@@ -4741,6 +5033,10 @@ id = "library.function.u64::checked_add"
 path = "reference/library/index.md#u64checked_add"
 
 [[item]]
+id = "library.function.u64::checked_mul"
+path = "reference/library/index.md#u64checked_mul"
+
+[[item]]
 id = "library.function.u64::checked_sub"
 path = "reference/library/index.md#u64checked_sub"
 
@@ -4779,6 +5075,10 @@ path = "reference/library/index.md#usizesaturating_sub"
 [[item]]
 id = "library.function.usize::checked_add"
 path = "reference/library/index.md#usizechecked_add"
+
+[[item]]
+id = "library.function.usize::checked_mul"
+path = "reference/library/index.md#usizechecked_mul"
 
 [[item]]
 id = "library.function.usize::checked_sub"
@@ -4827,6 +5127,34 @@ path = "reference/library/index.md#stras_bytes"
 [[item]]
 id = "library.function.str::from_utf8_unchecked"
 path = "reference/library/index.md#strfrom_utf8_unchecked"
+
+[[item]]
+id = "library.predicate.str::equal"
+path = "reference/library/index.md#strequal"
+
+[[item]]
+id = "library.predicate.str::starts_with"
+path = "reference/library/index.md#strstarts_with"
+
+[[item]]
+id = "library.predicate.str::ends_with"
+path = "reference/library/index.md#strends_with"
+
+[[item]]
+id = "library.function.str::u32_start"
+path = "reference/library/index.md#stru32_start"
+
+[[item]]
+id = "library.predicate.str::valid_u32"
+path = "reference/library/index.md#strvalid_u32"
+
+[[item]]
+id = "library.function.str::u32_value"
+path = "reference/library/index.md#stru32_value"
+
+[[item]]
+id = "library.predicate.str::trimmed_ascii"
+path = "reference/library/index.md#strtrimmed_ascii"
 
 [[item]]
 id = "library.type.Vec"
@@ -4923,14 +5251,6 @@ path = "reference/library/index.md#separationseparate_star"
 [[item]]
 id = "library.theorem.separation::separate_emp"
 path = "reference/library/index.md#separationseparate_emp"
-
-[[item]]
-id = "tactic.preserve"
-path = "reference/tactics/index.md#preservation"
-
-[[item]]
-id = "tactic-form.preserve"
-path = "reference/tactics/index.md#preservation"
 
 [[item]]
 id = "library.theorem.separation::viewable_restrict"

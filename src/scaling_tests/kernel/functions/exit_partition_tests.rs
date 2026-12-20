@@ -19,12 +19,7 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
             let mut resources = split_credits(2);
             if axis == "aliases" {
                 resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                    MemoryRange::new_with_element_width(
-                        pointer.clone(),
-                        0u32.into(),
-                        4u32.into(),
-                        1,
-                    ),
+                    crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1),
                 ));
             }
             for index in 0..count {
@@ -52,10 +47,10 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
                         ),
                         _ => (Address::symbolic(Variable(8_918_300 + u64::from(index))), 0),
                     };
-                    ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                         base,
-                        start.into(),
-                        (start + 4).into(),
+                        start,
+                        start + 4,
                         1,
                     ))
                 };

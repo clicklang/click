@@ -199,7 +199,7 @@ void give_back(struct pool* pool, struct payload* p) {
             deduce(separate(memory(p->value), memory(pool->checked_out)));
         }
         have p->value == old(p->value) by {
-            preserve(memory(p->value), statement(0));
+            close();
         }
         create(slot(pool));
         have 0 <= pool->checked_out by {

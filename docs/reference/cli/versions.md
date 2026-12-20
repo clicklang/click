@@ -5,7 +5,7 @@ versions and select which one the `click` launcher runs. `click add`,
 `click remove` and `click languages` manage the language front ends of the
 version that runs. Click looks for
 a project's `.click-version` file first, then the global default, and
-otherwise runs the launcher's own version.
+otherwise runs the launcher's own version. Dispatch runs only an installed binary at its expected path beneath the resolved Click home. Symlinks redirecting that path are refused.
 
 ## Synopsis
 
@@ -104,6 +104,9 @@ global default, then the launcher's own version.
   `click-cpp-frontend-TARGET.tar.gz` into `versions/VERSION/frontends/cpp`,
   where `click capture` finds it. Its manifest must name the exporter
   version, Clang version and artifact schema this Click pins.
+- `click add rust` also links `cargo-click` into `CLICK_HOME/bin` on the
+  supported hosts. The most recently added Rust frontend supplies this
+  separate [build command](../rust.md#cargo-registry-dependencies).
 - `click add rust` installs that release's pinned Rust front end and compiler
   runtime from `click-rust-frontend-TARGET.tar.gz` into
   `versions/VERSION/frontends/rust`; its manifest must name the version and
@@ -111,9 +114,9 @@ global default, then the launcher's own version.
 
 Each downloads the archive and its `.sha256`, verifies the checksum, checks the
 manifest, and stages the bundle before making it visible. An existing valid
-bundle is kept. The C++ bundle exists for `x86_64-unknown-linux-gnu` and
-`aarch64-apple-darwin`, the Rust bundle for `x86_64-unknown-linux-gnu`; other
-hosts get an unavailable-platform diagnostic. The version must be installed first.
+bundle is kept. Both front ends support `x86_64-unknown-linux-gnu` and
+`aarch64-apple-darwin`. Other hosts get an unavailable-platform diagnostic.
+The version must be installed first.
 `click add c` reports that C is built in.
 
 `click remove cpp` or `click remove rust` deletes that front end from the

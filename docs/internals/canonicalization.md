@@ -22,11 +22,12 @@ gets a new value.
 
 ## Exact read descriptors and comparison identities
 
-Read construction and comparison identity selection have separate APIs:
+Read construction and comparison use separate APIs.
 
-- `OldMachineTerm::memory_read(memory, pointer, kind)` constructs the exact
-  descriptor. It retains the supplied memory state and performs no version
-  selection, stored-value lookup, or observation publication.
+- `WrittenMachineRead::named(point, pointer, kind)` preserves a selected read
+  point. For an unversioned point it chooses the read site for this cell and
+  kind, using the exact point if no site is available. It neither reads a
+  stored value nor publishes an observation.
 - `ScalarReadDescriptor` borrows that exact descriptor. The memory-load
   module's `select_comparison_identity` selects a
   `ScalarReadComparisonIdentity` by the existing assumption-free rules,
@@ -143,7 +144,7 @@ variables remain distinct context-free forms. A target-directed congruence
 derivation checks that both registered origins have the same memory version and
 address base, and retains exact ground-equality paths for the differing
 offset leaves. Smart proof expansion renders those paths as ordinary
-`rewrite` steps followed by `normalize`.
+`rewrite` steps followed by `close()`.
 
 Likewise, theory-aware normalization used only to group candidates in an index
 is named for that purpose. Context-inconsistency checking files order
@@ -317,16 +318,14 @@ refers to one through a state form such as `at(region(3).entry, x)` or
   the sanctioned display direction: rendering a variable as source syntax
   is the printer's job, distinct from the forbidden comparison-side
   expansion.
-- **Naming cells makes terms a DAG, so rewriting must follow identity.** A
-  load term carries a whole state and a state's cells hold further load
-  terms, so one named cell per unfolded child nests states one level per
-  child. Rewriting a variable therefore visits each *interned* state once,
-  not once per path that reaches it: states are interned, so the rewrite of
-  one is a pure function of its arena id and the substituted pair, and
-  `substitute_bitvector_variable_in_shared_memory` keys this substitution's
-  answers on that id. The curve is pinned by
-  `variable_substitution_visits_each_state_once_per_rewrite`, and
-  `click profile` charges the work to the named operation
+- **Reuse results for shared memory states.** A named load carries a
+  state whose cells can refer to further loads. A quantified address
+  such as `m[p + j]` can mention the binder `j` even when the state does
+  not. `substitute_bitvector_variable_in_memory` checks
+  `MEMORY_LACKS_VARIABLE` using the interned state's arena identity and
+  the variable. If a rewrite leaves the interned state unchanged,
+  subsequent substitutions can skip it. Restoring the arena clears
+  these entries. `click profile` charges each traversal to
   `substitution: state rewrite`.
 
 Deep memory canonicalization preserves numeric seeded and state-copy runs
@@ -365,7 +364,7 @@ version point the touch index names for the read
 `resource_tracker::last_same_version_point`), the last step on the read's
 path that could have written the cell's bytes. The index is assumption-free:
 a step whose separation from the cell needs facts is not crossed, and the
-proof carries the read across it with an explicit `preserve`. Two reads that
+proof carries the read across it with an explicit read equality. Two reads that
 name one version produce the same load variable, and the frame checks'
 endpoint matching (`memories_directly_match_for_pointer_load`) accepts
 that identity, so a fact carried unchanged through several steps still

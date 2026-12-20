@@ -1,17 +1,8 @@
-# A helper `have` in `initialize by { ... }` is written once, for the phase
+# A helper `have` in `initialize` is proved once
 
-A step written beside the invariant proofs in an `initialize by { ... }`
-script is a helper: it establishes one standalone fact that the rest of the
-phase reads. Before this fixture the whole script was handed to each
-per-invariant entry planner, so expanding the closing `close()` copied the
-helper into every invariant's proof; `click verify` accepted the sidecar while
-`click audit` failed the rewrite with "certificate failed round-trip
-validation".
-
-A leading run of `unfold` and non-invariant `have` steps is now planned once,
-in written position, and its facts reach every invariant below. Expanding the
-trailing `close()` therefore leaves the helper where it was written and adds
-one `have` per invariant after it.
+The closer can use the fact about `n + 0` to establish any entry obligation.
+Expanding the closer leaves that step in its original position. Copying it
+into a proof for every invariant used to break replay.
 
 ```c filename=loop_initialize_helper_have_before_the_closer.c
 int spin(int n) {

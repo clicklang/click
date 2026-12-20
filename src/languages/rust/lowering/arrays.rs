@@ -2,17 +2,28 @@
 //! copies. Constructor operands are captured before any destination write.
 use super::*;
 
-pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, String> {
-    if !matches!(
+/// The three element types with fixed-array operations in this frontend.
+pub(super) fn supports_element(element: ProgramType) -> bool {
+    matches!(
         element,
         ProgramType::UInt8 | ProgramType::UInt32 | ProgramType::Int32
-    ) {
+    )
+}
+
+pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, String> {
+    if !supports_element(element) {
         return Err("fixed arrays require i32, u8 or u32 elements".into());
     }
     if length > i32::MAX as u64 / u64::from(element.byte_width()) {
         return Err("fixed array storage exceeds the signed-word memory model".into());
     }
     u32::try_from(length).map_err(|_| "array length exceeds modeled storage".into())
+}
+
+/// MIR local arrays use a compact layout without per-element fields.
+pub(super) fn compact_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, String> {
+    let count = array_length(element, length)?;
+    Ok(AggregateLayout::array(element, count, vec![]))
 }
 
 fn array_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, String> {
@@ -25,24 +36,22 @@ fn array_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, St
 }
 
 impl Context<'_> {
-    pub(super) fn declare_array(
+    /// Check the length before resolving the expected element type, as in
+    /// a fixed-array reference initializer.
+    pub(super) fn array_source(
         &mut self,
-        name: &MirLocalId,
-        element: &Type,
+        value: &E,
         length: u64,
-        initializer: &E,
-    ) -> Result<ProgramStatement, String> {
-        let element = scalar_type(element)?.to_kernel_type();
-        let layout = array_layout(element, length)?;
-        self.places.insert(
-            name.clone(),
-            (element.array(array_length(element, length)?), false),
-        );
-        Ok(program_seq(
-            // Fresh storage supplies transferable authority for helper calls.
-            program_begin_aggregate_construction(self.binding(name)?, layout),
-            self.assign_array(self.array_pointer(name)?, element, length, initializer)?,
-        ))
+        expected: impl FnOnce() -> Result<ProgramType, String>,
+        mismatch: &str,
+    ) -> Result<(ProgramExpression, ProgramType), String> {
+        let (pointer, count, element) = self.indexed_parts(value)?;
+        if count != crate::kernel::program_expression::uint64_literal(length)
+            || element != expected()?
+        {
+            return Err(mismatch.into());
+        }
+        Ok((pointer, element))
     }
 
     pub(super) fn assign_array(
@@ -98,12 +107,12 @@ impl Context<'_> {
                 captures = program_seq(prefix, capture);
             }
             _ => {
-                let (source, source_length, source_element) = self.indexed_parts(value)?;
-                if source_length != crate::kernel::program_expression::uint64_literal(length)
-                    || source_element != element
-                {
-                    return Err("whole-array copy disagrees with destination type".into());
-                }
+                let (source, _) = self.array_source(
+                    value,
+                    length,
+                    || Ok(element),
+                    "whole-array copy disagrees with destination type",
+                )?;
                 if length == 0 {
                     return Ok(program_skip());
                 }
@@ -150,12 +159,7 @@ impl Context<'_> {
                 if *source_length != length {
                     return Err("array repeat length disagrees with destination".into());
                 }
-                let value_type = match element {
-                    ProgramType::UInt8 => Type::U8,
-                    ProgramType::UInt32 => Type::U32,
-                    ProgramType::Int32 => Type::I32,
-                    _ => unreachable!(),
-                };
+                let value_type = indexed_element_type(element).expect("validated array element");
                 let (prefix, value) = self.prepared_expr(value)?;
                 let (capture, result) = self.capture_operand(value, &value_type)?;
                 Ok(program_seq(
@@ -164,12 +168,12 @@ impl Context<'_> {
                 ))
             }
             _ => {
-                let (source, source_length, source_element) = self.indexed_parts(value)?;
-                if source_length != crate::kernel::program_expression::uint64_literal(length)
-                    || source_element != element
-                {
-                    return Err("array region copy disagrees with destination type".into());
-                }
+                let (source, _) = self.array_source(
+                    value,
+                    length,
+                    || Ok(element),
+                    "array region copy disagrees with destination type",
+                )?;
                 Ok(program_write_scalar_array_region(
                     target, source, element, count, true,
                 ))

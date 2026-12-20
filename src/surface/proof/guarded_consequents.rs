@@ -107,8 +107,8 @@ impl<'a> Proof<'a> {
             .outcome_fixed_state_view()
             .or_else(|| self.execution_fixed_state_view())?;
         let mut accesses = Vec::new();
-        if let Some(surface_goal) = self.surface_goal() {
-            collect_goal_field_accesses(surface_goal, &mut accesses);
+        if let Some(goal_spelling) = self.goal_spelling() {
+            collect_goal_field_accesses(&goal_spelling, &mut accesses);
         }
         let bound = self
             .proposition_obligation()
@@ -118,7 +118,7 @@ impl<'a> Proof<'a> {
                     .filter_map(|(name, binding)| match binding {
                         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
                             if let Some((format, word)) = value.value().written_machine()
-                                && format.format().bits() <= 64
+                                && format.bits() <= 64
                                 && let Some(variable) = word.written_input_view().variable() =>
                         {
                             Some((*variable, name.clone()))
@@ -282,24 +282,11 @@ impl GuardedTermRaiser<'_, '_> {
         {
             return None;
         }
-        let operator = match view.relation {
-            CompareRelation::Equal => ComparisonOperator::Equal,
-            CompareRelation::LessThan => ComparisonOperator::LessThan,
-            CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-            CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-            CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-        };
+        let operator = ComparisonOperator::from(view.relation);
         let operator = if *value != view.negated {
             operator
         } else {
-            match operator {
-                ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-                ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-                ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-                ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-                ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-                ComparisonOperator::NotEqual | ComparisonOperator::In => return None,
-            }
+            operator.complement()?
         };
         Some(SyntaxProposition::Comparison {
             left: self.operand(view.operands[0].operand_view())?,
@@ -336,9 +323,6 @@ impl GuardedTermRaiser<'_, '_> {
             }
         }
         let raise_at = |state: &ExecutionState| match value {
-            V::Old(word) => {
-                synthesize_surface_machine_expression(word, self.view.parameter_binding, state)
-            }
             V::Shared(root) => super::surface_synthesis::raise_kernel_term(
                 root,
                 self.view.parameter_binding,
@@ -374,7 +358,7 @@ impl GuardedTermRaiser<'_, '_> {
             let Some((format, held)) = value.written_machine() else {
                 return false;
             };
-            if format.format().bits() > 64 {
+            if format.bits() > 64 {
                 return false;
             }
             // An execution field holding a call exposes its selected argument
@@ -382,9 +366,7 @@ impl GuardedTermRaiser<'_, '_> {
             if let Some(root) = value.shared()
                 && matches!(root.node(), crate::kernel::KernelTermNode::Call { .. })
             {
-                return root.machine_conversion_leaf().is_some_and(|word| {
-                    operand.same_predicate_operand(crate::kernel::MachineOperandView::Old(word))
-                });
+                return operand.written_scalar_key() == root.machine_call_result_key();
             }
             return operand.same_predicate_operand(held);
         }
@@ -394,7 +376,7 @@ impl GuardedTermRaiser<'_, '_> {
         value
             .written_integer_operand()
             .is_some_and(|(format, held)| {
-                format.format().bits() <= 64 && operand.same_predicate_operand(held)
+                format.bits() <= 64 && operand.same_predicate_operand(held)
             })
     }
 

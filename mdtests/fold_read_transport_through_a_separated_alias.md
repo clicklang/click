@@ -54,7 +54,7 @@ void mark_other(int32 *a, int32 *b, int32 j, int32 n) {
                     have separate(statement(0).footprint, memory(a[k])) by {
                         deduce(separate(memory(b[j]), memory(a[k])));
                     }
-                    preserve(memory(a[k]), statement(0));
+                    close();
                 }
             }
         }

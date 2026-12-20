@@ -203,7 +203,7 @@ impl CheckedFoldReadSummary {
         let mut array_parameter = None;
         for (index, (name, program_type)) in parameters.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
-            match program_type {
+            match *program_type {
                 ProgramType::Pointer(interned!(ProgramType::Int32))
                 | ProgramType::Pointer(interned!(ProgramType::UInt8)) => {
                     if array_parameter.replace(index).is_some() {
@@ -315,13 +315,10 @@ impl CheckedFoldReadSummary {
                         && self.parameter_types[position].pointee_type() == Some(*element_type)
                         && matches!(pointer, ProgramValue::Pointer(_))
                 }
-                PureFunctionArgument::SharedMachine(value) => {
+                PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                     position != self.array_parameter
                         && *program_type == ProgramType::Int32
                         && value.ty() == MachineIntegerType::Int32
-                }
-                PureFunctionArgument::Value(ProgramValue::Int32(_)) => {
-                    position != self.array_parameter && *program_type == ProgramType::Int32
                 }
                 _ => false,
             };
@@ -338,21 +335,27 @@ impl CheckedFoldReadSummary {
             return None;
         };
         let endpoint = |template: FoldEndpointTemplate| match template {
-            FoldEndpointTemplate::Literal(value) => Some(SharedMachineIntegerTerm::index(
-                MachineIntegerType::Int32,
-                OldMachineTerm::constant(value),
-            )),
+            FoldEndpointTemplate::Literal(value) => Some(
+                SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    KernelTerm::int32_literal(value),
+                )
+                .expect("an int32 literal endpoint"),
+            ),
             FoldEndpointTemplate::Parameter(position) => match &arguments[position] {
-                PureFunctionArgument::SharedMachine(value)
+                PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value))
                     if value.ty() == MachineIntegerType::Int32 =>
                 {
-                    Some(value.clone())
-                }
-                PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                    Some(SharedMachineIntegerTerm::index(
-                        MachineIntegerType::Int32,
-                        value.export_written_word().unwrap(),
-                    ))
+                    // Select a named load once. Other bounds already carry
+                    // the producer chosen by the application.
+                    let root = value.producer();
+                    if let crate::kernel::KernelTermNode::Variable(name) = root.node()
+                        && crate::kernel::eval::registered_load_kind_for_variable(name).is_some()
+                    {
+                        crate::kernel::eval::canonicalized_offset_index(root)
+                    } else {
+                        Some(value.clone())
+                    }
                 }
                 _ => None,
             },
@@ -401,48 +404,36 @@ impl BodyChecker<'_> {
     /// A mathematical Integer term: literals, the accumulator inside the body,
     /// and total arithmetic over those. A machine-backed term is refused
     /// because its bitvector could hold a read this walk does not see.
-    fn integer_term(&self, term: &IntegerTerm, scope: Scope) -> Result<(), FoldReadDecline> {
-        let mut pending = vec![term];
-        while let Some(term) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            match term {
-                IntegerTerm::Constant(_) => {}
-                IntegerTerm::Variable(variable)
-                    if scope == Scope::Body && *variable == self.accumulator => {}
-                IntegerTerm::Variable(_) => {
-                    return Err(Self::unsupported("a free Integer variable"));
+    fn integer_term(&self, term: &SharedIntegerTerm, scope: Scope) -> Result<(), FoldReadDecline> {
+        use crate::kernel::primitives::structure::{Head, Step, Visits};
+        use KernelIntegerOperator as Op;
+        let mut reason = None;
+        let result = term.root().visit_slots(Visits::Intrinsic, |root, _| {
+            reason = Some(match root.node().layer().head {
+                Head::Atom if matches!(root.node(), KernelTermNode::IntegerLiteral(_)) => {
+                    return Ok(Step::Done(()));
                 }
-                IntegerTerm::Negate(inner) => pending.push(inner.as_ref()),
-                IntegerTerm::Add(left, right)
-                | IntegerTerm::Subtract(left, right)
-                | IntegerTerm::Multiply(left, right) => {
-                    pending.push(left.as_ref());
-                    pending.push(right.as_ref());
+                Head::Variable(name) if scope == Scope::Body && name == self.accumulator => {
+                    return Ok(Step::Done(()));
                 }
-                IntegerTerm::TruncatingQuotient(_, _) | IntegerTerm::TruncatingRemainder(_, _) => {
-                    return Err(Self::unsupported(
-                        "a truncating division without native guards",
-                    ));
+                Head::Variable(_) => "a free Integer variable",
+                Head::Integer(Op::Negate | Op::Add | Op::Subtract | Op::Multiply) => {
+                    return Ok(Step::Descend);
                 }
-                IntegerTerm::Machine(_) => {
-                    return Err(Self::unsupported("an unevaluated machine value"));
+                Head::Integer(Op::TruncatingQuotient | Op::TruncatingRemainder) => {
+                    "a truncating division without native guards"
                 }
-                IntegerTerm::PureFunctionApplication(_) => {
-                    return Err(Self::unsupported("a function call"));
-                }
-                IntegerTerm::AlgebraicMatch { .. } => {
-                    return Err(Self::unsupported("an algebraic match"));
-                }
-                // An evaluated conditional's condition holds machine terms,
-                // which this walk refuses as it refuses an evaluated machine
-                // conditional.
-                IntegerTerm::If { .. } => {
-                    return Err(Self::unsupported("an evaluated conditional"));
-                }
-                IntegerTerm::RangeFold { .. } => return Err(Self::unsupported("a nested fold")),
-            }
-        }
-        Ok(())
+                Head::Observe(_) => "an unevaluated machine value",
+                Head::Call(_) => "a function call",
+                Head::Match(_) => "an algebraic match",
+                Head::If => "an evaluated conditional",
+                Head::Fold(_) => "a nested fold",
+                _ => "an unsupported Integer input",
+            });
+            Ok(Step::Break(()))
+        });
+        result.map_err(|_| Self::unsupported("an incomplete Integer walk"))?;
+        reason.map_or(Ok(()), |why| Err(Self::unsupported(why)))
     }
 
     fn integer(
@@ -452,7 +443,7 @@ impl BodyChecker<'_> {
     ) -> Result<(), FoldReadDecline> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            SpecIntegerExpression::Term(term) => self.integer_term(term, scope),
+            SpecIntegerExpression::Term(term) => self.integer_term(term.shared(), scope),
             SpecIntegerExpression::FromMachine(machine) => self.machine(machine, scope),
             SpecIntegerExpression::Negate(inner) => self.integer(inner, scope),
             SpecIntegerExpression::Add(left, right)
@@ -485,9 +476,9 @@ impl BodyChecker<'_> {
         }
     }
 
-    fn bitvector(&self, word: &OldMachineTerm, scope: Scope) -> Result<(), FoldReadDecline> {
-        if MachineOperandView::from(word).written_word32().is_some()
-            || (scope == Scope::Body && word.written_variable() == Some(&self.item))
+    fn bitvector(&self, word: MachineOperandView<'_>, scope: Scope) -> Result<(), FoldReadDecline> {
+        if word.written_input_view().written_word32().is_some()
+            || (scope == Scope::Body && word.variable() == Some(&self.item))
         {
             Ok(())
         } else {
@@ -521,21 +512,14 @@ impl BodyChecker<'_> {
     fn machine(&self, expression: &SpecExpression, scope: Scope) -> Result<(), FoldReadDecline> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            SpecExpression::Value(value) if value.int32_word().is_some() => {
-                let word = value.int32_word().unwrap();
-                if word.written_input_view().written_word32().is_some()
-                    || (scope == Scope::Body && word.variable() == Some(&self.item))
-                {
-                    Ok(())
-                } else {
-                    Err(Self::unsupported("an evaluated machine term"))
-                }
+            SpecExpression::Value(value) if let Some(word) = value.int32_word() => {
+                self.bitvector(word, scope)
             }
             SpecExpression::Value(value) if value.program_type() == ProgramType::Bool => {
                 let ProgramValue::Bool(term) = value.old_form() else {
                     unreachable!()
                 };
-                self.bitvector(term.old_form(), scope)
+                self.bitvector(term.operand_view(), scope)
             }
             SpecExpression::Value(_) => Err(Self::unsupported("a non-int32 value")),
             SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) => {
@@ -636,7 +620,39 @@ impl BodyChecker<'_> {
 
 #[cfg(test)]
 mod framing;
-#[cfg(test)]
-pub(crate) use framing::{
+#[cfg(any(test, feature = "test-support"))]
+mod registry;
+#[cfg(any(test, feature = "test-support"))]
+pub use registry::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };
+
+#[test]
+fn read_summary_declines_a_mixed_call_without_exporting_its_arguments() {
+    use crate::kernel::VerificationSession;
+    let _session = VerificationSession::enter();
+    let checker = BodyChecker {
+        parameters: &[],
+        array_name: "a",
+        element_type: ProgramType::Int32,
+        accumulator: Variable(1),
+        item: Variable(2),
+    };
+    let ptr =
+        |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32.ptr()), Variable(id));
+    let choice = KernelTerm::written_conditional([
+        KernelTerm::variable(KernelType::Bool, Variable(3)),
+        ptr(4),
+        ptr(5),
+    ])
+    .unwrap();
+    let call = KernelTerm::fixture_call(KernelType::Integer, "count".into(), vec![choice]);
+    let mixed = SharedIntegerTerm::from_operand(&call).unwrap();
+    let sum = IntegerTerm::Add(mixed.clone(), mixed).into();
+    let before = crate::omt_census::conversion_count();
+    assert_eq!(
+        checker.integer_term(&sum, Scope::Body),
+        Err(BodyChecker::unsupported("a function call"))
+    );
+    assert_eq!(crate::omt_census::conversion_count(), before);
+}

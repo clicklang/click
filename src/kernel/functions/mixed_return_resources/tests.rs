@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as t;
 
 fn owner(pointer: Address, start: u32, end: u32) -> ResourceFact {
     ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
@@ -959,10 +960,10 @@ fn fixed_range_transfers_preserve_typed_widths_and_partial_frames() {
         let facts = PureFactContext::new();
         let pointer = Address::symbolic(Variable(8_910_000));
         let owner = |from, to| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                 pointer.clone(),
-                OldMachineTerm::constant(from),
-                OldMachineTerm::constant(to),
+                from,
+                to,
                 width,
             ))
         };
@@ -1024,6 +1025,36 @@ fn fixed_range_transfers_preserve_typed_widths_and_partial_frames() {
 }
 
 #[test]
+fn fixed_memory_bounds_retain_literal_spelling_and_decline_computed_values() {
+    use crate::kernel::{ExecutionValue, KernelTermExport, MachineIntegerType as T};
+    let _session = crate::kernel::VerificationSession::enter();
+    let bound = |root| fixed_memory_bound(&ProgramExpression::value(ExecutionValue::Shared(root)));
+    let exports = KernelTermExport::machine_export_count();
+    for (format, written) in [
+        (T::Int32, T::Int32),
+        (T::Int32, T::UInt32),
+        (T::Int64, T::Int64),
+        (T::UInt64, T::UInt64),
+    ] {
+        let root =
+            t::machine_literal(written, written.mask()).with_machine_observation_type(format);
+        let result = bound(root.clone()).expect("a fixed range endpoint");
+        assert_eq!(result.written_integer_root(), Some((format, &root)));
+        assert!(!root.has_cached_machine_leaf());
+    }
+    for root in [
+        t::int64_literal(1).with_machine_observation_type(T::UInt64),
+        t::uint64_literal(1).with_machine_observation_type(T::Int64),
+        t::machine_literal(T::UInt32, 1),
+        t::int32_add(t::int32_literal(1), t::int32_literal(2)),
+        t::uint64_var(Variable(8_910_005)),
+    ] {
+        assert!(bound(root).is_none());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn fixed_range_matching_retains_bound_types_width_and_single_use() {
     use crate::kernel::program_expression::{int32_literal, uint64_literal, variable};
     let _session = crate::kernel::VerificationSession::enter();
@@ -1040,17 +1071,14 @@ fn fixed_range_matching_retains_bound_types_width_and_single_use() {
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_facts([
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
                     pointer.clone(),
-                    2u32.into(),
-                    5u32.into(),
+                    2,
+                    5,
                     8,
                 )),
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    pointer,
-                    6u32.into(),
-                    8u32.into(),
-                    8,
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
+                    pointer, 6, 8, 8,
                 )),
             ]),
         );
@@ -1125,10 +1153,10 @@ fn fixed_wide_range_returns_keep_their_original_index_kind() {
     let facts = PureFactContext::new();
     let pointer = Address::symbolic(Variable(8_910_002));
     let range = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new_wide(
+        ResourceFact::own_memory(crate::kernel::test_terms::wide_range(
             pointer.clone(),
-            OldMachineTerm::uint64_constant(start),
-            OldMachineTerm::uint64_constant(end),
+            crate::kernel::test_terms::uint64_literal(start),
+            crate::kernel::test_terms::uint64_literal(end),
             8,
         ))
     };
@@ -1162,8 +1190,7 @@ fn fixed_wide_range_returns_keep_their_original_index_kind() {
             .unwrap()
             .memory_own_range()
             .unwrap()
-            .wide_bounds()
-            .is_some()
+            .has_wide_bounds()
     );
     assert!(result.satisfies_fact(&range(0, 8), &facts));
 }
@@ -2554,22 +2581,16 @@ fn fact_only_view_expansion_keeps_ambient_child_identity_and_binding() {
 fn cached_composite_expansion_reuses_symbolic_endpoint_fragments() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(9_831_200));
-    let end = OldMachineTerm::var(Variable(9_831_201));
+    let end = t::int32_variable(9_831_201);
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_than(2u32.into(), end.clone()),
+        t::root_condition::signed_less_than(t::int32_literal(2), end.clone()),
         true,
     );
-    let owned = |start, end| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            pointer.clone(),
-            start,
-            end,
-            1,
-        ))
-    };
-    let left = owned(0u32.into(), 2u32.into());
-    let right = owned(2u32.into(), end.clone());
-    let whole = owned(0u32.into(), end);
+    let owned =
+        |start, end| ResourceFact::own_memory(t::int32_width_range(pointer.clone(), start, end, 1));
+    let left = owned(t::int32_literal(0), t::int32_literal(2));
+    let right = owned(t::int32_literal(2), end.clone());
+    let whole = owned(t::int32_literal(0), end);
     let head = ResourceFact::own(Resource::Composite {
         name: "cached_symbolic_cell".into(),
         arguments: Vec::new().into(),

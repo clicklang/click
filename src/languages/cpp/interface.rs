@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn prepare(
     import: &PreparedCppImport,
-    selected: &[ProgramFunction],
-    reachable: &[ProgramFunction],
+    names: &super::names::ResolvedNames,
+    functions: Vec<ProgramFunction>,
     layouts: BTreeMap<String, crate::languages::interface::RecordLayout>,
     library_contracts: String,
     cpp_binding_conversions: BTreeSet<crate::kernel::CppObjectConversion>,
@@ -20,7 +20,7 @@ pub(super) fn prepare(
 ) -> Result<PreparedExecution, String> {
     let layouts = std::sync::Arc::new(layouts);
     let shared_paths = std::sync::Arc::new(overload_paths.clone());
-    let functions = prepare_functions(import, selected, reachable, &layouts)?
+    let functions = prepare_functions(import, names, functions, &layouts)?
         .into_iter()
         .map(|mut function| {
             crate::instrumentation::record_deterministic_work(1);
@@ -261,27 +261,13 @@ pub(super) fn prepare_layouts(
 
 fn prepare_functions(
     import: &PreparedCppImport,
-    selected: &[ProgramFunction],
-    reachable: &[ProgramFunction],
+    names: &super::names::ResolvedNames,
+    functions: Vec<ProgramFunction>,
     layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<Vec<crate::languages::interface::ImportedFunction>, String> {
     let observers = super::schema::observer_callees(import);
-    // An override's interface is the virtual method it overrides, which a
-    // call through that method assumes of it.
-    let names = import
-        .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
-        .zip(selected.iter().chain(reachable))
-        .map(|(source, kernel)| (source.declaration_id.as_str(), kernel.name()))
-        .collect::<BTreeMap<_, _>>();
-    import
-        .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
-        .zip(selected.iter().chain(reachable))
+    import.export().all_functions()
+        .zip(functions)
         .map(|(source, kernel)| {
             crate::instrumentation::record_deterministic_work(1);
             let mut locals = BTreeMap::new();
@@ -292,61 +278,40 @@ fn prepare_functions(
             // The declared type of each local bound by its spelling, and the
             // spellings two scopes declare at different types.
             let mut opaque_exception_constructor = None;
-            let mut pending = vec![source.body.as_slice()];
-            while let Some(body) = pending.pop() {
-                for statement in body {
-                    crate::instrumentation::record_deterministic_work(1);
-                    match statement {
-                        CppStatement::Declare { local, .. } => {
-                            // A name declared both as a reference and as
-                            // an object, in two scopes, is read as written.
-                            if matches!(local.value_type, CppType::LvalueReference { .. }) {
-                                references.insert(local.name.clone());
-                                if let Some((_, name, _)) =
-                                    super::scalar::record_referent(&local.value_type)
+            for statement in super::schema::inventory_statements(vec![&source.body]) {
+                match statement {
+                    CppStatement::Declare { local, .. } => {
+                        // A name declared both as a reference and as
+                        // an object, in two scopes, is read as written.
+                        if matches!(local.value_type, CppType::LvalueReference { .. }) {
+                            references.insert(local.name.clone());
+                            if let Some((_, name, _)) =
+                                super::scalar::record_referent(&local.value_type)
+                            {
+                                let carrier =
+                                    crate::kernel::BindingName::reference_carrier(local.name.as_str());
+                                if record_references
+                                    .get(&carrier)
+                                    .is_some_and(|known| known != name)
                                 {
-                                    let carrier =
-                                        crate::kernel::BindingName::reference_carrier(local.name.as_str());
-                                    if record_references
-                                        .get(&carrier)
-                                        .is_some_and(|known| known != name)
-                                    {
-                                        ambiguous.insert(local.name.clone());
-                                    }
-                                    record_references.insert(carrier, name.to_owned());
-                                }
-                            } else {
-                                objects.insert(local.name.clone());
-                            }
-                            if let CppType::Record { name, .. } = &local.value_type {
-                                if locals.get(&local.name).is_some_and(|known| known != name) {
                                     ambiguous.insert(local.name.clone());
                                 }
-                                locals.insert(local.name.clone(), name.clone());
+                                record_references.insert(carrier, name.to_owned());
                             }
+                        } else {
+                            objects.insert(local.name.clone());
                         }
-                        CppStatement::ThrowIosFailure { .. } => {
-                            opaque_exception_constructor = Some(super::schema::IOS_FAILURE_CONSTRUCTOR);
+                        if let CppType::Record { name, .. } = &local.value_type {
+                            if locals.get(&local.name).is_some_and(|known| known != name) {
+                                ambiguous.insert(local.name.clone());
+                            }
+                            locals.insert(local.name.clone(), name.clone());
                         }
-                        CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
-                            pending.push(body)
-                        }
-                        CppStatement::If {
-                            then_branch,
-                            else_branch,
-                            ..
-                        } => {
-                            pending.push(then_branch);
-                            pending.push(else_branch);
-                        }
-                        CppStatement::TryCatchInt32 {
-                            try_body, handler, ..
-                        } => {
-                            pending.push(try_body);
-                            pending.push(handler);
-                        }
-                        _ => {}
                     }
+                    CppStatement::ThrowIosFailure { .. } => {
+                        opaque_exception_constructor = Some(super::schema::IOS_FAILURE_CONSTRUCTOR);
+                    }
+                    _ => {}
                 }
             }
             for name in ambiguous {
@@ -364,12 +329,15 @@ fn prepare_functions(
                     return Err(format!("C++ record-reference local `{name}` shares its name with an object in another scope"));
                 }
             }
+            // An override's interface is the virtual method it overrides, which a
+            // call through that method assumes of it.
             let interface = source
                 .virtual_method
                 .iter()
                 .flat_map(|method| &method.overrides)
-                .map(|overridden| names[overridden.declaration_id.as_str()].to_string())
-                .next();
+                .next()
+                .map(|overridden| names.require(&overridden.declaration_id).map(str::to_owned))
+                .transpose()?;
             // A generic class template's method at other type arguments is
             // an instance of its method at abstract ones.
             let generic = source
@@ -396,6 +364,7 @@ fn prepare_functions(
                         .and_then(super::standard_library::library_generic)
                 });
             let mut imported = function_interface(source, kernel, layouts)?;
+            imported.interface_only = source.external && import.assumes(&source.path);
             if imported.prelowered_kernel_function().is_some() {
                 imported.opaque_exception_constructor = opaque_exception_constructor;
             }
@@ -417,12 +386,10 @@ fn prepare_functions(
         .collect::<Result<Vec<_>, String>>()
 }
 
-/// Builds the proof-facing signature for the supported C++ profile from Clang's
-/// typed declaration. The body deliberately remains absent here: executable
-/// semantics come from `lower_import`, never from reconstructing C++ as C.
+/// Pair the proof-facing signature from Clang with its executable body, if any.
 fn function_interface(
     source: &super::CppFunction,
-    lowered: &crate::kernel::ProgramFunction,
+    lowered: ProgramFunction,
     layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<crate::languages::interface::ImportedFunction, String> {
     let return_reference = matches!(source.return_type, CppType::LvalueReference { .. });
@@ -588,13 +555,6 @@ fn function_interface(
         interface.cpp_source_signature =
             Some(format!("{path}({}){qualification}", types.join(", ")).into());
     }
-    // An axiom keeps no body: its calls are checked against a contract.
-    // A pure virtual method is only its interface.
-    // A generic method's instance is verified as that method, once.
-    if !source.is_interface_only() && !source.is_pure_virtual() && source.generic_instance.is_none()
-    {
-        interface = interface.with_prelowered_kernel_function(lowered.clone());
-    }
     // A lambda's leading parameters are its captures, which a sidecar head
     // does not write; its contract reads them by name.
     interface = interface.with_closure_captures(source.closure_captures);
@@ -613,6 +573,13 @@ fn function_interface(
         interface = interface
             .with_struct_return(name.clone(), layout.clone())
             .with_aggregate_return_mode(lowered.contract_interface().aggregate_return_mode());
+    }
+    // An axiom keeps no body: its calls are checked against a contract.
+    // A pure virtual method is only its interface.
+    // A generic method's instance is verified as that method, once.
+    if !source.is_interface_only() && !source.is_pure_virtual() && source.generic_instance.is_none()
+    {
+        interface = interface.with_prelowered_kernel_function(lowered);
     }
     Ok(interface.with_nonthrowing_contract(source.has_nonthrowing_interface()))
 }

@@ -107,20 +107,14 @@ fn rule_c1_links_cost_constant_work_per_cast() {
         let (context, assumed) = crate::instrumentation::measure_deterministic_work(|| {
             let mut context = PureFactContext::new();
             for link in 0..size {
-                let cast = OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::Int32,
-                    applied("member", 520_000 + link),
-                );
+                let cast = cast(applied("member", 520_000 + link));
                 context = context
                     .assume_condition_field(
-                        StoredConditionTerm::int32_equal(word(521_000 + link), cast),
+                        conditions::int32_equal(word(521_000 + link), cast),
                         true,
                     )
                     .assume_condition_field(
-                        StoredConditionTerm::int32_equal(
-                            word(521_000 + link),
-                            OldMachineTerm::constant(0),
-                        ),
+                        conditions::int32_equal(word(521_000 + link), int32_literal(0)),
                         true,
                     );
             }

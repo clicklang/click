@@ -8,14 +8,10 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::symbolic(Variable(8_919_000));
             let mut aliases = Vec::new();
-            let mut resources = ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    pointer.clone(),
-                    0u32.into(),
-                    4u32.into(),
-                    1,
-                )),
-            );
+            let mut resources =
+                ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_width_range(pointer.clone(), 0, 4, 1),
+                ));
             for index in 0..count {
                 if axis == "aliases" {
                     aliases.push(Proposition::condition_is(
@@ -32,12 +28,7 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
                         (Address::symbolic(Variable(8_919_200 + u64::from(index))), 0)
                     };
                     resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                        MemoryRange::new_with_element_width(
-                            base,
-                            start.into(),
-                            (start + 4).into(),
-                            1,
-                        ),
+                        crate::kernel::test_terms::int32_width_range(base, start, start + 4, 1),
                     ));
                 }
             }
@@ -57,20 +48,18 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
 #[test]
 fn memory_load_outcome_checks_shared_current_read_dependencies_without_export() {
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, LoadKind, MachineBinaryOp, ProgramPoint,
+        KernelTerm, KernelTermExport, MachineBinaryOp, ProgramPoint, test_terms as t,
     };
 
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new();
         let pointer = Address::symbolic(Variable(991_044));
-        let read = OldMachineTerm::read_named(
-            ProgramPoint::at(&crate::kernel::intern_memory_ref(state.memory())),
-            Box::new(pointer.clone()),
-            LoadKind::Int32,
-        );
         let format = MachineIntegerType::Int32;
-        let mut root = KernelTermImport::for_exact_field_inputs().machine(format, &read);
+        let mut root = t::int32_read(
+            ProgramPoint::at(&crate::kernel::intern_memory_ref(state.memory())),
+            pointer.clone(),
+        );
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,
@@ -105,8 +94,8 @@ fn memory_load_outcome_checks_shared_current_read_dependencies_without_export() 
 #[test]
 fn stored_conditions_and_counts_check_current_dependency_without_export() {
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, LoadKind, MachineBinaryOp,
-        ProgramPoint, StoredConditionTerm, StoredMachineTerm,
+        KernelTerm, KernelTermExport, KernelType, LoadKind, MachineBinaryOp, ProgramPoint,
+        StoredConditionTerm, StoredMachineTerm, test_terms as t,
     };
 
     for size in [8, 32, 128] {
@@ -114,12 +103,13 @@ fn stored_conditions_and_counts_check_current_dependency_without_export() {
         let state = ExecutionState::new();
         let pointer = Address::symbolic(Variable(991_045));
         let point = ProgramPoint::at(&crate::kernel::intern_memory_ref(state.memory()));
-        let word =
-            OldMachineTerm::read_named(point.clone(), Box::new(pointer.clone()), LoadKind::Int32);
-        let wide = OldMachineTerm::read_named(point, Box::new(pointer.clone()), LoadKind::Bits64);
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let word = import.machine(MachineIntegerType::Int32, &word);
-        let wide = import.machine(MachineIntegerType::UInt64, &wide);
+        let word = t::int32_read(point.clone(), pointer.clone());
+        let wide = t::machine_read(
+            MachineIntegerType::UInt64,
+            point,
+            pointer.clone(),
+            LoadKind::Bits64,
+        );
         let word_limit =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991_046));
         let mut condition = KernelTerm::boolean_comparison(
@@ -175,7 +165,7 @@ fn stored_conditions_and_counts_check_current_dependency_without_export() {
             crate::kernel::current_memory_loads_in_count(&raw_count, state.memory()).unwrap(),
             vec![(pointer.clone(), LoadKind::Bits64.byte_width())]
         );
-        let opaque = StoredConditionTerm::from_root(KernelTerm::checked_call(
+        let opaque = StoredConditionTerm::from_root(KernelTerm::fixture_call(
             KernelType::Bool,
             "opaque_test".into(),
             vec![],

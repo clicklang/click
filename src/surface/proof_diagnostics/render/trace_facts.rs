@@ -1,11 +1,7 @@
 //! Typed diagnostic forms for facts without an exact source spelling.
 use super::*;
 #[cfg(test)]
-use crate::kernel::OldMachineTerm;
-#[cfg(test)]
-use crate::kernel::binary_node;
-#[cfg(test)]
-use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
 impl Renderer<'_> {
     pub(super) fn resource_arguments(&mut self, arguments: &ResourceFieldValues) {
@@ -117,7 +113,11 @@ impl Renderer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AlgebraicType, LoadKind, MemoryRange, ProgramValue, ResourceContext};
+    use crate::kernel::test_terms::{
+        binary_root, conditions::written_comparison, int32_literal, int32_var, legacy_cast,
+        machine_read, read_word, stored, stored_at, uint64_literal, written_mixed_call,
+    };
+    use crate::kernel::{AlgebraicType, LoadKind, ProgramValue, ResourceContext};
 
     fn render(fact: &Proposition) -> String {
         render_trace_fact_labeled(fact, &mut MemoryStateLabels::default())
@@ -127,23 +127,20 @@ mod tests {
     fn inventory_fact_kinds_show_operands_instead_of_opaque_counts() {
         let p = Address::symbolic(Variable(986_700));
         let memory = SymbolicMemory::new();
-        let word = OldMachineTerm::read_named(
+        let word = read_word(
             crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-            Box::new(p.clone()),
+            p.clone(),
             LoadKind::Bits64,
         );
-        let field = Resource::Memory(MemoryRange::new_with_element_width(
+        let field = Resource::Memory(crate::kernel::test_terms::int32_width_range(
             p.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
             8,
         ));
         let composite = Resource::Composite {
             name: "rb_child_links".into(),
-            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::constant(7),
-            ))])
-            .into(),
+            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(7))]).into(),
         };
         let model = AlgebraicTerm {
             algebraic_type: AlgebraicType::parameter("Tree".into()),
@@ -151,24 +148,18 @@ mod tests {
         };
         let context = ResourceContext::new().unchecked_with_fact(ResourceFact::Own(
             field.clone(),
-            Box::new(OldMachineTerm::constant(1).into()),
+            Box::new(crate::kernel::StoredMachineTerm::from(1)),
         ));
         let facts = [
             (
                 Proposition::condition_is(
-                    StoredConditionTerm::written_machine_comparison(
+                    written_comparison(
                         MachineIntegerType::Int64,
                         CompareRelation::Equal,
                         [
-                            &OldMachineTerm::written_binary(
-                                MachineIntegerType::UInt64,
-                                MachineBinaryOp::BitwiseAnd,
-                                word,
-                                OldMachineTerm::uint64_constant(1),
-                            ),
-                            &OldMachineTerm::uint64_constant(0),
-                        ]
-                        .map(MachineOperandView::Old),
+                            &binary_root!(UInt64, BitwiseAnd, word, uint64_literal(1)),
+                            &uint64_literal(0),
+                        ],
                     ),
                     true,
                 ),
@@ -176,18 +167,18 @@ mod tests {
             ),
             (
                 Proposition::condition_is(
-                    StoredConditionTerm::written_machine_comparison(
+                    written_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         [
-                            &OldMachineTerm::ClickFunctionApplication {
-                                name: "rb_root_black".into(),
-                                arguments: vec![PureFunctionArgument::algebraic(model.clone())],
-                                declared: crate::kernel::DeclaredResultType::int32(),
-                            },
-                            &OldMachineTerm::constant(1),
-                        ]
-                        .map(MachineOperandView::Old),
+                            &written_mixed_call(
+                                MachineIntegerType::Int32,
+                                "rb_root_black",
+                                vec![PureFunctionArgument::algebraic(model.clone())],
+                                crate::kernel::DeclaredResultType::int32(),
+                            ),
+                            &int32_literal(1),
+                        ],
                     ),
                     true,
                 ),
@@ -222,7 +213,7 @@ mod tests {
                     point: Default::default(),
                     memory,
                     base: p,
-                    bytes: (OldMachineTerm::constant(8)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(8),
                     wide: false,
                 },
                 "bytes:uint32=8",
@@ -237,7 +228,7 @@ mod tests {
             ),
             (
                 Proposition::VolatileAccess(std::sync::Arc::new(crate::kernel::VolatileAccess {
-                    id: crate::kernel::VolatileEventId(123),
+                    id: crate::kernel::VolatileEventId::for_test(123),
                     kind: crate::kernel::VolatileAccessKind::Write,
                     pointer: Address::symbolic(Variable(986_703)),
                     value_type: crate::kernel::ProgramType::UInt64,
@@ -265,9 +256,12 @@ mod tests {
         let second =
             crate::kernel::intern_memory(SymbolicMemory::new().with_block("trace_changed", 4));
         let load = |memory, kind| {
-            Term::Bitvector32(
-                OldMachineTerm::read_named(memory, Box::new(address.clone()), kind).into(),
-            )
+            Term::Bitvector32(stored(machine_read(
+                MachineIntegerType::Int32,
+                memory,
+                address.clone(),
+                kind,
+            )))
         };
         let fact = Proposition::Equal(
             load(crate::kernel::ProgramPoint::at(&first), LoadKind::UInt8),
@@ -376,40 +370,27 @@ mod tests {
 
     #[test]
     fn machine_operations_keep_width_signedness_and_casts() {
-        let a = OldMachineTerm::var(Variable(986_703));
-        let b = OldMachineTerm::constant(2);
+        let a = int32_var(Variable(986_703));
+        let b = int32_literal(2);
         for (value, expected) in [
+            (binary_root!(Int64, Divide, a.clone(), b.clone()), "int64("),
             (
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::Int64,
-                    MachineBinaryOp::Divide,
-                    a.clone(),
-                    b.clone(),
-                ),
-                "int64(",
-            ),
-            (
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
-                    MachineBinaryOp::Divide,
-                    a.clone(),
-                    b.clone(),
-                ),
+                binary_root!(UInt64, Divide, a.clone(), b.clone()),
                 "uint64(",
             ),
             (
-                binary_node!(UInt32, ShiftRight, a.clone(), b.clone()),
+                binary_root!(UInt32, ShiftRight, a.clone(), b.clone()),
                 "lshr",
             ),
-            (binary_node!(Int32, ShiftRight, a.clone(), b), "ashr"),
+            (binary_root!(Int32, ShiftRight, a.clone(), b), "ashr"),
             (
-                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, Box::new(a)),
+                legacy_cast(MachineCastSpelling::UInt64FromInt32, a),
                 "UInt64FromInt32(",
             ),
         ] {
             let text = render(&Proposition::Equal(
-                Term::Bitvector32(value.into()),
-                Term::Bitvector32(OldMachineTerm::constant(0).into()),
+                Term::Bitvector32(stored_at(MachineIntegerType::Int32, value)),
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
             ));
             assert!(text.contains(expected), "{text}");
         }

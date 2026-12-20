@@ -136,13 +136,13 @@ mod tests {
     }
     #[test]
     fn only_true_full_pointer_equalities_supply_numeric_index_equalities() {
-        let a = OldMachineTerm::var(Variable(809_998));
-        let b = OldMachineTerm::var(Variable(809_999));
+        let a = crate::kernel::test_terms::int32_var(Variable(809_998));
+        let b = crate::kernel::test_terms::int32_var(Variable(809_999));
         let pointer = |index| {
             Pointer::new(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(index, 4),
+                    crate::kernel::test_terms::scale_int32_root(index, 4),
                 ),
                 ProgramType::Int32.ptr(),
             )
@@ -150,9 +150,15 @@ mod tests {
         let equality =
             StoredConditionTerm::written_pointer_equal(&pointer(a.clone()), &pointer(b.clone()));
         let context = PureFactContext::new().assume_condition(equality.clone(), true);
-        assert!(context.int32_values_known_equal(&a, &b));
+        assert!(context.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Shared(&a),
+            crate::kernel::MachineOperandView::Shared(&b)
+        ));
         let unequal = PureFactContext::new().assume_condition(equality, false);
-        assert!(!unequal.int32_values_known_equal(&a, &b));
+        assert!(!unequal.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Shared(&a),
+            crate::kernel::MachineOperandView::Shared(&b)
+        ));
     }
 
     #[test]
@@ -182,7 +188,12 @@ mod tests {
             true,
         );
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::from_pointer_value(&b, 0u32.into(), 1u32.into(), 4),
+            MemoryRange::from_pointer_value(
+                &b,
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(1),
+                4,
+            ),
         ));
         assert!(context.pointers_known_equal(a.address(), b.address()));
         assert!(resources.permits_memory_read(a.address(), 4, &context));
@@ -223,7 +234,12 @@ mod tests {
         let parent_view = parent.clone().with_root_bounds();
         let context = PureFactContext::new().assume_proposition(equality(&byte_view, &parent_view));
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::from_pointer_value(&parent, 0u32.into(), 2u32.into(), 4),
+            MemoryRange::from_pointer_value(
+                &parent,
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(2),
+                4,
+            ),
         ));
         assert!(context.provenance_equal(input.provenance(), parent.provenance()));
         assert!(!resources.permits_designated_memory_read(
@@ -241,14 +257,14 @@ mod tests {
         let split = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::from_pointer_value(
                 &input,
-                0u32.into(),
-                1u32.into(),
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(1),
                 4,
             )))
             .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::from_pointer_value(
                 &parent,
-                1u32.into(),
-                2u32.into(),
+                &crate::kernel::test_terms::int32_literal(1),
+                &crate::kernel::test_terms::int32_literal(2),
                 4,
             )))
             .normalized(&context);
@@ -259,14 +275,16 @@ mod tests {
             4,
             &context
         ));
-        let selected = byte_view.with_bounds(Some(SubobjectBounds::new(
-            input.address().clone(),
-            4u32.into(),
-        )));
-        let selected_resources =
-            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::from_pointer_value(&selected, 0u32.into(), 1u32.into(), 4),
-            ));
+        let selected =
+            byte_view.with_bounds(Some(SubobjectBounds::constant(input.address().clone(), 4)));
+        let selected_resources = ResourceContext::new().unchecked_with_fact(
+            ResourceFact::own_memory(MemoryRange::from_pointer_value(
+                &selected,
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(1),
+                4,
+            )),
+        );
         assert!(!selected_resources.permits_designated_memory_read(
             input.address(),
             Some(input.access_provenance()),
@@ -295,10 +313,9 @@ mod tests {
     #[test]
     fn a_narrowed_read_does_not_narrow_its_enclosing_pointer() {
         let parent = value(824_001);
-        let member = parent.clone().with_bounds(Some(SubobjectBounds::new(
-            parent.address().clone(),
-            4u32.into(),
-        )));
+        let member = parent
+            .clone()
+            .with_bounds(Some(SubobjectBounds::constant(parent.address().clone(), 4)));
         let retained_state = crate::kernel::intern_memory(SymbolicMemory::new());
         let cell = Address::symbolic(Variable(824_002));
         let read_address = Address::symbolic(Variable(824_003));
@@ -347,21 +364,26 @@ mod tests {
     fn pointer_value_equality_combines_with_a_scalar_offset_equality() {
         let a = value(830_001);
         let b = value(830_002);
-        let offset = OldMachineTerm::var(Variable(830_003));
+        let offset = crate::kernel::test_terms::int32_var(Variable(830_003));
         let facts = [
             equality(&a, &b),
             Proposition::condition_is(
-                StoredConditionTerm::int32_equal(offset.clone(), 0u32.into()),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    offset.clone(),
+                    crate::kernel::test_terms::int32_literal(0),
+                ),
                 true,
             ),
         ];
         let context = facts.iter().fold(PureFactContext::new(), |c, f| {
             c.assume_proposition(f.clone())
         });
-        let displaced = a.clone().with_address(
-            a.address()
-                .offset_by_typed_elements(offset, 4, false, false),
-        );
+        let displaced = a.clone().with_address(a.address().offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Shared(&offset),
+            4,
+            false,
+            false,
+        ));
         let goal = equality(&displaced, &b);
         assert!(context.pointer_provenance_match(&displaced, &b));
         assert!(context.pointers_known_equal(displaced.address(), b.address()));

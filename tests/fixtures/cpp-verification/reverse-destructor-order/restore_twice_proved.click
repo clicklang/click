@@ -34,7 +34,7 @@ int32 restore_twice(bool early, int32& value) {
     // `first`'s fields keep their values across `second`'s destructor.
     step(); step();
     have first.saved == old(value) by close();
-    let before_second = statement(1).exit;
+    let before_second = call(4).entry;
     step();
     have separate(memory(first), memory(second)) by close();
     have separate(memory(first), memory(value)) by close();
@@ -48,11 +48,11 @@ int32 restore_twice(bool early, int32& value) {
     ) by close();
     have separate(memory(first.p), call(4).footprint) by close();
     have first.p == at(before_second, first.p) by {
-        preserve(memory(first.p), call(4));
+        close();
     }
     have separate(memory((first as (int32 *))[2..3]), call(4).footprint) by close();
     have first.saved == at(before_second, first.saved) by {
-        preserve(memory((first as (int32 *))[2..3]), call(4));
+        close();
     }
     step_until(call(5).entry);
     have first.p == &value by close();

@@ -154,10 +154,8 @@ mod tests {
         let copy = values.clone();
         assert_eq!(
             copy.get("chosen"),
-            Some(&ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                    996931
-                )))
+            Some(&crate::kernel::test_terms::uint64_value(
+                crate::kernel::test_terms::uint64_var(Variable(996931))
             ))
         );
         assert!(!other.has_cached_native_argument());
@@ -175,20 +173,22 @@ mod tests {
     fn retained_program_values_preserve_native_call_forms_bits_and_metadata() {
         use crate::kernel::{
             AlgebraicTerm, AlgebraicTermNode, PureFunctionArgument, TypeParameterName,
+            test_terms as t,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
-            ProgramValue::from_written_bool(OldMachineTerm::literal_word(
-                MachineIntegerType::UInt8,
+            crate::kernel::test_terms::bool_literal_value(
+                crate::kernel::MachineIntegerType::UInt8,
                 2,
+            ),
+            crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc00123)),
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
+            t::int32_value(t::written_mixed_call(
+                MachineIntegerType::Int32,
+                "retained_argument",
+                vec![PureFunctionArgument::from(ProgramValue::uint64_literal(9))],
+                crate::kernel::DeclaredResultType::int32(),
             )),
-            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc00123)),
-            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
-            crate::kernel::int32(OldMachineTerm::ClickFunctionApplication {
-                name: "retained_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::uint64_literal(9))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            }),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(996937)),
                 ProgramType::Int32.ptr(),
@@ -211,21 +211,19 @@ mod tests {
     fn calls_over_either_word_argument_form_are_one_stored_value() {
         use crate::kernel::{PureFunctionArgument, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(996939));
+        use crate::kernel::test_terms as t;
+        let word = t::uint32_var(Variable(996939));
         let call = |argument| {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "retained_call_identity".into(),
-                    arguments: vec![argument],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+            t::uint32_value(t::written_mixed_call(
+                MachineIntegerType::UInt32,
+                "retained_call_identity",
+                vec![argument],
+                crate::kernel::DeclaredResultType::int32(),
             ))
         };
-        let a = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
-        )));
-        let b = call(PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
+        let a = call(PureFunctionArgument::from(t::uint32_value(word.clone())));
+        let b = call(PureFunctionArgument::from(
+            SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt32, word).unwrap(),
         ));
         assert_eq!(a, b);
         let stored_a = RetainedProgramValue::from(a.clone());
@@ -239,9 +237,9 @@ mod tests {
     fn recorded_values_keep_native_naming_and_replace_loop_count_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut states = RecordedStates::new();
-        let native = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(996933)),
-        ));
+        let native = crate::kernel::test_terms::uint64_value(
+            crate::kernel::test_terms::uint64_var(Variable(996933)),
+        );
         states.record_call_result(7, Some(native.clone()));
         assert_eq!(states.call_results.get(&7), Some(&native.into()));
         let old = crate::kernel::Variable(996934);

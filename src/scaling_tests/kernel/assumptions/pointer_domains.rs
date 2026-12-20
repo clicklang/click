@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, retained_int32};
 
 fn opaque(id: u64) -> Pointer {
     Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32.ptr())
@@ -14,10 +15,9 @@ fn pointer_domain_queries_read_cached_classes_without_alias_discovery() {
         for related in [4u64, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let root = opaque(998_000);
-            let selected = root.clone().with_bounds(Some(SubobjectBounds::new(
-                root.address().clone(),
-                4u32.into(),
-            )));
+            let selected = root
+                .clone()
+                .with_bounds(Some(SubobjectBounds::constant(root.address().clone(), 4)));
             let mut facts = PureFactContext::new();
             for i in 0..unrelated {
                 facts = facts.assume_condition_field(
@@ -69,8 +69,12 @@ fn pointer_domain_queries_read_cached_classes_without_alias_discovery() {
                         Vec::new(),
                         &facts,
                     );
-                    let range =
-                        MemoryRange::from_pointer_value(&first, 0u32.into(), 1u32.into(), 4);
+                    let range = MemoryRange::from_pointer_value(
+                        &first,
+                        &crate::kernel::test_terms::int32_literal(0),
+                        &crate::kernel::test_terms::int32_literal(1),
+                        4,
+                    );
                     let clause =
                         crate::kernel::loops::memory_range_bounds_refusal(&first, &range, &facts);
                     (paths, clause)
@@ -89,7 +93,12 @@ fn pointer_domain_queries_read_cached_classes_without_alias_discovery() {
                 work <= 512 * logarithm + 1024,
                 "related={related}, unrelated={unrelated}, consumer work={work}"
             );
-            let held = MemoryRange::from_pointer_value(&selected, 0u32.into(), 1u32.into(), 4);
+            let held = MemoryRange::from_pointer_value(
+                &selected,
+                &crate::kernel::test_terms::int32_literal(0),
+                &crate::kernel::test_terms::int32_literal(1),
+                4,
+            );
             let (matched, work) = crate::instrumentation::measure_deterministic_work(|| {
                 facts.access_provenance_match(first.access_provenance(), &held)
             });
@@ -110,7 +119,7 @@ fn an_unregistered_pointer_domain_does_not_recover_memory_history() {
         for i in 0..stores {
             memory = memory.store(
                 Address::symbolic(Variable(1_000_000 + i)),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+                ProgramValue::Int32(retained_int32(int32_literal(7))),
             );
         }
         let memory = crate::kernel::intern_memory(memory);
@@ -133,8 +142,8 @@ fn coverage(value: &Pointer, start: u32, end: u32) -> Proposition {
     value
         .opaque_coverage_fact(&MemoryRange::from_pointer_value(
             value,
-            start.into(),
-            end.into(),
+            &crate::kernel::test_terms::int32_literal(start),
+            &crate::kernel::test_terms::int32_literal(end),
             1,
         ))
         .unwrap()
@@ -153,8 +162,8 @@ fn a_broader_holding_supplies_bytes_its_reader_has_coverage_for() {
         let p = opaque(1_002_000);
         let held = MemoryRange::from_pointer_value(
             &p.clone().with_root_bounds(),
-            0u32.into(),
-            4u32.into(),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(4),
             1,
         );
         let required = p.access_provenance();
@@ -175,8 +184,12 @@ fn a_broader_holding_supplies_bytes_its_reader_has_coverage_for() {
         assert!(!facts.access_provenance_matches_bytes(required, &beyond, 1, &held));
         // Another object's holding at no proven provenance supplies nothing.
         let other = opaque(1_004_000);
-        let elsewhere =
-            MemoryRange::from_pointer_value(&other.with_root_bounds(), 0u32.into(), 4u32.into(), 1);
+        let elsewhere = MemoryRange::from_pointer_value(
+            &other.with_root_bounds(),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(4),
+            1,
+        );
         assert!(!facts.access_provenance_matches_bytes(required, p.address(), 1, &elsewhere));
         unrelated_samples.push(work);
     }
@@ -193,8 +206,8 @@ fn a_broader_holding_supplies_bytes_its_reader_has_coverage_for() {
         let p = opaque(1_005_000);
         let held = MemoryRange::from_pointer_value(
             &p.clone().with_root_bounds(),
-            0u32.into(),
-            4u32.into(),
+            &crate::kernel::test_terms::int32_literal(0),
+            &crate::kernel::test_terms::int32_literal(4),
             1,
         );
         let mut facts = PureFactContext::new();

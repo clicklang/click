@@ -8,10 +8,10 @@ and [Rust import](rust.md). Those pages define the exact forms; this page is
 the single summary, and other pages link here instead of repeating it.
 
 Support is incomplete for all three languages, and each admits a different
-subset, given by the tables below. `click add cpp`
-installs the pinned Clang exporter on Linux x86-64 and macOS arm64, and `click add rust` installs Charon and its compiler
-on Linux x86-64; on other hosts C++ extraction needs an exporter built from a
-repository checkout, and Rust extraction is not packaged yet. Committed C++ and Rust locks verify without the frontend.
+subset, given by the tables below. On Linux x86-64 GNU and macOS arm64,
+`click add cpp` installs the pinned Clang exporter and `click add rust`
+installs Charon and its compiler. Other hosts have no packaged front ends.
+Committed C++ and Rust locks verify without the frontend.
 
 C, C++, and Rust share one specification language, one execution and memory
 model, and one kernel. Coverage differs only in which source constructs each frontend
@@ -49,7 +49,7 @@ verification then runs offline.
 | Feature | C | C++ | Rust |
 | --- | --- | --- | --- |
 | Verify without a compiler | Supported: Click parses C directly; `mdtests/local_array.md` | Not supported: needs the pinned Clang exporter at lock time | Not supported: needs pinned Charon at lock time |
-| Compiler-backed import, verified offline | Partial: GCC preprocessing only, fixed flag profiles, with Click's modeled system headers; `tests/compiler_import.rs::compiler_import_supplies_clicks_modeled_headers_beside_project_flags` | Partial: one C++20 translation unit, one selected function and its reachable graph, Clang 19.1.7; `examples/basic-cpp/` | Partial: one file, or an explicit crate module closure without dependencies; `examples/basic-rust/` |
+| Compiler-backed import, verified offline | Partial: GCC preprocessing only, fixed flag profiles, with Click's modeled system headers; `tests/compiler_import.rs::compiler_import_supplies_clicks_modeled_headers_beside_project_flags` | Partial: one C++20 translation unit, one selected function and its reachable graph, Clang 19.1.7; `examples/basic-cpp/` | Partial: one file or a locked crate with [path](rust.md#cargo-path-dependencies) or [registry](rust.md#cargo-registry-dependencies) dependencies, as in `tests/fixtures/rust-path-dependency/` |
 | Multiple files and modules | Supported: bundles of translation units and local headers; `examples/multifile-registry/` | Supported: several translation units of one unit, linked by the sidecar that verifies them, with the one-definition rule checked; `examples/multifile-cpp/` | Partial: locked crate module closure, no third-party crates; `tests/rust_import/crate_inputs.rs::rust_crate_locks_all_compiler_inputs_and_preserves_qualified_calls` |
 
 ## Target and ABI
@@ -156,8 +156,8 @@ supplies its own declarations; it never verifies a platform library.
 
 | Feature | C | C++ | Rust |
 | --- | --- | --- | --- |
-| Strings | Partial: ASCII literals, byte-buffer predicates; no wide strings; `mdtests/string_literals.md` | Not supported | Partial: `&str` parameters read as byte slices, with `len` and `is_empty`; no `String`, string literals, `as_bytes` or `==`; `tests/rust_import.rs::charon_str_views_read_as_byte_slices` |
-| Standard library calls | Partial: `memcpy`, `memcmp`, `memset`, `strlen`, and the allocator family; no stdio; `mdtests/c_builtin_string_and_stdlib_headers.md` | Partial: catalog contracts for `memcpy`, `std::span`, `std::array`, `std::as_writable_bytes`, and `size`, `empty`, `data`, and bounded `operator[]` on an existing const byte vector; `tests/bitcoin_core_money_range.rs::byte_vector_subscript_reads_a_bounded_backing_byte`, `tests/bitcoin_core_money_range.rs::axiomatic_span_pop_back_verifies_against_catalog_contracts` | Partial: slice `len`, `split_at`, `iter`, `chunks_exact`, core `From`, `mem::drop`, and the integer methods `min`, `max`, `wrapping_*`, `saturating_*`, `checked_add`/`checked_sub`, `abs_diff` and `unsigned_abs`, `Option::unwrap_or`, `unwrap` and `expect`, `Result::unwrap_or`, `unwrap` and `expect`, and slice `swap`, against library contracts; `examples/rust-chunks-exact/`, `tests/rust_import/core_methods.rs::charon_core_methods_verify_against_their_library_contracts` |
+| Strings | Partial: ASCII literals, byte-buffer predicates; no wide strings; `mdtests/string_literals.md` | Partial: ordinary narrow literals as `const char*`, including the trailing zero. See `mdtests/cpp_string_literals.md` | Partial: `&str` parameters and returns with `len`, `is_empty`, `as_bytes`, `is_ascii`, `trim_ascii`, `parse::<u32>`, `ends_with`, `starts_with`, `strip_prefix`, `is_char_boundary`, `split_at` and standard string range indexing. Core string calls expose UTF-8 validity. UTF-8 string literals have exact byte lengths. Shared string slices support `==` and `!=`. No owned `String`. See `tests/rust_import.rs::charon_str_as_bytes_reads_the_same_bytes` |
+| Standard library calls | Partial: `memcpy`, `memcmp`, `memset`, `strcmp`, `strlen`, and the allocator family; no stdio; `mdtests/c_builtin_string_and_stdlib_headers.md` | Partial: catalog contracts for `memcpy`, `memcmp`, `std::span`, `std::array`, `std::as_writable_bytes`, and `size`, `empty`, `data`, and bounded `operator[]` on an existing const byte vector; `tests/bitcoin_core_money_range.rs::byte_vector_subscript_reads_a_bounded_backing_byte`, `tests/bitcoin_core_money_range.rs::axiomatic_span_pop_back_verifies_against_catalog_contracts` | Partial: slice `len`, `split_at`, `iter`, `chunks_exact`, core `From`, `mem::drop`, and the integer methods `min`, `max`, `wrapping_*`, `saturating_*`, `checked_add`/`checked_mul`/`checked_sub`, `abs_diff` and `unsigned_abs`, `Option::unwrap_or`, `unwrap` and `expect`, `Result::unwrap_or`, `unwrap` and `expect`, and slice `swap`, against library contracts; `examples/rust-chunks-exact/`, `tests/rust_import/core_methods.rs::charon_core_methods_verify_against_their_library_contracts` |
 | Your own interface contracts | Supported: reported among the `assumptions`; `mdtests/external_function_contract_call.md` | Partial: a system-header function the import does not verify, its head a C++ declaration with `this` implicit; `tests/cpp_import.rs::axiomatic_member_function_heads_in_interfaces_are_cpp_declarations` | Partial: scalar `safe fn` items of an `unsafe extern "C"` block; no other crates; `tests/rust_import/extern_functions.rs::charon_extern_block_calls_meet_their_extern_contract` |
 
 ## Concurrency

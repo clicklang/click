@@ -20,7 +20,7 @@ use std::io::Write;
 
 /// One use of the word identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum WordIdentity {
+pub enum WordIdentity {
     /// A sign cast σ removed from an element index, so the operand's word
     /// stands for the cast in `int32` index coordinates (decision G1, the
     /// address-only exception; σ is a node of its own everywhere else).
@@ -51,28 +51,36 @@ impl WordIdentity {
     }
 }
 
-/// Whether `term`'s root is a sign-free 32-bit operator (`+ - * << & | ^`
-/// or `~`), which the term arena files at `int32` whatever the signedness
-/// of the value it computes. One match on the root.
-pub(crate) fn is_sign_free_word_operator(term: &crate::kernel::OldMachineTerm) -> bool {
+/// Report a signed word operator observed at an unsigned or narrow format.
+/// The operand already carries the operator's format and children.
+#[track_caller]
+pub(in crate::kernel) fn record_word_operator(
+    ty: crate::kernel::MachineIntegerType,
+    operand: crate::kernel::MachineOperandView<'_>,
+) {
     use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as Ty};
-    matches!(
-        term,
-        crate::kernel::OldMachineTerm::RetainedBinary {
-            format: Ty::Int32,
-            op: Op::Add
+    let kind = match ty {
+        Ty::UInt32 => WordIdentity::UInt32OperatorAtInt32,
+        ty if ty.bits() < 32 => WordIdentity::NarrowValueAsWord,
+        _ => return,
+    };
+    if matches!(
+        operand.binary(),
+        Some((
+            Ty::Int32,
+            Op::Add
                 | Op::Subtract
                 | Op::Multiply
                 | Op::ShiftLeft
                 | Op::BitwiseAnd
                 | Op::BitwiseOr
                 | Op::BitwiseXor,
-            ..
-        }
-    ) || matches!(
-        crate::kernel::MachineOperandView::from(term).unary(),
-        Some((Ty::Int32, _, _))
-    )
+            _,
+        ))
+    ) || matches!(operand.unary(), Some((Ty::Int32, _, _)))
+    {
+        record(kind, std::panic::Location::caller());
+    }
 }
 
 #[cfg(all(test, debug_assertions))]
@@ -103,7 +111,7 @@ fn enabled() -> bool {
 /// Records one use of the word identity at `site`. A no-op unless the
 /// audit is on, and always in a release build.
 #[inline]
-pub(crate) fn record(kind: WordIdentity, site: &'static std::panic::Location<'static>) {
+pub fn record(kind: WordIdentity, site: &'static std::panic::Location<'static>) {
     #[cfg(debug_assertions)]
     if enabled() {
         write(kind, site);
@@ -164,7 +172,10 @@ fn clean(text: &str) -> String {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
-    use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue, Variable};
+    use crate::kernel::test_terms as roots;
+    use crate::kernel::{
+        IntegerTerm, MachineIntegerType, MachineOperandView, ProgramValue, Variable,
+    };
 
     fn kinds(lines: &[String]) -> Vec<&str> {
         lines
@@ -180,30 +191,40 @@ mod tests {
     /// word (decision G1) and recorded.
     #[test]
     fn an_operator_keeps_its_sign_cast_and_an_index_records_its_peel() {
-        let x = OldMachineTerm::var(Variable(1));
+        let x = roots::int32_variable(1);
         let plain = capture(|| {
-            let _ = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
+            let _ = roots::folded_add(x, roots::int32_literal(1));
         });
         assert!(plain.is_empty(), "{plain:?}");
-        let sigma = OldMachineTerm::sign_cast32(
+        let sigma = roots::machine_cast(
             MachineIntegerType::UInt32,
             MachineIntegerType::Int32,
-            x.clone(),
+            roots::uint32_var(Variable(1)),
         );
         let mut sum = None;
         let lines = capture(|| {
-            sum = Some(OldMachineTerm::add(
-                sigma.clone(),
-                OldMachineTerm::uint32_constant(1),
-            ));
+            sum = Some(roots::folded_add(sigma.clone(), roots::uint32_literal(1)));
         });
         assert_eq!(kinds(&lines), vec!["uint32-constant-peeled"], "{lines:?}");
-        assert!(matches!(
-            sum,
-            Some(OldMachineTerm::RetainedBinary { left, .. }) if *left == sigma
-        ));
+        let sum = sum.unwrap();
+        let (format, op, [left, right]) = MachineOperandView::Shared(&sum).binary_roots().unwrap();
+        assert_eq!(format, MachineIntegerType::Int32);
+        assert_eq!(op, crate::kernel::MachineBinaryOp::Add);
+        assert_eq!(left, &sigma);
+        assert_eq!(right, &roots::int32_literal(1));
         let lines = capture(|| {
-            let _ = sigma.clone().into_index_word32();
+            use crate::kernel::{KernelTerm, MachineCastSpelling};
+            let operand = crate::kernel::test_terms::machine_variable(
+                MachineIntegerType::UInt32,
+                Variable(1),
+            );
+            let index = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                MachineIntegerType::UInt32,
+                MachineIntegerType::Int32,
+                operand.clone(),
+            );
+            assert_eq!(index.offset_index_word(), operand);
         });
         assert_eq!(kinds(&lines), vec!["sign-cast-peeled"], "{lines:?}");
         // The site is the caller that peeled, not the audit itself.
@@ -219,18 +240,20 @@ mod tests {
     /// lookup (rule K6).
     #[test]
     fn a_uint32_value_spelled_by_an_int32_sum_records_its_filing() {
-        let (a, b) = (
-            OldMachineTerm::var(Variable(1)),
-            OldMachineTerm::var(Variable(2)),
-        );
+        let (a, b) = (roots::int32_variable(1), roots::int32_variable(2));
+        let sum = roots::int32_add(a.clone(), b.clone());
         let signed = capture(|| {
-            let _ = crate::kernel::int32(OldMachineTerm::add(a.clone(), b.clone()));
-            let _ = crate::kernel::StoredConditionTerm::int32_equal(a.clone(), b.clone());
+            let _ = crate::kernel::int32(sum.clone());
+            let _ = roots::root_condition::int32_equal(a.clone(), b.clone());
         });
         assert!(signed.is_empty(), "{signed:?}");
         let lines = capture(|| {
-            let _ = crate::kernel::uint32(OldMachineTerm::add(a.clone(), b.clone()));
-            let _ = crate::kernel::StoredConditionTerm::uint32_equal(a.clone(), b.clone());
+            let _ = crate::kernel::uint32(sum);
+            let _ = crate::kernel::StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::UInt32,
+                crate::kernel::CompareRelation::Equal,
+                [&a, &b].map(crate::kernel::MachineOperandView::Shared),
+            );
         });
         assert_eq!(kinds(&lines), vec!["uint32-operator-at-int32"], "{lines:?}");
     }
@@ -239,15 +262,19 @@ mod tests {
     /// observation of a variable does not.
     #[test]
     fn a_narrow_observation_of_a_word_sum_records_it() {
-        let a = OldMachineTerm::var(Variable(1));
+        let a = roots::int32_variable(1);
         let plain = capture(|| {
-            let _ = IntegerTerm::from_machine(MachineIntegerType::UInt8, a.clone());
+            let _ = IntegerTerm::from_machine(
+                MachineIntegerType::UInt8,
+                crate::kernel::MachineOperandView::Shared(&a),
+            );
         });
         assert!(plain.is_empty(), "{plain:?}");
+        let sum = roots::int32_add(a, roots::int32_literal(1));
         let lines = capture(|| {
             let _ = IntegerTerm::from_machine(
                 MachineIntegerType::UInt8,
-                OldMachineTerm::add(a.clone(), OldMachineTerm::constant(1)),
+                MachineOperandView::Shared(&sum),
             );
         });
         assert_eq!(kinds(&lines), vec!["narrow-value-as-word"], "{lines:?}");
@@ -258,15 +285,12 @@ mod tests {
     #[test]
     fn the_audit_changes_no_term_and_no_work() {
         let build = || {
-            let sigma = OldMachineTerm::sign_cast32(
+            let sigma = roots::machine_cast(
                 MachineIntegerType::UInt32,
                 MachineIntegerType::Int32,
-                OldMachineTerm::var(Variable(3)),
+                roots::uint32_var(Variable(3)),
             );
-            crate::kernel::uint32(OldMachineTerm::multiply(
-                sigma,
-                OldMachineTerm::uint32_constant(7),
-            ))
+            crate::kernel::uint32(roots::folded_multiply(sigma, roots::uint32_literal(7)))
         };
         let (off, off_work) = crate::instrumentation::measure_deterministic_work(build);
         let mut on = None;

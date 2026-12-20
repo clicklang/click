@@ -3,8 +3,9 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms as t;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::surface::tests::raw_machine_comparison;
+use crate::surface::tests::raw_root_comparison;
 
 #[test]
 fn speculative_solve_premise_spelling_declines_large_components_without_rendering() {
@@ -20,11 +21,11 @@ fn speculative_solve_premise_spelling_declines_large_components_without_renderin
         0,
         &[],
         Proposition::condition_is(
-            raw_machine_comparison(
+            raw_root_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::constant(0),
-                &OldMachineTerm::constant(0),
+                &t::int32_literal(0),
+                &t::int32_literal(0),
             ),
             true,
         ),
@@ -41,18 +42,18 @@ fn speculative_solve_premise_spelling_declines_large_components_without_renderin
         let premises = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    raw_machine_comparison(
+                    raw_root_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        &OldMachineTerm::var(Variable(8_179_000 + index)),
-                        &OldMachineTerm::constant(0),
+                        &t::int32_var(Variable(8_179_000 + index)),
+                        &t::int32_literal(0),
                     ),
                     true,
                 )
             })
             .collect::<Vec<_>>();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::resolve_solve_premises(&(proof), &premises, &[])
+            crate::surface::proof::ProofSearch::resolve_solve_premises(&(proof), &premises, &[])
         });
         assert!(
             result.is_none(),
@@ -96,7 +97,7 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             region: CodeRegionRef::Region(size - 1),
             kind: ProgramPointKind::Entry,
         };
-        let root = Proof::for_fixed_state_goal_with_requirements(
+        let root = Proof::for_fixed_state_goal_in_frame(
             crate::surface::ClaimId::test("reflexive pointer metadata"),
             0,
             &facts,
@@ -108,13 +109,12 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             SpecDefinitions::new(&predicates, &functions),
             &theorems,
             &[],
-            &[],
         );
         for fact in &facts {
             let ((surface, events), work) =
                 crate::instrumentation::measure_deterministic_work(|| {
                     crate::instrumentation::collect(|| {
-                        crate::kernel::search::ProofSearch::available_surface_fact(
+                        crate::surface::proof::ProofSearch::available_surface_fact(
                             &(root),
                             &surfaces,
                             fact,

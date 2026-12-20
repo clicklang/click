@@ -16,21 +16,21 @@ use crate::kernel::{
 };
 
 /// One cached cell a statement forgot beside a store into the same array.
-pub(crate) struct ForgottenStoreCell {
+pub struct ForgottenStoreCell {
     /// The cached cell the statement no longer holds.
-    pub(crate) cell: Address,
+    pub cell: Address,
     /// The cell the statement wrote beside it.
-    pub(crate) store: Address,
+    pub store: Address,
     /// The fact the store-time check reads: the two element indices differ.
-    pub(crate) indices_differ: Proposition,
+    pub indices_differ: Proposition,
     /// The written cell's element index, the left operand of the
     /// comparison `indices_differ` denies.
-    pub(crate) store_index: SharedMachineIntegerTerm,
+    pub store_index: SharedMachineIntegerTerm,
     /// The forgotten cell's element index, its right operand.
-    pub(crate) cell_index: SharedMachineIntegerTerm,
+    pub cell_index: SharedMachineIntegerTerm,
     /// The format the two indices are compared in: `int32`, or `int64` or
     /// `uint64` for 64-bit indices of that signedness.
-    pub(crate) format: MachineIntegerType,
+    pub format: MachineIntegerType,
 }
 
 /// How many (forgotten cell, written cell) pairs one inspection compares.
@@ -42,7 +42,7 @@ const MAX_COMPARED_PAIRS: usize = 64;
 /// visited (the persistent concrete maps' diff skips shared subtrees; run
 /// slots are not inspected), at most
 /// [`MAX_COMPARED_PAIRS`] pairs are compared, and at most `limit` returned.
-pub(crate) fn cells_forgotten_beside_stores(
+pub fn cells_forgotten_beside_stores(
     before: &SymbolicMemory,
     after: &SymbolicMemory,
     limit: usize,
@@ -95,7 +95,7 @@ pub(crate) fn cells_forgotten_beside_stores(
 /// right address's, and their format. It reads the two pointers' offsets
 /// only; `close()` uses it to decline other pointer disequalities before
 /// searching and to spell the law's two indices.
-pub(crate) fn element_address_disequality_indices(
+pub fn element_address_disequality_indices(
     goal: &Proposition,
 ) -> Option<(
     SharedMachineIntegerTerm,

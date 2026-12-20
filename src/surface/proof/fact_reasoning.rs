@@ -7,24 +7,12 @@ pub(crate) use crate::kernel::proof::fact_reasoning::*;
 pub(super) fn negate_click_proposition(proposition: &SyntaxProposition) -> SyntaxProposition {
     match proposition {
         SyntaxProposition::Comparison {
-            operator: ComparisonOperator::In,
-            ..
-        } => SyntaxProposition::Not(Box::new(proposition.clone())),
-        SyntaxProposition::Comparison {
             left,
             operator,
             right,
-        } => SyntaxProposition::Comparison {
+        } if let Some(operator) = operator.complement() => SyntaxProposition::Comparison {
             left: left.clone(),
-            operator: match operator {
-                ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-                ComparisonOperator::NotEqual => ComparisonOperator::Equal,
-                ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-                ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-                ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-                ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-                ComparisonOperator::In => unreachable!("handled above"),
-            },
+            operator,
             right: right.clone(),
         },
         SyntaxProposition::Not(body) => body.as_ref().clone(),
@@ -182,8 +170,8 @@ fn describe_access_bound_prerequisite(
         ParameterBinding::new(&parameters, &arguments),
     )?;
     let bound = crate::kernel::memory_access_element_bound(memory, pointer, byte_width)?;
-    let spell = |term: &OldMachineTerm| {
-        let spelled = crate::surface::diagnostics::describe_bitvector_with_context(
+    let spell = |term: crate::kernel::MachineOperandView<'_>| {
+        let spelled = crate::surface::diagnostics::describe_machine_operand(
             term,
             ParameterBinding::new(&parameters, &arguments),
         );
@@ -195,7 +183,10 @@ fn describe_access_bound_prerequisite(
             _ => spelled,
         }
     };
-    let (index, count) = (spell(&bound.index), spell(&bound.count));
+    let (index, count) = (
+        spell(bound.index()),
+        spell(crate::kernel::MachineOperandView::Shared(&bound.count)),
+    );
     let element = if bound.stride == byte_width {
         format!("`{object}[{index}]`")
     } else {
@@ -315,7 +306,7 @@ pub(in crate::surface) fn asserted_condition<'s>(
         }
         _ => return None,
     };
-    if one.literal() != Some(OldMachineTerm::constant(1)) {
+    if one.direct_literal()?.written_bits() != (crate::kernel::MachineIntegerType::Int32, 1) {
         return None;
     }
     let mut pending = vec![statement];
@@ -399,65 +390,18 @@ fn balanced_parentheses(text: &str) -> bool {
 fn collect_program_expression_variables(expression: &ProgramExpression, names: &mut Vec<String>) {
     let mut pending = vec![expression];
     while let Some(expression) = pending.pop() {
-        match expression {
-            ProgramExpression::Variable(name) => {
-                if let Some(name) = name.named()
-                    && !names.contains(&name.to_owned())
-                {
-                    names.push(name.to_owned());
-                }
-            }
-            ProgramExpression::StringLiteral(_)
-            | ProgramExpression::Value(_)
-            | ProgramExpression::FunctionAddress(_)
-            | ProgramExpression::StepResult { .. } => {}
-            ProgramExpression::Cast { expression, .. }
-            | ProgramExpression::Negate(expression)
-            | ProgramExpression::FloatNegate(expression)
-            | ProgramExpression::FloatClassification { expression, .. }
-            | ProgramExpression::AddressOf(expression)
-            | ProgramExpression::CheckedObjectAddress(_, expression)
-            | ProgramExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::Not(expression)
-            | ProgramExpression::BitwiseNot(expression)
-            | ProgramExpression::Load(expression)
-            | ProgramExpression::TypedLoad {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::EnumField {
-                value: expression, ..
-            }
-            | ProgramExpression::EnumIs {
-                value: expression, ..
-            }
-            | ProgramExpression::SliceLength(expression)
-            | ProgramExpression::SliceData(expression) => pending.push(expression),
-            ProgramExpression::EnumConstruct { fields, .. } => pending.extend(fields.iter().rev()),
-            ProgramExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                pending.push(condition);
-                pending.push(then_branch);
-                pending.push(else_branch);
-            }
-            crate::kernel::binary_c_expression!(left, right)
-            | ProgramExpression::SliceFromRawParts {
-                data: left,
-                count: right,
-            } => {
-                pending.push(right);
-                pending.push(left);
-            }
+        if let ProgramExpression::Variable(name) = expression
+            && let Some(name) = name.named()
+            && !names.iter().any(|seen| seen == name)
+        {
+            names.push(name.to_owned());
+        }
+        let start = pending.len();
+        crate::kernel::program_expression::for_each_child(expression, |child| pending.push(child));
+        // Diagnostics historically visit ternaries else-first and other
+        // expressions in source order. The pending stack is last-in, first-out.
+        if !matches!(expression, ProgramExpression::Ternary { .. }) {
+            pending[start..].reverse();
         }
     }
 }
@@ -511,4 +455,18 @@ fn describe_consulted_facts_mentioning(
         "the facts"
     };
     format!("{noun} {listed}")
+}
+
+#[test]
+fn diagnostic_variables_keep_ternary_and_operand_order() {
+    use crate::kernel::program_expression::{add, variable};
+
+    let expression = ProgramExpression::Ternary {
+        condition: Box::new(variable("condition")),
+        then_branch: Box::new(add(variable("left"), variable("then"))),
+        else_branch: Box::new(add(variable("left"), variable("right"))),
+    };
+    let mut names = Vec::new();
+    collect_program_expression_variables(&expression, &mut names);
+    assert_eq!(names, ["left", "right", "then", "condition"]);
 }

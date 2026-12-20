@@ -68,13 +68,14 @@ fn fold_scope_keeps_retained_machine_predicate_carriers_without_export() {
         )
     };
     for root in [&cast, &integer, &boolean] {
-        let written = KernelTermExport::machine(root).unwrap();
         let exports = KernelTermExport::machine_export_count();
+        // A compound operand can hide a registered load. Keep the binder
+        // even when the visible variable belongs to another sort.
         for variable in [accumulator, unrelated] {
-            assert_eq!(
-                proposition_mentions_integer_variable(&comparison(&fallback, root), variable),
-                integer_carrier_in_bitvector(&written, variable)
-            );
+            assert!(proposition_mentions_integer_variable(
+                &comparison(&fallback, root),
+                variable
+            ));
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -119,7 +120,7 @@ fn fold_item_domains_retain_growing_endpoints_at_each_width() {
                 KernelType::Program(format.program_type()),
                 Variable(1003001),
             );
-            let seed = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0));
+            let seed = crate::kernel::test_terms::int32_fold_endpoint(0);
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for index in 0..size {
@@ -153,7 +154,7 @@ fn fold_item_domains_retain_growing_endpoints_at_each_width() {
                     assert_eq!(
                         sort,
                         if format == MachineIntegerType::Int32 {
-                            Sort::ProgramInt32
+                            Sort::INT32
                         } else {
                             Sort::ProgramInteger(format)
                         }

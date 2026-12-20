@@ -1,45 +1,37 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 fn signed_shift_headroom_uses_indexed_operand_extrema() {
-    let count = OldMachineTerm::var(Variable(974_001));
-    let left = OldMachineTerm::var(Variable(974_002));
+    let count = int32_var(Variable(974_001));
+    let left = int32_var(Variable(974_002));
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        left.clone(),
-                        OldMachineTerm::constant(3),
-                    ),
+                    root_condition::signed_less_equal(left.clone(), int32_literal(3)),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_than(
-                        count.clone(),
-                        OldMachineTerm::constant(16),
-                    ),
+                    root_condition::signed_less_than(count.clone(), int32_literal(16)),
                     true,
                 );
             for index in 0..size {
                 let value = if related {
                     count.clone()
                 } else {
-                    OldMachineTerm::var(Variable(974_100 + u64::from(index)))
+                    int32_var(Variable(974_100 + u64::from(index)))
                 };
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        value,
-                        OldMachineTerm::constant(100 + index),
-                    ),
+                    root_condition::signed_less_equal(value, int32_literal(100 + index)),
                     true,
                 );
             }
             let (fits, work) = crate::instrumentation::measure_deterministic_work(|| {
                 signed_shift_fits_from_bounds(
                     MachineIntegerType::Int32,
-                    MachineOperandView::Old(&left),
-                    MachineOperandView::Old(&count),
+                    MachineOperandView::Shared(&left),
+                    MachineOperandView::Shared(&count),
                     false,
                     &facts,
                     &ExecutionFacts::new(),
@@ -59,36 +51,33 @@ fn signed_shift_headroom_uses_indexed_operand_extrema() {
 
 #[test]
 fn signed_shift_headroom_uses_indexed_expression_guards() {
-    let count = OldMachineTerm::var(Variable(975_001));
+    let count = int32_var(Variable(975_001));
     let assumptions = PureFactContext::new();
-    let one = OldMachineTerm::constant(1);
+    let one = int32_literal(1);
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut guards = ExecutionFacts::new();
             guards.ensure_indexed();
             guards.push(ExecutionPureFact::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(count.clone(), OldMachineTerm::constant(16)),
+                root_condition::signed_less_than(count.clone(), int32_literal(16)),
                 true,
             )));
             for index in 0..size {
                 let value = if related {
                     count.clone()
                 } else {
-                    OldMachineTerm::var(Variable(975_100 + u64::from(index)))
+                    int32_var(Variable(975_100 + u64::from(index)))
                 };
                 guards.push(ExecutionPureFact::new(Proposition::condition_is(
-                    StoredConditionTerm::signed_less_equal(
-                        value,
-                        OldMachineTerm::constant(100 + index),
-                    ),
+                    root_condition::signed_less_equal(value, int32_literal(100 + index)),
                     true,
                 )));
             }
             let (fits, work) = crate::instrumentation::measure_deterministic_work(|| {
                 signed_shift_fits_from_bounds(
                     MachineIntegerType::Int32,
-                    MachineOperandView::Old(&one),
-                    MachineOperandView::Old(&count),
+                    MachineOperandView::Shared(&one),
+                    MachineOperandView::Shared(&count),
                     false,
                     &assumptions,
                     &guards,

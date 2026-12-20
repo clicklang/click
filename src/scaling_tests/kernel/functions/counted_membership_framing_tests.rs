@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 #[test]
 fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
@@ -152,7 +153,7 @@ fn kept_call_reads_do_not_scan_same_block_owners_or_aliases() {
         let argument = |index| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(784_000 + index)), 4),
+                scale_int32_root(int32_var(Variable(784_000 + index)), 4),
             )
         };
         let residual = (0..size).fold(ResourceContext::new(), |residual, index| {
@@ -210,7 +211,7 @@ fn a_transferred_flat_cell_does_not_open_unrelated_kept_composites() {
         let object = |index: u64| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(783_000 + index)), 4),
+                scale_int32_root(int32_var(Variable(783_000 + index)), 4),
             )
         };
         let residual = (0..size).fold(ResourceContext::new(), |resources, index| {
@@ -293,10 +294,7 @@ fn call_frame_preparation_ignores_unrelated_retained_instances() {
         work
     });
     eprintln!("call frame preparation: {samples:?}");
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 /// One fixed call effect must not open every unrelated

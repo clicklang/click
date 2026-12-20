@@ -1,18 +1,8 @@
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms as roots;
 
-const FORMATS: [MachineIntegerType; 10] = [
-    MachineIntegerType::Int8,
-    MachineIntegerType::UInt8,
-    MachineIntegerType::Int16,
-    MachineIntegerType::UInt16,
-    MachineIntegerType::Int32,
-    MachineIntegerType::UInt32,
-    MachineIntegerType::Int64,
-    MachineIntegerType::UInt64,
-    MachineIntegerType::Int128,
-    MachineIntegerType::UInt128,
-];
+use crate::kernel::machine_integer::FORMATS;
 
 pub(super) fn cast_chain(
     root: &KernelTerm,
@@ -51,8 +41,7 @@ pub(super) fn cast_chain(
 fn identity_casts_preserve_exact_shared_roots_at_every_integer_width() {
     let _session = VerificationSession::enter();
     for format in FORMATS {
-        let root =
-            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(995410)));
+        let root = roots::machine_variable(format, Variable(995410));
         for count in [1, 3] {
             let exports = KernelTermExport::machine_export_count();
             let (path, _) = cast_chain(&root, format.program_type(), count);
@@ -69,10 +58,9 @@ fn identity_casts_keep_selected_read_states_distinct() {
     let _session = VerificationSession::enter();
     let pointer = Address::symbolic(Variable(995411));
     let before = crate::kernel::intern_memory(SymbolicMemory::new());
-    let after = crate::kernel::intern_memory(SymbolicMemory::new().store(
-        pointer.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
-    ));
+    let after = crate::kernel::intern_memory(
+        SymbolicMemory::new().store(pointer.clone(), roots::int32_literal_value(7)),
+    );
     let roots = [before, after].map(|memory| {
         let name = crate::kernel::eval::load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -94,18 +82,13 @@ fn identity_casts_keep_selected_read_states_distinct() {
 #[test]
 fn changed_type_cast_is_not_an_identity_cast() {
     let _session = VerificationSession::enter();
-    let root = KernelTermImport::default().machine(
-        MachineIntegerType::UInt64,
-        &OldMachineTerm::uint64_constant(256),
-    );
+    let root = roots::uint64_literal(256);
     let (path, _) = cast_chain(&root, ProgramType::UInt8, 1);
     assert_eq!(path.value.program_type(), ProgramType::UInt8);
     assert_ne!(path.value, SpecValue::Shared(root));
     assert_eq!(
         path.value.into_native(),
-        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0)
-        ))
+        ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(0))
     );
 }
 

@@ -1,6 +1,7 @@
 // Scaling tests of `src/kernel/search/proposition_search.rs` (module
 // `atomic_reduction_tests`): repeated selected-premise reduction work.
 use super::*;
+use crate::kernel::test_terms as roots;
 
 #[test]
 fn repeated_atomic_reduction_does_not_rebuild_its_selected_facts() {
@@ -31,14 +32,18 @@ fn repeated_atomic_reduction_does_not_rebuild_its_selected_facts() {
 
 #[test]
 fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
-    let value = OldMachineTerm::var(Variable(786_001));
+    let value = roots::uint64_var(Variable(786_001));
     let wide_guard = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), value.clone()),
+        roots::conditions::uint64_less_than(roots::uint64_literal(0), value.clone()),
         true,
     );
     let wide_goal = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_than(
-            OldMachineTerm::uint64_subtract(value.clone(), OldMachineTerm::uint64_constant(1)),
+        roots::conditions::uint64_less_than(
+            roots::uint64_binary(
+                crate::kernel::MachineBinaryOp::Subtract,
+                value.clone(),
+                roots::uint64_literal(1),
+            ),
             value.clone(),
         ),
         true,
@@ -61,15 +66,15 @@ fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
             vec![
                 wide_guard,
                 Proposition::condition_is(
-                    StoredConditionTerm::uint64_less_equal(
+                    roots::conditions::uint64_less_equal(
                         value.clone(),
-                        OldMachineTerm::uint64_constant(1000),
+                        roots::uint64_literal(1000),
                     ),
                     true,
                 ),
             ],
             wide_goal,
-            Term::Bitvector32(value.into()),
+            Term::Bitvector32(roots::stored(roots::int32_variable(786_001))),
         ),
         (
             vec![le(integer(0), integer(1))],

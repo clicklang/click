@@ -210,7 +210,7 @@ impl BlockIdentity {
 
 /// A block handle for kernel rewrites: the producer's atom and its identity.
 #[derive(Clone)]
-pub(crate) struct SharedAddressBase {
+pub struct SharedAddressBase {
     atom: AddressBase,
     identity: BlockIdentity,
 }
@@ -363,6 +363,10 @@ pub struct AddressParts {
 struct SharedAddressData {
     parts: AddressParts,
     identity: BlockIdentity,
+    /// Whether a quantifier, match, fold or algebraic-pattern binder occurs
+    /// in this address: in its block variable or its offset. Computed once
+    /// here from the offset's own flag.
+    mentions_binder: bool,
 }
 
 /// The kernel's address handle. Cloning inspects only the handle; equality
@@ -420,20 +424,14 @@ impl SharedAddress {
         }
     }
 
-    pub(in crate::kernel) fn integer_address_word(&self) -> Option<MachineOperandView<'_>> {
-        self.undisplaced_application()?.integer_address_word()
-    }
-
-    pub(crate) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        self.undisplaced_application()?.integer_address_bits()
-    }
-
-    pub(crate) fn integer_address_operand(&self) -> Option<&crate::kernel::RetainedProgramValue> {
-        self.undisplaced_application()?.integer_address_operand()
+    pub fn integer_address_root(&self) -> Option<&KernelTerm> {
+        self.undisplaced_application()?.integer_address_root()
     }
 
     fn from_parts(identity: BlockIdentity, base: AddressBase, offset: AddressOffset) -> Self {
+        let mentions_binder = base_mentions_binder(&base) || offset.shared().mentions_binder();
         Self(Arc::new(SharedAddressData {
+            mentions_binder,
             parts: AddressParts {
                 base,
                 offset,
@@ -444,7 +442,7 @@ impl SharedAddress {
     }
 
     /// A kernel-built address. It charges its one allocation.
-    pub(crate) fn new(base: SharedAddressBase, offset: SharedAddressOffset) -> Self {
+    pub fn new(base: SharedAddressBase, offset: SharedAddressOffset) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         Self::from_parts(
             base.identity,
@@ -453,18 +451,23 @@ impl SharedAddress {
         )
     }
 
+    /// Whether a binder occurs in this address ([`SharedAddressData`]).
+    pub(crate) fn mentions_binder(&self) -> bool {
+        self.0.mentions_binder
+    }
+
     /// The producer's block atom.
-    pub(crate) fn atom(&self) -> &AddressBase {
+    pub fn atom(&self) -> &AddressBase {
         &self.0.parts.base
     }
 
     /// The exact displacement handle.
-    pub(crate) fn offset(&self) -> &SharedAddressOffset {
+    pub fn offset(&self) -> &SharedAddressOffset {
         self.0.parts.offset.shared()
     }
 
     /// The block handle, for rebuilding this block at another displacement.
-    pub(crate) fn block(&self) -> SharedAddressBase {
+    pub fn block(&self) -> SharedAddressBase {
         SharedAddressBase {
             atom: self.0.parts.base.clone(),
             identity: self.0.identity.clone(),
@@ -485,7 +488,7 @@ impl SharedAddress {
             .exact_equal(&other.0.identity, self.atom(), other.atom())
     }
 
-    pub(crate) fn syntax_equal(&self, other: &Self) -> bool {
+    pub fn syntax_equal(&self, other: &Self) -> bool {
         self.0
             .identity
             .logical_equal(&other.0.identity, self.atom(), other.atom())
@@ -494,7 +497,7 @@ impl SharedAddress {
 
     /// The written view of this handle, or why one of its offset's indices
     /// has no explicit output.
-    pub(crate) fn written(&self) -> Result<&Address, &'static str> {
+    pub fn written(&self) -> Result<&Address, &'static str> {
         AddressOffset::check_written(self.offset())?;
         // SAFETY: `Address` is a `repr(transparent)` wrapper of
         // `SharedAddress`, and its offset was just checked to be written.
@@ -538,7 +541,7 @@ impl SharedAddress {
     /// The written view as an owned handle ([`Self::written`]), whose block
     /// has a written address's identity: an observation key's inline call
     /// block is interned again.
-    pub(crate) fn export(&self) -> Result<Address, &'static str> {
+    pub fn export(&self) -> Result<Address, &'static str> {
         let written = self.written()?;
         Ok(if self.export_keeps_handle() {
             written.clone()
@@ -612,7 +615,7 @@ impl Address {
     }
 
     /// The kernel handle: the same allocation, compared exactly.
-    pub(crate) fn shared(&self) -> &SharedAddress {
+    pub fn shared(&self) -> &SharedAddress {
         &self.0
     }
 
@@ -811,11 +814,16 @@ mod tests {
                 },
                 AddressOffset::constant(0),
             );
-            let left = OldMachineTerm::IntegerAddress(Box::new(address), AddressObjectClass::NONE);
+            let left = KernelTerm::numeric_address_term(
+                MachineIntegerType::UInt64,
+                &address,
+                AddressObjectClass::NONE,
+            );
             let overflow = StoredConditionTerm::written_overflow(
                 MachineIntegerType::UInt64,
                 OverflowOperation::Subtract,
-                [&left, &OldMachineTerm::uint64_constant(1)].map(MachineOperandView::Old),
+                [&left, &crate::kernel::test_terms::uint64_literal(1)]
+                    .map(MachineOperandView::Shared),
             );
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 overflow.clone(),
@@ -834,10 +842,9 @@ mod tests {
             let left = BooleanOperandView::Shared(&arguments[0]);
             for predicate in [direct, left] {
                 let (_, _, [left, _]) = predicate.overflow().expect("written overflow predicate");
-                let left = left.written_predicate_operand();
-                let OldMachineTerm::IntegerAddress(address, _) = left.as_ref() else {
-                    panic!("expected the numeric address on the left");
-                };
+                let (address, class) = left.integer_address_parts().unwrap();
+                assert_eq!(class, None);
+                let address = address.written().unwrap();
                 let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
                     panic!("expected local block");
                 };
@@ -874,25 +881,20 @@ mod tests {
                     },
                     AddressOffset::constant(0),
                 );
-                let read = OldMachineTerm::read_named(
-                    point.clone(),
-                    Box::new(local.clone()),
-                    LoadKind::Int32,
-                );
+                let read = crate::kernel::test_terms::int32_read(point.clone(), local.clone());
                 let equality = StoredConditionTerm::machine_compare(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    read,
-                    OldMachineTerm::constant(0),
+                    [&read, &crate::kernel::test_terms::int32_literal(0)]
+                        .map(MachineOperandView::Shared),
                 );
                 let (_, CompareRelation::Equal, [left, _]) =
-                    equality.written_comparison_operands().unwrap()
+                    equality.producer_view().comparison().unwrap()
                 else {
-                    panic!("expected a machine equality");
+                    panic!("expected a machine equality")
                 };
-                let OldMachineTerm::MemoryLoad(_, cell, _) = left else {
-                    panic!("expected the written read");
-                };
+                let (_, cell, kind) = left.written_read_parts().unwrap();
+                assert_eq!(kind, LoadKind::Int32);
                 let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
                     panic!("expected the local block");
                 };
@@ -905,11 +907,13 @@ mod tests {
                     local.shared().clone(),
                     AddressObjectClass::NONE,
                 );
-                let OldMachineTerm::IntegerAddress(exported, _) =
-                    KernelTermExport::machine(&numeric).unwrap()
-                else {
-                    panic!("expected numeric address")
-                };
+                let (selected, class) = MachineOperandView::Shared(&numeric)
+                    .integer_address_parts()
+                    .expect("numeric address");
+                assert!(class.is_none());
+                assert!(selected.same_handle(local.shared()));
+                let exported = selected.written_view();
+                assert!(!numeric.has_exported_machine_leaf());
                 let AddressBase::AutomaticLocal { binding, .. } = &exported.base else {
                     panic!("expected local block")
                 };
@@ -965,17 +969,19 @@ mod tests {
                 assert!(!raw.has_cached_native_argument());
                 assert!(!root.has_cached_native_argument());
                 let written = StoredConditionTerm::written_address_equal(&local, &other.clone());
-                let guarded = OldMachineTerm::If {
-                    condition: written.clone(),
-                    then_term: Box::new(OldMachineTerm::constant(1)),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                };
-                let OldMachineTerm::If { condition, .. } = crate::kernel::canonical_term(&guarded)
+                let guarded = crate::kernel::test_terms::machine_if(
+                    &written,
+                    crate::kernel::test_terms::int32_literal(1),
+                    crate::kernel::test_terms::int32_literal(0),
+                );
+                let canonical = crate::kernel::eval::canonical_root(&guarded);
+                let KernelTermNode::If {
+                    arguments: [condition, _, _],
+                } = canonical.node()
                 else {
                     panic!("expected a guarded word")
                 };
-                let [left, _] = condition
-                    .operand_view()
+                let [left, _] = BooleanOperandView::Shared(condition)
                     .written_address_operands()
                     .expect("address guard");
                 let AddressBase::AutomaticLocal { binding, .. } = &left.base else {
@@ -1043,7 +1049,7 @@ mod tests {
                 );
                 let root = nested.root().expect("shared nested algebraic conditional");
                 let conditional = &root.children()[0].children()[0];
-                let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+                let KernelTermNode::If { arguments } = conditional.node() else {
                     panic!("expected written conditional")
                 };
                 assert_eq!(&arguments[0], guard);
@@ -1112,7 +1118,7 @@ mod tests {
                     point: Default::default(),
                     memory: crate::kernel::SymbolicMemory::new(),
                     base: other.clone(),
-                    bytes: OldMachineTerm::constant(1).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(1),
                     wide: false,
                 };
                 let crate::kernel::Proposition::MemoryLoadable { base, .. } =
@@ -1224,4 +1230,19 @@ mod tests {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/primitives/kernel_term/addresses.rs");
+}
+
+/// Whether a block atom names a binder. Variable atoms answer directly; an
+/// application answers from its identity's construction-time flag.
+fn base_mentions_binder(base: &AddressBase) -> bool {
+    match base {
+        AddressBase::Symbolic(variable)
+        | AddressBase::FunctionSymbolic(variable)
+        | AddressBase::ExternalObject(variable) => variable.is_binder(),
+        AddressBase::PureFunctionApplication(application) => application.mentions_binder(),
+        // TODO(M5): a load base holds a native cell address with no
+        // construction-time flag; a binder in it is not seen here.
+        AddressBase::Load(_) | AddressBase::SliceData(_) => false,
+        _ => false,
+    }
 }

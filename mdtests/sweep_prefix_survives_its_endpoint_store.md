@@ -58,7 +58,7 @@ void sweep(int32 visited[], int32 n) {
                             have separate(loop(0).statement(0).footprint, memory(visited[k])) by {
                                 deduce(separate(memory(visited[i]), memory(visited[k])));
                             }
-                            preserve(memory(visited[k]), loop(0).statement(0));
+                            close();
                         }
                     }
                 }
@@ -70,7 +70,9 @@ void sweep(int32 visited[], int32 n) {
                 close();
             }
             have unmarked(visited, 0, i + 1) == 0 by {
+                reveal(unmarked(visited, 0, i));
                 reveal(unmarked(visited, 0, i + 1));
+                apply(click::fold::int32_append(0, i, 0, |acc: Integer, k: int32| -> Integer { acc + to_integer(if visited[k] == 0 { 1 } else { 0 }) }));
                 close();
             }
             step();

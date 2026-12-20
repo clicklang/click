@@ -1,8 +1,9 @@
+use crate::kernel::test_terms as roots;
 // Retained endpoint dependency collection must follow shared syntax once,
 // retaining outer scopes and Integer conversion payloads without expansion.
 #[test]
 fn bound_variable_collection_keeps_shared_fold_endpoints_and_scopes() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, MachineBinaryOp};
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, test_terms as t};
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
         let mut samples = Vec::new();
         for depth in [16, 64, 256] {
@@ -11,18 +12,14 @@ fn bound_variable_collection_keeps_shared_fold_endpoints_and_scopes() {
             let accumulator = Variable(1002001);
             let converted = Variable(1002002);
             let free_body = Variable(1002003);
-            let native = OldMachineTerm::written_binary(
+            let mut root = KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::Add,
-                OldMachineTerm::var(item),
-                OldMachineTerm::IntegerToMachine {
-                    value: IntegerTerm::Variable(converted).into(),
-                    destination: format,
-                },
+                [
+                    t::machine_variable(format, item),
+                    t::integer_to_machine(format, IntegerTerm::Variable(converted)),
+                ],
             );
-            let mut root = KernelTermImport::default()
-                .machine_arithmetic(format, &native)
-                .unwrap();
             for _ in 0..depth {
                 root = KernelTerm::machine_binary_shared(
                     format,
@@ -30,13 +27,8 @@ fn bound_variable_collection_keeps_shared_fold_endpoints_and_scopes() {
                     [root.clone(), root],
                 );
             }
-            let zero = match format {
-                MachineIntegerType::Int32 => OldMachineTerm::constant(0),
-                _ => OldMachineTerm::uint64_constant(0),
-            };
-            let start = SharedIntegerRangeEndpoint::intern(zero);
-            // Endpoint storage retains its legacy word observation type; the
-            // index variant supplies the endpoint comparison width.
+            let start =
+                SharedIntegerRangeEndpoint::from_shared(t::machine_literal(format, 0)).unwrap();
             let root = root.with_machine_observation_type(MachineIntegerType::Int32);
             let end = start.with_shared_operand(root).unwrap();
             let index = match format {
@@ -95,9 +87,9 @@ fn fold_step_substitution_retains_shared_item_replacements() {
                 SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
             );
             let body = IntegerTerm::add(
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(roots::shared_machine(
                     format,
-                    OldMachineTerm::var(item),
+                    roots::machine_variable(format, item),
                 )),
                 IntegerTerm::Variable(accumulator),
             );

@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 #[test]
 fn integer_certificate_lowering_scales_with_nodes_not_unrelated_bindings() {
@@ -109,10 +110,12 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
         assert_eq!(selected, reference);
         assert_eq!(projected.values.len(), 2);
         assert!(
-            matches!(projected.values.get(&"used".to_string()), Some(SpecBinding::Expression(SpecExpression::Value(value))) if value.old_form() == &int32(2))
+            matches!(projected.values.get(&"used".to_string()), Some(SpecBinding::Expression(SpecExpression::Value(value))) if value == &crate::kernel::StoredProgramValue::from(int32(2))
+            )
         );
         assert!(
-            matches!(projected.values.get(&"late".to_string()), Some(SpecBinding::Expression(SpecExpression::Value(value))) if value.old_form() == &int32(3))
+            matches!(projected.values.get(&"late".to_string()), Some(SpecBinding::Expression(SpecExpression::Value(value))) if value == &crate::kernel::StoredProgramValue::from(int32(3))
+            )
         );
         costs.push(work);
     }
@@ -166,10 +169,12 @@ fn putting_a_lowered_loop_in_place_reads_its_path_not_the_loops_before_it() {
         let mut size_visits = Vec::new();
         for target in [0, loops / 2, loops - 1] {
             let before = kernel_loop_replacement_steps();
-            let replaced = paths
+            let (replaced, original) = paths
                 .replaced(body, target, &replacement)
                 .expect("a top-level loop is put in place");
             size_visits.push(kernel_loop_replacement_steps() - before);
+            let expected = kernel_loop_by_index(body, target, &mut 0).expect("the numbered loop");
+            assert!(std::ptr::eq(original, expected));
             assert_eq!(
                 Some(&replaced),
                 kernel_loop_replaced(body, target, &mut 0, &replacement).as_ref(),
@@ -278,8 +283,8 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
 #[test]
 fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() {
     use crate::kernel::{
-        Address, AddressBase, AddressOffset, InstanceId, OldMachineTerm, PureFactContext, Resource,
-        ResourceContext, ResourceFact, ResourceFieldSchema, ResourceFieldType, ResourceInstance,
+        Address, AddressBase, InstanceId, PureFactContext, Resource, ResourceContext, ResourceFact,
+        ResourceFieldSchema, ResourceFieldType, ResourceInstance,
     };
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -291,7 +296,7 @@ fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() 
     let instance = |identity: u64, value: u32| {
         let pointer = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity + 50_000)), 4),
+            scale_int32_root(int32_var(Variable(identity + 50_000)), 4),
         );
         ResourceInstance::new(
             InstanceId::from_variable(Variable(identity)),
@@ -366,4 +371,78 @@ fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() 
     for pair in samples.windows(2) {
         assert!(pair[1] <= pair[0] + 16, "{samples:?}");
     }
+}
+
+#[test]
+fn lowering_prepared_calls_and_constructors_reuses_the_selected_declaration() {
+    use crate::instrumentation::measure_deterministic_work;
+    let state = ExecutionState::new();
+    let retained = RecordedStates::new();
+    let predicates = PredicateEnvironment::new(&[]);
+    let mut samples = Vec::new();
+    for width in [16, 64, 256] {
+        let name = "f".repeat(width);
+        let model = "M".repeat(width);
+        let source =
+            format!("spec enum {model} {{ Done, }} function {name}(x: Integer) -> Integer {{ x }}");
+        let file = parser::parse_file_items(&source).unwrap();
+        let functions = ClickFunctionEnvironment::with_algebraic_types(
+            file.click_function_definitions(),
+            file.algebraic_type_definitions(),
+        );
+        let (mut lowerer, context) = fixed_state_elaboration(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            &state,
+            ProgramValueBindings::new(),
+            ProgramValueBindings::new(),
+            None,
+            &retained,
+            SpecDefinitions::new(&predicates, &functions),
+            BTreeSet::new(),
+        );
+        let term = SyntaxTerm::Call {
+            name,
+            arguments: vec![SyntaxTerm::IntegerLiteral("1".into())],
+        };
+        let SurfaceTerm::Apply {
+            definition,
+            arguments,
+        } = lowerer
+            .elaborator()
+            .integer_surface_term(term, &TypingEnvironment::of(&context))
+        else {
+            panic!("expected a plain Integer application")
+        };
+        let mut bind = |calls| {
+            let (_, work) = measure_deterministic_work(|| {
+                for _ in 0..calls {
+                    let call = lowerer
+                        .lower_click_function_call(&definition, &arguments, &context)
+                        .unwrap();
+                    assert_eq!(call.arguments().len(), 1);
+                }
+            });
+            work
+        };
+        let once = bind(1);
+        assert!(once > 0);
+        assert_eq!(bind(width), width * once);
+        let done = SyntaxTerm::AlgebraicConstructor {
+            algebraic_type: AlgebraicTypeApplication::concrete(&model),
+            variant: "Done".into(),
+            arguments: vec![],
+        };
+        let selected = lowerer
+            .elaborator()
+            .algebraic_surface_term(done, &TypingEnvironment::of(&context));
+        let (lowered, constructor) = measure_deterministic_work(|| {
+            lowerer
+                .lower_surface_algebraic(&selected, &context)
+                .unwrap()
+        });
+        assert_eq!(lowered.algebraic_type.name(), model);
+        samples.push((once, constructor));
+    }
+    crate::instrumentation::assert_constant_work(&samples);
 }

@@ -3,18 +3,14 @@
 use super::*;
 
 /// Negate a total integer/boolean comparison without hiding its ordering fact.
-fn negate_condition(condition: E) -> E {
+fn negate_condition(mut condition: E) -> E {
     match condition {
         E::Not { value } => *value,
         E::Boolean { value } => E::Boolean { value: !value },
         E::Binary {
-            operator,
-            left_type,
-            right_type,
-            left,
-            right,
+            ref mut operator, ..
         } => {
-            let inverse = match operator.as_str() {
+            *operator = match operator.as_str() {
                 "eq" => "ne",
                 "ne" => "eq",
                 "lt" => "ge",
@@ -23,23 +19,12 @@ fn negate_condition(condition: E) -> E {
                 "ge" => "lt",
                 _ => {
                     return E::Not {
-                        value: Box::new(E::Binary {
-                            operator,
-                            left_type,
-                            right_type,
-                            left,
-                            right,
-                        }),
+                        value: Box::new(condition),
                     };
                 }
-            };
-            E::Binary {
-                operator: inverse.into(),
-                left_type,
-                right_type,
-                left,
-                right,
             }
+            .into();
+            condition
         }
         other => E::Not {
             value: Box::new(other),
@@ -87,7 +72,7 @@ fn header_condition(
             substitute(place, definitions, scalar, remaining)?,
             E::ChunkHasNext { .. }
             | E::SharedArrayHasNext { .. }
-            | E::RangeHasNext { .. }
+            | E::RangeBound { .. } | E::RangeHasNext { .. }
             // The enum a header's call returns, read after the call.
             | E::VariantIs { .. }
             | E::Integer { .. }
@@ -522,33 +507,16 @@ mod tests {
 
     fn function(blocks: Vec<MirBlock>) -> Function {
         let span = Span { line: 1, column: 1 };
-        Function {
-            sites: Vec::new(),
-            name: "flow".into(),
-            return_type: Type::Unit,
-            parameters: vec![],
-            body: vec![],
-            external: false,
-            captures: 0,
-            implements: None,
-            instance_of: None,
-            core_method: None,
-            span: span.clone(),
-            mir: Some(MirBody {
-                object_bindings: Vec::new(),
-                return_place: "__rust_mir_0".into(),
-                spellings: Default::default(),
-                unnamed_locals: Default::default(),
-                compound_literals: Default::default(),
-                borrowed_scalars: Default::default(),
-                locals: vec![Place {
-                    name: "marker".into(),
-                    value_type: Type::I32,
-                    span,
-                }],
-                blocks,
-            }),
-        }
+        crate::languages::rust::test_support::mir_function(
+            "flow",
+            vec![],
+            vec![Place {
+                name: "marker".into(),
+                value_type: Type::I32,
+                span,
+            }],
+            blocks,
+        )
     }
     fn block(terminator: T) -> MirBlock {
         MirBlock {

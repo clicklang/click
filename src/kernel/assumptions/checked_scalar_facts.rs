@@ -4,26 +4,15 @@ use super::*;
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::integer_exclusions::ExcludedIntegers;
 use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
-use crate::kernel::primitives::WrittenWordSlot;
 use crate::kernel::{MachineOperandView, equality_graph::MachineAtom};
 use crate::persistent::{PersistentMap, PersistentSet};
 
-/// The neutral key is shared by equal inputs; a reader can still recover this
-/// operand's written producer when it requests compatibility output.
+/// Equality uses the neutral key. Replay follows this operand's producer,
+/// including its original read point and declaration metadata.
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct WrittenScalarOperand {
     key: NumericWordKey,
-    producer: std::sync::Arc<WrittenWordSlot>,
-}
-
-impl WrittenScalarOperand {
-    pub(in crate::kernel) fn word(&self) -> &OldMachineTerm {
-        self.producer.written()
-    }
-
-    pub(in crate::kernel) fn matches(&self, word: &OldMachineTerm) -> bool {
-        self.key == NumericWordKey::written(word)
-    }
+    producer: KernelTerm,
 }
 
 impl PartialEq for WrittenScalarOperand {
@@ -48,9 +37,8 @@ impl std::hash::Hash for WrittenScalarOperand {
     }
 }
 
-// Arithmetic has shared syntax identities. Opaque legacy leaves must stay in
-// this context's index: globally interning a memory load compares states
-// from independent verification arenas and charges unrelated memory contents.
+// Arithmetic uses shared syntax identities. Index opaque numeric keys in
+// this context so comparing loads never visits unrelated memory contents.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(in crate::kernel) enum ScalarOperandKey {
     Shared(MachineAtom),
@@ -61,17 +49,14 @@ impl ScalarOperandKey {
     pub(in crate::kernel) fn operand_view(&self) -> MachineOperandView<'_> {
         match self {
             Self::Shared(term) => term.operand_view(),
-            Self::Written(term) => match term.producer.as_ref() {
-                crate::kernel::WrittenWordSlot::Produced(operand) => operand.operand_view(),
-                _ => MachineOperandView::Old(term.word()),
-            },
+            Self::Written(term) => MachineOperandView::Shared(&term.producer),
         }
     }
 
-    pub(in crate::kernel) fn written(word: &OldMachineTerm) -> Self {
+    pub(in crate::kernel) fn written(producer: KernelTerm) -> Self {
         Self::Written(WrittenScalarOperand {
-            key: NumericWordKey::written(word),
-            producer: std::sync::Arc::new(word.clone().into()),
+            key: NumericWordKey::of_view(MachineOperandView::Shared(&producer)),
+            producer,
         })
     }
 
@@ -83,45 +68,21 @@ impl ScalarOperandKey {
     }
 
     pub(super) fn canonical(ty: MachineIntegerType, view: MachineOperandView<'_>) -> Self {
-        use crate::kernel::memory_history::canonicalize_retained_order_arithmetic;
-
-        match view {
-            MachineOperandView::Shared(root)
-                if (root.has_machine_reads() || root.retains_written_arithmetic_source())
-                    && matches!(
-                        root.node(),
-                        crate::kernel::KernelTermNode::MachineBinary { .. }
-                            | crate::kernel::KernelTermNode::MachineUnary { .. }
-                    )
-                    && crate::kernel::eval::operand_mentions_a_memory_load(view) =>
-            {
-                if let Some(canonical) = canonicalize_retained_order_arithmetic(root) {
-                    return Self::for_format(ty, MachineOperandView::Shared(&canonical));
-                }
-                let written = root.written_operator().expect("selected arithmetic");
-                Self::for_format(
-                    ty,
-                    MachineOperandView::Old(&crate::kernel::eval::canonical_term(&written)),
+        // Shared order endpoints are already selected. Only arithmetic
+        // containing reads can change below its top-level operator.
+        if let MachineOperandView::Shared(root) = view
+            && (!(root.has_machine_reads() || root.retains_written_arithmetic_source())
+                || !matches!(
+                    root.node(),
+                    crate::kernel::KernelTermNode::MachineBinary { .. }
+                        | crate::kernel::KernelTermNode::MachineUnary { .. }
                 )
-            }
-            MachineOperandView::Shared(_) => Self::for_format(ty, view),
-            MachineOperandView::Old(term) => {
-                if matches!(
-                    term,
-                    OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
-                ) && crate::kernel::eval::operand_mentions_a_memory_load(view)
-                {
-                    let root = crate::kernel::KernelTerm::written_machine_operand(ty, term);
-                    if let Some(canonical) = canonicalize_retained_order_arithmetic(&root) {
-                        return Self::for_format(ty, MachineOperandView::Shared(&canonical));
-                    }
-                }
-                Self::for_format(
-                    ty,
-                    MachineOperandView::Old(&crate::kernel::eval::canonical_term(term)),
-                )
-            }
+                || !crate::kernel::eval::operand_mentions_a_memory_load(view))
+        {
+            return Self::for_format(ty, view);
         }
+        let root = crate::kernel::eval::canonical_machine_operand(view);
+        Self::for_format(ty, MachineOperandView::Shared(&root))
     }
 
     pub(in crate::kernel) fn new(view: MachineOperandView<'_>) -> Self {
@@ -132,93 +93,27 @@ impl ScalarOperandKey {
         ty: MachineIntegerType,
         view: MachineOperandView<'_>,
     ) -> Self {
-        Self::project_key(ty, view, Self::Shared, Self::written)
-    }
-
-    pub(super) fn project_key<R>(
-        ty: MachineIntegerType,
-        view: MachineOperandView<'_>,
-        shared: impl FnOnce(MachineAtom) -> R,
-        written: impl FnOnce(&OldMachineTerm) -> R,
-    ) -> R {
-        // Both 32-bit literal spellings denote the same word at this format.
-        // Normalize only the key's fixed-size literal; retain each fact's
-        // original operand and source proposition unchanged.
-        let literal = (ty.format().bits() == 32)
-            .then(|| view.literal())
-            .flatten()
-            .filter(|literal| {
-                matches!(
-                    literal.written_literal_bits(),
-                    Some((crate::kernel::MachineIntegerType::UInt32, _))
-                )
-            })
-            .map(OldMachineTerm::constant_word32);
-        let view = literal
-            .as_ref()
-            .map(MachineOperandView::Old)
-            .unwrap_or(view);
-        match view {
-            MachineOperandView::Shared(_) => shared(MachineAtom::from_numeric_operand(ty, view)),
-            MachineOperandView::Old(term) => {
-                if matches!(term, OldMachineTerm::ClickFunctionApplication { .. }) {
-                    // A call retains its typed argument identity regardless
-                    // of the producer's native/shared carrier choice.
-                    return shared(MachineAtom::from_numeric_operand(ty, view));
-                }
-                // Leaf imports have fixed work. Retaining them merely changes
-                // cold/warm accounting; only compound operands avoid a walk.
-                if matches!(
-                    term,
-                    OldMachineTerm::RetainedVariable(_) | OldMachineTerm::RetainedLiteral(_)
-                ) && let Some(root) =
-                    crate::kernel::KernelTermImport::default().machine_arithmetic(ty, term)
-                {
-                    return shared(MachineAtom::from_numeric_operand(
-                        ty,
-                        MachineOperandView::Shared(&root),
-                    ));
-                }
-                if let Some(import) =
-                    crate::kernel::SharedMachineIntegerTerm::import_arithmetic(ty, term)
-                {
-                    shared(MachineAtom::from_numeric_operand(ty, import.operand_view()))
-                } else if selected_call_expression(view) {
-                    // Only a cold import needs this selected syntax walk;
-                    // retained native imports above keep repeated lookup work.
-                    shared(MachineAtom::from_numeric_operand(ty, view))
-                } else {
-                    written(term)
-                }
-            }
+        // Normalize the key only. The fact keeps its own producer and spelling.
+        if ty.bits() == 32
+            && let Some((MachineIntegerType::UInt32, bits)) =
+                view.direct_literal().map(|literal| literal.written_bits())
+        {
+            let word = KernelTerm::comparison_uint32_literal(ty, bits as u32);
+            return Self::Shared(MachineAtom::from_numeric_operand(
+                ty,
+                MachineOperandView::Shared(&word),
+            ));
         }
-    }
-}
-
-// Inspect only the selected numeric syntax, never call arguments, states,
-// or ambient facts. Other opaque leaves keep their existing context-local key.
-fn selected_call_expression(root: MachineOperandView<'_>) -> bool {
-    let mut pending = vec![root];
-    let mut has_call = false;
-    while let Some(view) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        if matches!(
-            view,
-            MachineOperandView::Old(OldMachineTerm::ClickFunctionApplication { .. })
-        ) {
-            has_call = true;
-        } else if view.variable().is_some() || view.written_literal_bits().is_some() {
-        } else if let Some((_, _, operands)) = view.binary() {
-            pending.extend(operands);
-        } else if let Some((_, _, operand)) = view.unary() {
-            pending.push(operand);
-        } else if let Some((_, _, _, operand)) = view.cast() {
-            pending.push(operand);
-        } else {
-            return false;
+        if let MachineOperandView::Shared(root) = view
+            && let Some(slot) = root.node().written_word_slot()
+            && slot.is_float_expression()
+        {
+            // This opaque key must also find facts recorded from an explicitly
+            // supplied floating operation, independent of the observation width.
+            return Self::written(root.clone());
         }
+        Self::Shared(MachineAtom::from_numeric_operand(ty, view))
     }
-    has_call
 }
 
 #[derive(Clone, Debug, Default)]
@@ -310,11 +205,6 @@ impl CheckedScalarFacts {
                 let key = ScalarOperandKey::new(endpoint);
                 let alias = match endpoint {
                     MachineOperandView::Shared(_) => None,
-                    MachineOperandView::Old(term) => {
-                        let canonical = crate::kernel::eval::canonical_term(term);
-                        (canonical != *term)
-                            .then(|| ScalarOperandKey::new(MachineOperandView::Old(&canonical)))
-                    }
                 };
                 for key in std::iter::once(key).chain(alias) {
                     let mut excluded = self.exclusions.get(&key).cloned().unwrap_or_default();
@@ -338,7 +228,6 @@ impl CheckedScalarFacts {
 
     fn written_key(term: MachineOperandView<'_>) -> (u64, ScalarStorageKey) {
         let key = match term {
-            MachineOperandView::Old(word) => ScalarStorageKey::native(word),
             MachineOperandView::Shared(root) => root.scalar_storage_key(),
         };
         // The index matches exact operands. Order its keys by their retained
@@ -405,8 +294,16 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
         });
         let address = Address::symbolic(Variable(993282));
         let keys = points.each_ref().map(|point| {
-            let word = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Bits64);
-            ScalarOperandKey::written(&word)
+            // Exercise the context-local written key as well as its typed producer.
+            let read = crate::kernel::WrittenMachineRead::named(
+                point.clone(),
+                Box::new(address.clone()),
+                LoadKind::Bits64,
+            );
+            ScalarOperandKey::written(KernelTerm::from_owned_machine_read(
+                MachineIntegerType::UInt64,
+                read,
+            ))
         });
         let hash = |key: &ScalarOperandKey| {
             let mut state = DefaultHasher::new();
@@ -416,8 +313,8 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
         assert!(keys[0].cmp(&keys[1]).is_eq());
         assert_eq!(hash(&keys[0]), hash(&keys[1]));
         for (key, point) in keys.iter().zip(&points).rev() {
-            let (seen, _, _) = key
-                .operand_view()
+            let MachineOperandView::Shared(producer) = key.operand_view();
+            let (seen, _, _) = MachineOperandView::Shared(producer)
                 .written_read_point()
                 .expect("selected read");
             assert!(seen.written_read_key() == point.written_read_key());
@@ -425,18 +322,48 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
     }
 }
 
+#[cfg(test)]
 #[test]
-fn retained_order_arithmetic_keys_match_written_keys_without_export() {
+fn opaque_scalar_match_keys_do_not_request_a_written_result() {
+    use crate::kernel::{KernelMatch, WrittenWordSlot, test_terms};
+    let _session = crate::kernel::VerificationSession::enter();
+    let slot = WrittenWordSlot::fixture_match_arm(
+        KernelMatch::test_scrutinee(vec![]),
+        "Arm",
+        vec![],
+        Default::default(),
+        test_terms::int32_variable(993_283),
+    );
+    let root = KernelTerm::from_written_word_slot(MachineIntegerType::Int32, slot);
+    let key = ScalarOperandKey::written(root.clone());
+    assert!(
+        matches!(key.operand_view(), MachineOperandView::Shared(producer) if producer == &root)
+    );
+    assert!(crate::kernel::eval::written_read_operand(key.operand_view()).is_none());
+    assert_eq!(
+        key.numeric_key(),
+        NumericWordKey::of_view(key.operand_view())
+    );
+    assert!(!root.has_exported_machine_leaf());
+}
+
+#[test]
+fn order_arithmetic_keys_resolve_stores_and_keep_unresolved_read_widths() {
     use crate::kernel::{
         KernelMemoryRead, KernelTerm, KernelTermExport, MachineBinaryOp, ProgramValue,
         RetainedInt32, SymbolicMemory, VerificationSession,
     };
-    for (format, value) in [
+    for (format, value, bits) in [
         (
             MachineIntegerType::Int32,
             ProgramValue::Int32(RetainedInt32::literal(13)),
+            13,
         ),
-        (MachineIntegerType::UInt64, ProgramValue::uint64_literal(29)),
+        (
+            MachineIntegerType::UInt64,
+            ProgramValue::uint64_literal(29),
+            29,
+        ),
     ] {
         let _session = VerificationSession::enter();
         let kind = LoadKind::of_type(format.program_type()).unwrap();
@@ -459,36 +386,40 @@ fn retained_order_arithmetic_keys_match_written_keys_without_export() {
                 ],
             )
         };
-        let root = arithmetic(&stored, &address);
-        let exports = KernelTermExport::machine_export_count();
-        let key = ScalarOperandKey::canonical(format, MachineOperandView::Shared(&root));
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-
-        let written = KernelTermExport::condition_machine_operand(&root).unwrap();
-        let legacy = |term| {
-            let canonical = crate::kernel::eval::canonical_term(term);
-            ScalarOperandKey::for_format(format, MachineOperandView::Old(&canonical))
+        let check = |root: &KernelTerm, expected: &KernelTerm| {
+            let exports = KernelTermExport::machine_export_count();
+            let key = ScalarOperandKey::canonical(format, MachineOperandView::Shared(root));
+            let expected =
+                ScalarOperandKey::for_format(format, MachineOperandView::Shared(expected));
+            assert_eq!(key, expected);
+            assert!(
+                key.operand_view()
+                    .same_predicate_operand(expected.operand_view())
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         };
-        let expected = legacy(&written);
-        assert_eq!(key, expected);
-        assert_eq!(
-            ScalarOperandKey::canonical(format, MachineOperandView::Old(&written)),
-            expected
+        let resolved = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                KernelTerm::machine_word(format, bits),
+                KernelTerm::machine_word(format, 2),
+            ],
         );
-        assert!(
-            key.operand_view()
-                .same_predicate_operand(expected.operand_view())
-        );
+        check(&arithmetic(&stored, &address), &resolved);
 
-        let unresolved = arithmetic(&entry, &address);
-        let project = crate::kernel::memory_history::canonicalize_retained_order_arithmetic;
-        assert!(project(&unresolved).is_none());
         let read_point = entry.program_point().for_exact_read();
+        let unresolved = arithmetic(&entry, &address);
+        let width =
+            |address: &Address| crate::kernel::eval::read_access_width(&read_point, address, kind);
+        assert_eq!(width(&address), None);
+        check(&unresolved, &unresolved);
         if format == MachineIntegerType::Int32 {
             let wider_address = address.offset_by_bytes(8);
             let wider = arithmetic(&entry, &wider_address);
             crate::kernel::eval::record_read_access_width(&read_point, &wider_address, kind, 8);
-            assert!(project(&wider).is_none());
+            check(&wider, &wider);
+            assert_eq!(width(&wider_address), Some(8));
         }
         crate::kernel::eval::record_read_access_width(
             &read_point,
@@ -496,11 +427,7 @@ fn retained_order_arithmetic_keys_match_written_keys_without_export() {
             kind,
             kind.byte_width(),
         );
-        let exports = KernelTermExport::machine_export_count();
-        assert!(project(&unresolved).is_some());
-        let key = ScalarOperandKey::canonical(format, MachineOperandView::Shared(&unresolved));
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let written = KernelTermExport::condition_machine_operand(&unresolved).unwrap();
-        assert_eq!(key, legacy(&written));
+        check(&unresolved, &unresolved);
+        assert_eq!(width(&address), Some(kind.byte_width()));
     }
 }

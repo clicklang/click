@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -33,7 +34,19 @@ fn fact_lookup_does_not_scan_unrelated_facts() {
 }
 
 #[test]
+// Root-built nested calls are registered on one worklist: a 512-deep chain
+// must not overflow the stack.
 fn nested_application_registration_and_late_merge_scale_with_expression_size() {
+    let var = |id: u64| int32_var(Variable(id));
+    let call = |name: &str, arguments: Vec<PureFunctionArgument>| {
+        crate::kernel::test_terms::click_call(
+            name,
+            arguments,
+            crate::kernel::DeclaredResultType::int32(),
+        )
+    };
+    let scalar =
+        |term: KernelTerm| PureFunctionArgument::from(crate::kernel::test_terms::int32_value(term));
     let mut costs = Vec::new();
     for size in [8usize, 32, 128, 512] {
         let nested = |mut value| {
@@ -73,14 +86,14 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
     for size in [32u64, 64, 128] {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut facts = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(var(61000), var(61001)),
+                crate::kernel::test_terms::conditions::signed_add_overflows(var(61000), var(61001)),
                 false,
             );
             for index in 0..size {
                 facts = facts
                     .assume_proposition(eq(var(61000), var(62000 + index)))
                     .assume_condition_field(
-                        StoredConditionTerm::signed_add_overflows(
+                        crate::kernel::test_terms::conditions::signed_add_overflows(
                             var(63000 + index),
                             var(64000 + index),
                         ),
@@ -88,8 +101,11 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
                     );
                 assert_eq!(
                     facts.decide_boolean_operand(
-                        StoredConditionTerm::signed_add_overflows(var(62000 + index), var(61001))
-                            .producer_view()
+                        crate::kernel::test_terms::conditions::signed_add_overflows(
+                            var(62000 + index),
+                            var(61001)
+                        )
+                        .producer_view()
                     ),
                     Some(false)
                 );
@@ -205,9 +221,9 @@ fn full_pointer_alias_queries_do_not_walk_unrelated_conditions() {
         }
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(9_000_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                root_condition::int32_equal(
+                    int32_var(Variable(9_000_000 + index)),
+                    int32_literal(index as u32),
                 ),
                 true,
             );
@@ -235,9 +251,9 @@ fn cited_pointer_context_construction_scales_with_selected_conditions() {
         let (goal, mut selected) = selected_cursor_chain();
         for index in 0..size {
             selected.push(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(9_100_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                root_condition::int32_equal(
+                    int32_var(Variable(9_100_000 + index)),
+                    int32_literal(index as u32),
                 ),
                 true,
             ));
@@ -298,8 +314,5 @@ fn simplified_pointer_read_retention_ignores_unrelated_facts() {
     let samples =
         [0, 16, 64, 256].map(|unrelated| simplified_pointer_read_retention_work(8, unrelated));
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

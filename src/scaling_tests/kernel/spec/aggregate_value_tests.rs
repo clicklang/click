@@ -55,7 +55,10 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         let resolved =
             crate::kernel::eval::read_over_write_execution_value(values[0].value.clone());
         assert_eq!(resolved.program_type(), ProgramType::Int32);
-        assert!(resolved.matches_written_integer(&OldMachineTerm::constant(7)));
+        assert_eq!(
+            resolved.written_machine().unwrap().1.written_literal_bits(),
+            Some((crate::kernel::MachineIntegerType::Int32, 7))
+        );
         assert!(values[0].obligations.is_empty());
         samples.push(work);
         let ordinary = SpecExpression::MemoryLoad {
@@ -81,8 +84,5 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         assert!(evaluate(&forged).is_empty());
     }
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

@@ -62,6 +62,8 @@ int32 service_step(struct service* owner) {
         }
     }
     step();
+    have separate(memory(owner->cell[0]), memory(owner->phase)) by close();
+    have separate(region(3).footprint, memory(owner->phase)) by close();
     fold(service(owner));
     observe(service(owner));
     step();

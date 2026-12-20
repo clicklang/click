@@ -59,7 +59,7 @@ fn trivial_fold_comparison(condition: BooleanOperandView<'_>) -> Option<StoredCo
 
 fn in_range(
     value: &SharedIntegerTerm,
-    format: crate::kernel::primitives::MachineIntegerFormat,
+    format: crate::kernel::primitives::MachineIntegerType,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
     let (min, max) = format.bounds();
@@ -109,21 +109,14 @@ fn guard_holds(
     }
     // Lowering can store a negated native order as its complementary order.
     // Query it using the same retained operands as the conditional guard.
-    if let Some((format, relation, operands)) = guard.comparison() {
-        let complement = match relation {
-            CompareRelation::LessThan => Some(CompareRelation::GreaterEqual),
-            CompareRelation::LessEqual => Some(CompareRelation::GreaterThan),
-            CompareRelation::GreaterThan => Some(CompareRelation::LessEqual),
-            CompareRelation::GreaterEqual => Some(CompareRelation::LessThan),
-            CompareRelation::Equal => None,
-        };
-        if let Some(complement) = complement {
-            let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                format, complement, operands,
-            );
-            if holds(&Proposition::condition_is(condition, !truth), available) {
-                return true;
-            }
+    if let Some((format, relation, operands)) = guard.comparison()
+        && let Some(complement) = relation.order_complement()
+    {
+        let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            format, complement, operands,
+        );
+        if holds(&Proposition::condition_is(condition, !truth), available) {
+            return true;
         }
     }
     let Some([left, right]) = guard.algebraic_equality() else {
@@ -146,7 +139,7 @@ fn integer_arm(
     other: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    if let KernelTermNode::IntegerIf {
+    if let KernelTermNode::If {
         arguments: [guard, then_term, else_term],
     } = value.root().node()
     {
@@ -188,7 +181,7 @@ fn narrow_machine_arm(
     else {
         return false;
     };
-    if format.format().bits() >= 32 {
+    if format.bits() >= 32 {
         return false;
     }
     for (conditional, other) in [(left, right), (right, left)] {
@@ -229,8 +222,8 @@ fn identity(
     {
         for [zero, operand] in [operands, [operands[1], operands[0]]] {
             if zero
-                .literal()
-                .and_then(|n| ty.constant_from_term(&n))
+                .direct_literal()
+                .and_then(|n| n.constant_at(ty))
                 .is_some_and(|n| n.to_integer().is_zero())
             {
                 if op == MachineBinaryOp::BitwiseAnd
@@ -251,13 +244,13 @@ fn identity(
     let value = IntegerTerm::Machine(machine.clone());
     if let Some((ty, exact)) = identity::explicit_mathematical(&value)
         && identity::same_exact_value_shared(&exact.into(), other)
-        && in_range(other, ty.format(), available)
+        && in_range(other, ty, available)
     {
         return true;
     }
     if let Some((operand, ty)) = conversion::integer_conversion(&value)
         && operand.same_node(other)
-        && in_range(other, ty.format(), available)
+        && in_range(other, ty, available)
     {
         return true;
     }
@@ -274,14 +267,14 @@ fn identity(
     else {
         return false;
     };
-    if ty.format().bits() != machine.ty().format().bits() {
+    if ty.bits() != machine.ty().bits() {
         return false;
     }
     let ty = machine.ty();
     let Some(count) = crate::kernel::machine_integer::bounds::constant_shift_count(count) else {
         return false;
     };
-    if count >= ty.format().bits() {
+    if count >= ty.bits() {
         return false;
     }
     let Some(operand) = operand.observe(ty) else {
@@ -292,19 +285,18 @@ fn identity(
     let exact: SharedIntegerTerm = IntegerTerm::Multiply(operand.clone(), scale.clone()).into();
     let commuted: SharedIntegerTerm = IntegerTerm::Multiply(scale, operand.clone()).into();
     (other.same_node(&exact) || other.same_node(&commuted))
-        && (!ty.format().is_signed()
-            || holds(&le(IntegerTerm::constant_i64(0), operand), available))
-        && in_range(other, ty.format(), available)
+        && (!ty.is_signed() || holds(&le(IntegerTerm::constant_i64(0), operand), available))
+        && in_range(other, ty, available)
 }
 
 /// A word AND with a nonnegative literal mask has this exact Integer range.
-pub(crate) fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option<[Proposition; 2]> {
+pub fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option<[Proposition; 2]> {
     let (format, MachineBinaryOp::BitwiseAnd, [left, right]) = observed.operand_view().binary()?
     else {
         return None;
     };
     let ty = observed.ty();
-    if format.format().bits() != ty.format().bits() {
+    if format.bits() != ty.bits() {
         return None;
     }
     let mask = [left, right].into_iter().find_map(|operand| {
@@ -318,26 +310,30 @@ pub(crate) fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option
     ])
 }
 
-fn mask_bound(a: &IntegerTerm, b: &IntegerTerm, available: &impl Fn(&Proposition) -> bool) -> bool {
-    let (observed, lower) = match (a, b) {
-        (IntegerTerm::Constant(zero), IntegerTerm::Machine(value)) if zero.is_zero() => {
+fn mask_bound(
+    a: &SharedIntegerTerm,
+    b: &SharedIntegerTerm,
+    available: &impl Fn(&Proposition) -> bool,
+) -> bool {
+    let (observed, lower) = match (a.node(), b.node()) {
+        (IntegerNode::Constant(zero), IntegerNode::Machine(value)) if zero.is_zero() => {
             (value, true)
         }
-        (IntegerTerm::Machine(value), _) => (value, false),
+        (IntegerNode::Machine(value), _) => (value, false),
         _ => return false,
     };
     let Some((ty, MachineBinaryOp::BitwiseAnd, [left, right])) = observed.operand_view().binary()
     else {
         return false;
     };
-    if ty.format().bits() != observed.ty().format().bits() {
+    if ty.bits() != observed.ty().bits() {
         return false;
     }
     let ty = observed.ty();
     for (operand, mask) in [(left, right), (right, left)] {
         let Some(mask) = mask
-            .literal()
-            .and_then(|n| ty.constant_from_term(&n))
+            .direct_literal()
+            .and_then(|n| n.constant_at(ty))
             .map(|n| n.to_integer())
         else {
             continue;
@@ -345,11 +341,11 @@ fn mask_bound(a: &IntegerTerm, b: &IntegerTerm, available: &impl Fn(&Proposition
         if mask < BigInt::zero() {
             continue;
         }
-        if lower || b.as_const() == Some(&mask) {
+        if lower || b.as_constant() == Some(&mask) {
             return true;
         }
         if let Some(operand) = operand.observe(ty)
-            && &operand == b
+            && SharedIntegerTerm::from(operand.clone()).same_node(b)
             && holds(&le(IntegerTerm::constant_i64(0), operand), available)
         {
             return true;
@@ -359,11 +355,11 @@ fn mask_bound(a: &IntegerTerm, b: &IntegerTerm, available: &impl Fn(&Proposition
 }
 
 fn unsigned_remainder_bound(
-    lower: &IntegerTerm,
-    upper: &IntegerTerm,
+    lower: &SharedIntegerTerm,
+    upper: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let IntegerTerm::Machine(remainder) = lower else {
+    let IntegerNode::Machine(remainder) = lower.node() else {
         return false;
     };
     let Some((ty, MachineBinaryOp::Remainder, [dividend, divisor])) =
@@ -372,8 +368,10 @@ fn unsigned_remainder_bound(
         return false;
     };
     if ty != remainder.ty()
-        || ty.format().is_signed()
-        || dividend.observe(ty).as_ref() != Some(upper)
+        || ty.is_signed()
+        || !dividend
+            .observe(ty)
+            .is_some_and(|dividend| SharedIntegerTerm::from(dividend).same_node(upper))
     {
         return false;
     }
@@ -393,23 +391,29 @@ fn unsigned_remainder_bound(
 }
 
 fn signed_division_sign(
-    left: &IntegerTerm,
-    right: &IntegerTerm,
+    left: &SharedIntegerTerm,
+    right: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let (result, nonnegative) = if left.as_const().is_some_and(Zero::is_zero) {
+    let (result, nonnegative) = if left.as_constant().is_some_and(Zero::is_zero) {
         (right, true)
-    } else if right.as_const().is_some_and(Zero::is_zero) {
+    } else if right.as_constant().is_some_and(Zero::is_zero) {
         (left, false)
     } else {
         return false;
     };
-    let (dividend, divisor, quotient, overflow_exclusion) = match result {
-        IntegerTerm::TruncatingQuotient(n, d) | IntegerTerm::TruncatingRemainder(n, d) => {
-            let quotient = matches!(result, IntegerTerm::TruncatingQuotient(..));
+    let node = result.node();
+    let (dividend, divisor, quotient, overflow_exclusion) = match &node {
+        IntegerNode::Binary(
+            operator @ (KernelIntegerOperator::TruncatingQuotient
+            | KernelIntegerOperator::TruncatingRemainder),
+            n,
+            d,
+        ) => {
+            let quotient = *operator == KernelIntegerOperator::TruncatingQuotient;
             (n.clone(), d.clone(), quotient, None)
         }
-        IntegerTerm::Machine(result) => {
+        IntegerNode::Machine(result) => {
             let Some((
                 ty @ (MachineIntegerType::Int32 | MachineIntegerType::Int64),
                 op @ (MachineBinaryOp::Divide | MachineBinaryOp::Remainder),
@@ -543,28 +547,29 @@ fn bool_arm<'a>(
 }
 
 fn algebraic_arm(
-    value: &AlgebraicTerm,
-    other: &AlgebraicTerm,
+    value: &KernelTerm,
+    other: &KernelTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let AlgebraicTermNode::If {
-        condition,
-        then_term,
-        else_term,
-    } = &value.node
+    let KernelTermNode::If {
+        arguments: [guard, then_term, else_term],
+    } = value.node()
     else {
         return false;
     };
-    value.algebraic_type == other.algebraic_type
+    value.ty() == other.ty()
         && [(true, then_term), (false, else_term)]
             .into_iter()
             .any(|(polarity, arm)| {
-                arm.as_ref() == other
-                    && holds(&condition.producer_view().truth_claim(polarity), available)
+                arm == other
+                    && holds(
+                        &BooleanOperandView::Shared(guard).truth_claim(polarity),
+                        available,
+                    )
             })
 }
 
-pub(crate) fn is_quotient_remainder_order(goal: &Proposition) -> bool {
+pub fn is_quotient_remainder_order(goal: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, true) = goal else {
         return false;
     };
@@ -577,9 +582,13 @@ pub(crate) fn is_quotient_remainder_order(goal: &Proposition) -> bool {
     if let Some((Op::LessEqual | Op::GreaterEqual, operands, true)) =
         goal.written_integer_comparison()
     {
-        return operands.iter().any(|operand| match operand.as_ref() {
-            IntegerTerm::TruncatingQuotient(..) | IntegerTerm::TruncatingRemainder(..) => true,
-            IntegerTerm::Machine(term) => machine_division(term.operand_view()),
+        return operands.iter().any(|operand| match operand.node() {
+            IntegerNode::Binary(
+                KernelIntegerOperator::TruncatingQuotient
+                | KernelIntegerOperator::TruncatingRemainder,
+                ..,
+            ) => true,
+            IntegerNode::Machine(term) => machine_division(term.operand_view()),
             _ => false,
         });
     }
@@ -600,7 +609,11 @@ fn adjacent_range_separation(
     !first.has_wide_bounds()
         && first.end_pointer() == second.start_pointer()
         && comparison_holds(
-            StoredConditionTerm::signed_less_equal(first.start().clone(), first.end().clone()),
+            StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [first.start_operand(), first.end_operand()],
+            ),
             true,
             available,
         )
@@ -707,7 +720,7 @@ fn exact_float_bound(goal: &Proposition, available: &impl Fn(&Proposition) -> bo
 /// The count comparisons name their exact inputs. In particular an unsigned
 /// bound miss must not query the equality graph for every spelling of the
 /// optional signed lower bound.
-pub(crate) fn known_shifted_one(goal: &Proposition, exact: &impl Fn(&Proposition) -> bool) -> bool {
+pub fn known_shifted_one(goal: &Proposition, exact: &impl Fn(&Proposition) -> bool) -> bool {
     use super::super::arithmetic_special::{shifted_one_bounds, shifted_one_widened_count_bound};
 
     let holds = |bound: &Proposition| {
@@ -725,10 +738,7 @@ pub(crate) fn known_shifted_one(goal: &Proposition, exact: &impl Fn(&Proposition
         })
 }
 
-pub(crate) fn known_bridge_leaf(
-    goal: &Proposition,
-    available: &impl Fn(&Proposition) -> bool,
-) -> bool {
+pub fn known_bridge_leaf(goal: &Proposition, available: &impl Fn(&Proposition) -> bool) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     if let Proposition::ConditionIs(condition, truth) = goal {
         let view = condition.producer_view();
@@ -743,6 +753,16 @@ pub(crate) fn known_bridge_leaf(
             return *truth
                 && (bool_arm(left, |arm| arm.syntax_equal(right), available)
                     || bool_arm(right, |arm| arm.syntax_equal(left), available));
+        }
+        if let Some([guard, yes, no]) = condition.pointer_cases() {
+            let guard = guard.operand_view();
+            return [(true, yes), (false, no)]
+                .into_iter()
+                .any(|(selected, arm)| {
+                    holds(&Proposition::condition_is(arm, *truth), available)
+                        && (holds(&guard.truth_claim(selected), available)
+                            || guard_holds(guard, selected, available))
+                });
         }
         if view.conditional().is_some() {
             return bool_arm(
@@ -896,10 +916,8 @@ pub(crate) fn known_bridge_leaf(
             } else {
                 (right, left)
             };
-            // The native bridges each need a machine observation or an exact
+            // The bridges each need a machine observation or an exact
             // quotient or remainder on one side.
-            // TODO((B) SharedIntegerTerm Deref removal): read these operands
-            // from their roots once the bridges take shared operands.
             let native_candidate = |side: &SharedIntegerTerm| {
                 matches!(
                     side.node(),
@@ -918,9 +936,9 @@ pub(crate) fn known_bridge_leaf(
                 )
             };
             ((native_candidate(a) || native_candidate(b))
-                && (mask_bound(a.as_ref(), b.as_ref(), available)
-                    || unsigned_remainder_bound(a.as_ref(), b.as_ref(), available)
-                    || signed_division_sign(a.as_ref(), b.as_ref(), available)))
+                && (mask_bound(a, b, available)
+                    || unsigned_remainder_bound(a, b, available)
+                    || signed_division_sign(a, b, available)))
                 || ((product(a) && b.as_constant().is_some()
                     || product(b) && a.as_constant().is_some())
                     && signed_product_bound(goal, available))
@@ -930,11 +948,11 @@ pub(crate) fn known_bridge_leaf(
                     guards.into_iter().all(|guard| holds(&Proposition::condition_is(guard, true), available)))
         }
         Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
-            algebraic_arm(a.old_form(), b.old_form(), available)
-                || algebraic_arm(b.old_form(), a.old_form(), available)
+            let (a, b) = (a.kernel_operand(), b.kernel_operand());
+            algebraic_arm(&a, &b, available) || algebraic_arm(&b, &a, available)
         }
         Proposition::ConditionIs(field, true)
-            if let Some((a, b)) = field.written_algebraic_sides() =>
+            if let Some([a, b]) = field.producer_view().algebraic_equality_operands() =>
         {
             algebraic_arm(a, b, available) || algebraic_arm(b, a, available)
         }
@@ -946,7 +964,7 @@ pub(crate) fn known_bridge_leaf(
 /// Read the full-width source of a signed low-word projection at the same
 /// base and stride. A bound on that source gives equality of the offsets.
 /// Raw complete pointer comparisons retain their own domain requirements.
-pub(crate) fn pointer_projection_source(condition: &StoredConditionTerm) -> Option<IntegerTerm> {
+pub fn pointer_projection_source(condition: &StoredConditionTerm) -> Option<IntegerTerm> {
     if !matches!(
         condition.pointer_equality(),
         Some(
@@ -1007,6 +1025,10 @@ mod tests {
     use super::*;
     use crate::kernel::machine_integer::{Operation, representation};
     use crate::kernel::proof::PureFactStore;
+    use crate::kernel::test_terms::{
+        binary, int32_literal, int32_var, int32_width_range, integer_observation,
+        integer_to_machine, machine_variable, root_condition, shared_machine,
+    };
 
     fn known(goal: &Proposition, premises: &[Proposition]) -> bool {
         let facts = PureFactStore::from_ordered(premises);
@@ -1019,20 +1041,21 @@ mod tests {
         )
     }
     fn operation(ty: MachineIntegerType, op: Operation) -> Option<(IntegerTerm, IntegerTerm)> {
-        let a = OldMachineTerm::var(Variable(995701));
-        let b = OldMachineTerm::var(Variable(995702));
-        let native =
-            representation::operation_word(ty, op, Box::new(a.clone()), Box::new(b.clone()))?;
+        let a = machine_variable(ty, Variable(995701));
+        let b = machine_variable(ty, Variable(995702));
+        let observed = representation::operation_observation(
+            ty,
+            op,
+            &shared_machine(ty, a.clone()),
+            &shared_machine(ty, b.clone()),
+        )?;
         Some((
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(ty, native)),
-            op.exact(
-                IntegerTerm::from_machine(ty, a)?,
-                IntegerTerm::from_machine(ty, b)?,
-            ),
+            observed,
+            op.exact(integer_observation(ty, a)?, integer_observation(ty, b)?),
         ))
     }
     fn bounds(value: &IntegerTerm, ty: MachineIntegerType) -> [Proposition; 2] {
-        let (min, max) = ty.format().bounds();
+        let (min, max) = ty.bounds();
         [
             le(IntegerTerm::Constant(min), value.clone()),
             le(value.clone(), IntegerTerm::Constant(max)),
@@ -1043,13 +1066,12 @@ mod tests {
     fn known_signed_quotient_observation_checks_operands_and_domain() {
         let _session = VerificationSession::enter();
         for ty in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let x = OldMachineTerm::var(Variable(995701));
-            let y = OldMachineTerm::var(Variable(995702));
-            let quotient =
-                OldMachineTerm::written_binary(ty, MachineBinaryOp::Divide, x.clone(), y.clone());
-            let observed = IntegerTerm::from_machine(ty, quotient).unwrap();
-            let dividend = IntegerTerm::from_machine(ty, x.clone()).unwrap();
-            let divisor = IntegerTerm::from_machine(ty, y.clone()).unwrap();
+            let x = machine_variable(ty, Variable(995701));
+            let y = machine_variable(ty, Variable(995702));
+            let quotient = binary(ty, MachineBinaryOp::Divide, x.clone(), y.clone());
+            let observed = integer_observation(ty, quotient).unwrap();
+            let dividend = integer_observation(ty, x.clone()).unwrap();
+            let divisor = integer_observation(ty, y.clone()).unwrap();
             let exact = IntegerTerm::truncating_quotient(dividend.clone(), divisor.clone());
             let goal = equality(observed.clone(), exact);
             let premises = [
@@ -1058,7 +1080,11 @@ mod tests {
                         .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
                     true,
                 ),
-                Proposition::signed_division_exclusion(ty, &x, &y),
+                Proposition::signed_division_exclusion_views(
+                    ty,
+                    MachineOperandView::Shared(&x),
+                    MachineOperandView::Shared(&y),
+                ),
             ];
             assert!(known(&goal, &premises), "{ty:?}");
             assert!(!known(&goal, &premises[..1]), "missing overflow guard");
@@ -1108,10 +1134,10 @@ mod tests {
     fn known_footprint_separation_checks_selected_members() {
         let _session = VerificationSession::enter();
         let cell = |n| {
-            Resource::Memory(MemoryRange::new_with_element_width(
+            Resource::Memory(int32_width_range(
                 Address::symbolic(Variable(n)),
-                0u32.into(),
-                1u32.into(),
+                int32_literal(0),
+                int32_literal(1),
                 4,
             ))
         };
@@ -1161,15 +1187,9 @@ mod tests {
     fn adjacent_footprint_needs_order_and_the_exact_boundary() {
         let _session = VerificationSession::enter();
         let base = Address::symbolic(Variable(997400));
-        let endpoint = OldMachineTerm::var(Variable(997401));
-        let memory = |base, end| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                base,
-                0u32.into(),
-                end,
-                4,
-            ))
-        };
+        let endpoint = int32_var(Variable(997401));
+        let memory =
+            |base, end| Resource::Memory(int32_width_range(base, int32_literal(0), end, 4));
         let write = memory(base.clone(), endpoint.clone());
         let before = ExecutionState::new();
         let footprint = Resource::Footprint(RegionFootprint::sequence(
@@ -1179,9 +1199,9 @@ mod tests {
             [write].into_iter().collect(),
             true,
         ));
-        let boundary = base.offset_by_elements(endpoint.clone(), 4);
+        let boundary = base.offset_by_elements(MachineOperandView::Shared(&endpoint), 4);
         let held = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(0u32.into(), endpoint),
+            root_condition::signed_less_equal(int32_literal(0), endpoint),
             true,
         );
         let check = |offset, facts: &PureFactStore| {
@@ -1192,7 +1212,7 @@ mod tests {
                         boundary.offset.clone(),
                         AddressOffset::constant(offset),
                     )),
-                    1u32.into(),
+                    int32_literal(1),
                 )),
             };
             crate::instrumentation::measure_deterministic_work(|| {
@@ -1203,9 +1223,9 @@ mod tests {
             let unrelated = (0..count)
                 .map(|i| {
                     Proposition::condition_is(
-                        StoredConditionTerm::signed_less_equal(
-                            0u32.into(),
-                            OldMachineTerm::var(Variable(997500 + i)),
+                        root_condition::signed_less_equal(
+                            int32_literal(0),
+                            int32_var(Variable(997500 + i)),
                         ),
                         true,
                     )
@@ -1240,7 +1260,7 @@ mod tests {
         for ty in crate::kernel::machine_integer::FORMATS {
             for op in Operation::ALL {
                 let Some((observed, exact)) = operation(ty, op) else {
-                    assert!(ty.format().bits() == 128);
+                    assert!(ty.bits() == 128);
                     continue;
                 };
                 let goal = equality(observed.clone(), exact.clone());
@@ -1261,12 +1281,9 @@ mod tests {
         let _session = VerificationSession::enter();
         for ty in crate::kernel::machine_integer::FORMATS {
             let operand = IntegerTerm::var(Variable(995705));
-            let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+            let observed = IntegerTerm::Machine(shared_machine(
                 ty,
-                OldMachineTerm::IntegerToMachine {
-                    value: operand.clone().into(),
-                    destination: ty,
-                },
+                integer_to_machine(ty, SharedIntegerTerm::from(operand.clone())),
             ));
             let goal = equality(observed.clone(), operand.clone());
             let bounds = bounds(&operand, ty);
@@ -1333,13 +1350,13 @@ mod tests {
         }
     }
     fn native_binary(ty: MachineIntegerType, op: MachineBinaryOp, count: i32) -> IntegerTerm {
-        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        IntegerTerm::Machine(shared_machine(
             ty,
-            OldMachineTerm::written_binary(
+            binary(
                 ty,
                 op,
-                OldMachineTerm::var(Variable(995710)),
-                OldMachineTerm::constant(count as u32),
+                int32_var(Variable(995710)),
+                int32_literal(count as u32),
             ),
         ))
     }
@@ -1347,7 +1364,7 @@ mod tests {
     fn known_shift_and_mask_rules_keep_their_literal_and_sign_guards() {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let source = IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995710))).unwrap();
+        let source = integer_observation(ty, int32_var(Variable(995710))).unwrap();
         for count in [0, 1, 2, 31] {
             let exact = IntegerTerm::Multiply(
                 source.clone().into(),

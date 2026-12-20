@@ -3,11 +3,19 @@
 use super::*;
 
 impl KernelTerm {
-    pub(crate) fn algebraic_equal_raw(arguments: [Self; 2]) -> Self {
-        Self::intern(
+    pub(crate) fn try_algebraic_equal(arguments: [Self; 2]) -> Result<Self, &'static str> {
+        let [left, right] = &arguments;
+        if !matches!(left.ty(), KernelType::Algebraic(_)) || left.ty() != right.ty() {
+            return Err("algebraic equality requires two operands of the same datatype");
+        }
+        Ok(Self::intern(
             KernelType::Bool,
             KernelTermNode::AlgebraicEqual { arguments },
-        )
+        ))
+    }
+
+    pub(crate) fn algebraic_equal_raw(arguments: [Self; 2]) -> Self {
+        Self::try_algebraic_equal(arguments).expect("algebraic equality operands")
     }
 
     pub(crate) fn algebraic_syntax_equal(&self, other: &Self) -> bool {
@@ -21,14 +29,15 @@ impl KernelTerm {
         mut visit: impl FnMut() -> bool,
     ) -> Option<bool> {
         fn expand(root: KernelTerm) -> KernelTerm {
-            let Some(PureFunctionArgument::Algebraic(value)) = root.written_argument() else {
+            let Some(argument @ PureFunctionArgument::Algebraic(_)) = root.written_argument()
+            else {
                 return root;
             };
-            KernelTermImport::default().algebraic(value)
+            KernelTermImport::default().argument(argument)
         }
         let mut pending = vec![(self.clone(), other.clone())];
         let mut seen = std::collections::HashSet::new();
-        let mut export = KernelTermExport::default();
+        use crate::kernel::execution_value::storage_keys::ArgumentKey;
         while let Some((left, right)) = pending.pop() {
             if !visit() {
                 return None;
@@ -40,10 +49,12 @@ impl KernelTerm {
             if left == right || !seen.insert((left.id(), right.id())) {
                 continue;
             }
-            if let (KernelTermNode::ImportedScalar(a), KernelTermNode::ImportedScalar(b)) =
+            if let (KernelTermNode::ImportedScalar(_), KernelTermNode::ImportedScalar(_)) =
                 (left.node(), right.node())
             {
-                if a.carrier() != b.carrier() || a.value() != b.value() {
+                // The type check above includes the carrier. Compare the
+                // complete stored spelling independently of allocation.
+                if left.scalar_storage_key() != right.scalar_storage_key() {
                     return Some(false);
                 }
                 continue;
@@ -81,10 +92,9 @@ impl KernelTerm {
                 (KernelTermNode::Variable(a), KernelTermNode::Variable(b)) if a == b => {}
                 (KernelTermNode::IntegerLiteral(a), KernelTermNode::IntegerLiteral(b))
                     if a == b => {}
-                (
-                    KernelTermNode::AlgebraicIf { arguments: a },
-                    KernelTermNode::AlgebraicIf { arguments: b },
-                ) => pending.extend(a.iter().cloned().zip(b.iter().cloned())),
+                (KernelTermNode::If { arguments: a }, KernelTermNode::If { arguments: b }) => {
+                    pending.extend(a.iter().cloned().zip(b.iter().cloned()))
+                }
                 (KernelTermNode::AlgebraicRead(a), KernelTermNode::AlgebraicRead(b)) => {
                     let (am, aa) = a.parts();
                     let (bm, ba) = b.parts();
@@ -140,10 +150,6 @@ impl KernelTerm {
                     pending.extend(aa.iter().cloned().zip(ba.iter().cloned()));
                 }
                 (
-                    KernelTermNode::IntegerIf { arguments: a },
-                    KernelTermNode::IntegerIf { arguments: b },
-                ) => pending.extend(a.iter().cloned().zip(b.iter().cloned())),
-                (
                     KernelTermNode::Call {
                         name: a,
                         arguments: aa,
@@ -160,19 +166,17 @@ impl KernelTerm {
                 {
                     pending.extend(a.arguments.iter().cloned().zip(b.arguments.iter().cloned()))
                 }
-                // Unmigrated field carriers retain their existing native value
-                // identity, including pointer annotations ignored by equality.
-                _ if left.requires_native_argument_input()
+                // An array argument includes the selected read domain, the
+                // complete pointer and its element type. Distinct pointer
+                // allocations may carry precisely the same argument.
+                _ if matches!(left.ty(), KernelType::ArrayRef(_))
+                    || (left.pointer_payload().is_some() && right.pointer_payload().is_some())
+                    || left.requires_native_argument_input()
                     || right.requires_native_argument_input()
                     || left.written_argument().is_some()
                     || right.written_argument().is_some() =>
                 {
-                    if export.argument(&left).ok()? != export.argument(&right).ok()? {
-                        return Some(false);
-                    }
-                }
-                _ if left.old_pointer_value().is_some() && right.old_pointer_value().is_some() => {
-                    if left.old_pointer_value() != right.old_pointer_value() {
+                    if ArgumentKey::shared(&left) != ArgumentKey::shared(&right) {
                         return Some(false);
                     }
                 }
@@ -183,20 +187,20 @@ impl KernelTerm {
     }
 }
 
-/// Whether two calls' SharedMachine carriers are the same native arguments:
-/// by the word's storage key ([`ArgumentKey::shared_machine`]), so pointer
-/// declaration metadata is payload, not identity, as in native equality.
-/// Transitional with that key; see `roadmap/kernel-term-split.md`.
+/// Shared arguments can have distinct producers for the same word.
+/// Compare the stored carrier and scalar key when their identities differ.
 fn same_carriers(
     left: &[Option<SharedMachineIntegerTerm>],
     right: &[Option<SharedMachineIntegerTerm>],
 ) -> bool {
-    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
     left.len() == right.len()
         && left.iter().zip(right).all(|pair| match pair {
             (None, None) => true,
             (Some(a), Some(b)) => {
-                a == b || ArgumentKey::shared_machine(a) == ArgumentKey::shared_machine(b)
+                a == b
+                    || ProgramStorageKey::machine(a.ty(), a.arithmetic_root())
+                        == ProgramStorageKey::machine(b.ty(), b.arithmetic_root())
             }
             _ => false,
         })
@@ -205,6 +209,7 @@ fn same_carriers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     fn constructor(pointer: Pointer) -> AlgebraicTerm {
         let mut value = KernelMatch::test_scrutinee(vec![
@@ -215,13 +220,26 @@ mod tests {
             variant: "Arm".into(),
             fields: vec![
                 AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
-                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::add(
-                    OldMachineTerm::var(Variable(999671)),
-                    OldMachineTerm::constant(1),
+                AlgebraicValue::Program(roots::int32_value(roots::folded_add(
+                    roots::int32_var(Variable(999671)),
+                    roots::int32_literal(1),
                 ))),
             ],
         };
         value
+    }
+
+    #[test]
+    fn algebraic_equality_requires_the_same_declaration_even_for_matching_names() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut import = KernelTermImport::default();
+        let empty = import.algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let field = import.algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+        ]));
+        assert!(KernelTerm::try_algebraic_equal([empty, field]).is_err());
+        let yes = KernelTerm::boolean_literal(true);
+        assert!(KernelTerm::try_algebraic_equal([yes.clone(), yes]).is_err());
     }
 
     #[test]
@@ -265,7 +283,12 @@ mod tests {
             );
         }
         let mut different = a.clone();
-        different.algebraic_type.name = "OtherType".into();
+        different.algebraic_type = AlgebraicType::fixture(
+            "OtherType".into(),
+            different.algebraic_type.arguments().to_vec(),
+            different.algebraic_type.shared_variants(),
+            different.algebraic_type.schemas.clone(),
+        );
         assert!(!ar.algebraic_syntax_equal(&KernelTermImport::default().algebraic(&different)));
         different = a;
         if let AlgebraicTermNode::Constructor { variant, .. } = &mut different.node {
@@ -277,33 +300,34 @@ mod tests {
     #[test]
     fn stored_constructor_equality_keeps_boolean_call_argument_spelling() {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::var(Variable(999674));
+        let word = roots::int32_var(Variable(999674));
         let arguments = [
-            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+            crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_value(word.clone())),
+            crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(roots::shared_machine(
                 MachineIntegerType::Int32,
                 word,
-            )),
+            ))),
         ];
         let conditions = arguments.map(|arg| {
             let mut model =
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Bool)]);
             let variable = model.clone();
-            let application =
-                SharedPureApplication::intern("constructor_boolean_field".into(), vec![arg]);
+            let application = SharedPureApplication::retained_slot_fixture(
+                "constructor_boolean_field".into(),
+                &[arg],
+                crate::kernel::DeclaredResultType::none(),
+            );
             let field = StoredConditionTerm::from_written_call(&application);
             model.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(ProgramValue::from_written_bool(
-                    OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field),
-                ))],
+                fields: vec![AlgebraicValue::Program(ProgramValue::of_stored_bool(field))],
             };
             StoredConditionTerm::algebraic_equal(&model, &variable)
         });
         assert_eq!(conditions[0], conditions[1]);
         let facts =
             crate::kernel::ConditionFacts::default().with_inserted(conditions[0].clone(), false);
-        for (condition, shared) in conditions.iter().zip([false, true]) {
+        for condition in &conditions {
             let root = condition.root().expect("shared constructor equality");
             assert_eq!(facts.stored_value(condition), Some(false));
 
@@ -320,11 +344,13 @@ mod tests {
                 let call = crate::kernel::BooleanOperandView::Shared(condition)
                     .written_call()
                     .expect("Boolean call");
-                assert!(matches!(
-                    (shared, call.arguments()),
-                    (true, [PureFunctionArgument::SharedMachine(_)])
-                        | (false, [PureFunctionArgument::Value(ProgramValue::Int32(_))])
-                ));
+                assert_eq!(call.arity(), 1);
+                let arg = call
+                    .argument(0)
+                    .machine_input()
+                    .expect("Boolean call argument");
+                assert_eq!(arg.ty(), MachineIntegerType::Int32);
+                assert_eq!(arg.producer(), &roots::int32_var(Variable(999674)));
             }
         }
     }
@@ -334,7 +360,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = KernelMatch::test_scrutinee(vec![]);
         let mut other = variable.clone();
-        other.algebraic_type.schemas = Arc::new(AlgebraicSchemas::new(Default::default()));
+        other.algebraic_type.schemas = AlgebraicSchemas::new(Default::default());
         assert_eq!(variable, other);
         let call = AlgebraicTerm {
             algebraic_type: variable.algebraic_type.clone(),
@@ -480,25 +506,18 @@ mod tests {
         );
         let condition = native.kernel_operand();
         let format = MachineIntegerType::Int32;
-        let branches = [OldMachineTerm::constant(1), OldMachineTerm::constant(2)];
+        let branches = [roots::int32_literal(1), roots::int32_literal(2)];
         let common = KernelTerm::machine_if_shared(
             format,
-            [
-                condition,
-                KernelTermImport::default().machine(format, &branches[0]),
-                KernelTermImport::default().machine(format, &branches[1]),
-            ],
+            [condition, branches[0].clone(), branches[1].clone()],
         );
         let exports = KernelTermExport::machine_export_count();
         let observed = SharedMachineIntegerTerm::observe_shared(format, common).unwrap();
-        let native = SharedMachineIntegerTerm::intern(
+        let native = SharedMachineIntegerTerm::observe_shared(
             format,
-            OldMachineTerm::If {
-                condition: native,
-                then_term: Box::new(branches[0].clone()),
-                else_term: Box::new(branches[1].clone()),
-            },
-        );
+            roots::machine_if(&native, branches[0].clone(), branches[1].clone()),
+        )
+        .unwrap();
         assert_eq!(observed, native);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

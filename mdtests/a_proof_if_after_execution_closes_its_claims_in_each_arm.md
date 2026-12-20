@@ -1,8 +1,7 @@
 # A proof `if` after execution closes its claims in each arm
 
 The companion of `a_proof_if_after_execution_that_would_fork_is_refused.md`.
-With the closing `close()` written inside the arms, nothing follows the `if`,
-and each arm closes the claims on its own path.
+Each arm calls `finish()` and proves its own claims.
 
 ```c filename=a_proof_if_after_execution_closes_its_claims_in_each_arm.c
 int32 f(int32 n) {
@@ -22,9 +21,11 @@ int32 f(int32 n) {
     step_until(function.exit);
     if n < 5 {
         have n <= 10 by close();
+        finish();
         close();
     } else {
         have n <= 10 by close();
+        finish();
         close();
     }
 }

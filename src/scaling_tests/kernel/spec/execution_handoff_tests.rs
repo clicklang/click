@@ -9,11 +9,11 @@ fn specification_execution_adapter_retains_growing_machine_results() {
         for _ in 1..size {
             expression = SpecExpression::Add(
                 Box::new(expression),
-                Box::new(SpecExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
                         Variable(998253),
                     )),
-                ))),
+                )),
             );
         }
         let exports = KernelTermExport::machine_export_count();
@@ -74,17 +74,17 @@ fn specification_machine_expression_handoff_does_not_export_growing_results() {
     let mut work = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut source = ProgramExpression::value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(999998))),
+        let mut source = ProgramExpression::value(crate::kernel::test_terms::uint32_value(
+            crate::kernel::test_terms::uint32_var(Variable(999998)),
         ));
         for _ in 0..size {
             source = ProgramExpression::Add(
                 Box::new(source),
-                Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(
-                        OldMachineTerm::uint32_constant(1),
+                Box::new(ProgramExpression::value(
+                    crate::kernel::test_terms::uint32_value(
+                        crate::kernel::test_terms::uint32_literal(1),
                     ),
-                ))),
+                )),
             );
         }
         let exports = KernelTermExport::machine_export_count();
@@ -122,12 +122,10 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
                 crate::kernel::StoredConditionTerm::constant(false),
             );
         }
-        let expression = SpecExpression::ProgramExpression(ProgramExpression::value(
-            ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: condition,
-            }),
-        ));
+        let expression =
+            SpecExpression::ProgramExpression(ProgramExpression::value(ProgramValue::Bool(
+                crate::kernel::RetainedBool::cast(MachineIntegerType::UInt8, &condition),
+            )));
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_spec_expression_paths_with_loop_entry(
                 &ExecutionState::new(),
@@ -153,10 +151,10 @@ fn algebraic_program_field_wrapping_does_not_walk_retained_prefixes() {
     let mut costs = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Algebraic {
-            name: "MatchScope".into(),
-            arguments: vec![],
-        }]);
+        let mut source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::application(
+            "MatchScope".into(),
+            vec![],
+        )]);
         for _ in 0..size {
             source = AlgebraicTerm {
                 algebraic_type: source.algebraic_type.clone(),
@@ -189,12 +187,14 @@ fn float_lowering_conversions_keep_growing_operands_shared() {
     let mut costs = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut value = OldMachineTerm::var(Variable(999970));
+        let format = crate::kernel::KernelFloatType::Float32;
+        let mut value =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999970));
+        let one = format.literal_from_bits(0x3f80_0000);
         for _ in 0..size {
-            value = crate::kernel::KernelFloatType::Float32.written_binary(
-                FloatBinaryOperator::Add,
-                [&value, &OldMachineTerm::constant(0x3f80_0000)],
-            );
+            value =
+                KernelTerm::float_binary(format, FloatBinaryOperator::Add, [value, one.clone()])
+                    .unwrap();
         }
         let expression = SpecExpression::Cast(
             Box::new(SpecExpression::value(crate::kernel::float32(value))),
@@ -230,22 +230,29 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
         let mut costs = Vec::new();
         for size in [8, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut value = OldMachineTerm::var(Variable(999950));
+            let format = crate::kernel::KernelFloatType::Float32;
+            let mut value =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(999950));
+            let one = format.literal_from_bits(0x3f80_0000);
             for _ in 0..size {
-                value = crate::kernel::KernelFloatType::Float32.written_binary(
+                value = KernelTerm::float_binary(
+                    format,
                     FloatBinaryOperator::Add,
-                    [&value, &OldMachineTerm::constant(0x3f80_0000)],
-                );
+                    [value, one.clone()],
+                )
+                .unwrap();
             }
             let expression = SpecExpression::PureFunctionApplication {
-                name: "mixed_float_prefix".into(),
-                arguments: vec![
-                    SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
-                        value,
-                    ))),
-                    SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),
-                ],
-                result_type,
+                call: crate::kernel::SpecPureCall::fixture(
+                    "mixed_float_prefix".into(),
+                    crate::kernel::KernelType::Program(result_type),
+                    vec![
+                        SpecPureFunctionArgument::Value(SpecExpression::value(
+                            crate::kernel::float32(value),
+                        )),
+                        SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),
+                    ],
+                ),
                 pointer_result: None,
                 result_object_class: None,
             };

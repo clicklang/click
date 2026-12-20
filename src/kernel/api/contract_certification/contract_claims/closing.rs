@@ -8,7 +8,7 @@ use crate::kernel::proof::{
 use std::sync::{Arc, OnceLock};
 
 /// Shared declaration input of the closing goals, prepared once per proof.
-pub(crate) struct ContractClosingContext {
+pub struct ContractClosingContext {
     function: ProgramFunction,
     caller: ExecutionState,
     arguments: Vec<ProgramExpression>,
@@ -39,7 +39,7 @@ impl ContractClosingContext {
 
     /// A clause-specific proof owes its jointly returned prefix, not clauses
     /// whose separate proofs have not run. The final prefix closes the boundary.
-    pub(crate) fn for_resource_prefix(
+    pub fn for_resource_prefix(
         execution: &CheckedFunctionExecution,
         resource_prefix: usize,
         transition_caller: &ExecutionState,
@@ -91,7 +91,7 @@ impl ContractClosingContext {
         })
     }
 
-    pub(crate) fn open_claims(
+    pub fn open_claims(
         &self,
         claims: impl IntoIterator<
             Item = (
@@ -108,7 +108,7 @@ impl ContractClosingContext {
         )
     }
 
-    pub(crate) fn open(
+    pub fn open(
         self: &Arc<Self>,
         path_index: usize,
         outcome: &OutcomeProofCore,
@@ -188,7 +188,7 @@ impl ContractClosingContext {
 /// Checked resource transitions retain evidence; ordinary proof operations
 /// discharge returned resources, allocation lifetime, and write footprints.
 #[derive(Clone)]
-pub(crate) struct ContractExitObligations {
+pub struct ContractExitObligations {
     context: Arc<ContractClosingContext>,
     path_index: usize,
     outcome: OutcomeIdentity,
@@ -227,7 +227,7 @@ impl ClosedContractExit {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum ContractClosingRefusal {
+pub enum ContractClosingRefusal {
     /// The verifier supplied inconsistent state for this closing operation.
     Internal(String),
     Incomplete(String),
@@ -284,7 +284,7 @@ impl ContractExitObligations {
         self.goals.first_open()
     }
 
-    pub(crate) fn after_resource_change(&self) -> Self {
+    pub fn after_resource_change(&self) -> Self {
         Self {
             goals: self
                 .goals
@@ -299,7 +299,7 @@ impl ContractExitObligations {
     /// Retain the checked producer's resource/lifetime evidence. Ordinary
     /// closing operations still discharge the corresponding goals, including
     /// any retained boundary refusal the resource producer does not cover.
-    pub(crate) fn apply_resource_transition(
+    pub fn apply_resource_transition(
         &self,
         outcome: FunctionOutcome,
         assumptions: &PureFactContext,
@@ -369,7 +369,7 @@ impl ContractExitObligations {
     /// The ordinary closer reads its own outcome's producer publication,
     /// without accepting a separately assembled specification.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prove_goal(
+    pub fn prove_goal(
         &self,
         kind: ContractClosingGoal,
         execution: &CheckedFunctionExecution,
@@ -841,6 +841,18 @@ impl ContractExitObligations {
         if !empty && !framed {
             return Ok(());
         }
+        // A framed exit checks static storage below. The point already
+        // records whether its entire path from this caller consists of
+        // direct non-static writes. Empty footprints still have to check
+        // writes to preexisting non-static memory.
+        if !empty
+            && outcome
+                .state
+                .path_link()
+                .only_nonstatic_stores_from(context.caller.path_link())
+        {
+            return Ok(());
+        }
         // What the function wrote is what the memory history records from
         // the caller's point to this exit, argument binding included.
         // A loop's iterations that return to its head are on no exit's
@@ -903,7 +915,7 @@ impl ContractExitObligations {
 
 /// The empty footprint: no write the history records reaches memory that
 /// existed before the call. Storage the function created is its own.
-pub(crate) fn check_empty_footprint(
+pub fn check_empty_footprint(
     caller: &ExecutionState,
     writes: &crate::kernel::RecordedWrites,
     assumptions: &PureFactContext,
@@ -1014,7 +1026,7 @@ mod tests {
             .assume_condition_field(StoredConditionTerm::address_equal(&previous, &anchor), true);
         let writes = crate::kernel::RecordedWrites {
             ranges: vec![(
-                MemoryRange::new_with_element_width(alias, 0u32.into(), 4u32.into(), 1),
+                crate::kernel::test_terms::int32_width_range(alias, 0, 4, 1),
                 crate::kernel::intern_memory(memory.clone()),
             )],
             ..Default::default()

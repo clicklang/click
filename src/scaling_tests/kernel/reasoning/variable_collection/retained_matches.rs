@@ -25,7 +25,7 @@ fn match_scope_readers_share_growing_arm_bodies() {
                 )
             })
             .collect();
-        let matched = KernelMatch::new(KernelType::Integer, scrutinee, arms).unwrap();
+        let matched = KernelMatch::fixture(KernelType::Integer, scrutinee, arms).unwrap();
         let (variables, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut variables = BTreeSet::new();
             collect_match_variables(&matched, FoldVariableRead::IntegerFree, &mut variables);
@@ -59,11 +59,12 @@ fn match_scope_readers_merge_only_changed_binding_paths() {
             .collect::<Vec<_>>()
             .into();
         let key = scrutinee.algebraic_type.value_type();
-        scrutinee.algebraic_type.variants = variants.clone();
-        scrutinee.algebraic_type.schemas =
-            std::sync::Arc::new(crate::kernel::AlgebraicSchemas::new(
-                std::collections::BTreeMap::from([(key, variants)]),
-            ));
+        scrutinee.algebraic_type = scrutinee
+            .algebraic_type
+            .with_test_variants(variants.clone());
+        scrutinee.algebraic_type.schemas = crate::kernel::AlgebraicSchemas::new(
+            std::collections::BTreeMap::from([(key, variants)]),
+        );
         let scrutinee =
             KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee));
         let arms = (0..size)
@@ -81,7 +82,7 @@ fn match_scope_readers_merge_only_changed_binding_paths() {
                 )
             })
             .collect();
-        let matched = KernelMatch::new(KernelType::Integer, scrutinee, arms).unwrap();
+        let matched = KernelMatch::fixture(KernelType::Integer, scrutinee, arms).unwrap();
         let (variables, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut variables = BTreeSet::new();
             collect_match_variables(&matched, FoldVariableRead::IntegerFree, &mut variables);
@@ -111,7 +112,7 @@ fn freshening_conditional_arms_visits_each_shared_machine_match_once() {
                 binding_names: Default::default(),
                 bindings: vec![],
             };
-            body = KernelMatch::new(
+            body = KernelMatch::fixture(
                 ty.clone(),
                 scrutinee.clone(),
                 vec![(arm.clone(), body.clone()), (arm, body)],

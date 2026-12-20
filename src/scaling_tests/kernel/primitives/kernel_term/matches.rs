@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{float64_value, uint64_literal};
 
 #[test]
 fn match_payload_construction_reads_arms_without_walking_shared_bodies() {
@@ -25,7 +26,7 @@ fn match_payload_construction_reads_arms_without_walking_shared_bodies() {
             .collect();
         let before = KernelTermExport::machine_export_count();
         let (payload, work) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelMatch::new(KernelType::Integer, scrutinee, arms).unwrap()
+            KernelMatch::fixture(KernelType::Integer, scrutinee, arms).unwrap()
         });
         assert_eq!(payload.arms.len(), size);
         assert!(payload.arguments[1..].iter().all(|child| *child == body));
@@ -48,7 +49,7 @@ fn numeric_match_observation_walks_shared_bodies_once() {
                 [body.clone(), body],
             );
         }
-        let root = KernelMatch::new(
+        let root = KernelMatch::fixture(
             KernelType::Program(format.program_type()),
             KernelTermImport::default()
                 .argument(&PureFunctionArgument::algebraic(tests::scrutinee())),
@@ -94,7 +95,7 @@ fn numeric_match_opaque_scrutinee_identity_keeps_exact_roots_and_shared_bodies()
                 name: "opaque_model".into(),
                 // The call itself is now structural. Keep a genuinely opaque
                 // producer payload in its argument to exercise this boundary.
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                arguments: vec![PureFunctionArgument::from(ProgramValue::Pointer(
                     Pointer::new(
                         Address::symbolic(Variable(991984)),
                         ProgramType::Int32.ptr(),
@@ -104,7 +105,7 @@ fn numeric_match_opaque_scrutinee_identity_keeps_exact_roots_and_shared_bodies()
             scrutinee
         };
         let make = || {
-            KernelMatch::new(
+            KernelMatch::fixture(
                 KernelType::Program(format.program_type()),
                 KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee())),
                 vec![(
@@ -147,17 +148,17 @@ fn nested_boolean_and_float_match_outputs_move_completed_arms_once() {
         let source = import.algebraic(&KernelMatch::test_scrutinee(Vec::new()));
         for leaf in [
             ProgramValue::bool_constant(true),
-            crate::kernel::float64(OldMachineTerm::uint64_constant(1 << 63)),
+            float64_value(uint64_literal(1 << 63)),
         ] {
             let ty = KernelType::Program(leaf.program_type());
-            let mut root = import.argument(&PureFunctionArgument::Value(leaf));
+            let mut root = import.argument(&PureFunctionArgument::from(leaf));
             for _ in 0..depth {
                 let arm = KernelMatchArm {
                     variant: "Arm".into(),
                     bindings: Vec::new(),
                     binding_names: Default::default(),
                 };
-                root = KernelMatch::new(ty.clone(), source.clone(), vec![(arm, root)])
+                root = KernelMatch::fixture(ty.clone(), source.clone(), vec![(arm, root)])
                     .unwrap()
                     .into_term();
             }

@@ -5,29 +5,19 @@
 //! wrapped words: `to_integer(a) - to_integer(b) == 0` implies the word
 //! `a - b` is zero. Only this direction holds, and only for equality.
 
-#[cfg(test)]
-use super::range;
 use super::{Operation, comparison, representation};
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerNode, KernelTerm,
-    MachineIntegerConstant, MachineIntegerType, MachineOperandView, OldMachineTerm,
-    SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
+    MachineIntegerConstant, MachineIntegerType, MachineOperandView, SharedIntegerTerm,
+    StoredConditionTerm,
 };
 use num_bigint::BigInt;
 
-// Native inputs remain native; a shared observation never crosses the boxed
-// boundary merely to construct its residue.
-enum Residue {
-    Native(OldMachineTerm),
-    Shared(KernelTerm),
-}
+struct Residue(KernelTerm);
 
 impl Residue {
     fn view(&self) -> MachineOperandView<'_> {
-        match self {
-            Self::Native(value) => MachineOperandView::Old(value),
-            Self::Shared(value) => MachineOperandView::Shared(value),
-        }
+        MachineOperandView::Shared(&self.0)
     }
 
     fn operation(
@@ -37,10 +27,6 @@ impl Residue {
         right: Self,
         preserve_observation: bool,
     ) -> Option<Self> {
-        if let (Self::Native(a), Self::Native(b)) = (&left, &right) {
-            return representation::folded_operation_word(modulus, op, a.clone(), b.clone())
-                .map(Self::Native);
-        }
         let format = if preserve_observation {
             // The proof spells the residue as unsigned arithmetic. The
             // comparison's bit-pattern carrier uses signed 32-bit nodes.
@@ -48,26 +34,28 @@ impl Residue {
         } else {
             representation::operator_format(modulus)?
         };
-        let retain = |value: Self| match value {
-            Self::Shared(value) => value,
-            Self::Native(value) => {
-                KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&value))
-            }
-        };
-        let (left, right) = (retain(left), retain(right));
+        let (Self(left), Self(right)) = (left, right);
         let operator = representation::machine_binary_op_of(op);
         if let Some(literal) = KernelTerm::literal_machine_binary(format, operator, &left, &right) {
-            return Some(Self::Shared(literal.with_machine_observation_type(modulus)));
+            return Some(Self(literal.with_machine_observation_type(modulus)));
         }
-        if let (Some(a), Some(b)) = (
-            MachineOperandView::Shared(&left).literal(),
-            MachineOperandView::Shared(&right).literal(),
-        ) {
-            return representation::folded_operation_word(modulus, op, a, b).map(Self::Native);
+        if MachineOperandView::Shared(&left)
+            .written_literal()
+            .is_some()
+            && MachineOperandView::Shared(&right)
+                .written_literal()
+                .is_some()
+        {
+            let root = KernelTerm::machine_binary_folded(
+                format,
+                operator,
+                [&left, &right].map(MachineOperandView::Shared),
+            );
+            return Some(Self(root.with_machine_observation_type(modulus)));
         }
         // Narrow native constructors fold literals only, unlike the word
         // comparison constructor (which also cancels x - x).
-        let root = if preserve_observation || format.format().bits() < 32 {
+        let root = if preserve_observation || format.bits() < 32 {
             KernelTerm::machine_binary_shared(format, operator, [left, right])
         } else if format == MachineIntegerType::UInt64 && op == Operation::Subtract && left == right
         {
@@ -78,7 +66,7 @@ impl Residue {
                 format, operator, left, right,
             )
         };
-        Some(Self::Shared(root.with_machine_observation_type(modulus)))
+        Some(Self(root.with_machine_observation_type(modulus)))
     }
 }
 
@@ -120,7 +108,7 @@ pub(crate) fn wrapped_equality_at(
     let [left, right] = equality_operands(condition, value)?;
     // The operations reduce modulo their format's width; a 128-bit format
     // has none.
-    let width = modulus.format().bits();
+    let width = modulus.bits();
     if representation::word_bits(modulus) != Some(width) {
         return None;
     }
@@ -145,19 +133,11 @@ pub(crate) fn word32_rewrite_replacement(
     let [_, right] = equality_operands(condition, value)?;
     let format = MachineIntegerType::UInt32;
     if let IntegerNode::Machine(machine) = right.node() {
-        return Some((machine.ty(), written_machine_root(&machine)));
+        return Some((machine.ty(), machine.producer().clone()));
     }
     let mut projection = ResidueProjection::new(format, true);
-    match projection.word(&right)? {
-        Residue::Shared(root) if projection.observed => Some((format, root)),
-        _ => None,
-    }
-}
-
-fn written_machine_root(machine: &SharedMachineIntegerTerm) -> KernelTerm {
-    machine.written_root().cloned().unwrap_or_else(|| {
-        KernelTerm::retained_machine_operand(machine.ty(), MachineOperandView::Old(machine.value()))
-    })
+    let Residue(root) = projection.word(&right)?;
+    projection.observed.then_some((format, root))
 }
 
 struct ResidueProjection {
@@ -178,10 +158,10 @@ impl ResidueProjection {
     }
 
     fn constant(&self, constant: &BigInt) -> Option<Residue> {
-        let modulo = BigInt::from(1) << self.modulus.format().bits();
+        let modulo = BigInt::from(1) << self.modulus.bits();
         let residue = ((constant % &modulo) + &modulo) % &modulo;
-        let constant = MachineIntegerConstant::from_integer(self.modulus.format(), &residue)?;
-        Some(Residue::Shared(KernelTerm::machine_word(
+        let constant = MachineIntegerConstant::from_integer(self.modulus, &residue)?;
+        Some(Residue(KernelTerm::machine_word(
             self.modulus,
             constant.bits(),
         )))
@@ -195,21 +175,13 @@ impl ResidueProjection {
         }
         let modulus = self.modulus;
         Some(match term.node() {
-            IntegerNode::Machine(machine)
-                if machine.ty().format().bits() == modulus.format().bits() =>
-            {
+            IntegerNode::Machine(machine) if machine.ty().bits() == modulus.bits() => {
                 self.observed = true;
+                let root = machine.producer();
                 if self.preserve_observation {
-                    let source = machine.ty();
-                    let root = written_machine_root(&machine);
-                    Residue::Shared(
-                        root.checking_machine_cast_preserving_sign_pairs(source, modulus),
-                    )
+                    Residue(root.checking_machine_cast_preserving_sign_pairs(machine.ty(), modulus))
                 } else {
-                    match machine.shared_operand() {
-                        Some(root) => Residue::Shared(root.with_machine_observation_type(modulus)),
-                        None => Residue::Native(machine.value().clone()),
-                    }
+                    Residue(root.with_machine_observation_type(modulus))
                 }
             }
             IntegerNode::Constant(constant) => self.constant(constant)?,
@@ -248,7 +220,7 @@ pub(crate) fn has_word_equality_projection(condition: BooleanOperandView<'_>, va
             return false;
         }
         match term.node() {
-            IntegerNode::Machine(machine) if machine.ty().format().bits() == 32 => observed = true,
+            IntegerNode::Machine(machine) if machine.ty().bits() == 32 => observed = true,
             IntegerNode::Constant(_) => {}
             IntegerNode::Negate(inner) => pending.push(inner),
             _ => {
@@ -278,16 +250,11 @@ mod tests {
         IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap())
     }
 
-    fn boxed(condition: StoredConditionTerm) -> StoredConditionTerm {
-        comparison::native_comparison_of_integer_observation(condition.producer_view(), true)
-            .map(|v| v.0)
-            .unwrap_or(condition)
-    }
-
     #[test]
-    fn shared_projection_matches_native_width_polarity_and_ring_operations() {
-        let _session = VerificationSession::enter();
+    fn projection_preserves_width_orientation_and_polarity() {
+        use crate::kernel::test_terms as terms;
         use MachineIntegerType as T;
+        let _session = VerificationSession::enter();
         for ty in [
             T::Int8,
             T::UInt8,
@@ -298,46 +265,101 @@ mod tests {
             T::Int64,
             T::UInt64,
         ] {
-            let a = shared(ty, 2);
-            for op in Operation::ALL {
-                for right in [
-                    IntegerTerm::constant_i64(-3),
-                    shared(ty, 1),
-                    a.clone(),
-                    IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                        ty,
-                        OldMachineTerm::If {
-                            condition: crate::kernel::StoredConditionTerm::variable(Variable(
-                                1007101,
-                            )),
-                            then_term: OldMachineTerm::var(Variable(1007102)).into(),
-                            else_term: OldMachineTerm::var(Variable(1007103)).into(),
-                        },
-                    )),
+            let format = if ty == T::UInt32 { T::Int32 } else { ty };
+            let var = |id| terms::machine_variable(ty, Variable(id));
+            let half = terms::machine_binary(ty, MachineBinaryOp::Add, var(1007100), var(1007100));
+            let a = terms::machine_binary(ty, MachineBinaryOp::Add, half.clone(), half.clone());
+            let observe = |root| {
+                IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap())
+            };
+            let literal = |bits| KernelTerm::machine_word(ty, bits);
+            let binary = |op, left: KernelTerm, right: KernelTerm| {
+                let child = |term: KernelTerm| {
+                    if ty == T::UInt32
+                        && let Some(bits) = MachineOperandView::Shared(&term).written_word32()
+                    {
+                        return terms::int32_literal(bits);
+                    }
+                    term.with_machine_observation_type(format)
+                };
+                terms::machine_binary(format, op, child(left), child(right))
+                    .with_machine_observation_type(ty)
+            };
+            for (operation, op) in [
+                (Operation::Add, MachineBinaryOp::Add),
+                (Operation::Subtract, MachineBinaryOp::Subtract),
+                (Operation::Multiply, MachineBinaryOp::Multiply),
+            ] {
+                for (right, operand) in [
+                    (IntegerTerm::constant_i64(-3), literal(ty.mask() - 2)),
+                    (observe(half.clone()), half.clone()),
+                    (observe(a.clone()), a.clone()),
+                    {
+                        let b = terms::machine_if(
+                            &StoredConditionTerm::variable(Variable(1007101)),
+                            var(1007102),
+                            var(1007103),
+                        );
+                        (observe(b.clone()), b)
+                    },
                 ] {
-                    let expression = op.exact(a.clone(), right);
-                    for expression in [expression.clone(), IntegerTerm::Negate(expression.into())] {
+                    let negative_constant = matches!(right, IntegerTerm::Constant(_));
+                    let expr = operation.exact(observe(a.clone()), right);
+                    let cancels = op == MachineBinaryOp::Subtract
+                        && a == operand
+                        && matches!(format, T::Int32 | T::Int64);
+                    // Only the signed word32 sum has the operator spelling needed
+                    // for (half + half) - half to cancel.
+                    let sum =
+                        if ty == T::Int32 && op == MachineBinaryOp::Subtract && operand == half {
+                            half.clone()
+                        } else {
+                            binary(op, a.clone(), operand.clone())
+                        };
+                    for negated in [false, true] {
+                        let expression = if negated {
+                            IntegerTerm::Negate(expr.clone().into())
+                        } else {
+                            expr.clone()
+                        };
+                        let result = if negated {
+                            binary(MachineBinaryOp::Subtract, literal(0), sum.clone())
+                        } else {
+                            sum.clone()
+                        };
                         for reversed in [false, true] {
-                            let (left, right) = if reversed {
-                                (IntegerTerm::constant_i64(-1), expression.clone())
-                            } else {
-                                (expression.clone(), IntegerTerm::constant_i64(-1))
-                            };
-                            for truth in [false, true] {
-                                let operator = if truth {
-                                    IntegerComparisonOperator::Equal
+                            for n in [-1, 1] {
+                                let other = IntegerTerm::constant_i64(n);
+                                let bits = literal(if n < 0 { ty.mask() } else { 1 });
+                                let (left, right, roots) = if reversed {
+                                    (other, expression.clone(), [&bits, &result])
                                 } else {
-                                    IntegerComparisonOperator::NotEqual
+                                    (expression.clone(), other, [&result, &bits])
                                 };
-                                let condition =
-                                    operator.written(left.clone().into(), right.clone().into());
-                                let before = KernelTermExport::machine_export_count();
-                                let actual =
-                                    wrapped_equality_at(ty, condition.producer_view(), truth);
-                                assert_eq!(KernelTermExport::machine_export_count(), before);
-                                let expected =
-                                    native_reference(ty, operator, [&left, &right], truth);
-                                assert_eq!(actual.map(boxed), expected, "{ty:?} {op:?}");
+                                let refused =
+                                    cancels || (ty.is_signed() && (negative_constant || n < 0));
+                                let expected = (!refused).then(|| {
+                                    comparison::condition_for_operand_views(
+                                        ty,
+                                        CompareRelation::Equal,
+                                        roots.map(MachineOperandView::Shared),
+                                    )
+                                });
+                                for (operator, truth) in [
+                                    (IntegerComparisonOperator::Equal, true),
+                                    (IntegerComparisonOperator::NotEqual, false),
+                                ] {
+                                    let condition =
+                                        operator.written(left.clone().into(), right.clone().into());
+                                    let before = KernelTermExport::machine_export_count();
+                                    let actual =
+                                        wrapped_equality_at(ty, condition.producer_view(), truth);
+                                    assert_eq!(KernelTermExport::machine_export_count(), before);
+                                    assert_eq!(
+                                        actual, expected,
+                                        "{ty:?} {op:?} {negated} {reversed} {n} {operand:?}"
+                                    );
+                                }
                             }
                         }
                     }
@@ -345,7 +367,6 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn projection_preserves_refusals_and_outer_node_budget() {
         let _session = VerificationSession::enter();
@@ -382,75 +403,5 @@ mod tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/machine_integer/modular.rs");
-    }
-    fn native_reference(
-        modulus: MachineIntegerType,
-        operator: IntegerComparisonOperator,
-        [left, right]: [&IntegerTerm; 2],
-        value: bool,
-    ) -> Option<StoredConditionTerm> {
-        if !matches!(
-            (operator, value),
-            (IntegerComparisonOperator::Equal, true) | (IntegerComparisonOperator::NotEqual, false)
-        ) {
-            return None;
-        }
-        // The operations reduce modulo their format's width; a 128-bit format
-        // has none.
-        let width = modulus.format().bits();
-        if representation::word_bits(modulus) != Some(width) {
-            return None;
-        }
-        let reduce = |constant: &BigInt| -> Option<OldMachineTerm> {
-            let modulo = BigInt::from(1) << width;
-            let residue = ((constant % &modulo) + &modulo) % &modulo;
-            range::constant_word(modulus, &residue)
-        };
-        let word = |term: &IntegerTerm, nodes: &mut usize, observed: &mut bool| {
-            fn walk(
-                term: &IntegerTerm,
-                modulus: MachineIntegerType,
-                width: u32,
-                reduce: &dyn Fn(&BigInt) -> Option<OldMachineTerm>,
-                nodes: &mut usize,
-                observed: &mut bool,
-            ) -> Option<OldMachineTerm> {
-                *nodes += 1;
-                if *nodes > 64 {
-                    return None;
-                }
-                let mut walk =
-                    |term: &IntegerTerm| walk(term, modulus, width, reduce, nodes, observed);
-                Some(match term {
-                    IntegerTerm::Machine(machine) if machine.ty().format().bits() == width => {
-                        *observed = true;
-                        machine.value().clone()
-                    }
-                    IntegerTerm::Constant(constant) => reduce(constant)?,
-                    IntegerTerm::Negate(inner) => {
-                        let inner = walk(inner)?;
-                        representation::folded_operation_word(
-                            modulus,
-                            Operation::Subtract,
-                            reduce(&BigInt::from(0))?,
-                            inner,
-                        )?
-                    }
-                    _ => {
-                        let (operation, left, right) = Operation::of_exact(term)?;
-                        let left = walk(left)?;
-                        let right = walk(right)?;
-                        representation::folded_operation_word(modulus, operation, left, right)?
-                    }
-                })
-            }
-            walk(term, modulus, width, &reduce, nodes, observed)
-        };
-        let (mut nodes, mut observed) = (0, false);
-        let left = word(left, &mut nodes, &mut observed)?;
-        let right = word(right, &mut nodes, &mut observed)?;
-        let (wrapped, _) =
-            representation::comparison(modulus, super::super::Relation::Equal, left, right)?;
-        (observed && wrapped.producer_view().constant().is_none()).then_some(wrapped)
     }
 }

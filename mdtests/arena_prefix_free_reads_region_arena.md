@@ -86,34 +86,34 @@ void arena_release(struct region* region) {
         deduce();
     }
     have at(statement(0).exit, defined(region->arena)) by {
-        preserve(memory(region->arena), statement(0));
+        close();
     }
     have region->arena == at(statement(0).entry, region->arena) by {
-        preserve(memory(region->arena), statement(0));
+        close();
     }
     have separate(memory((&arena)[0..1]), memory(region->arena->data));
     have separate(statement(0).footprint, memory(region->arena->data)) by {
         deduce(separate(memory((&arena)[0..1]), memory(region->arena->data)));
     }
     have region->arena->data == at(statement(0).entry, region->arena->data) by {
-        preserve(memory(region->arena->data), statement(0));
+        close();
     }
     step();
     have separate(statement(1).footprint, memory(region->arena)) by {
         deduce();
     }
     have at(statement(1).exit, defined(region->arena)) by {
-        preserve(memory(region->arena), statement(1));
+        close();
     }
     have region->arena == at(statement(1).entry, region->arena) by {
-        preserve(memory(region->arena), statement(1));
+        close();
     }
     have separate(memory((&arena)[0..1]), memory(region->arena->data));
     have separate(statement(1).footprint, memory(region->arena->data)) by {
         deduce(separate(memory((&arena)[0..1]), memory(region->arena->data)));
     }
     have region->arena->data == at(statement(1).entry, region->arena->data) by {
-        preserve(memory(region->arena->data), statement(1));
+        close();
     }
     have region->arena == at(statement(0).entry, region->arena) by {
         rewrite(region->arena, at(statement(1).entry, region->arena));
@@ -131,10 +131,10 @@ void arena_release(struct region* region) {
         deduce(separate(memory(arena->live_regions), memory(region->arena)));
     }
     have at(statement(2).exit, defined(region->arena)) by {
-        preserve(memory(region->arena), statement(2));
+        close();
     }
     have region->arena == at(statement(2).entry, region->arena) by {
-        preserve(memory(region->arena), statement(2));
+        close();
     }
     have separate(statement(2).footprint, memory(at(statement(2).entry, &region->arena->data)[0])) by {
         deduce(
@@ -142,7 +142,7 @@ void arena_release(struct region* region) {
         );
     }
     have load<int32*>(at(statement(2).entry, &region->arena->data)) == at(statement(2).entry, region->arena->data) by {
-        preserve(memory(at(statement(2).entry, &region->arena->data)[0]), statement(2));
+        close();
     }
     have region->arena->data == load<int32*>(at(statement(2).entry, &region->arena->data)) by {
         rewrite(region->arena, at(statement(2).entry, region->arena));
@@ -159,11 +159,11 @@ void arena_release(struct region* region) {
     have defined(region->arena) by { deduce(at(statement(2).exit, defined(region->arena))); }
     have at(statement(0).entry, separate(statement(0).footprint, memory(region->start))) by close();
     have at(statement(0).exit, region->start) == at(statement(0).entry, region->start) by {
-        preserve(at(statement(0).entry, memory(region->start)), statement(0));
+        close();
     }
     have at(statement(1).entry, separate(statement(1).footprint, memory(region->start))) by close();
     have at(statement(1).exit, region->start) == at(statement(1).entry, region->start) by {
-        preserve(at(statement(1).entry, memory(region->start)), statement(1));
+        close();
     }
     have contains(memory(*region), memory(region->start)) by close();
     have separate(memory(arena->live_regions), memory(region->start)) by {
@@ -174,15 +174,15 @@ void arena_release(struct region* region) {
         deduce(separate(memory(arena->live_regions), memory(region->start)));
     }
     have at(statement(2).exit, region->start) == at(statement(2).entry, region->start) by {
-        preserve(at(statement(2).entry, memory(region->start)), statement(2));
+        close();
     }
     have at(statement(0).entry, separate(statement(0).footprint, memory(region->end))) by close();
     have at(statement(0).exit, region->end) == at(statement(0).entry, region->end) by {
-        preserve(at(statement(0).entry, memory(region->end)), statement(0));
+        close();
     }
     have at(statement(1).entry, separate(statement(1).footprint, memory(region->end))) by close();
     have at(statement(1).exit, region->end) == at(statement(1).entry, region->end) by {
-        preserve(at(statement(1).entry, memory(region->end)), statement(1));
+        close();
     }
     have contains(memory(*region), memory(region->end)) by close();
     have separate(memory(arena->live_regions), memory(region->end)) by {
@@ -193,7 +193,7 @@ void arena_release(struct region* region) {
         deduce(separate(memory(arena->live_regions), memory(region->end)));
     }
     have at(statement(2).exit, region->end) == at(statement(2).entry, region->end) by {
-        preserve(at(statement(2).entry, memory(region->end)), statement(2));
+        close();
     }
     step_until(function.exit);
     have region->start == s by {

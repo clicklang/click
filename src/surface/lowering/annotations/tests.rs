@@ -4,7 +4,6 @@ use super::*;
 fn pure_call_literal_array_cast_keeps_exact_arguments() {
     use crate::kernel::effective_type::{CAccessClass, CScalarClass};
     use crate::kernel::{KernelTermNode, SpecPureFunctionArgument, StringLiteralId};
-    use ProgramType::{Int8, UInt8, UInt64};
 
     let _session = crate::kernel::VerificationSession::enter();
     let literal = |ordinal| {
@@ -26,13 +25,15 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
     let later = ExecutionState::new().begin_function_entry_memory();
     let observe = |state: &ExecutionState, pointer, element_type| {
         let call = SpecExpression::PureFunctionApplication {
-            name: "width".into(),
-            arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                point: Some(SpecPoint::Current),
-                pointer,
-                element_type,
-            }],
-            result_type: UInt64,
+            call: crate::kernel::SpecPureCall::fixture(
+                "width".into(),
+                crate::kernel::KernelType::Program(ProgramType::UInt64),
+                vec![SpecPureFunctionArgument::ArrayRef {
+                    point: Some(SpecPoint::Current),
+                    pointer,
+                    element_type,
+                }],
+            ),
             pointer_result: None,
             result_object_class: None,
         };
@@ -47,12 +48,16 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
     };
     let original = literal(0);
     let pointer = view(original.clone(), ProgramType::UInt8.ptr());
-    let first = observe(&state, pointer.clone(), UInt8);
-    assert_eq!(first, observe(&state, pointer.clone(), UInt8));
-    assert_ne!(first, observe(&later, pointer, UInt8));
+    let first = observe(&state, pointer.clone(), ProgramType::UInt8);
+    assert_eq!(first, observe(&state, pointer.clone(), ProgramType::UInt8));
+    assert_ne!(first, observe(&later, pointer, ProgramType::UInt8));
     assert_ne!(
         first,
-        observe(&state, view(literal(1), ProgramType::UInt8.ptr()), UInt8)
+        observe(
+            &state,
+            view(literal(1), ProgramType::UInt8.ptr()),
+            ProgramType::UInt8
+        )
     );
 
     let class = CAccessClass::Scalar(CScalarClass::Char);
@@ -67,14 +72,18 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
     assert_eq!(qualified_pointer.provenance(), original.provenance());
     assert_ne!(
         first,
-        observe(&state, SpecExpression::Value(qualified_view), UInt8)
+        observe(
+            &state,
+            SpecExpression::Value(qualified_view),
+            ProgramType::UInt8
+        )
     );
     assert_ne!(
         first,
         observe(
             &state,
             view(original.clone(), ProgramType::Int8.ptr()),
-            Int8
+            ProgramType::Int8
         )
     );
 
@@ -815,5 +824,85 @@ fn an_exact_read_marks_only_its_outermost_read() {
     assert!(
         refused.contains("`exact` takes a memory read, such as `p[i]` or `h->next`"),
         "{refused}"
+    );
+}
+
+#[test]
+fn a_value_call_shares_its_concrete_declaration_and_selects_each_generic_instance() {
+    use crate::kernel::KernelType;
+    let file = parser::parse_file_items(
+        "function identity(x: int32) -> int32 { x } function id<T>(x: T) -> T { x }",
+    )
+    .unwrap();
+    let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
+    let predicates = PredicateEnvironment::new(&[]);
+    let function = syntax::parse_function("int32 f(int32 x, uint64 y) { return x; }").unwrap();
+    let elaborator =
+        Elaborator::of_function(&function, SpecDefinitions::new(&predicates, &functions));
+    let context = SpecElaborationContext::default();
+    let typing =
+        function
+            .parameters()
+            .iter()
+            .fold(TypingEnvironment::of(&context), |scope, parameter| {
+                scope.with_declared(
+                    parameter.name(),
+                    ClickType::Program(parameter.interface_type()),
+                )
+            });
+    let select = |name: &str, argument: &str| {
+        let call = SyntaxTerm::Call {
+            name: name.into(),
+            arguments: vec![SyntaxTerm::Binding(argument.into())],
+        };
+        let selected = elaborator.native_surface_term(call, &typing);
+        let SurfaceTerm::NativeApply { definition, .. } = selected else {
+            panic!("expected a native application of {name}({argument}), got {selected:?}")
+        };
+        definition
+    };
+    let concrete = select("identity", "x");
+    assert!(Arc::ptr_eq(&concrete, &select("identity", "x")));
+    let signed = select("id", "x");
+    let unsigned = select("id", "y");
+    for (declaration, ty) in [
+        (concrete, ProgramType::Int32),
+        (signed, ProgramType::Int32),
+        (unsigned, ProgramType::UInt64),
+    ] {
+        let signature = declaration.signature.as_ref().unwrap();
+        assert_eq!(signature.parameters(), &[KernelType::Program(ty)]);
+        assert_eq!(signature.result(), &KernelType::Program(ty));
+    }
+}
+
+#[test]
+fn a_theorem_callback_has_a_signature_local_to_its_scope() {
+    let globals = ClickFunctionEnvironment::new(&[]);
+    let select = |ty: &str| {
+        let source = format!(
+            "theorem check(f: fn({ty}) -> {ty}, x: {ty}) {{ ensures f(x) == f(x) by close(); }}"
+        );
+        let file = parser::parse_file_items(&source).unwrap();
+        let mut local = globals.clone();
+        lambdas::abstract_theorem_callbacks(&file.theorem_definitions()[0], &mut local).unwrap();
+        let (name, entry) = local.theorem_callbacks.first_key_value().unwrap();
+        assert!(globals.entry(name).is_none());
+        let FunctionEntry::Value(callback) = entry else {
+            panic!("expected a concrete theorem callback")
+        };
+        callback.signature.clone().unwrap()
+    };
+    let a = select("int32");
+    let b = select("uint64");
+    assert_eq!(a.name(), b.name());
+    assert_ne!(a, b);
+    assert_eq!(
+        a.result(),
+        &crate::kernel::KernelType::Program(ProgramType::Int32)
+    );
+    assert_eq!(
+        b.result(),
+        &crate::kernel::KernelType::Program(ProgramType::UInt64)
     );
 }

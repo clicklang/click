@@ -1,11 +1,7 @@
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
 
 pub(super) fn tree_type() -> AlgebraicType {
-    let key = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Tree".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),
@@ -17,13 +13,7 @@ pub(super) fn tree_type() -> AlgebraicType {
         },
     ]
     .into();
-    AlgebraicType {
-        rigid: false,
-        name: "Tree".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-    }
+    AlgebraicType::test_definition(key, variants)
 }
 #[test]
 fn algebraic_equality_preserves_read_points_and_pointer_occurrences() {
@@ -36,12 +26,8 @@ fn algebraic_equality_preserves_read_points_and_pointer_occurrences() {
         KernelTerm::algebraic_read(ty.clone(), point.clone(), address.shared().clone())
     };
     let left = read(&a);
-    let pair = KernelConstructor {
-        algebraic_type: ty.clone(),
-        variant: "Pair".into(),
-        fields: vec![left.clone(), read(&b)],
-    }
-    .into_term();
+    let pair = KernelConstructor::fixture(ty.clone(), "Pair".into(), vec![left.clone(), read(&b)])
+        .into_term();
     let equality = KernelTerm::algebraic_equal_raw([pair, left]);
     let fact = Proposition::condition_is(StoredConditionTerm::from_root(equality).unwrap(), true);
     assert_eq!(
@@ -51,10 +37,13 @@ fn algebraic_equality_preserves_read_points_and_pointer_occurrences() {
     let mut collector = IntegerSubstitutionVariableCollector::checked();
     collector.collect_read_terms();
     collector.collect(&fact);
-    let reads = collector.take_read_terms().collect::<Vec<_>>();
+    let reads = collector
+        .take_read_inputs()
+        .map(|(read, kind)| read.written_read(kind))
+        .collect::<Vec<_>>();
     assert_eq!(reads.len(), 2);
     for address in [&a, &b] {
-        assert!(reads.contains(&AlgebraicTermNode::memory_load_carrier(
+        assert!(reads.contains(&AlgebraicTermNode::written_memory_read(
             &point, address, &ty
         )));
     }
@@ -125,7 +114,9 @@ fn algebraic_match_normalization_substitutes_simultaneously_and_reduces_nested_m
 fn algebraic_match_normalization_avoids_capturing_a_field_under_a_nested_binder() {
     let inner = select(var(8), 3, 4, pair(var(1), var(3)));
     let input = select(pair(var(3), empty()), 1, 2, inner);
-    let reduced = TermRewrite::normalize_algebraic(&input).unwrap();
+    let reduced = TermRewrite::normalize_algebraic(&input.into())
+        .unwrap()
+        .into_native_compat();
     let AlgebraicTermNode::Match { arms, .. } = reduced.node else {
         panic!("symbolic match must remain")
     };
@@ -171,7 +162,7 @@ fn algebraic_match_normalization_refuses_malformed_matches() {
             _ => unreachable!(),
         }
         assert!(
-            TermRewrite::normalize_algebraic(&malformed).is_none(),
+            TermRewrite::normalize_algebraic(&malformed.clone().into()).is_none(),
             "mutation {mutation}"
         );
         assert!(!normalizes(malformed, empty()), "mutation {mutation}");
@@ -206,22 +197,13 @@ fn algebraic_match_normalization_work_scales_with_the_selected_expression() {
 
 #[test]
 fn algebraic_match_normalization_substitutes_integer_fields() {
-    let key = AlgebraicValueType::Algebraic {
-        name: "Box".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Box".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
         name: "Box".into(),
         fields: vec![AlgebraicValueType::Integer],
     }]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Box".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-    };
+    let ty = AlgebraicType::test_definition(key, variants);
     let boxed = |field| AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Constructor {
@@ -251,14 +233,9 @@ fn algebraic_match_normalization_substitutes_integer_fields() {
 
 #[test]
 fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
-    let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            &OldMachineTerm::var(Variable(7)),
-            &OldMachineTerm::constant(0),
-        ],
-    );
+    use crate::kernel::test_terms as roots;
+    let condition =
+        roots::conditions::int32_equal(roots::int32_variable(7), roots::int32_literal(0));
     // The smart constructor never builds a decided or branch-equal conditional.
     assert_eq!(
         AlgebraicTerm::if_then_else_stored(
@@ -276,12 +253,12 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
     assert!(matches!(conditional.node, AlgebraicTermNode::If { .. }));
     // Substituting the compared variable decides the condition, and the
     // rewrite leaves the selected branch.
-    let variable = OldMachineTerm::var(Variable(7));
-    let (zero_value, one_value) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
-    let mut zero = TermRewrite::for_bits(&variable, &zero_value);
-    assert_eq!(zero.algebraic(&conditional), empty());
-    let mut one = TermRewrite::for_bits(&variable, &one_value);
-    assert_eq!(one.algebraic(&conditional), pair(var(1), var(2)));
+    let variable = crate::kernel::test_terms::int32_variable(7);
+    for (bits, expected) in [(0, empty()), (1, pair(var(1), var(2)))] {
+        let replacement = crate::kernel::test_terms::int32_literal(bits);
+        let mut rewrite = TermRewrite::for_bits(&variable, &replacement);
+        assert_eq!(rewrite.algebraic(&conditional), expected);
+    }
     assert!(!normalizes(conditional.clone(), empty()));
     assert!(normalizes(conditional.clone(), conditional));
 }
@@ -293,18 +270,22 @@ fn retained_algebraic_match_transport_preserves_capture_and_arm_order() {
     let c = BTreeMap::new();
     let integer = BTreeMap::new();
     let algebraic = BTreeMap::from([(Variable(1), var(2))]);
-    let mut old = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
-    let expected = old.algebraic(&native);
-    assert_eq!(old.refusal(), None);
-    let mut new = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
-    let actual = new.retained_match(&common).unwrap();
-    assert_eq!(
-        KernelTermExport::default()
-            .algebraic(&actual.into_term())
-            .unwrap(),
-        expected
+    // The replacement leaves 2 free, so the Pair binder moves past
+    // the highest reserved variable (10). Its bound occurrence moves too.
+    let expected = select(var(10), 11, 3, pair(var(2), var(11)));
+    let mut written = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
+    assert_eq!(written.algebraic(&native), expected);
+    assert_eq!(written.refusal(), None);
+
+    let mut import = KernelTermImport::default();
+    let mut rewrite = TermRewrite::for_typed_variable_roots(
+        &c,
+        &integer,
+        std::borrow::Cow::Owned(BTreeMap::from([(Variable(1), import.algebraic(&var(2)))])),
     );
-    assert!(new.scope.algebraic.is_empty());
+    let actual = rewrite.retained_match(&common).unwrap();
+    assert_eq!(actual.into_term(), import.algebraic(&expected));
+    assert!(rewrite.scope.algebraic.is_empty());
 }
 
 #[test]
@@ -319,26 +300,29 @@ fn common_match_constructor_reduction_preserves_typed_substitution_and_refusals(
         ),
         select(var(9), 1, 2, var(1)),
     ];
-    for native in cases {
-        let common =
-            KernelMatch::import_algebraic(&mut KernelTermImport::default(), &native).unwrap();
+    // Simultaneous substitution leaves the first field free. In the
+    // nested match the colliding binder 3 must be freshened past 8.
+    let results = [
+        Some(pair(var(2), empty())),
+        Some(select(var(8), 9, 4, pair(var(3), var(9)))),
+        None,
+    ];
+    for (native, expected) in cases.into_iter().zip(results) {
+        let mut import = KernelTermImport::default();
+        let common = KernelMatch::import_algebraic(&mut import, &native).unwrap();
         let AlgebraicTermNode::Match { scrutinee, arms } = &native.node else {
             unreachable!()
         };
-        let mut old = TermRewrite::empty();
-        let expected = old.rewrite_algebraic_match_iota(scrutinee, arms);
-        assert_eq!(old.refusal(), None);
+        let mut written = TermRewrite::empty();
+        assert_eq!(
+            written.rewrite_algebraic_match_iota(scrutinee, arms),
+            expected
+        );
+        assert_eq!(written.refusal(), None);
+
         let mut rewrite = TermRewrite::empty();
         let actual = rewrite.reduce_retained_match(&common).unwrap();
-        let actual = actual.map(|term| {
-            let PureFunctionArgument::Algebraic(value) =
-                KernelTermExport::default().argument(&term).unwrap()
-            else {
-                panic!("algebraic result")
-            };
-            value.into_old_form()
-        });
-        assert_eq!(actual, expected);
+        assert_eq!(actual, expected.as_ref().map(|term| import.algebraic(term)));
     }
     let mut invalid = select(pair(var(2), empty()), 1, 1, var(1));
     let common = KernelMatch::import_algebraic(&mut KernelTermImport::default(), &invalid).unwrap();

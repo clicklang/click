@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 #[test]
 fn common_call_numeric_consumers_keep_growing_arguments_shared() {
     let mut work = Vec::new();
@@ -15,7 +16,7 @@ fn common_call_numeric_consumers_keep_growing_arguments_shared() {
                     SharedMachineIntegerTerm::from_shared(format, value.clone()).unwrap();
                 let application = SharedPureApplication::intern_fixture(
                     "nested_call".into(),
-                    vec![PureFunctionArgument::SharedMachine(observed)],
+                    vec![PureFunctionArgument::from(observed)],
                 );
                 let call = KernelTermImport::default().machine_call(format, &application);
                 let widened = cast(&call.clone().into(), ProgramType::Int64).unwrap();
@@ -95,21 +96,22 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(995842));
-        let read = SharedMachineIntegerTerm::intern(
+        let read = roots::shared_machine(
             MachineIntegerType::UInt16,
-            OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+            roots::read_word(point.clone(), cell.clone(), LoadKind::UInt16),
         );
         let mut arguments = (1..arity)
             .map(|n| PureFunctionArgument::Integer(IntegerTerm::constant_i64(n).into()))
             .collect::<Vec<_>>();
-        arguments.push(PureFunctionArgument::SharedMachine(read));
+        arguments.push(PureFunctionArgument::from(read));
         let name = "cast_observed_call".to_string();
-        let original = OldMachineTerm::ClickFunctionApplication {
+        let original = crate::kernel::SharedPureApplication::intern_carried(
             name,
             arguments,
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let value = SharedMachineIntegerTerm::intern(source, original.clone());
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let root = crate::kernel::KernelTermImport::click_call_root(source, &original);
+        let value = SharedMachineIntegerTerm::from_shared(source, root.clone()).unwrap();
         let application = value.captured_machine_application().unwrap();
         let exports = KernelTermExport::machine_export_count();
         let (cast, measured) =
@@ -117,36 +119,53 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
         work.push(measured);
         assert!(!application.has_native_call_output());
         let (_, from, to, MachineOperandView::Shared(operand)) =
-            cast.operand_view().cast().unwrap()
-        else {
-            panic!("retained cast of an observed call");
-        };
+            cast.operand_view().cast().unwrap();
         assert_eq!((from, to), (source, destination));
-        let KernelTermNode::MachineObservationInput {
-            observation,
-            exact: true,
-            ..
-        } = operand.node()
-        else {
-            panic!("exact call observation");
+        // A Click call operand is its call root, read under its own spelling.
+        assert!(
+            matches!(operand.node(), KernelTermNode::Call { .. }),
+            "call observation root"
+        );
+        let KernelType::Program(operand_type) = operand.ty() else {
+            panic!("call observation type");
         };
+        let observation = SharedMachineIntegerTerm::from_shared(
+            MachineIntegerType::from_program_type(*operand_type).unwrap(),
+            operand.clone(),
+        )
+        .expect("call observation");
         let call = observation.captured_machine_application().unwrap();
         assert!(std::ptr::eq(call, application));
-        let PureFunctionArgument::SharedMachine(selected) = call.argument(call.arity() - 1) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(selected)) =
+            call.argument(call.arity() - 1)
+        else {
             panic!("selected read descriptor");
         };
         assert_eq!(selected.ty(), MachineIntegerType::UInt16);
         let (at, address, kind) = selected.operand_view().written_read_point().unwrap();
         assert!(at.written_read_key() == point.written_read_key());
         assert_eq!((address, kind), (cell, LoadKind::UInt16));
-        let numeric = cast
-            .operand_view_preserving_casts()
-            .observe(destination)
-            .unwrap();
+        let numeric = cast.operand_view().observe(destination).unwrap();
         assert_eq!(numeric.value_read(), &IntegerTerm::Machine(value.clone()));
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(cast.value(), &OldMachineTerm::int64_from_32(original));
+        let (spelling, from, to, inner) = cast.operand_view().cast().unwrap();
+        assert_eq!(
+            (spelling, from, to),
+            (
+                crate::kernel::MachineCastSpelling::Int64From32,
+                source,
+                destination
+            )
+        );
+        assert!(matches!(inner, MachineOperandView::Shared(word) if word == &root));
+        assert_eq!(call, &original);
+        assert_eq!(
+            operand.declared_result(),
+            &crate::kernel::DeclaredResultType::int32()
+        );
+        assert!(!application.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
     assert!(work.iter().all(|measured| *measured == work[0]), "{work:?}");
 }
