@@ -60,6 +60,7 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
             have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }
             apply(separation::viewable_offset_nonnull(input_buffer->content, 0u64, input_buffer->length, input_buffer->offset + 1u64));
             have program::input_pointer != 0 by { close(); }
+            have same_allocation(program::input_pointer, input_buffer->content) by { close(); }
             step_until(function.exit);
         }
         false => {
@@ -75,13 +76,13 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
         preserve(memory(input_buffer->content), statement(8));
     }
     step();
-    have separate(memory((item as (int32 *))[6..7]), memory(input_buffer->content)) by { close(); }
+    have separate(memory((&item->type)[0..1]), memory(input_buffer->content)) by { close(); }
     have separate(statement(9).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(9).entry, input_buffer->content) by {
         preserve(memory(input_buffer->content), statement(9));
     }
     step();
-    have separate(memory((item as (uint8 *))[32..40]), memory(input_buffer->content)) by { close(); }
+    have separate(memory(item->valuestring), memory(input_buffer->content)) by { close(); }
     have separate(statement(10).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(10).entry, input_buffer->content) by {
         preserve(memory(input_buffer->content), statement(10));
