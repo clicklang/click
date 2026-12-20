@@ -3953,16 +3953,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             scope.succeed();
             return Ok(Some(proof));
         }
+        // Pure and fixed-state goals (including loop entry) already name
+        // the state where the proof runs. Only a moving execution frontier
+        // needs to anchor the goal to a program point before publishing it.
         let goal_spelling = search_input.goal_spelling();
-        if matches!(search_input.context.as_ref(), ProofContext::Pure(_))
-            && let Some(surface) = goal_spelling.as_ref()
-            && let Ok(proof) = Self::publish_selected_fact(search_input, &(surface.clone()))
+        if matches!(
+            search_input.context.as_ref(),
+            ProofContext::Pure(_) | ProofContext::FixedState(_)
+        ) && let Some(surface) = goal_spelling.as_ref()
+            && let Ok(proof) = Self::publish_selected_fact(search_input, surface)
             && proof.focused_discharged()
         {
             scope.succeed();
             return Ok(Some(proof));
         }
-        let goal_spelling = search_input.goal_spelling();
         if let Some(execution) = search_input.execution()
             && let Some(anchor) = frontier_premise_anchor(execution)
             && let Some(surface_goal) = goal_spelling.as_ref()
