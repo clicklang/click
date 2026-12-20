@@ -79,10 +79,9 @@ pub(super) trait TypeScope {
     fn object_lives(&self, _object: &crate::kernel::BindingName) -> bool {
         true
     }
-    /// Whether `name` is an aggregate local, such as a struct, of the state
-    /// this scope reads: an object with no scalar value of its own.
-    fn is_aggregate_local(&self, _name: &str) -> bool {
-        false
+    /// Type of the place an aggregate local occupies at this point.
+    fn aggregate_local_type(&self, _name: &str) -> Option<ProgramType> {
+        None
     }
     /// This scope at the function's entry, as `old(..)` reads its operand.
     fn at_entry(&self, inputs: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String>;
@@ -151,10 +150,14 @@ pub(super) trait TypeScope {
 /// The lowering context answers from the values lowering bound each name to,
 /// with the lookups elaboration used before this boundary existed.
 impl TypeScope for SpecElaborationContext {
-    fn is_aggregate_local(&self, name: &str) -> bool {
-        self.reference_state
-            .as_ref()
-            .is_some_and(|state| state.locals().aggregate_layout(name).is_some())
+    fn aggregate_local_type(&self, name: &str) -> Option<ProgramType> {
+        Some(
+            self.reference_state
+                .as_ref()?
+                .locals()
+                .aggregate_layout(name)?
+                .program_type(),
+        )
     }
     fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
         match &self.reference_state {
@@ -609,11 +612,8 @@ impl<'a> TypingEnvironment<'a> {
         self.outer.at_point(selector, inputs)
     }
 
-    /// The call whose result `result` and region results name here.
-    /// Whether `name` is an aggregate local of the state this scope reads
-    /// (`TypeScope::is_aggregate_local`).
-    pub(super) fn is_aggregate_local(&self, name: &str) -> bool {
-        self.outer.is_aggregate_local(name)
+    pub(super) fn aggregate_local_type(&self, name: &str) -> Option<ProgramType> {
+        self.outer.aggregate_local_type(name)
     }
 
     /// Whether `object` lives where this scope reads (`TypeScope::object_lives`).

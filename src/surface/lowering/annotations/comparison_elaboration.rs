@@ -4088,7 +4088,8 @@ impl Elaborator<'_> {
                 // The declaration may now supply the type of a local
                 // object even when it is not a whole C value.
                 Some(ProgramType::Struct(_)) | None
-                    if typing.is_aggregate_local(&name) && !typing.binds_value(name.as_str()) =>
+                    if typing.aggregate_local_type(&name).is_some()
+                        && !typing.binds_value(name.as_str()) =>
                 {
                     SurfaceTerm::Refused {
                         message: format!("`{name}` is a struct; name a field as `{name}.field`"),

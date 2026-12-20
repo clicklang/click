@@ -431,11 +431,25 @@ impl Declarations<'_> {
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
                 ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
-                ProgramExpression::Variable(name) => self
-                    .c_variable_type(name)
-                    // A local the scope's state declares, such as one in
-                    // scope in its own initializer.
-                    .or_else(|| typing.point_local_type(name.named()?)),
+                ProgramExpression::Variable(name) => {
+                    // A record parameter has an address-backed private copy.
+                    // A proof can bind its value to that address. Taking the
+                    // address of the place still points to the declared record.
+                    let binding = self.source_binding(name.clone());
+                    binding
+                        .named()
+                        .and_then(|name| typing.aggregate_local_type(name))
+                        .filter(|ty| ty.record_name().is_some())
+                        .or_else(|| {
+                            self.local_type_state
+                                .or(self.entry_state)?
+                                .locals()
+                                .aggregate_layout(&binding)?
+                                .record_type()
+                        })
+                        .or_else(|| self.c_variable_type(name))
+                        .or_else(|| typing.point_local_type(name.named()?))
+                }
                 // `&p[i]` and `&*p` point at `p`'s element: `*&p[i]` reads
                 // what `p[i]` reads, not an `int32`.
                 ProgramExpression::Index(base, _) | ProgramExpression::Load(base) => {

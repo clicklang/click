@@ -2438,9 +2438,12 @@ impl LoweringContext<'_> {
     /// Publish the address after construction or copying has completed.
     /// The full expression still owns the storage and retires it separately.
     fn retain_materialized(&self, binding: &BindingName) -> (ProgramStatement, ProgramExpression) {
+        let address_type = binding
+            .program_type()
+            .expect("materialized temporaries have a declared address type");
         self.retain_value(
             crate::kernel::program_expression::variable(binding.clone()),
-            ProgramType::UInt8.ptr(),
+            address_type,
         )
     }
 
