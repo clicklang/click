@@ -1008,6 +1008,54 @@ choose the same type twice. Equality of applications of the same datatype
 is equivalent to equality of each corresponding type argument.
 A type equality in a premise never changes the static type of a binder.
 
+## Packages
+
+The built-in declaration `type any;` introduces packages. A package holds
+a first-order value and its Click type. Write
+`pack(x)` to construct one. For `x: int32` and `a = pack(x)`,
+`tag(a) == type(int32)` and `type_of(a) == type(any)`. Packing again
+preserves both layers, so `tag(pack(a)) == type(any)`. No program
+allocation occurs.
+
+`type_of(e)` uses the static type of `e`. The operand must type check
+without an expected type. It is never evaluated, so `type_of(p[0])`
+describes the element type without reading memory. The expression confers
+no access to `p[0]`.
+
+<!-- verified-example: mdtests/any_package_generic.md -->
+```click
+function recover<T: Packable>(a: any, fallback: T) -> T {
+    match a {
+        pack<T>(value) => value,
+        _ => fallback,
+    }
+}
+```
+
+Each pattern names a type already in scope. The first pattern matching
+the tag wins, including when two types coincide after generic substitution.
+End the match with `_ => ...` for all remaining tags. In the example,
+`fallback` determines `T` statically. The contents of `a` never participate
+in inference.
+
+The same patterns work in a proof. The matching arm binds `value: T` and
+establishes `a == pack(value)` and `tag(a) == type(T)`. The next arm
+knows that the previous tag failed. Expanded proofs may spell a single
+test as a match on `unpack<T>(a)`, whose result is `Option<T>`. Only
+`Option::Some(value)` binds a payload.
+
+Use the built-in bound `T: Packable` when forming or matching a package at
+an arbitrary type parameter. Machine numbers, mathematical integers,
+booleans, modeled data pointers, `type`, `any` and first-order
+specification data are eligible. A list stores its element type, so even packing
+`List<T>::Nil` requires the bound on `T`. A parameter unused by any
+stored field contributes only to identity. Quoting a type needs no bound.
+
+A package preserves the logical identity of a pointer, including its
+provenance. Reading through a recovered pointer needs the usual view at
+the state of the read. Resources, proof propositions and functions cannot
+be packed. Recovering a value provides no termination measure.
+
 ## Mathematical integers
 
 `Integer` is the specification type for signed mathematical integers of

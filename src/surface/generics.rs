@@ -43,6 +43,71 @@ fn bind_type_argument(
     Ok(())
 }
 
+/// Check a package at its formation site. Only type arguments reached
+/// through stored fields need the bound. The declaration compiler already
+/// solved recursive uses, so there is no walk through datatype definitions.
+pub(super) fn check_packable(
+    ty: &ClickType,
+    datatypes: &crate::kernel::DatatypeDeclarations,
+    allowed: &BTreeSet<String>,
+) -> Result<(), String> {
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match ty {
+            ClickType::Parameter(name)
+            | ClickType::Algebraic(AlgebraicTypeApplication {
+                rigid: true, name, ..
+            }) => {
+                if !allowed.contains(name) {
+                    return Err(format!(
+                        "packing an arbitrary `{name}` requires the bound `{name}: Packable`"
+                    ));
+                }
+            }
+            ClickType::Program(InterfaceType::Parameter(parameter)) => {
+                let ty =
+                    click_type_from_algebraic_value_type(&parameter.algebraic_type().value_type());
+                check_packable(&ty, datatypes, allowed)?;
+            }
+            ClickType::Algebraic(app) => {
+                for &i in datatypes.packable_parameters(&app.name, app.arguments.len())? {
+                    pending.push(&app.arguments[i]);
+                }
+            }
+            _ => check_packable_leaf(ty)?,
+        }
+    }
+    Ok(())
+}
+
+fn check_packable_leaf(ty: &ClickType) -> Result<(), String> {
+    match ty {
+        ClickType::Parameter(_) | ClickType::Algebraic(_) | ClickType::Integer => Ok(()),
+        ClickType::Program(program) if program.to_kernel_type().is_model_value() => Ok(()),
+        _ => Err(format!(
+            "type `{}` is not Packable",
+            validation::describe_click_type(ty)
+        )),
+    }
+}
+
+// Concrete callback and resource arguments can also enter at a proof
+// application, independently of checking a declaration's body.
+fn check_bound_instances(
+    bounds: &BTreeSet<String>,
+    substitution: &TypeSubstitution,
+) -> Result<(), String> {
+    for name in bounds {
+        check_packable_leaf(
+            substitution
+                .get(name)
+                .ok_or_else(|| format!("unresolved type parameter `{name}`"))?,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate_type_parameter_list(
     kind: &str,
     name: &str,
@@ -50,7 +115,7 @@ pub(super) fn validate_type_parameter_list(
 ) -> Result<(), ClickError> {
     let mut seen = BTreeSet::new();
     for parameter in parameters {
-        if parser::is_c_type_keyword(parameter) || parameter == "type" {
+        if parser::is_c_type_keyword(parameter) || matches!(parameter.as_str(), "type" | "any") {
             return Err(ClickError::new(format!(
                 "{kind} `{name}` type parameter `{parameter}` conflicts with a built-in type"
             )));
@@ -445,6 +510,7 @@ pub(super) fn instantiate_function(
     definition: &ClickFunctionDefinition,
     substitution: &TypeSubstitution,
 ) -> Result<ClickFunctionDefinition, String> {
+    check_bound_instances(&definition.packable_parameters, substitution)?;
     let return_type = instantiate_click_type(definition.return_type(), substitution)?;
     let return_object_class = return_type
         .pointer_object_class()
@@ -456,6 +522,7 @@ pub(super) fn instantiate_function(
             substitution,
         )?,
         type_parameters: Vec::new(),
+        packable_parameters: Default::default(),
         parameters: definition
             .parameters()
             .iter()
@@ -562,7 +629,8 @@ pub(super) fn syntactic_expression_type(
         return Some(cast_type);
     }
     match expression {
-        SyntaxTerm::TypeValue(_) => Some(ClickType::type_value()),
+        SyntaxTerm::Package { form, .. } => Some(ClickType::Algebraic(form.result())),
+        SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Some(ClickType::type_value()),
         SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
 
         SyntaxTerm::Lambda {
@@ -586,6 +654,9 @@ pub(super) fn syntactic_expression_type(
         }
 
         SyntaxTerm::Resource(_) => Some(ClickType::Resource),
+        // A resolved field already carries its instantiated type, even
+        // when it is the only argument that determines T in a reveal.
+        SyntaxTerm::ResourceField(access) => access.click_type.clone(),
         SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {
             default_numeral_click_type(expression)
         }
@@ -631,6 +702,7 @@ pub(super) fn instantiate_predicate(
     definition: &PredicateDefinition,
     substitution: &TypeSubstitution,
 ) -> Result<PredicateDefinition, String> {
+    check_bound_instances(&definition.packable_parameters, substitution)?;
     Ok(PredicateDefinition {
         name: instance_name(
             definition.name(),
@@ -638,6 +710,7 @@ pub(super) fn instantiate_predicate(
             substitution,
         )?,
         type_parameters: Vec::new(),
+        packable_parameters: Default::default(),
         parameters: definition
             .parameters()
             .iter()
@@ -693,6 +766,7 @@ pub(super) fn instantiate_theorem_statement(
             body: parser::DeclarationBody::default(),
             name: definition.name.clone(),
             type_parameters: Vec::new(),
+            packable_parameters: Default::default(),
             parameters: definition.parameters.clone(),
             executes: definition.executes.clone(),
             requires: definition.requires.clone(),
@@ -722,6 +796,7 @@ fn instantiate_theorem_with_proof(
     substitution: &TypeSubstitution,
     include_proof: bool,
 ) -> Result<TheoremDefinition, String> {
+    check_bound_instances(&definition.packable_parameters, substitution)?;
     let parameters = definition
         .parameters()
         .iter()
@@ -791,6 +866,7 @@ fn instantiate_theorem_body(
         executes: definition.executes.clone(),
         name,
         type_parameters: Vec::new(),
+        packable_parameters: Default::default(),
         parameters,
         requires: definition
             .requires()
@@ -1212,6 +1288,19 @@ fn instantiate_expression(
             SyntaxTerm::SequenceConcat(Box::new(recurse(left)?), Box::new(recurse(right)?))
         }
         SyntaxTerm::Old(inner) => SyntaxTerm::Old(Box::new(recurse(inner)?)),
+        SyntaxTerm::Package { form, operand } => {
+            let form = match form {
+                crate::surface::PackageForm::Project(target) => {
+                    crate::surface::PackageForm::Project(Box::new(instantiate_click_type(
+                        target,
+                        substitution,
+                    )?))
+                }
+                _ => form.clone(),
+            };
+            form.apply(recurse(operand)?)
+        }
+        SyntaxTerm::TypeOf(inner) => SyntaxTerm::TypeOf(Box::new(recurse(inner)?)),
         SyntaxTerm::Exact(inner) => SyntaxTerm::Exact(Box::new(recurse(inner)?)),
         SyntaxTerm::At {
             selector,

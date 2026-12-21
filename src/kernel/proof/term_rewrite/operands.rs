@@ -289,6 +289,7 @@ impl TermRewrite<'_> {
             | Head::ObservedPointer
             | Head::Parameter
             | Head::Constructor(_)
+            | Head::Package(_)
             | Head::AlgebraicCall(_) => return Ok(None),
             Head::If | Head::Atom if matches!(term.ty(), KernelType::Algebraic(_)) => {
                 return Ok(None);

@@ -480,8 +480,9 @@ fn collect_spec_algebraic_carriers(
         SpecAlgebraicExpressionNode::ProgramValue(value) => {
             collect_spec_expression_carriers(value, variables, integer_seen)
         }
-        SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (SpecAlgebraicExpressionNode::Constructor { .. }
+        | SpecAlgebraicExpressionNode::Package { .. }) => {
+            for field in node.data_fields() {
                 if variables.exhausted() {
                     return;
                 }
@@ -1532,6 +1533,12 @@ impl<'a> TermRewrite<'a> {
     ) -> Result<SpecAlgebraicExpression, SpecRewriteError> {
         self.spec_visit()?;
         let node = match &expression.node {
+            SpecAlgebraicExpressionNode::Package { operation, operand } => {
+                SpecAlgebraicExpressionNode::Package {
+                    operation: operation.clone(),
+                    operand: Box::new(self.rewrite_spec_value(operand)?),
+                }
+            }
             SpecAlgebraicExpressionNode::TypeValue(key) => {
                 SpecAlgebraicExpressionNode::TypeValue(key.clone())
             }

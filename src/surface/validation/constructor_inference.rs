@@ -227,7 +227,8 @@ impl ConstructorTypes {
             return self.variables.borrow().get(&id).cloned().flatten();
         }
         match expression {
-            SyntaxTerm::TypeValue(_) => Some(ClickType::type_value()),
+            SyntaxTerm::Package { form, .. } => Some(ClickType::Algebraic(form.result())),
+            SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Some(ClickType::type_value()),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
             SyntaxTerm::AlgebraicConstructor { algebraic_type, .. }
             | SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => (!self

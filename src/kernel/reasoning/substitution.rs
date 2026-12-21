@@ -4500,8 +4500,8 @@ fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTree
             collect_memory_bitvector_variables(point.seen_memory().memory(), variables);
             collect_pointer_offset_bound_variables(&pointer.offset, variables);
         }
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
+            for field in node.data_fields() {
                 collect_algebraic_value_bound_variables(field, variables);
             }
         }
@@ -4607,7 +4607,7 @@ fn walk_algebraic_root<S: VariableSubstitution + ?Sized>(
             (KernelType::Algebraic(_), Head::Variable(_) | Head::Atom) => term.clone(),
             (
                 KernelType::Algebraic(_),
-                Head::If | Head::Constructor(_) | Head::AlgebraicCall(_),
+                Head::If | Head::Constructor(_) | Head::Package(_) | Head::AlgebraicCall(_),
             )
             | (_, Head::Parameter | Head::Array(_)) => return Ok(None),
             (KernelType::Bool, _) => {
@@ -4630,6 +4630,10 @@ fn walk_native_algebraic_term<S: VariableSubstitution + ?Sized>(
     AlgebraicTerm {
         algebraic_type: input.algebraic_type.clone(),
         node: match &input.node {
+            AlgebraicTermNode::Package { operation, operand } => AlgebraicTermNode::Package {
+                operation: operation.clone(),
+                operand: Box::new(walk_algebraic_value(operand.as_ref(), s)),
+            },
             AlgebraicTermNode::TypeValue(key) => AlgebraicTermNode::TypeValue(key.clone()),
             AlgebraicTermNode::Variable(variable) => AlgebraicTermNode::Variable(*variable),
             AlgebraicTermNode::MemoryLoad { point, pointer } => {
@@ -8002,6 +8006,15 @@ fn substitute_pointer_variable_in_spec_algebraic_expression(
     from: Variable,
     to: &Address,
 ) -> SpecAlgebraicExpression {
+    let substitute_field = |field: &SpecAlgebraicValue| match field {
+        SpecAlgebraicValue::Program(field) => SpecAlgebraicValue::Program(
+            substitute_pointer_variable_in_spec_expression(field, from, to),
+        ),
+        SpecAlgebraicValue::Integer(field) => SpecAlgebraicValue::Integer(field.clone()),
+        SpecAlgebraicValue::Algebraic(field) => SpecAlgebraicValue::Algebraic(
+            substitute_pointer_variable_in_spec_algebraic_expression(field, from, to),
+        ),
+    };
     let node = match &expression.node {
         SpecAlgebraicExpressionNode::TypeValue(key) => {
             SpecAlgebraicExpressionNode::TypeValue(key.clone())
@@ -8020,25 +8033,16 @@ fn substitute_pointer_variable_in_spec_algebraic_expression(
                 substitute_pointer_variable_in_spec_expression(value, from, to),
             ))
         }
+        SpecAlgebraicExpressionNode::Package { operation, operand } => {
+            SpecAlgebraicExpressionNode::Package {
+                operation: operation.clone(),
+                operand: Box::new(substitute_field(operand)),
+            }
+        }
         SpecAlgebraicExpressionNode::Constructor { variant, fields } => {
             SpecAlgebraicExpressionNode::Constructor {
                 variant: variant.clone(),
-                fields: fields
-                    .iter()
-                    .map(|field| match field {
-                        SpecAlgebraicValue::Program(field) => SpecAlgebraicValue::Program(
-                            substitute_pointer_variable_in_spec_expression(field, from, to),
-                        ),
-                        SpecAlgebraicValue::Integer(field) => {
-                            SpecAlgebraicValue::Integer(field.clone())
-                        }
-                        SpecAlgebraicValue::Algebraic(field) => SpecAlgebraicValue::Algebraic(
-                            substitute_pointer_variable_in_spec_algebraic_expression(
-                                field, from, to,
-                            ),
-                        ),
-                    })
-                    .collect(),
+                fields: fields.iter().map(substitute_field).collect(),
             }
         }
         SpecAlgebraicExpressionNode::Match { scrutinee, arms } => {

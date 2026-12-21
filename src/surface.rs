@@ -312,6 +312,8 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "with",
     "or",
     "owns",
+    "pack",
+    "Packable",
     "predicate",
     "prop",
     "produces",
@@ -336,12 +338,15 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "step_until",
     "struct",
     "tactic",
+    "tag",
     "target",
     "theorem",
     "then",
     "type",
+    "type_of",
     "uint8",
     "unfold",
+    "unpack",
     "uninitialized",
     "using",
     "verifying",
@@ -445,6 +450,9 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "target",
     "theorem",
     "type-value",
+    "type-query",
+    "package",
+    "typed-match",
     "verifying",
     "viewable",
     "write",
@@ -469,7 +477,7 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type", "any"];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -1294,6 +1302,7 @@ pub struct AlgebraicMatchArm {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PredicateDefinition {
     name: String,
+    packable_parameters: BTreeSet<String>,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     body: SyntaxProposition,
@@ -1302,6 +1311,7 @@ pub struct PredicateDefinition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClickFunctionDefinition {
     name: String,
+    packable_parameters: BTreeSet<String>,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     return_type: ClickType,
@@ -1423,6 +1433,7 @@ pub struct TheoremDefinition {
     /// Where the parser read this theorem's clauses.
     body: parser::DeclarationBody,
     name: String,
+    packable_parameters: BTreeSet<String>,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
     executes: Option<TheoremExecution>,
@@ -1789,6 +1800,7 @@ impl std::fmt::Display for ContractApplication {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionType {
     value_parameter: bool,
+    packable_parameters: BTreeSet<String>,
     type_parameters: Vec<String>,
     parameters: Vec<ClickFunctionParameterType>,
     return_type: ClickType,
@@ -3012,6 +3024,7 @@ impl Clone for TheoremDefinition {
             generic_pointer_parameters: self.generic_pointer_parameters.clone(),
             body: self.body.clone(),
             name: self.name.clone(),
+            packable_parameters: self.packable_parameters.clone(),
             type_parameters: self.type_parameters.clone(),
             parameters: self.parameters.clone(),
             executes: self.executes.clone(),
@@ -3311,12 +3324,47 @@ impl SyntaxTerm {
     }
 }
 
+/// Package formation and the two total observations used by typed matches.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum PackageForm {
+    Pack,
+    Tag,
+    Project(Box<ClickType>),
+}
+
+impl PackageForm {
+    fn result(&self) -> AlgebraicTypeApplication {
+        match self {
+            Self::Pack => AlgebraicTypeApplication::concrete("any"),
+            Self::Tag => AlgebraicTypeApplication::concrete("type"),
+            Self::Project(target) => AlgebraicTypeApplication {
+                name: "Option".into(),
+                rigid: false,
+                arguments: vec![target.as_ref().clone()],
+            },
+        }
+    }
+
+    fn apply(self, operand: SyntaxTerm) -> SyntaxTerm {
+        SyntaxTerm::Package {
+            form: self,
+            operand: Box::new(operand),
+        }
+    }
+}
+
 /// Source expressions shared by declarations, proof claims and raised terms.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum SyntaxTerm {
     /// A quotation in type syntax. Substitute its type operands with the
     /// rest of the declaration, even though it contains no value variables.
     TypeValue(Box<ClickType>),
+    /// The operand is checked in its lexical scope and is never evaluated.
+    TypeOf(Box<SyntaxTerm>),
+    Package {
+        form: PackageForm,
+        operand: Box<SyntaxTerm>,
+    },
     Resource(Box<ResourceSubject>),
     /// An unsuffixed decimal retained until specification type checking. The
     /// same source spelling can denote a C literal or an exact Integer when
@@ -10079,6 +10127,9 @@ fn binding_pointer_type(
 /// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
+    /// Lexical type parameters in the proof currently checked at rigid types.
+    /// These bounds do not participate in type identity.
+    packable_parameters: &'a BTreeSet<String>,
     resources: Option<&'a ResourceEnvironment>,
     record_sizes: &'a BTreeMap<ProgramType, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
@@ -10090,8 +10141,24 @@ struct SpecDefinitions<'a> {
 
 /// The struct sizes of a context that declares no C structs.
 static NO_RECORD_SIZES: BTreeMap<ProgramType, u32> = BTreeMap::new();
+static NO_PACKABLE_PARAMETERS: BTreeSet<String> = BTreeSet::new();
 
 impl<'a> SpecDefinitions<'a> {
+    /// Check the domain before instantiating an explicit or inferred call.
+    fn check_packable_arguments(
+        self,
+        bounds: &BTreeSet<String>,
+        substitution: &generics::TypeSubstitution,
+    ) -> Result<(), String> {
+        for parameter in bounds {
+            let ty = substitution
+                .get(parameter)
+                .ok_or_else(|| format!("unresolved type parameter `{parameter}`"))?;
+            generics::check_packable(ty, self.functions.datatypes()?, self.packable_parameters)?;
+        }
+        Ok(())
+    }
+
     /// Definitions for a file whose C structs have `record_sizes`. Every
     /// construction names its layouts, so a pointer to a struct always steps
     /// by its struct's size; derive narrower definitions from these ones
@@ -10102,6 +10169,7 @@ impl<'a> SpecDefinitions<'a> {
         record_sizes: &'a BTreeMap<ProgramType, u32>,
     ) -> Self {
         Self {
+            packable_parameters: &NO_PACKABLE_PARAMETERS,
             predicates,
             functions,
             record_sizes,
@@ -10124,6 +10192,7 @@ impl<'a> SpecDefinitions<'a> {
     #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
+            packable_parameters: &NO_PACKABLE_PARAMETERS,
             predicates,
             functions,
             record_sizes: &NO_RECORD_SIZES,

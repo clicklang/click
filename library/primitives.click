@@ -1,4 +1,5 @@
 type type;
+type any;
 
 abstract resource mutex_guard(mutex: void*);
 abstract resource mutex_live(mutex: void*);

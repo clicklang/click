@@ -317,6 +317,9 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
             if let (Some(a), Some(b)) = (left.quoted_type(), right.quoted_type()) {
                 return a.quoted_equality(b) == Some(false);
             }
+            if let (Some(a), Some(b)) = (left.packed_type(), right.packed_type()) {
+                return a.quoted_equality(b) == Some(false);
+            }
             // Different arguments of an opaque call establish no
             // disequality. Only the constructor rule needs its fields.
             if left.algebraic_type() == right.algebraic_type()
@@ -488,6 +491,19 @@ fn algebraic_terms_definitely_distinct(left: &AlgebraicTerm, right: &AlgebraicTe
         return true;
     }
     match (&left.node, &right.node) {
+        (
+            AlgebraicTermNode::Package {
+                operation: crate::kernel::PackageOperation::Pack(a),
+                ..
+            },
+            AlgebraicTermNode::Package {
+                operation: crate::kernel::PackageOperation::Pack(b),
+                ..
+            },
+        ) => a
+            .package_target()
+            .zip(b.package_target())
+            .is_some_and(|(a, b)| a.quoted_equality(b) == Some(false)),
         (AlgebraicTermNode::TypeValue(a), AlgebraicTermNode::TypeValue(b)) => {
             a.quoted_equality(b) == Some(false)
         }

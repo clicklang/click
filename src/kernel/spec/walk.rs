@@ -236,6 +236,9 @@ impl<'a> SpecNode<'a> {
                 | SpecAlgebraicExpressionNode::Variable(_)
                 | SpecAlgebraicExpressionNode::Binding(_)
                 | SpecAlgebraicExpressionNode::ResourceField(_) => {}
+                SpecAlgebraicExpressionNode::Package { operand, .. } => {
+                    visit(N::AlgebraicValue(operand))
+                }
                 SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
                     fields
                         .iter()

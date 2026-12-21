@@ -47,8 +47,9 @@ fn old_collect_spec_algebraiprogram_expression_program_variables(
         SpecAlgebraicExpressionNode::ProgramValue(value) => {
             old_collect_speprogram_expression_program_variables(value, reads)
         }
-        SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (SpecAlgebraicExpressionNode::Constructor { .. }
+        | SpecAlgebraicExpressionNode::Package { .. }) => {
+            for field in node.data_fields() {
                 match field {
                     SpecAlgebraicValue::Program(value) => {
                         old_collect_speprogram_expression_program_variables(value, reads)?

@@ -990,6 +990,7 @@ fn instantiate_generic_theorem_application_definition(
             .into());
         }
     }
+    spec_definitions.check_packable_arguments(&definition.packable_parameters, &substitution)?;
     let concrete = generics::instantiate_theorem_statement(definition, &substitution)?;
     if matches!(
         definition.name(),
@@ -1066,7 +1067,10 @@ fn theorem_application_argument_type(
         return Ok(Some(return_type));
     }
     match argument {
-        SyntaxTerm::TypeValue(_) => return Ok(Some(ClickType::type_value())),
+        SyntaxTerm::Package { form, .. } => return Ok(Some(ClickType::Algebraic(form.result()))),
+        SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => {
+            return Ok(Some(ClickType::type_value()));
+        }
         SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
         | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
             return Ok(Some(ClickType::Algebraic(algebraic_type.clone())));

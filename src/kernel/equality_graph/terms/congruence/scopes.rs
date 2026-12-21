@@ -69,6 +69,7 @@ pub(in crate::kernel::equality_graph::terms) enum Template {
     Call(Arc<str>, Option<MachineIntegerType>),
     Words(Arc<str>),
     Constructor(Arc<str>),
+    Package(crate::kernel::PackageOperation),
     If,
     Parameter,
     Array(Option<crate::kernel::program_point::ReadKey>),
@@ -106,6 +107,7 @@ impl Template {
     fn operation(term: &KernelTerm) -> Option<Self> {
         use ConditionKind as C;
         Some(match term.node().layer().head {
+            Head::Package(op) => Self::Package(op.clone()),
             Head::Constructor(c) => Self::Constructor(c.variant.as_str().into()),
             Head::AlgebraicCall(c) => Self::Call(Arc::from(&*c.name), None),
             Head::FloatCall(c) => Self::Call(Arc::from(&*c.name), None),

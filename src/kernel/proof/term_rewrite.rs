@@ -1897,6 +1897,7 @@ fn collect_typed_operand_carriers_seen(
                     return Ok(Step::Descend);
                 }
                 Head::Constructor(_)
+                | Head::Package(_)
                 | Head::AlgebraicCall(_)
                 | Head::Parameter
                 | Head::Array(_)
@@ -1948,8 +1949,8 @@ fn collect_algebraic_carriers_seen(
                 collect_pointer_carriers(pointer, variables);
             }
         }
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
+            for field in node.data_fields() {
                 collect_algebraic_value_carriers(field, variables, seen);
                 if variables.exhausted() {
                     return;
@@ -5137,6 +5138,10 @@ impl<'a> TermRewrite<'a> {
             return replacement.clone();
         }
         let node = match &term.node {
+            AlgebraicTermNode::Package { operation, operand } => AlgebraicTermNode::Package {
+                operation: operation.clone(),
+                operand: Box::new(self.field(operand.as_ref())),
+            },
             AlgebraicTermNode::TypeValue(key) => AlgebraicTermNode::TypeValue(key.clone()),
             AlgebraicTermNode::Variable(v) => AlgebraicTermNode::Variable(*v),
             AlgebraicTermNode::MemoryLoad { point, pointer } if point.is_entry_read() => {

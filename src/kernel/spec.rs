@@ -702,7 +702,8 @@ pub fn algebraic_argument_evaluation_guards(
                 SpecAlgebraicExpressionNode::Variable(_)
                 | SpecAlgebraicExpressionNode::Binding(_)
                 | SpecAlgebraicExpressionNode::ResourceField(_) => return Visit::Skip,
-                SpecAlgebraicExpressionNode::Constructor { .. } => return Visit::Descend,
+                SpecAlgebraicExpressionNode::Package { .. }
+                | SpecAlgebraicExpressionNode::Constructor { .. } => return Visit::Descend,
                 SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
                     if call.name() != "to_nat" =>
                 {
@@ -2565,7 +2566,8 @@ fn integer_carrier_in_algebraic(value: &AlgebraicTerm, _variable: Variable) -> b
         // pure-function arguments.  A full recursive scan here would repeat
         // shared branches for every fold obligation.  Keep the dependency
         // sound with one conservative answer for every non-atomic payload.
-        AlgebraicTermNode::Constructor { .. }
+        AlgebraicTermNode::Package { .. }
+        | AlgebraicTermNode::Constructor { .. }
         | AlgebraicTermNode::Match { .. }
         | AlgebraicTermNode::If { .. }
         | AlgebraicTermNode::MemoryLoad { .. }
@@ -3385,6 +3387,30 @@ fn evaluate_spec_algebraic_non_call_in(
     let loop_entry_state = scope.loop_entry_state;
     let algebraic_bindings = scope.algebraic_bindings;
     match &expression.node {
+        SpecAlgebraicExpressionNode::Package { operation, operand } => {
+            let operands =
+                evaluate_spec_algebraic_value_at_state_in(scope, operand, assumptions, budget)?;
+            operands
+                .into_iter()
+                .map(|path| {
+                    let term = KernelTerm::package(
+                        &expression.algebraic_type,
+                        operation,
+                        path.value.into_kernel(),
+                    )
+                    .ok_or(ExecutionLimit::Paths)?;
+                    Ok(SpecAlgebraicPath {
+                        value: if budget.machine_result_production_disabled {
+                            AlgebraicResult::Imported(term)
+                        } else {
+                            AlgebraicResult::Shared(term)
+                        },
+                        facts: path.facts,
+                        obligations: path.obligations,
+                    })
+                })
+                .collect()
+        }
         SpecAlgebraicExpressionNode::TypeValue(key) => {
             let root = KernelTerm::type_value(key.clone());
             Ok(vec![SpecAlgebraicPath {
@@ -10008,7 +10034,8 @@ fn simple_algebraic_if_arm(expression: &SpecAlgebraicExpression) -> bool {
             SpecNode::Algebraic(value) => match &value.node {
                 SpecAlgebraicExpressionNode::Variable(_)
                 | SpecAlgebraicExpressionNode::Binding(_) => Visit::Skip,
-                SpecAlgebraicExpressionNode::Constructor { .. } => Visit::Descend,
+                SpecAlgebraicExpressionNode::Package { .. }
+                | SpecAlgebraicExpressionNode::Constructor { .. } => Visit::Descend,
                 SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
                     if call.name() != "to_nat" =>
                 {

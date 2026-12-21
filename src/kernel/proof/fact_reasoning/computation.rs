@@ -1012,6 +1012,9 @@ fn algebraic_equality(left: &KernelTerm, right: &KernelTerm) -> Option<bool> {
     {
         return a.quoted_equality(b);
     }
+    if left.disjoint_packs(right) {
+        return Some(false);
+    }
     let (KernelTermNode::Constructor(left), KernelTermNode::Constructor(right)) =
         (left.node(), right.node())
     else {

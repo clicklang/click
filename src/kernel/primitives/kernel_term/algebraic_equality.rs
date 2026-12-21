@@ -89,6 +89,16 @@ impl KernelTerm {
                 continue;
             }
             match (left.node(), right.node()) {
+                (
+                    KernelTermNode::Package {
+                        operation: a,
+                        operand: x,
+                    },
+                    KernelTermNode::Package {
+                        operation: b,
+                        operand: y,
+                    },
+                ) if a == b => pending.push((x.clone(), y.clone())),
                 (KernelTermNode::TypeValue(a), KernelTermNode::TypeValue(b)) if a == b => {}
                 (KernelTermNode::Variable(a), KernelTermNode::Variable(b)) if a == b => {}
                 (KernelTermNode::IntegerLiteral(a), KernelTermNode::IntegerLiteral(b))

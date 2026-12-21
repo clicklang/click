@@ -311,6 +311,11 @@ impl<'a> Names<'a> {
             TypeValue(_) | Variable(_) | ResourceField(_) => {}
             Binding(name) => self.program_reference(name),
             ProgramValue(value) => self.expression(value),
+            Package { operand, .. } => match operand.as_mut() {
+                SpecAlgebraicValue::Program(e) => self.expression(e),
+                SpecAlgebraicValue::Integer(_) => {}
+                SpecAlgebraicValue::Algebraic(e) => self.algebraic(e),
+            },
             Constructor { fields, .. } => {
                 for field in fields {
                     match field {

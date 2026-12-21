@@ -58,6 +58,9 @@ impl PureFactContext {
         {
             return Some(equal);
         }
+        if operands[0].disjoint_packs(operands[1]) {
+            return Some(false);
+        }
         // Only actual constructor witnesses support disjointness.
         if let [Some(a), Some(b)] = operands
             .map(|root| self.known_stored_algebraic_constructor(AlgebraicOperand::Root(root)))

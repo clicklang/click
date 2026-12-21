@@ -154,6 +154,10 @@ enum Work<'a> {
     /// producer uses imported slots. Only native inputs use `Integer`.
     IntegerRoot(&'a crate::kernel::KernelTerm),
     RememberInteger(crate::kernel::SharedIntegerTerm),
+    Package(
+        crate::kernel::AlgebraicType,
+        &'a crate::kernel::PackageOperation,
+    ),
     Field(&'a crate::kernel::AlgebraicValue),
     Float(&'a crate::kernel::KernelTerm),
     RememberFloat(&'a crate::kernel::KernelTerm),
@@ -232,6 +236,37 @@ fn algebraic_argument_work(argument: &crate::kernel::AlgebraicArgument) -> Work<
     }
 }
 impl TermClasses {
+    /// Register exactly the two observations of a pack at its own type.
+    /// Congruence then exposes them through equal packages. Injectivity of
+    /// Some recovers the field only at a common static T. In particular, an
+    /// equality of packs at distinct open types never merges unlike fields.
+    fn package_application(
+        &mut self,
+        result: crate::kernel::AlgebraicType,
+        op: &crate::kernel::PackageOperation,
+        input: u64,
+    ) -> u64 {
+        use crate::kernel::{AlgebraicType, PackageOperation as Op};
+        let head = self.intern_node(Node::Package(result, op.clone()));
+        let value = self.apply(head, input);
+        if let Op::Pack(option) = op
+            && let Some(key) = option.package_target()
+        {
+            let tag = self.intern_node(Node::Package(AlgebraicType::type_value(), Op::Tag));
+            let tag = self.apply(tag, value);
+            let quoted = self.intern_quotation(key);
+            self.join(MergeRule::AlgebraicEquality, (tag, quoted));
+            let project = self.intern_node(Node::Package(option.clone(), Op::Project));
+            let project = self.apply(project, value);
+            let some =
+                self.intern_node(Node::AlgebraicConstructor(option.clone(), "Some".into(), 1));
+            let some = self.apply(some, input);
+            self.retain_constructor_application(some);
+            self.join(MergeRule::AlgebraicEquality, (project, some));
+        }
+        value
+    }
+
     /// The quoted key is immutable. Build its curried applications from
     /// the same free constructors used by the disjointness rule. An open
     /// parameter has a class but never a constructor witness.
@@ -1073,6 +1108,11 @@ impl TermClasses {
                     use crate::kernel::AlgebraicTermNode as N;
                     let ty = term.algebraic_type.clone();
                     match &term.node {
+                        N::Package { operation, operand } => {
+                            pending.push(Work::Package(ty, operation));
+                            pending.push(Work::Field(operand));
+                            continue;
+                        }
                         N::TypeValue(quoted) => {
                             values.push(self.intern_quotation(quoted));
                             continue;
@@ -1450,6 +1490,14 @@ impl TermClasses {
                             self.remember_algebraic_root(key, class);
                             values.push(class);
                         }
+                        K::Package { operation, operand } => {
+                            let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
+                                unreachable!("algebraic root")
+                            };
+                            pending.push(Work::RememberAlgebraicRoot(key));
+                            pending.push(Work::Package(ty.clone(), operation));
+                            pending.push(Work::RootArgument(operand, RootArgumentMode::Field));
+                        }
                         K::TypeValue(quoted) => {
                             let node = self.intern_quotation(quoted);
                             self.remember_algebraic_root(key, node);
@@ -1562,6 +1610,11 @@ impl TermClasses {
                         ProgramValue::Void => values.push(self.intern_node(Node::Void)),
                         _ => unreachable!("numeric and floating arguments routed above"),
                     }
+                    continue;
+                }
+                Work::Package(result, operation) => {
+                    let input = values.pop().expect("package operand");
+                    values.push(self.package_application(result, operation, input));
                     continue;
                 }
                 Work::Wrap(tag) => {
@@ -1763,6 +1816,66 @@ impl TermClasses {
             .is_some_and(|(a, b)| self.root(a) == self.root(b))
     }
 
+    /// A checked arm premise is an equation between unpack<T>(a) and
+    /// Some(x) or None. Read the actual application and field IDs of that
+    /// equation. No selector is materialized for an unknown or empty arm.
+    fn admit_package_arm(
+        &mut self,
+        option: &crate::kernel::AlgebraicType,
+        observation: u64,
+        witness: u64,
+    ) {
+        use crate::kernel::{AlgebraicType, PackageOperation as Op};
+        let Some(key) = option.package_target() else {
+            return;
+        };
+        let Some(&Application::Apply(head, package)) = self.applications.get(&observation) else {
+            return;
+        };
+        if self.nodes.get(&Node::Package(option.clone(), Op::Project)) != Some(&head) {
+            return;
+        }
+        let Some((constructor, fields)) = self.constructor_fields(witness) else {
+            return;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        match fields.as_slice() {
+            [field]
+                if self.nodes.get(&Node::AlgebraicConstructor(
+                    option.clone(),
+                    "Some".into(),
+                    1,
+                )) == Some(&constructor) =>
+            {
+                let packed = self.package_application(
+                    AlgebraicType::any(),
+                    &Op::Pack(option.clone()),
+                    *field,
+                );
+                self.join(MergeRule::AlgebraicEquality, (package, packed));
+            }
+            [] if self.nodes.get(&Node::AlgebraicConstructor(
+                option.clone(),
+                "None".into(),
+                0,
+            )) == Some(&constructor) =>
+            {
+                let tag = self.package_application(AlgebraicType::type_value(), &Op::Tag, package);
+                let quoted = self.intern_quotation(key);
+                let different = self.intern_application(Application::Condition(
+                    ConditionKind::AlgebraicEq,
+                    tag,
+                    quoted,
+                ));
+                self.condition_kinds = self
+                    .condition_kinds
+                    .with_value((ConditionKind::AlgebraicEq, false));
+                self.retain_condition_truth(different, 2);
+            }
+            _ => {}
+        }
+    }
+
     pub(in crate::kernel::equality_graph) fn add_algebraic_equality(
         &mut self,
         a: AlgebraicOperand<'_>,
@@ -1772,6 +1885,10 @@ impl TermClasses {
             return false;
         };
         let changed = self.join(MergeRule::AlgebraicEquality, (left, right));
+        if a.algebraic_type().name() == "Option" {
+            self.admit_package_arm(a.algebraic_type(), left, right);
+            self.admit_package_arm(a.algebraic_type(), right, left);
+        }
         for (node, operand) in [(left, a), (right, b)] {
             match operand {
                 AlgebraicOperand::Written(term) => {

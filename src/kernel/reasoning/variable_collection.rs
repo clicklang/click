@@ -1110,8 +1110,8 @@ fn collect_algebraic_term_bitvector_variables(
                 variables.insert(*variable);
             }
         }
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
+            for field in node.data_fields() {
                 collect_algebraic_value_bitvector_variables(field, variables);
             }
         }
@@ -1640,8 +1640,8 @@ fn collect_algebraic_term_bound_identities(
         AlgebraicTermNode::Variable(variable) => {
             variables.insert(*variable);
         }
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
+            for field in node.data_fields() {
                 collect_algebraic_value_bound_identities(field, variables, integer_seen);
             }
         }
@@ -2888,8 +2888,8 @@ fn collect_algebraic_free_integer_variables(
     }
     match &term.node {
         AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
+            for field in node.data_fields() {
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
@@ -3093,8 +3093,8 @@ fn collect_algebraic_variables(
     }
     match &term.node {
         AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
+            for field in node.data_fields() {
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
@@ -4815,9 +4815,9 @@ fn collect_algebraic_scope_summary(
         AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {
             IntegerScopeSummary::default()
         }
-        AlgebraicTermNode::Constructor { fields, .. } => {
+        node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
             let mut summary = IntegerScopeSummary::default();
-            for field in fields {
+            for field in node.data_fields() {
                 if crate::instrumentation::checked_collection_exhausted() {
                     return IntegerScopeSummary::default();
                 }
@@ -5261,8 +5261,8 @@ impl BinderVariables<'_> {
         }
         match &term.node {
             AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
-            AlgebraicTermNode::Constructor { fields, .. } => {
-                for field in fields {
+            node @ (AlgebraicTermNode::Package { .. } | AlgebraicTermNode::Constructor { .. }) => {
+                for field in node.data_fields() {
                     if crate::instrumentation::checked_collection_exhausted() {
                         return;
                     }

@@ -1784,6 +1784,12 @@ impl Printer<'_> {
         if argument.pointer_choice_type().is_some() {
             return self.pointer_term(argument, depth + 1);
         }
+        if let crate::kernel::KernelTermNode::Package { operation, operand } = argument.node() {
+            let crate::kernel::KernelType::Algebraic(result) = argument.ty() else {
+                return None;
+            };
+            return package(operation, result, self.kernel_argument(operand, depth + 1)?);
+        }
         if let crate::kernel::KernelTermNode::TypeValue(key) = argument.node() {
             return Some(type_value(key));
         }
@@ -3710,6 +3716,14 @@ impl Printer<'_> {
             return elided;
         }
         match &value.node {
+            AlgebraicTermNode::Package { operation, operand } => {
+                let field = match operand.as_ref() {
+                    AlgebraicValue::Program(value) => self.cvalue(value, depth + 1),
+                    AlgebraicValue::Integer(value) => self.native_integer(value, depth + 1),
+                    AlgebraicValue::Algebraic(value) => self.algebraic(value, depth + 1),
+                }?;
+                package(operation, &value.algebraic_type, field)
+            }
             AlgebraicTermNode::TypeValue(key) => Some(type_value(key)),
             AlgebraicTermNode::Variable(variable) => self
                 .variable_name(*variable)
@@ -4077,6 +4091,35 @@ fn str_operation(operation: &str, operand: &str) -> String {
         (true, _) => format!("{operand}.{operation}()"),
         (false, _) => format!("str::{operation}({operand})"),
     }
+}
+
+fn package(
+    operation: &crate::kernel::PackageOperation,
+    result: &crate::kernel::AlgebraicType,
+    value: Spelled,
+) -> Option<Spelled> {
+    use crate::kernel::PackageOperation as Op;
+    let name = match operation {
+        Op::Pack(option)
+            if value.text == "0"
+                && let Some(typed) = super::packed_null_pointer(option) =>
+        {
+            return Some(atom(typed));
+        }
+        Op::Pack(_) => "pack".to_owned(),
+        Op::Tag => "tag".to_owned(),
+        Op::Project => {
+            let [key] = result.arguments() else {
+                return None;
+            };
+            let ty = crate::surface::generics::click_type_from_algebraic_value_type(key);
+            format!(
+                "unpack<{}>",
+                crate::surface::validation::describe_click_type(&ty)
+            )
+        }
+    };
+    Some(atom(format!("{name}({})", value.text)))
 }
 
 fn type_value(key: &AlgebraicValueType) -> Spelled {

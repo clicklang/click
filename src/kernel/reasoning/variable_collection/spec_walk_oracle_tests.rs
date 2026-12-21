@@ -547,8 +547,9 @@ fn old_collect_spec_algebraic_bound_identities(
         SpecAlgebraicExpressionNode::ProgramValue(value) => {
             old_collect_spec_integer_bound_expression(value, variables, integer_seen);
         }
-        SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (SpecAlgebraicExpressionNode::Constructor { .. }
+        | SpecAlgebraicExpressionNode::Package { .. }) => {
+            for field in node.data_fields() {
                 match field {
                     SpecAlgebraicValue::Program(value) => {
                         old_collect_spec_integer_bound_expression(value, variables, integer_seen);
@@ -770,8 +771,9 @@ fn old_collect_spec_algebraic_expression_bitvector_variables(
         SpecAlgebraicExpressionNode::ProgramValue(value) => {
             old_collect_spec_expression_bitvector_variables(value, variables)
         }
-        SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
-            for field in fields {
+        node @ (SpecAlgebraicExpressionNode::Constructor { .. }
+        | SpecAlgebraicExpressionNode::Package { .. }) => {
+            for field in node.data_fields() {
                 match field {
                     SpecAlgebraicValue::Program(field) => {
                         old_collect_spec_expression_bitvector_variables(field, variables)

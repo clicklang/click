@@ -1,10 +1,9 @@
 # Type values and `any`
 
-Quotation with `type(A)` and first-class values of `type` are implemented.
-The remaining sections describe the proposed package and C library work.
-The first client is a C
-variadic contract, but the same operations should work in a theorem that
-imports no program.
+Click implements first-class type values, static type queries and
+[packages](../docs/reference/language/index.md#packages). The C library
+migration below is proposed. C variadic contracts are the first client,
+but the same operations work in a theorem that imports no program.
 
 The central rule is that quoting a type commutes with instantiating a
 generic declaration. A type value records exactly the distinctions that
@@ -131,7 +130,7 @@ tag(b)     == type(any)
 `type_of(e)` quotes the static type inferred for the expression. It is
 an unevaluated type query, with ordinary name and type checking. It
 creates no read, grants no view and cannot supply a missing expected
-type. It can be deferred if unevaluated expressions are costly to support.
+type.
 `tag(a)` inspects one package. It always has the same meaning, including
 inside generic code. Implicit packing or automatic flattening would break
 the last equation when a generic function is instantiated at `any`.
@@ -237,7 +236,7 @@ recover(pack(x), x) == x
 recover(pack(7 as int32), 9u32) == 9u32
 ```
 
-Use a typed match as the sole eliminator initially. The pattern names a
+Use a typed match to bind a payload. The pattern names a
 statically resolved type, including a parameter or an application. It
 binds no fresh type variable. Check all arms at one result type, require
 a final wildcard and try arms in source order. A `pack<T>` arm before a
@@ -246,9 +245,10 @@ preserve that order even if two patterns become identical.
 
 The successful branch binds a fresh `x: T` and supplies `a == pack(x)`
 and `tag(a) == type(T)`. The failure branch supplies the tag inequality.
-A symbolic match retains its scrutinee and branches. Construct the
-projection only inside its branch, with no free selector that could be
-applied to an empty or mismatched domain. Branch facts and bindings do
+A symbolic match retains its scrutinee and branches. The implementation checks each pattern as a match on
+`unpack<T>(a): Option<T>`. This total operation can also be written
+directly and appears in expanded proofs. Only the `Some` arm can select
+a payload, even for an empty domain. Branch facts and bindings do
 not escape. Matching against the original type returns the original value.
 
 Equal packages have equal tags. Disjoint tags imply unequal packages.

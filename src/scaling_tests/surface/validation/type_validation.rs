@@ -321,6 +321,7 @@ fn callback_parameter_typing_scales_with_selected_body_and_ignores_other_functio
                 ClickFunctionType {
                     value_parameter: false,
                     type_parameters: Vec::new(),
+                    packable_parameters: Default::default(),
                     parameters: Vec::new(),
                     return_type: ClickType::Integer,
                 },

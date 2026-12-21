@@ -263,7 +263,8 @@ impl Elaborator<'_> {
                     typing.binding_click_type(name)
                 }
             }
-            SyntaxTerm::TypeValue(_) => Some(ClickType::type_value()),
+            SyntaxTerm::Package { form, .. } => Some(ClickType::Algebraic(form.result())),
+            SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Some(ClickType::type_value()),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
             | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 Some(ClickType::Algebraic(algebraic_type.clone()))
@@ -1230,6 +1231,8 @@ impl Elaborator<'_> {
             arguments,
             typing,
         )?;
+        self.definitions
+            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
         generics::instantiate_function(definition, &substitution)
     }
 
@@ -1252,6 +1255,8 @@ impl Elaborator<'_> {
             arguments,
             typing,
         )?;
+        self.definitions
+            .check_packable_arguments(&definition.packable_parameters, &substitution)?;
         generics::instantiate_predicate(definition, &substitution)
     }
 
@@ -1444,7 +1449,8 @@ impl Elaborator<'_> {
             } => Ok(Some(ClickType::Program(InterfaceType::from(
                 shape.value_type,
             )))),
-            SyntaxTerm::TypeValue(_) => Ok(Some(ClickType::type_value())),
+            SyntaxTerm::Package { form, .. } => Ok(Some(ClickType::Algebraic(form.result()))),
+            SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Ok(Some(ClickType::type_value())),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
             | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 Ok(Some(ClickType::Algebraic(algebraic_type.clone())))

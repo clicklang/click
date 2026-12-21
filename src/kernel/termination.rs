@@ -1509,6 +1509,7 @@ fn collect_spec_program_variables(
                     SpecAlgebraicExpressionNode::ResourceField(_) => reads.model = true,
                     SpecAlgebraicExpressionNode::Variable(_)
                     | SpecAlgebraicExpressionNode::Binding(_)
+                    | SpecAlgebraicExpressionNode::Package { .. }
                     | SpecAlgebraicExpressionNode::Constructor { .. }
                     | SpecAlgebraicExpressionNode::Match { .. }
                     | SpecAlgebraicExpressionNode::PureFunctionApplication { .. }

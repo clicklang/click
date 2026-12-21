@@ -222,6 +222,10 @@ enum Node {
     PointerFunctionIdentity(crate::kernel::SharedPureApplication),
     TypeParameter(String),
     TypeConstructor(crate::kernel::types::TypeHead, usize),
+    Package(
+        crate::kernel::AlgebraicType,
+        crate::kernel::PackageOperation,
+    ),
     AlgebraicVariable(crate::kernel::AlgebraicType, Variable),
     AlgebraicConstructor(crate::kernel::AlgebraicType, String, usize),
     Read(ReadKey, ReadResult),

@@ -344,6 +344,7 @@ fn check_expression(
         | SyntaxTerm::Negate(inner)
         | SyntaxTerm::BitwiseNot(inner)
         | SyntaxTerm::Old(inner)
+        | SyntaxTerm::Package { operand: inner, .. }
         | SyntaxTerm::Exact(inner)
         | SyntaxTerm::At {
             expression: inner, ..
@@ -378,6 +379,7 @@ fn check_expression(
         | SyntaxTerm::RegionAllocation(_)
         | SyntaxTerm::RegionParameter { .. } => return Err(()),
         SyntaxTerm::TypeValue(_)
+        | SyntaxTerm::TypeOf(_)
         | SyntaxTerm::IntegerLiteral(_)
         | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::Binding(_)

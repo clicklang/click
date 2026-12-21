@@ -1195,6 +1195,14 @@ fn rewrite_contract_expression_exact(
             let (inner, changed) = unary(inner);
             (SyntaxTerm::Negate(Box::new(inner)), changed)
         }
+        SyntaxTerm::Package { form, operand } => {
+            let (inner, changed) = unary(operand);
+            (form.clone().apply(inner), changed)
+        }
+        SyntaxTerm::TypeOf(inner) => {
+            let (inner, changed) = unary(inner);
+            (SyntaxTerm::TypeOf(Box::new(inner)), changed)
+        }
         // An exact read is read in the surrounding state.
         SyntaxTerm::Exact(inner) => {
             let (inner, changed) = unary(inner);
@@ -2468,6 +2476,8 @@ pub(in crate::surface) fn collect_contract_expression_referenced_bindings<N: Ref
                 | SyntaxTerm::MemoryLoad { pointer: inner, .. }
                 | SyntaxTerm::Negate(inner)
                 | SyntaxTerm::Old(inner)
+                | SyntaxTerm::Package { operand: inner, .. }
+                | SyntaxTerm::TypeOf(inner)
                 | SyntaxTerm::Exact(inner)
                 | SyntaxTerm::BitwiseNot(inner)
                 | SyntaxTerm::At {
@@ -3224,6 +3234,8 @@ pub(in crate::surface) fn contract_expression_has_explicit_program_result_refere
             }
             | SyntaxTerm::Field { base: operand, .. }
             | SyntaxTerm::Negate(operand)
+            | SyntaxTerm::Package { operand, .. }
+            | SyntaxTerm::TypeOf(operand)
             | SyntaxTerm::Exact(operand)
             | SyntaxTerm::BitwiseNot(operand) => pending.push(operand),
             SyntaxTerm::ArrayIndex { base, indexes, .. } => {
@@ -3779,6 +3791,11 @@ fn substitute_contract_expression_node(
             },
         )),
         SyntaxTerm::Negate(inner) => Ok(SyntaxTerm::Negate(boxed(inner)?)),
+        SyntaxTerm::Package { form, operand } => Ok(SyntaxTerm::Package {
+            form: form.clone(),
+            operand: boxed(operand)?,
+        }),
+        SyntaxTerm::TypeOf(inner) => Ok(SyntaxTerm::TypeOf(boxed(inner)?)),
         SyntaxTerm::Exact(inner) => Ok(SyntaxTerm::Exact(boxed(inner)?)),
         SyntaxTerm::AlgebraicVariable { name, .. } => Ok(substitutions
             .value(name)
@@ -4512,7 +4529,10 @@ fn convert_program_expression(
 ) -> Option<ProgramExpression> {
     let convert = |expression: &SyntaxTerm| convert_program_expression(expression, mode);
     match expression {
-        SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerContext(_) => None,
+        SyntaxTerm::Package { .. }
+        | SyntaxTerm::TypeOf(_)
+        | SyntaxTerm::TypeValue(_)
+        | SyntaxTerm::IntegerContext(_) => None,
 
         SyntaxTerm::Proposition(_) => None,
         SyntaxTerm::Resource(_) => None,
