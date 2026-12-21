@@ -327,89 +327,50 @@ theorem pow10_nonzero(e: uint64) {
     }
 }
 
+// Determine each threshold's contribution first. When decimal_length is
+// revealed, the equality graph can evaluate the sum in one step.
 theorem decimal_length_eq_1(v: uint64) {
     requires v < 10u64;
     ensures stdio::decimal_length(v) == 1u64 by {
-        have v < 10u64 by { close(); }
-        have v < 100u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100u64)); }
-        have v < 1000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000u64)); }
-        have v < 10000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000u64)); }
-        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10u64); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100u64); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000u64); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000u64); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000u64); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000u64); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000u64); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -419,85 +380,44 @@ theorem decimal_length_eq_2(v: uint64) {
     requires v < 100u64;
     ensures stdio::decimal_length(v) == 2u64 by {
         have not (v < 10u64) by { close(); }
-        have v < 100u64 by { close(); }
-        have v < 1000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000u64)); }
-        have v < 10000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000u64)); }
-        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100u64); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000u64); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000u64); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000u64); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000u64); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000u64); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -506,86 +426,45 @@ theorem decimal_length_eq_3(v: uint64) {
     requires 100u64 <= v;
     requires v < 1000u64;
     ensures stdio::decimal_length(v) == 3u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100u64, v)); close(); }
         have not (v < 100u64) by { close(); }
-        have v < 1000u64 by { close(); }
-        have v < 10000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000u64)); }
-        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000u64); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000u64); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000u64); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000u64); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000u64); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -594,86 +473,45 @@ theorem decimal_length_eq_4(v: uint64) {
     requires 1000u64 <= v;
     requires v < 10000u64;
     ensures stdio::decimal_length(v) == 4u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000u64, v)); close(); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000u64, v)); close(); }
         have not (v < 1000u64) by { close(); }
-        have v < 10000u64 by { close(); }
-        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000u64)); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000u64); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000u64); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000u64); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000u64); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -682,86 +520,45 @@ theorem decimal_length_eq_5(v: uint64) {
     requires 10000u64 <= v;
     requires v < 100000u64;
     ensures stdio::decimal_length(v) == 5u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 10000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 10000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 10000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 10000u64, v)); close(); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 10000u64, v)); close(); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 10000u64, v)); close(); }
         have not (v < 10000u64) by { close(); }
-        have v < 100000u64 by { close(); }
-        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000u64)); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000u64)); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000u64); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000u64); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000u64); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -770,86 +567,45 @@ theorem decimal_length_eq_6(v: uint64) {
     requires 100000u64 <= v;
     requires v < 1000000u64;
     ensures stdio::decimal_length(v) == 6u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 100000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 100000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 100000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100000u64, v)); close(); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 100000u64, v)); close(); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 100000u64, v)); close(); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 100000u64, v)); close(); }
         have not (v < 100000u64) by { close(); }
-        have v < 1000000u64 by { close(); }
-        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000u64)); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000u64)); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100000u64)); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000u64); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000u64); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -858,86 +614,45 @@ theorem decimal_length_eq_7(v: uint64) {
     requires 1000000u64 <= v;
     requires v < 10000000u64;
     ensures stdio::decimal_length(v) == 7u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 1000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 1000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 1000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000000u64, v)); close(); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000000u64, v)); close(); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 1000000u64, v)); close(); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 1000000u64, v)); close(); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 1000000u64, v)); close(); }
         have not (v < 1000000u64) by { close(); }
-        have v < 10000000u64 by { close(); }
-        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000u64)); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000u64)); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100000u64)); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000000u64)); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000u64); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -946,86 +661,45 @@ theorem decimal_length_eq_8(v: uint64) {
     requires 10000000u64 <= v;
     requires v < 100000000u64;
     ensures stdio::decimal_length(v) == 8u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 10000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 10000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 10000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 10000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 10000000u64, v)); }
-        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 10000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 10000000u64, v)); close(); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 10000000u64, v)); close(); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 10000000u64, v)); close(); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 10000000u64, v)); close(); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 10000000u64, v)); close(); }
+        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 10000000u64, v)); close(); }
         have not (v < 10000000u64) by { close(); }
-        have v < 100000000u64 by { close(); }
-        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000u64)); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000u64)); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100000u64)); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000000u64)); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000000u64)); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000u64); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -1034,86 +708,45 @@ theorem decimal_length_eq_9(v: uint64) {
     requires 100000000u64 <= v;
     requires v < 1000000000u64;
     ensures stdio::decimal_length(v) == 9u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 100000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 100000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 100000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 100000000u64, v)); }
-        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 100000000u64, v)); }
-        have not (v < 10000000u64) by { apply(integer::uint64_le_trans(10000000u64, 100000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100000000u64, v)); close(); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 100000000u64, v)); close(); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 100000000u64, v)); close(); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 100000000u64, v)); close(); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 100000000u64, v)); close(); }
+        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 100000000u64, v)); close(); }
+        have not (v < 10000000u64) by { apply(integer::uint64_le_trans(10000000u64, 100000000u64, v)); close(); }
         have not (v < 100000000u64) by { close(); }
-        have v < 1000000000u64 by { close(); }
-        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000u64)); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000u64)); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100000u64)); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000000u64)); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000000u64)); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100000000u64)); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000u64); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
@@ -1122,86 +755,45 @@ theorem decimal_length_eq_10(v: uint64) {
     requires 1000000000u64 <= v;
     requires v < 10000000000u64;
     ensures stdio::decimal_length(v) == 10u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 1000000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 1000000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 1000000000u64, v)); }
-        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 1000000000u64, v)); }
-        have not (v < 10000000u64) by { apply(integer::uint64_le_trans(10000000u64, 1000000000u64, v)); }
-        have not (v < 100000000u64) by { apply(integer::uint64_le_trans(100000000u64, 1000000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000000000u64, v)); close(); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000000000u64, v)); close(); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 1000000000u64, v)); close(); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 1000000000u64, v)); close(); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 1000000000u64, v)); close(); }
+        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 1000000000u64, v)); close(); }
+        have not (v < 10000000u64) by { apply(integer::uint64_le_trans(10000000u64, 1000000000u64, v)); close(); }
+        have not (v < 100000000u64) by { apply(integer::uint64_le_trans(100000000u64, 1000000000u64, v)); close(); }
         have not (v < 1000000000u64) by { close(); }
-        have v < 10000000000u64 by { close(); }
-        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000000000u64)); }
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000000000u64));
+        apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000000000u64));
+
+        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 1u64 by { close(); }
+        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
+        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { close(); }
         reveal(stdio::decimal_length(v));
-        rewrite(stdio::decimal_length(v), (
-            1u64
-             + (if v < 10u64 { 0u64 } else { 1u64 })
-             + (if v < 100u64 { 0u64 } else { 1u64 })
-             + (if v < 1000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
-             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
-        ) as uint64);
-        have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
-        rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
-        rewrite((if v < 100u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000u64)); }
-        rewrite((if v < 1000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000u64)); }
-        rewrite((if v < 10000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100000u64)); }
-        rewrite((if v < 100000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000000u64)); }
-        rewrite((if v < 1000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10000000u64)); }
-        rewrite((if v < 10000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 100000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100000000u64)); }
-        rewrite((if v < 100000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 1000000000u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 1000000000u64)); }
-        rewrite((if v < 1000000000u64 { 0u64 } else { 1u64 }), 1u64);
-        have (if v < 10000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000u64); }
-        rewrite((if v < 10000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000u64); }
-        rewrite((if v < 100000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000u64); }
-        rewrite((if v < 1000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000u64); }
-        rewrite((if v < 10000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000u64); }
-        rewrite((if v < 100000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000u64); }
-        rewrite((if v < 1000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000u64); }
-        rewrite((if v < 10000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 100000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100000000000000000u64); }
-        rewrite((if v < 100000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 1000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 1000000000000000000u64); }
-        rewrite((if v < 1000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
-        have (if v < 10000000000000000000u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10000000000000000000u64); }
-        rewrite((if v < 10000000000000000000u64 { 0u64 } else { 1u64 }), 0u64);
         close();
     }
 }
