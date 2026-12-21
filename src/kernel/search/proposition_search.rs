@@ -43,21 +43,38 @@ enum AtomicReductionQuery {
 
 type AtomicReductionKey = (u64, (bool, bool), AtomicReductionQuery);
 
-thread_local! {
-    static SOLVE_ATOMIC_REDUCTIONS: std::cell::RefCell<Option<BTreeMap<AtomicReductionKey, ReducedAtomicPremises>>> = const { std::cell::RefCell::new(None) };
+#[derive(Default)]
+struct SolveAtomicCache {
+    reductions: BTreeMap<AtomicReductionKey, ReducedAtomicPremises>,
+    // A rewrite typically tries conditions alone and then the joint
+    // selection. Retain at most the last of each, independent of goal count.
+    selections: [Option<Box<ConnectedSelection>>; 2],
 }
 
-/// Share completed scalar reductions across one simplification's strategies.
-/// Keys use the selected context's identity and logical-read generation,
-/// scoped reasoning modes, and fixed-size operands or interned Integer ids.
-/// No ambient context or term tree is hashed.
+struct ConnectedSelection {
+    source: PureFactContext,
+    conditions: Vec<(KernelTerm, bool)>,
+    proposition_ordinals: Vec<u64>,
+    epoch: (u64, u64, u64),
+    modes: (bool, bool),
+    selected: PureFactContext,
+}
+
+thread_local! {
+    static SOLVE_ATOMIC_CACHE: std::cell::RefCell<Option<SolveAtomicCache>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Share completed scalar reductions and restricted premise contexts across
+/// one simplification's strategies. Scalar reductions use context identity,
+/// reasoning modes and fixed-size operands or interned Integer ids. Connected
+/// selections reuse only the indexes built from the same ordered premises.
 pub fn with_solve_atomic_reduction_cache<T>(body: impl FnOnce() -> T) -> T {
-    let root = SOLVE_ATOMIC_REDUCTIONS.with(|cache| {
+    let root = SOLVE_ATOMIC_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.is_some() {
             false
         } else {
-            *cache = Some(BTreeMap::new());
+            *cache = Some(SolveAtomicCache::default());
             true
         }
     });
@@ -65,7 +82,7 @@ pub fn with_solve_atomic_reduction_cache<T>(body: impl FnOnce() -> T) -> T {
     impl Drop for Scope {
         fn drop(&mut self) {
             if self.0 {
-                SOLVE_ATOMIC_REDUCTIONS.with(|cache| *cache.borrow_mut() = None);
+                SOLVE_ATOMIC_CACHE.with(|cache| *cache.borrow_mut() = None);
             }
         }
     }
@@ -134,7 +151,7 @@ fn connected_trial(
     extended_rules: bool,
 ) -> ConnectedTrial {
     let decide = || {
-        let candidate = atomic_context_from_facts(context, selected, &[]);
+        let candidate = connected_context(context, selected, &[]);
         let (evidence, premises_id) =
             crate::kernel::SelectedFacts::for_search(&candidate, SearchPermission::new())
                 .proves_atomic_for_derivation_with_id(proposition, extended_rules);
@@ -1018,7 +1035,7 @@ impl super::ProofSearch<PureFactContext> {
                 {
                     continue;
                 }
-                let candidate = atomic_context_from_facts(context, conditions, propositions);
+                let candidate = connected_context(context, conditions, propositions);
                 let (evidence, premises_id) =
                     crate::kernel::SelectedFacts::for_search(&candidate, SearchPermission::new())
                         .proves_atomic_for_derivation_with_id(proposition, extended_rules);
@@ -2645,6 +2662,80 @@ fn atomic_widening_adds_dependencies(
     })
 }
 
+/// Reuse only selections made by connected_atomic_premises from the source's
+/// own indexes. An explicit trial can supply its own proposition spelling.
+/// Keep the ordered condition roots and admission ordinals instead of
+/// comparing entire propositions. The caller still decides each new goal.
+fn connected_context(
+    source: &PureFactContext,
+    conditions: &[(StoredConditionTerm, bool)],
+    propositions: &[Proposition],
+) -> PureFactContext {
+    let build = || atomic_context_from_facts(source, conditions, propositions);
+    if source.fact_counts() == (conditions.len(), propositions.len())
+        || !SOLVE_ATOMIC_CACHE.with(|cache| cache.borrow().is_some())
+        || !crate::instrumentation::charging_work()
+        || solve_reasoning_interrupted()
+    {
+        return build();
+    }
+    let Some(epoch) = source.restriction_epoch() else {
+        return build();
+    };
+    let modes = atomic_derivation_modes();
+    let slot = usize::from(!propositions.is_empty());
+    crate::instrumentation::record_deterministic_work(conditions.len() + 1);
+    let Some(roots) = conditions
+        .iter()
+        .map(|(fact, value)| Some((fact.root()?.clone(), *value)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return build();
+    };
+    let Some(ordinals) = propositions
+        .iter()
+        .map(|fact| source.admission_ordinal(fact))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return build();
+    };
+    if let Some(hit) = SOLVE_ATOMIC_CACHE.with(|cache| {
+        let cache = cache.borrow();
+        let last = cache.as_ref()?.selections[slot].as_deref()?;
+        (last.epoch == epoch
+            && last.modes == modes
+            && last.conditions == roots
+            && last.proposition_ordinals == ordinals
+            && source.shares_restriction_source(&last.source))
+        .then(|| last.selected.clone())
+    }) {
+        return hit;
+    }
+
+    // Construct outside the cache borrow. Retain the fresh restriction before
+    // any goal can register its own terms or checked read equalities in it.
+    let before = crate::kernel::assumptions::incomplete_reasoning_epoch();
+    let selected = build();
+    if !solve_reasoning_interrupted()
+        && before == crate::kernel::assumptions::incomplete_reasoning_epoch()
+        && source.restriction_epoch() == Some(epoch)
+    {
+        SOLVE_ATOMIC_CACHE.with(|cache| {
+            if let Some(cache) = cache.borrow_mut().as_mut() {
+                cache.selections[slot] = Some(Box::new(ConnectedSelection {
+                    source: source.clone(),
+                    conditions: roots,
+                    proposition_ordinals: ordinals,
+                    epoch,
+                    modes,
+                    selected: selected.clone(),
+                }));
+            }
+        });
+    }
+    selected
+}
+
 /// Retain typing support only when its defining equation is selected.
 fn atomic_context_from_facts(
     available: &PureFactContext,
@@ -2808,12 +2899,12 @@ fn reduce_solve_atomic_premises(
     };
     let cache_key = query.map(|query| (context_id, atomic_derivation_modes(), query));
     if let Some(key) = cache_key
-        && let Some(reduced) = SOLVE_ATOMIC_REDUCTIONS.with(|cache| {
+        && let Some(reduced) = SOLVE_ATOMIC_CACHE.with(|cache| {
             crate::instrumentation::record_deterministic_work(1);
             cache
                 .borrow()
                 .as_ref()
-                .and_then(|cache| cache.get(&key).cloned())
+                .and_then(|cache| cache.reductions.get(&key).cloned())
         })
     {
         return Some(reduced);
@@ -2869,10 +2960,10 @@ fn reduce_solve_atomic_premises(
     }
     let reduced = (!solve_reasoning_interrupted()).then_some((context, context_id, evidence))?;
     if let Some(key) = cache_key {
-        SOLVE_ATOMIC_REDUCTIONS.with(|cache| {
+        SOLVE_ATOMIC_CACHE.with(|cache| {
             if let Some(cache) = cache.borrow_mut().as_mut() {
                 crate::instrumentation::record_deterministic_work(1);
-                cache.insert(key, reduced.clone());
+                cache.reductions.insert(key, reduced.clone());
             }
         });
     }
@@ -3067,6 +3158,61 @@ mod atomic_reduction_tests {
             ),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn connected_restrictions_respect_the_selection_source_and_scope() {
+        let _session = VerificationSession::enter();
+        let variable = |i| StoredConditionTerm::variable(Variable(i));
+        let first = [(variable(785_021), true)];
+        let other = [(variable(785_022), false)];
+        let source = PureFactContext::new()
+            .assume_condition_field(first[0].0.clone(), true)
+            .assume_condition_field(other[0].0.clone(), false);
+        let select = || connected_context(&source, &first, &[]);
+        let saved = with_solve_atomic_reduction_cache(|| {
+            let observation = crate::instrumentation::without_charging(select);
+            let saved = select();
+            assert!(!saved.holds_the_facts_of(&observation));
+            assert!(saved.holds_the_facts_of(&select()));
+            let written = crate::kernel::assumptions::with_reads_as_written(select);
+            assert!(!saved.holds_the_facts_of(&written));
+            let attempt = crate::kernel::with_search_attempt_rollback(|| (select(), false));
+            assert!(!attempt.holds_the_facts_of(&saved));
+            let deferred = connected_context(
+                &source.clone().defer_non_exact_condition_reasoning(),
+                &first,
+                &[],
+            );
+            assert!(deferred.should_defer_non_exact_condition_reasoning());
+            assert!(!select().should_defer_non_exact_condition_reasoning());
+            let different = connected_context(&source, &other, &[]);
+            assert_ne!(different.pure_facts(), saved.pure_facts());
+            select()
+        });
+        assert!(!saved.holds_the_facts_of(&with_solve_atomic_reduction_cache(select)));
+    }
+
+    #[test]
+    fn connected_restrictions_keep_distinct_propositions_at_the_same_ordinal_separate() {
+        let predicate = |name: &str| Proposition::Predicate {
+            name: name.into(),
+            arguments: vec![],
+        };
+        let shared = predicate("common");
+        with_solve_atomic_reduction_cache(|| {
+            for name in ["first", "second"] {
+                let wanted = predicate(name);
+                let source = PureFactContext::new()
+                    .assume_proposition(wanted.clone())
+                    .assume_proposition(shared.clone());
+                for fact in [&wanted, &shared, &wanted] {
+                    let selected = connected_context(&source, &[], std::slice::from_ref(fact));
+                    assert_eq!(selected.fact_counts(), (0, 1));
+                    assert!(selected.contains_proposition_fact(fact));
+                }
+            }
+        });
     }
 
     #[test]
