@@ -8322,6 +8322,7 @@ pub(super) fn statement_may_write_memory(
             ..
         }
         | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::AssertSeparate { .. }
         | ProgramStatement::Assert { .. }
         | ProgramStatement::StepValue { .. }
         | ProgramStatement::LoopTest { .. }
@@ -8659,7 +8660,12 @@ pub(super) fn visit_direct_expressions<'a>(
             visit(pointer);
             visit(value);
         }
-        ProgramStatement::CopyAggregate { target, source, .. }
+        ProgramStatement::AssertSeparate {
+            left: target,
+            right: source,
+            ..
+        }
+        | ProgramStatement::CopyAggregate { target, source, .. }
         | ProgramStatement::InitializeScalarArray { target, source, .. } => {
             visit(target);
             visit(source);

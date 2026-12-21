@@ -1344,7 +1344,12 @@ pub(super) fn visit_statement_inputs(
             visit(StatementInput::Expression(pointer));
             visit(StatementInput::Expression(value));
         }
-        ProgramStatement::CopyAggregate { target, source, .. }
+        ProgramStatement::AssertSeparate {
+            left: target,
+            right: source,
+            ..
+        }
+        | ProgramStatement::CopyAggregate { target, source, .. }
         | ProgramStatement::InitializeScalarArray { target, source, .. } => {
             visit(StatementInput::Expression(target));
             visit(StatementInput::Expression(source));

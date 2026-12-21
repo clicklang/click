@@ -5498,6 +5498,14 @@ pub enum ProgramStatement {
     HeapFree {
         pointer: ProgramExpression,
     },
+    /// Require disjoint storage for two typed accesses before either one
+    /// takes place. The expressions supply addresses, never the stored values.
+    AssertSeparate {
+        left: ProgramExpression,
+        right: ProgramExpression,
+        access_types: [ProgramType; 2],
+        label: String,
+    },
     Assert {
         condition: ProgramExpression,
         label: Option<String>,

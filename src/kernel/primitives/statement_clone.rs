@@ -209,6 +209,17 @@ impl ProgramStatement {
             Self::HeapFree { pointer } => Self::HeapFree {
                 pointer: pointer.clone(),
             },
+            Self::AssertSeparate {
+                left,
+                right,
+                access_types,
+                label,
+            } => Self::AssertSeparate {
+                left: left.clone(),
+                right: right.clone(),
+                access_types: *access_types,
+                label: label.clone(),
+            },
             Self::Assert { condition, label } => Self::Assert {
                 condition: condition.clone(),
                 label: label.clone(),

@@ -4045,6 +4045,7 @@ fn collect_scope_declared_names(statement: &ProgramStatement, names: &mut Vec<Bi
         | ProgramStatement::CallResult { .. }
         | ProgramStatement::HeapAllocate { .. }
         | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::AssertSeparate { .. }
         | ProgramStatement::Assert { .. }
         | ProgramStatement::StepValue { .. }
         | ProgramStatement::LoopTest { .. }
@@ -4573,6 +4574,7 @@ fn verification_operation_name(statement: &ProgramStatement) -> &'static str {
         }
         ProgramStatement::HeapAllocate { .. } => "verification statement: heap allocate",
         ProgramStatement::HeapFree { .. } => "verification statement: heap free",
+        ProgramStatement::AssertSeparate { .. } => "verification statement: assert separate",
         ProgramStatement::Assert { .. } => "verification statement: assert",
         ProgramStatement::CreateClosure { .. } => "verification statement: closure creation",
         ProgramStatement::BuiltinConstantP { .. } => "verification statement: __builtin_constant_p",
@@ -5299,6 +5301,19 @@ fn execute_execution_statement_leaf_paths(
         ProgramStatement::HeapFree { pointer } => {
             execute_program_heap_free_paths(state, pointer, assumptions, budget)?
         }
+        ProgramStatement::AssertSeparate {
+            left,
+            right,
+            access_types,
+            label,
+        } => execute_assert_separate(
+            state,
+            [left, right],
+            *access_types,
+            label,
+            assumptions,
+            budget,
+        )?,
         ProgramStatement::Assert { condition, label } => {
             execute_program_assert_paths(state, condition, label.as_deref(), assumptions, budget)?
         }
@@ -6294,6 +6309,75 @@ fn assertion_truthiness_obligation(value: &ExecutionValue, label: Option<&str>) 
         ),
         label,
     )
+}
+
+fn execute_assert_separate(
+    state: &ExecutionState,
+    addresses: [&ProgramExpression; 2],
+    access_types: [ProgramType; 2],
+    label: &str,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let paths = super::super::functions::evaluate_retained_program_arguments_paths(
+        state,
+        addresses,
+        assumptions,
+        budget,
+        None,
+    )?;
+    Ok(paths
+        .into_iter()
+        .map(
+            |ArgumentsPath {
+                 values,
+                 outcome,
+                 facts,
+                 mut obligations,
+             }| {
+                let outcome = match outcome {
+                    Some(FunctionOutcome::Throw { value, state }) => {
+                        StatementOutcome::Throw { value, state }
+                    }
+                    Some(FunctionOutcome::UndefinedBehavior(error)) => {
+                        StatementOutcome::UndefinedBehavior(error)
+                    }
+                    Some(FunctionOutcome::RuntimeError(error)) => {
+                        StatementOutcome::RuntimeError(error)
+                    }
+                    Some(FunctionOutcome::VerificationDiverges) => {
+                        StatementOutcome::VerificationDiverges
+                    }
+                    Some(FunctionOutcome::Return { .. }) => {
+                        unreachable!("evaluating an address does not return from its function")
+                    }
+                    None => {
+                        let range = |index: usize| {
+                            let pointer = values[index].pointer()?;
+                            Some(Box::new(Resource::Memory(MemoryRange::access_through(
+                                pointer,
+                                access_types[index],
+                            ))))
+                        };
+                        match (range(0), range(1)) {
+                            (Some(left), Some(right)) => {
+                                obligations.push(
+                                    assertion_proposition_obligation(
+                                        Proposition::ResourceSeparate { left, right },
+                                        Some(label),
+                                    )
+                                    .with_statement_entry_required(true),
+                                );
+                                StatementOutcome::Normal(Box::new(state.clone()))
+                            }
+                            _ => StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                        }
+                    }
+                };
+                StatementExecutionPath::new(outcome, facts, obligations)
+            },
+        )
+        .collect())
 }
 
 fn assertion_proposition_obligation(

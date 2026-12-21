@@ -567,6 +567,7 @@ impl TerminationWalk for StructuralMeasureWalk<'_> {
             | ProgramStatement::Skip
             | ProgramStatement::Continue
             | ProgramStatement::Goto { .. }
+            | ProgramStatement::AssertSeparate { .. }
             | ProgramStatement::Assert { .. }
             | ProgramStatement::HeapFree { .. }
             | ProgramStatement::Store { .. }
@@ -1987,6 +1988,7 @@ impl TerminationWalk for Int32MeasureWalk<'_> {
             | ProgramStatement::Goto { .. }
             | ProgramStatement::Declare { .. }
             | ProgramStatement::DeclareAggregate { .. }
+            | ProgramStatement::AssertSeparate { .. }
             | ProgramStatement::Assert { .. }
             | ProgramStatement::HeapFree { .. }
             | ProgramStatement::Store { .. }

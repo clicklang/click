@@ -1569,6 +1569,17 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
         ProgramStatement::HeapFree { pointer } => ProgramStatement::HeapFree {
             pointer: s.program_expression(pointer),
         },
+        ProgramStatement::AssertSeparate {
+            left,
+            right,
+            access_types,
+            label,
+        } => ProgramStatement::AssertSeparate {
+            left: s.program_expression(left),
+            right: s.program_expression(right),
+            access_types: *access_types,
+            label: label.clone(),
+        },
         ProgramStatement::Assert { condition, label } => ProgramStatement::Assert {
             condition: s.program_expression(condition),
             label: label.clone(),

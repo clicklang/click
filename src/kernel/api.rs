@@ -3330,6 +3330,7 @@ pub fn try_for_each_statement_child<'a, E>(
         | ProgramStatement::CallResult { .. }
         | ProgramStatement::HeapAllocate { .. }
         | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::AssertSeparate { .. }
         | ProgramStatement::Assert { .. }
         | ProgramStatement::StepValue { .. }
         | ProgramStatement::LoopTest { .. }

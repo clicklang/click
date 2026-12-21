@@ -413,7 +413,12 @@ pub fn child_statements<'a>(
             statements.push(second);
         }
         CStatement::Return(value, _) => expressions.push(value),
-        CStatement::Store { pointer, value, .. } => {
+        CStatement::AssertSeparate {
+            left: pointer,
+            right: value,
+            ..
+        }
+        | CStatement::Store { pointer, value, .. } => {
             expressions.push(pointer);
             expressions.push(value);
         }

@@ -400,7 +400,12 @@ fn kernel_statement_expressions(statement: &ProgramStatement) -> Vec<&ProgramExp
             ..
         }
         | ProgramStatement::CallResult { arguments, .. } => arguments.iter().collect(),
-        ProgramStatement::Store { pointer, value }
+        ProgramStatement::AssertSeparate {
+            left: pointer,
+            right: value,
+            ..
+        }
+        | ProgramStatement::Store { pointer, value }
         | ProgramStatement::TypedStore { pointer, value, .. } => vec![pointer, value],
         ProgramStatement::Update {
             target, operand, ..
@@ -454,7 +459,12 @@ fn syntax_statement_expressions(statement: &syntax::CStatement) -> Vec<ProgramEx
             ..
         } => vec![expression],
         S::Call { arguments, .. } | S::CallResult { arguments, .. } => arguments.iter().collect(),
-        S::Store { pointer, value, .. }
+        S::AssertSeparate {
+            left: pointer,
+            right: value,
+            ..
+        }
+        | S::Store { pointer, value, .. }
         | S::SequentialStore {
             target: pointer,
             value,
