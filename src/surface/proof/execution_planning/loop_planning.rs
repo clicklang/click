@@ -226,17 +226,20 @@ impl<'a> crate::surface::proof::driver::ProofDriver<'_, Proof<'a>> {
             if phase.facts().contains(goal.proposition()) {
                 continue;
             }
-            // A failed reading carries the actual refusal. Only a refuted
-            // path can close it, and that closes the entire conjunction.
+            // A refuted path can still close the entire conjunction. Try
+            // that as a candidate. On a live path
+            // report why the invariant could not be read at entry.
             if goal.is_impossible_goal()
                 && let Some(reason) = goal.context()
             {
-                return phase
-                    .driver()
-                    .apply_step(ProofStep::CloseByFact)
-                    .map_err(|error| {
-                        error.with_rewritten_place(|detail| Some(format!("{reason}\n{detail}")))
-                    });
+                return attempt::candidate_outcome(
+                    phase.driver().apply_step(ProofStep::CloseByFact),
+                )?
+                .ok_or_else(|| {
+                    phase
+                        .step_error(reason)
+                        .with_proof_refusal(ProofRefusal::UnsuccessfulSearch)
+                });
             }
             // Raise a generated condition only when the closer needs to
             // publish it, in the context where its `have` will be printed.

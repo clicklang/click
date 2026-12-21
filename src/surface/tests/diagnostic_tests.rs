@@ -703,6 +703,30 @@ fn wide_arithmetic_unavailable_premise_returns_one_diagnostic() {
     assert!(error.message().contains("goal: x <= 1000u64"), "{error:?}");
 }
 
+#[test]
+fn impossible_loop_entry_reports_the_invariant_refusal() {
+    let fixture = crate::inputs::read_mdtest(
+        &crate::workspace_root()
+            .join("mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md"),
+    )
+    .unwrap();
+    let sources = crate::source::source_refs(&fixture.c_sources);
+    let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
+        .expect_err("the entry range runs backwards");
+    assert_eq!(
+        error.verification_diagnostic().outcome(),
+        VerificationOutcome::UnsuccessfulSearch,
+        "{error:?}"
+    );
+    assert!(error.planned_step().is_none());
+    assert!(error.message().contains("loop 0 invariant 2 entry"));
+    assert!(
+        error
+            .message()
+            .contains("a memory range it states runs backwards")
+    );
+}
+
 /// A step that proof search planned is Click's construction. When the
 /// checker refuses it, Click failed: report an internal error naming the
 /// planned step, not a tactic error in the written proof. Here the implicit
