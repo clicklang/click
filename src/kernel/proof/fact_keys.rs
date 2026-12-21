@@ -1051,6 +1051,7 @@ enum AlphaAlgebraicKey {
         scrutinee: Canonical<AlphaAlgebraicKey>,
         arms: Vec<match_keys::Arm<Canonical<AlphaAlgebraicKey>>>,
     },
+    TypeValue(crate::kernel::AlgebraicValueType),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -2702,6 +2703,7 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
 ) -> Option<AlphaAlgebraicKey> {
     alpha_work_checkpoint(bindings, 1)?;
     Some(match &term.node {
+        AlgebraicTermNode::TypeValue(ty) => AlphaAlgebraicKey::TypeValue(ty.clone()),
         AlgebraicTermNode::Variable(variable) => AlphaAlgebraicKey::Variable(
             term.algebraic_type.clone(),
             bindings

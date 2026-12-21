@@ -4484,6 +4484,7 @@ fn collect_root_bound_variables(mut pending: Vec<&KernelTerm>, variables: &mut B
 // children enter the same typed walk so a shared subtree is visited once.
 fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTreeSet<Variable>) {
     match &term.node {
+        AlgebraicTermNode::TypeValue(_) => {}
         AlgebraicTermNode::Variable(variable) => {
             // Algebraic variables share the kernel identity namespace with
             // scalar variables and binders. Freshness must reserve them too.
@@ -4603,7 +4604,7 @@ fn walk_algebraic_root<S: VariableSubstitution + ?Sized>(
                 let (point, pointer) = s.algebraic_read(point, address, ty);
                 KernelTerm::algebraic_read(ty.clone(), point, pointer.shared().clone())
             }
-            (KernelType::Algebraic(_), Head::Variable(_)) => term.clone(),
+            (KernelType::Algebraic(_), Head::Variable(_) | Head::Atom) => term.clone(),
             (
                 KernelType::Algebraic(_),
                 Head::If | Head::Constructor(_) | Head::AlgebraicCall(_),
@@ -4629,6 +4630,7 @@ fn walk_native_algebraic_term<S: VariableSubstitution + ?Sized>(
     AlgebraicTerm {
         algebraic_type: input.algebraic_type.clone(),
         node: match &input.node {
+            AlgebraicTermNode::TypeValue(key) => AlgebraicTermNode::TypeValue(key.clone()),
             AlgebraicTermNode::Variable(variable) => AlgebraicTermNode::Variable(*variable),
             AlgebraicTermNode::MemoryLoad { point, pointer } => {
                 let (point, pointer) = s.algebraic_read(point, pointer, &input.algebraic_type);
@@ -8001,6 +8003,9 @@ fn substitute_pointer_variable_in_spec_algebraic_expression(
     to: &Address,
 ) -> SpecAlgebraicExpression {
     let node = match &expression.node {
+        SpecAlgebraicExpressionNode::TypeValue(key) => {
+            SpecAlgebraicExpressionNode::TypeValue(key.clone())
+        }
         SpecAlgebraicExpressionNode::ResourceField(projection) => {
             SpecAlgebraicExpressionNode::ResourceField(projection.clone())
         }

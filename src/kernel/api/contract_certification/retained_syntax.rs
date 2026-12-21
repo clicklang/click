@@ -253,6 +253,7 @@ impl Comparison {
             return false;
         }
         match (&left.node, &right.node) {
+            (T::TypeValue(a), T::TypeValue(b)) => a == b,
             (T::Variable(a), T::Variable(b)) => a == b,
             (
                 T::PureFunctionApplication {
@@ -894,6 +895,7 @@ impl Comparison {
             return false;
         }
         match (shared.node(), &native.node) {
+            (N::TypeValue(a), T::TypeValue(b)) => a == b,
             (N::Variable(a), T::Variable(b)) => a == b,
             (N::AlgebraicCall(_), T::PureFunctionApplication { .. })
             | (N::AlgebraicRead(_), T::MemoryLoad { .. }) => {
@@ -923,6 +925,7 @@ impl Comparison {
             return true;
         }
         match (a.node(), b.node()) {
+            (N::TypeValue(a), N::TypeValue(b)) => a == b,
             (N::Variable(a), N::Variable(b)) => a == b,
             (N::AlgebraicCall(a), N::AlgebraicCall(b)) => {
                 a.name == b.name

@@ -188,6 +188,7 @@ impl<'a> AnalysisInput<'a> {
             | T::RegionParameter { .. }
             | T::IntegerLiteral(_)
             | T::ResourceField(_)
+            | T::TypeValue(_)
             | T::AlgebraicVariable { .. }
             | T::Binding(_)
             | T::QualifiedC { .. }

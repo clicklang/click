@@ -3,11 +3,32 @@ use crate::kernel::AlgebraicValueType;
 
 pub(super) type TypeSubstitution = BTreeMap<String, ClickType>;
 
+/// Generic arguments describe logical values. A source signature retains
+/// C rank and plain char, but neither survives projection to a Click value.
+/// Normalize at the binder, including when a whole application supplies T.
+fn normalize_argument(ty: &mut ClickType) {
+    match ty {
+        ClickType::Program(program) => {
+            *program = program.map_leaf(|leaf| match leaf {
+                InterfaceType::Char(plain) => plain.byte_type(),
+                leaf => leaf.erase_long_rank(),
+            });
+        }
+        ClickType::Algebraic(app) => app.arguments.iter_mut().for_each(normalize_argument),
+        ClickType::Function { parameters, result } => {
+            parameters.iter_mut().for_each(normalize_argument);
+            normalize_argument(result);
+        }
+        _ => {}
+    }
+}
+
 fn bind_type_argument(
     name: &str,
-    actual: ClickType,
+    mut actual: ClickType,
     substitution: &mut TypeSubstitution,
 ) -> Result<(), String> {
+    normalize_argument(&mut actual);
     if let Some(previous) = substitution.get(name) {
         if previous != &actual {
             return Err(format!(
@@ -29,7 +50,7 @@ pub(super) fn validate_type_parameter_list(
 ) -> Result<(), ClickError> {
     let mut seen = BTreeSet::new();
     for parameter in parameters {
-        if parser::is_c_type_keyword(parameter) {
+        if parser::is_c_type_keyword(parameter) || parameter == "type" {
             return Err(ClickError::new(format!(
                 "{kind} `{name}` type parameter `{parameter}` conflicts with a built-in type"
             )));
@@ -541,6 +562,7 @@ pub(super) fn syntactic_expression_type(
         return Some(cast_type);
     }
     match expression {
+        SyntaxTerm::TypeValue(_) => Some(ClickType::type_value()),
         SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
 
         SyntaxTerm::Lambda {
@@ -1145,6 +1167,9 @@ fn instantiate_expression(
             arguments: arguments.iter().map(recurse).collect::<Result<_, _>>()?,
         },
 
+        SyntaxTerm::TypeValue(ty) => {
+            SyntaxTerm::TypeValue(Box::new(instantiate_click_type(ty, substitution)?))
+        }
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,

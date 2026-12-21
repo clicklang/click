@@ -3119,7 +3119,7 @@ impl<'a> MemoryLoadCollector<'a> {
 
     fn algebraic(&mut self, term: &AlgebraicTerm) -> Result<(), String> {
         match &term.node {
-            AlgebraicTermNode::Variable(_) => Ok(()),
+            AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => Ok(()),
             AlgebraicTermNode::Constructor { fields, .. } => {
                 for field in fields {
                     self.algebraic_value(field)?;

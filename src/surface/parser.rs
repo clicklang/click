@@ -9934,6 +9934,7 @@ impl Parser {
                 self.peek_ident(),
                 Some(
                     "address"
+                        | "type"
                         | "byte_offset"
                         | "sizeof"
                         | "alignof"
@@ -17322,6 +17323,12 @@ impl Parser {
 
         if self.peek_next() == Some(&Token::LParen) {
             match self.peek_ident() {
+                Some("type") => {
+                    self.position += 2;
+                    let (ty, _) = self.parse_click_type()?;
+                    self.expect(Token::RParen)?;
+                    return Ok(SyntaxTerm::TypeValue(Box::new(ty)));
+                }
                 Some("float32_from_bits") => return self.parse_float_bits(32),
                 Some("float64_from_bits") => return self.parse_float_bits(64),
                 _ => {}

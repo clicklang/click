@@ -12,6 +12,8 @@ mod intern;
 mod machine;
 mod names;
 mod program;
+mod quotation;
+pub(in crate::kernel) use quotation::{TypeHead, TypeLayer};
 
 pub use application::{AlgebraicValueType, TypeApplication};
 pub use callback::{CallbackParts, CallbackSignature};

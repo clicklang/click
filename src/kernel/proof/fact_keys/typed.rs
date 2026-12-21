@@ -403,6 +403,7 @@ impl<const LOADS: bool> Keys<'_, LOADS> {
                 }
                 KernelType::Algebraic(ty) => {
                     let key = match term.node() {
+                        KernelTermNode::TypeValue(key) => Algebraic::TypeValue(key.clone()),
                         KernelTermNode::Variable(name) => Algebraic::Variable(
                             ty.clone(),
                             bindings

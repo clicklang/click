@@ -2703,6 +2703,9 @@ fn infer_spec_value_type(
             };
             Ok(SpecValueType::Algebraic(application.clone()))
         }
+        SyntaxTerm::TypeValue(_) => Ok(SpecValueType::Algebraic(
+            AlgebraicTypeApplication::concrete("type"),
+        )),
         SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => {
             Ok(SpecValueType::Algebraic(algebraic_type.clone()))
         }
@@ -3644,11 +3647,11 @@ pub(super) fn infer_contract_expression_type(
             }
             infer_contract_expression_type(inner, variables, click_functions, context)
         }
-        SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. } => {
-            Err(ClickError::new(format!(
-                "algebraic values are only valid in algebraic equality or as a `match` scrutinee in {context}"
-            )))
-        }
+        SyntaxTerm::TypeValue(_)
+        | SyntaxTerm::AlgebraicConstructor { .. }
+        | SyntaxTerm::AlgebraicVariable { .. } => Err(ClickError::new(format!(
+            "algebraic values are only valid in algebraic equality or as a `match` scrutinee in {context}"
+        ))),
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
             let SyntaxTerm::AlgebraicConstructor {
                 variant, arguments, ..

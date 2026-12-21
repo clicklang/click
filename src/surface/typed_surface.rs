@@ -77,6 +77,10 @@ pub(crate) enum LeafType {
 /// A typed Surface term.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceTerm {
+    /// A checked quotation at the logical type selected by the declaration.
+    TypeValue {
+        key: crate::kernel::AlgebraicValueType,
+    },
     /// An integer literal as written, with its type.
     IntegerLiteral { text: String, ty: LeafType },
     /// A name as written, with its type: an Integer binder, or a C variable

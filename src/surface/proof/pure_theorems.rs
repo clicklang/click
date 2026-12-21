@@ -2798,7 +2798,7 @@ fn click_function_applications_with(
                 }
             }
 
-            SyntaxTerm::IntegerLiteral(_) => {}
+            SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerLiteral(_) => {}
             SyntaxTerm::CUnary { operand: inner, .. }
             | SyntaxTerm::MemoryLoad { pointer: inner, .. }
             | SyntaxTerm::Negate(inner) => expression(inner, known_facts, applications),

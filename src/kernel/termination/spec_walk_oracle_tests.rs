@@ -37,9 +37,9 @@ fn old_collect_spec_algebraiprogram_expression_program_variables(
 ) -> Result<(), UncollectedForm> {
     charge_termination_work(1);
     match &expression.node {
-        SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {
-            Ok(())
-        }
+        SpecAlgebraicExpressionNode::TypeValue(_)
+        | SpecAlgebraicExpressionNode::Variable(_)
+        | SpecAlgebraicExpressionNode::Binding(_) => Ok(()),
         SpecAlgebraicExpressionNode::ResourceField(_) => {
             reads.model = true;
             Ok(())

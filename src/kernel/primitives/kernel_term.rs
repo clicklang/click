@@ -280,6 +280,8 @@ pub enum KernelTermNode {
         format: KernelFloatType,
         arguments: [KernelTerm; 2],
     },
+    /// The canonical logical type key, independent of source spelling.
+    TypeValue(AlgebraicValueType),
 }
 
 /// The written application owns its argument descriptors. Distinct producers

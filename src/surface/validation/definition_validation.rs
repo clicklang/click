@@ -2148,7 +2148,7 @@ impl<'a> ResourceReadCollector<'a> {
                 Ok(())
             }
 
-            SyntaxTerm::IntegerLiteral(_) => Ok(()),
+            SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerLiteral(_) => Ok(()),
             SyntaxTerm::CUnary { operand: inner, .. }
             | SyntaxTerm::MemoryLoad { pointer: inner, .. }
             | SyntaxTerm::Negate(inner) => self.expression(inner, reads),

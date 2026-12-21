@@ -232,6 +232,47 @@ fn algebraic_argument_work(argument: &crate::kernel::AlgebraicArgument) -> Work<
     }
 }
 impl TermClasses {
+    /// The quoted key is immutable. Build its curried applications from
+    /// the same free constructors used by the disjointness rule. An open
+    /// parameter has a class but never a constructor witness.
+    fn intern_quotation(&mut self, quoted: &crate::kernel::AlgebraicValueType) -> u64 {
+        use crate::kernel::types::TypeLayer;
+        if let Some(&node) = self.quotations.as_ref().and_then(|map| map.get(quoted)) {
+            crate::instrumentation::record_deterministic_work(1);
+            return node;
+        }
+        let mut done = self.quotations.take().unwrap_or_default();
+        let mut stack = vec![(quoted.clone(), None)];
+        while let Some((key, layer)) = stack.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if done.contains_key(&key) {
+                continue;
+            }
+            let node = match layer {
+                None => match key.type_layer() {
+                    TypeLayer::Parameter(name) => self.intern_node(Node::TypeParameter(name)),
+                    TypeLayer::Constructor(head, children) => {
+                        stack.push((key, Some((head, children.clone()))));
+                        stack.extend(children.into_iter().rev().map(|child| (child, None)));
+                        continue;
+                    }
+                },
+                Some((head, children)) => {
+                    let mut node = self.intern_node(Node::TypeConstructor(head, children.len()));
+                    for child in children {
+                        node = self.apply(node, done[&child]);
+                    }
+                    self.retain_constructor_application(node);
+                    node
+                }
+            };
+            done.insert(key, node);
+        }
+        let node = done[quoted];
+        self.quotations = Some(done);
+        node
+    }
+
     // This interner runs under the graph mutex. Select memory versions
     // before locking, since a cell-version walk can re-enter the graph.
     // Raw reads here retain their own state.
@@ -1032,6 +1073,10 @@ impl TermClasses {
                     use crate::kernel::AlgebraicTermNode as N;
                     let ty = term.algebraic_type.clone();
                     match &term.node {
+                        N::TypeValue(quoted) => {
+                            values.push(self.intern_quotation(quoted));
+                            continue;
+                        }
                         N::Variable(variable) => Node::AlgebraicVariable(ty, *variable),
                         N::Constructor { variant, fields } => {
                             let head = self.intern_node(Node::AlgebraicConstructor(
@@ -1404,6 +1449,11 @@ impl TermClasses {
                             let class = self.intern_node(Node::AlgebraicVariable(ty, *variable));
                             self.remember_algebraic_root(key, class);
                             values.push(class);
+                        }
+                        K::TypeValue(quoted) => {
+                            let node = self.intern_quotation(quoted);
+                            self.remember_algebraic_root(key, node);
+                            values.push(node);
                         }
                         K::Constructor(constructor) => {
                             let ty = constructor.algebraic_type.clone();

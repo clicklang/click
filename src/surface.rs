@@ -339,6 +339,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "target",
     "theorem",
     "then",
+    "type",
     "uint8",
     "unfold",
     "uninitialized",
@@ -443,6 +444,7 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "tactic",
     "target",
     "theorem",
+    "type-value",
     "verifying",
     "viewable",
     "write",
@@ -467,7 +469,7 @@ fn library_module_path(identity: &str) -> String {
 /// `uint32` is to the kernel: each has no definition, only the library's
 /// bodyless functions over it and the axioms relating them. Only a library
 /// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec"];
+pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &["Vec", "type"];
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -1205,6 +1207,10 @@ pub enum ClickType {
 }
 
 impl ClickType {
+    fn type_value() -> Self {
+        Self::Algebraic(AlgebraicTypeApplication::concrete("type"))
+    }
+
     pub fn interface_type(&self) -> Option<InterfaceType> {
         match self {
             Self::Resource => None,
@@ -3308,6 +3314,9 @@ impl SyntaxTerm {
 /// Source expressions shared by declarations, proof claims and raised terms.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum SyntaxTerm {
+    /// A quotation in type syntax. Substitute its type operands with the
+    /// rest of the declaration, even though it contains no value variables.
+    TypeValue(Box<ClickType>),
     Resource(Box<ResourceSubject>),
     /// An unsuffixed decimal retained until specification type checking. The
     /// same source spelling can denote a C literal or an exact Integer when

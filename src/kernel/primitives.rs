@@ -4028,6 +4028,8 @@ pub enum SpecAlgebraicExpressionNode {
     /// The algebraic value a C value of this type holds: a Rust enum
     /// parameter, local or result, `ProgramValue::Parameter`.
     ProgramValue(Box<SpecExpression>),
+    /// A resolved type expression in specification data.
+    TypeValue(AlgebraicValueType),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -4159,6 +4161,7 @@ pub enum AlgebraicTermNode {
         point: ProgramPoint,
         pointer: Box<Address>,
     },
+    TypeValue(AlgebraicValueType),
 }
 
 impl AlgebraicTermNode {
@@ -4632,7 +4635,7 @@ impl AlgebraicTerm {
                     }
                 }
                 Node::Algebraic(term) => match &term.node {
-                    AlgebraicTermNode::Variable(_) => {}
+                    AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
                     AlgebraicTermNode::Constructor { fields, .. } => {
                         for field in fields {
                             match field {
@@ -4766,6 +4769,7 @@ impl AlgebraicTerm {
             return false;
         }
         match &self.node {
+            AlgebraicTermNode::TypeValue(_) => self.algebraic_type == AlgebraicType::type_value(),
             AlgebraicTermNode::Variable(_) => true,
             // Only a value whose C carrier is a type's, an abstract type
             // parameter's or a Rust enum's, is loaded.

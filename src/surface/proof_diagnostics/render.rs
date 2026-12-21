@@ -2543,6 +2543,11 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         match &term.node {
+            AlgebraicTermNode::TypeValue(key) => {
+                self.push("type(");
+                self.algebraic_value_type(key);
+                self.push(")");
+            }
             AlgebraicTermNode::Variable(variable) => {
                 let name = if self.bound_names.iter().any(|(bound, _)| bound == variable)
                     || self.labels.source_name_for(*variable).is_some()

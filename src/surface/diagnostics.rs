@@ -8467,6 +8467,10 @@ fn describe_contract_expression_grouping_casts(
                 .join(", ")
         ),
 
+        SyntaxTerm::TypeValue(ty) => format!(
+            "type({})",
+            crate::surface::validation::describe_click_type(ty)
+        ),
         SyntaxTerm::IntegerLiteral(value) => value.clone(),
         SyntaxTerm::ResourceField(access) => {
             if let crate::surface::PointScope::Shadowed(depth) = access.point_scope {

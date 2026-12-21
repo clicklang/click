@@ -308,7 +308,7 @@ impl<'a> Names<'a> {
     fn algebraic(&mut self, expression: &mut SpecAlgebraicExpression) {
         use SpecAlgebraicExpressionNode::*;
         match &mut expression.node {
-            Variable(_) | ResourceField(_) => {}
+            TypeValue(_) | Variable(_) | ResourceField(_) => {}
             Binding(name) => self.program_reference(name),
             ProgramValue(value) => self.expression(value),
             Constructor { fields, .. } => {

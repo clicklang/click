@@ -43,8 +43,8 @@ impl AlgebraicVariables {
         self.nominal_types.end(scope);
     }
 
-    /// Binds `name` to `click_type` until the open scope ends. A type with
-    /// no C carrier hides the name instead.
+    /// Keep a generic binding's logical type for inference, even without
+    /// a C carrier. The interface map only names values with a carrier.
     fn bind(&mut self, name: impl Into<SurfaceBinder>, click_type: ClickType) {
         let name = name.into();
         match click_type.interface_type() {
@@ -52,7 +52,10 @@ impl AlgebraicVariables {
             None => self.interface_types.hide(&name),
         }
         if matches!(name, SurfaceBinder::Generated(_))
-            || matches!(click_type, ClickType::Function { .. } | ClickType::Integer)
+            || matches!(
+                click_type,
+                ClickType::Function { .. } | ClickType::Integer | ClickType::Parameter(_)
+            )
         {
             self.nominal_types.bind(name, click_type);
         } else {
@@ -102,6 +105,7 @@ impl AlgebraicVariables {
                     return Ok(Some(ClickType::Program(interface_type)));
                 }
             }
+            SyntaxTerm::TypeValue(_) => return Ok(Some(ClickType::type_value())),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
             | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 return Ok(Some(ClickType::Algebraic(algebraic_type.clone())));
@@ -1778,6 +1782,20 @@ impl AlgebraicValidator<'_> {
                 Ok(None)
             }
 
+            SyntaxTerm::TypeValue(ty) => {
+                match ty.as_ref() {
+                    ClickType::Algebraic(app) if !app.rigid => {
+                        validate_type_application(app, self.definitions, context)?;
+                    }
+                    ClickType::Resource | ClickType::Proposition | ClickType::Function { .. } => {
+                        return Err(ClickError::new(format!(
+                            "type quotation requires a value type in {context}"
+                        )));
+                    }
+                    _ => {}
+                }
+                Ok(Some(AlgebraicTypeApplication::concrete("type")))
+            }
             SyntaxTerm::IntegerLiteral(_) => Ok(None),
             SyntaxTerm::Negate(inner) => self.expression(inner, variables),
             SyntaxTerm::ResourceField(access) => Ok(match &access.click_type {
@@ -2014,8 +2032,7 @@ impl AlgebraicValidator<'_> {
                                     "specification function fields are not supported",
                                 ));
                             }
-                            ClickType::Parameter(_) => {}
-                            field_type @ ClickType::Program(_) => {
+                            field_type @ (ClickType::Parameter(_) | ClickType::Program(_)) => {
                                 variables.bind(binding, field_type);
                             }
                             ClickType::Algebraic(algebraic_type) => {
@@ -2958,6 +2975,7 @@ impl GenericValidator<'_> {
                 Ok(Some(*result))
             }
 
+            SyntaxTerm::TypeValue(_) => Ok(Some(ClickType::type_value())),
             SyntaxTerm::IntegerLiteral(_) => Ok(generics::default_numeral_click_type(expression)),
             SyntaxTerm::Negate(inner) => self.expression(inner, variables),
             SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),

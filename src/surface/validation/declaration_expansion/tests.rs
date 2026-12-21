@@ -291,10 +291,8 @@ fn a_budget_exhausted_during_the_prelude_parse_is_not_cached() {
 #[test]
 fn library_syntax_errors_name_the_module_file_and_line() {
     for source in ["\n\n/* an unclosed `quoted` comment", "\n\nfunction 42"] {
-        let modules = [
-            ("library/nat.click", CLICK_LIBRARY_MODULES[1].1),
-            ("library/broken.click", source),
-        ];
+        // A primitive declaration is only legal under its own library path.
+        let modules = [CLICK_LIBRARY_MODULES[1], ("library/broken.click", source)];
         let error = load_standard_library(&modules).expect_err("an invalid module must fail");
         assert_eq!(error.kind(), ClickErrorKind::Syntax);
         assert!(

@@ -2559,7 +2559,7 @@ fn integer_carrier_in_integer(term: &IntegerTerm, variable: Variable) -> bool {
 
 fn integer_carrier_in_algebraic(value: &AlgebraicTerm, _variable: Variable) -> bool {
     match &value.node {
-        AlgebraicTermNode::Variable(_) => false,
+        AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => false,
         // Algebraic values are immutable DAG payloads and may contain
         // registered loads through constructor fields, match bindings, or
         // pure-function arguments.  A full recursive scan here would repeat
@@ -3385,6 +3385,18 @@ fn evaluate_spec_algebraic_non_call_in(
     let loop_entry_state = scope.loop_entry_state;
     let algebraic_bindings = scope.algebraic_bindings;
     match &expression.node {
+        SpecAlgebraicExpressionNode::TypeValue(key) => {
+            let root = KernelTerm::type_value(key.clone());
+            Ok(vec![SpecAlgebraicPath {
+                value: if budget.machine_result_production_disabled {
+                    AlgebraicResult::Imported(root)
+                } else {
+                    AlgebraicResult::Shared(root)
+                },
+                facts: ExecutionFacts::new(),
+                obligations: vec![],
+            }])
+        }
         SpecAlgebraicExpressionNode::ResourceField(projection) => {
             let retained_state = if projection.at_entry {
                 loop_entry_state.ok_or(ExecutionLimit::Paths)?

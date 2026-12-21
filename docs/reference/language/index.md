@@ -976,6 +976,38 @@ splits: at a C branch the facts do not decide it is refused and names that
 split. A proof `if` written after it is an ordinary case split on the one path
 at exit, each arm adding its condition.
 
+## Type values
+
+The built-in declaration `type type;` introduces the type of types. Write
+`type(A)` for the specification value that identifies the Click type `A`.
+It has type `type`, including when `A` is itself `type`. A type value
+can be compared for equality, passed to a function and stored in a tuple
+or a specification datatype. It has no program storage.
+
+<!-- verified-example: mdtests/type_values.md -->
+```click
+function element_kind<T>(xs: First<T>) -> type {
+    type(T)
+}
+```
+
+For `spec enum First<T> { Empty, }`, the argument `First<int32*>::Empty`
+fixes `T` at `int32*`, even though it has no fields. Revealing the call
+gives `type(int32*)`. A parameter `k: type` can hold that result. Its
+value cannot appear as a type annotation or supply a missing generic
+argument.
+
+Aliases denote their resolved types, so `type(int) == type(int32)`.
+Signedness, pointer targets, datatype declarations and all type arguments
+contribute to identity. The specification's `int64` covers both C ranks
+`long` and `long long` on the hosted target. The type of a payload alone
+cannot distinguish the two C declarations.
+
+In a generic proof `type(T) == type(U)` stays symbolic. A caller may
+choose the same type twice. Equality of applications of the same datatype
+is equivalent to equality of each corresponding type argument.
+A type equality in a premise never changes the static type of a binder.
+
 ## Mathematical integers
 
 `Integer` is the specification type for signed mathematical integers of

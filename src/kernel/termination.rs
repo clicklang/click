@@ -1505,6 +1505,7 @@ fn collect_spec_program_variables(
             SpecNode::Algebraic(algebraic) => {
                 charge_termination_work(1);
                 match &algebraic.node {
+                    SpecAlgebraicExpressionNode::TypeValue(_) => {}
                     SpecAlgebraicExpressionNode::ResourceField(_) => reads.model = true,
                     SpecAlgebraicExpressionNode::Variable(_)
                     | SpecAlgebraicExpressionNode::Binding(_)

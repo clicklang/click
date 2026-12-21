@@ -1784,6 +1784,9 @@ impl Printer<'_> {
         if argument.pointer_choice_type().is_some() {
             return self.pointer_term(argument, depth + 1);
         }
+        if let crate::kernel::KernelTermNode::TypeValue(key) = argument.node() {
+            return Some(type_value(key));
+        }
         if let crate::kernel::KernelTermNode::Constructor(constructor) = argument.node() {
             if let Err(elided) = self.enter(depth + 1) {
                 return elided;
@@ -3707,6 +3710,7 @@ impl Printer<'_> {
             return elided;
         }
         match &value.node {
+            AlgebraicTermNode::TypeValue(key) => Some(type_value(key)),
             AlgebraicTermNode::Variable(variable) => self
                 .variable_name(*variable)
                 .or_else(|| {
@@ -4073,6 +4077,14 @@ fn str_operation(operation: &str, operand: &str) -> String {
         (true, _) => format!("{operand}.{operation}()"),
         (false, _) => format!("str::{operation}({operand})"),
     }
+}
+
+fn type_value(key: &AlgebraicValueType) -> Spelled {
+    let ty = crate::surface::generics::click_type_from_algebraic_value_type(key);
+    atom(format!(
+        "type({})",
+        crate::surface::validation::describe_click_type(&ty)
+    ))
 }
 
 fn algebraic_type_spelling(name: &str, arguments: &[AlgebraicValueType]) -> String {

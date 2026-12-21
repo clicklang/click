@@ -1851,7 +1851,8 @@ fn collect_typed_operand_carriers_seen(
                 Head::Variable(variable) if term.ty() == &KernelType::Integer => {
                     variables.integer.insert(variable);
                 }
-                Head::Atom if term.ty() == &KernelType::Integer => {}
+                Head::Atom
+                    if matches!(term.ty(), KernelType::Integer | KernelType::Algebraic(_)) => {}
                 Head::Observe(_) => {
                     if let Some(machine) = term.exact_shared_integer_observation() {
                         collect_machine_carriers(&machine, variables);
@@ -1928,6 +1929,7 @@ fn collect_algebraic_carriers_seen(
         return;
     }
     match &term.node {
+        AlgebraicTermNode::TypeValue(_) => {}
         AlgebraicTermNode::Variable(variable) => {
             variables.algebraic.insert(*variable);
         }
@@ -5135,6 +5137,7 @@ impl<'a> TermRewrite<'a> {
             return replacement.clone();
         }
         let node = match &term.node {
+            AlgebraicTermNode::TypeValue(key) => AlgebraicTermNode::TypeValue(key.clone()),
             AlgebraicTermNode::Variable(v) => AlgebraicTermNode::Variable(*v),
             AlgebraicTermNode::MemoryLoad { point, pointer } if point.is_entry_read() => {
                 let pointer = self.pointer(pointer);

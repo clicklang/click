@@ -192,7 +192,8 @@ fn fixed_measure_state(expression: &SyntaxTerm) -> Option<FixedMeasureState> {
 
         SyntaxTerm::Old(_) => Some(FixedMeasureState::Old),
         SyntaxTerm::At { selector, .. } => Some(FixedMeasureState::At(selector.clone())),
-        SyntaxTerm::IntegerLiteral(_)
+        SyntaxTerm::TypeValue(_)
+        | SyntaxTerm::IntegerLiteral(_)
         | SyntaxTerm::QualifiedC { .. }
         | SyntaxTerm::ResourceField(_)
         | SyntaxTerm::AlgebraicVariable { .. }
@@ -773,7 +774,9 @@ fn contract_expression_is_algebraic(
         SyntaxTerm::ResourceField(access) => {
             matches!(access.click_type, Some(ClickType::Algebraic(_)))
         }
-        SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. } => true,
+        SyntaxTerm::TypeValue(_)
+        | SyntaxTerm::AlgebraicConstructor { .. }
+        | SyntaxTerm::AlgebraicVariable { .. } => true,
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
