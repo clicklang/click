@@ -141,7 +141,10 @@ theorem ascii_boundaries(data: uint8[], len: uint64, i: uint64) {
     }
     ensures utf8::boundary(data, len, i + 1u64) by {
         reveal(utf8::boundary(data, len, i + 1u64));
-        have ((i + 1u64) as uint64) <= len;
+        apply(click::integer::uint64_add_one_le_of_lt(i, len));
+        apply(click::integer::add_one_le_of_lt(to_integer(i), to_integer(len)));
+        apply(click::integer::le_trans(to_integer(i) + 1, to_integer(len), 18446744073709551615));
+        apply(click::integer::uint64_add_to_integer(i, 1u64));
         if ((i + 1u64) as uint64) < len and utf8::continuation(data[i + 1u64]) {
             reveal(utf8::valid(data, len));
             reveal(utf8::continuation(data[i + 1u64]));
@@ -151,27 +154,58 @@ theorem ascii_boundaries(data: uint8[], len: uint64, i: uint64) {
                 ((i + 1u64) as uint64) < b and b <= len and utf8::multibyte(data, a, b)
             });
             reveal(utf8::multibyte(data, a, b));
-            have 194u8 <= data[a];
+            // A lead byte cannot be the ASCII byte or its continuation neighbor.
+            have 194u8 <= data[a] by {
+                cases {
+                    b - a == 2u64 and 194u8 <= data[a] and data[a] <= 223u8 => { close(); }
+                    b - a == 3u64 and 224u8 <= data[a] and data[a] <= 239u8 => {
+                        apply(click::integer::le_trans(194, 224, to_integer(data[a])));
+                        close();
+                    }
+                    b - a == 4u64 and 240u8 <= data[a] and data[a] <= 244u8 => {
+                        apply(click::integer::le_trans(194, 240, to_integer(data[a])));
+                        close();
+                    }
+                }
+            }
             have data[i + 1u64] <= 191u8;
             have a != ((i + 1u64) as uint64) by {
                 if a == ((i + 1u64) as uint64) {
                     have data[a] <= 191u8 by { rewrite(a, ((i + 1u64) as uint64)); close(); }
+                    apply(click::integer::le_trans(194, to_integer(data[a]), 191));
                     close();
                 } else { close(); }
             }
             have a != i by {
                 if a == i {
                     have data[a] < 128u8 by { rewrite(a, i); close(); }
+                    apply(click::integer::le_of_lt(to_integer(data[a]), 128));
+                    apply(click::integer::le_trans(194, to_integer(data[a]), 128));
                     close();
                 } else { close(); }
             }
-            have a < i;
+            // The multibyte sequence would have to start before i and include i.
+            apply(click::integer::lt_of_le_of_ne(to_integer(a), to_integer(i + 1u64)));
+            have to_integer(a) <= to_integer(i) by {
+                have to_integer(a) < to_integer(i) + 1 by {
+                    rewrite(to_integer(i) + 1, to_integer(i + 1u64));
+                    close();
+                }
+                apply(click::integer::le_sub_one_of_lt(to_integer(a), to_integer(i) + 1));
+                have (to_integer(i) + 1) - 1 == to_integer(i) by { close(); }
+                close();
+            }
+            apply(click::integer::lt_of_le_of_ne(to_integer(a), to_integer(i)));
+            have i < b by {
+                apply(click::integer::le_of_lt(to_integer(i + 1u64), to_integer(b)));
+                apply(click::integer::lt_of_add_one_le(to_integer(i), to_integer(b)));
+            }
             apply(utf8::interior(data, a, b, i));
             reveal(utf8::continuation(data[i]));
             close();
         } else {
             if ((i + 1u64) as uint64) == len { close(); } else {
-                have ((i + 1u64) as uint64) < len;
+                apply(click::integer::lt_of_le_of_ne(to_integer(i + 1u64), to_integer(len)));
                 have not utf8::continuation(data[i + 1u64]);
                 close();
             }
@@ -196,24 +230,39 @@ theorem slice(data: uint8[], len: uint64, lo: uint64, hi: uint64) {
             }
         } by {
             intro(i) { intro() {
+                have i < len by { close(); }
                 apply(utf8::cover(data, 0u64, len, i));
                 let (a, b) = obtain(exists (a: uint64, b: uint64) {
                     0u64 <= a and a <= i and i < b and b <= len and utf8::multibyte(data, a, b)
                 });
                 have lo <= a by {
                     if a < lo {
-                        have lo != 0u64 by { close(); }
-                        have lo != len by { close(); }
-                        apply(utf8::interior(data, a, b, lo));
-                        close();
+                        cases {
+                            lo == 0u64 => { rewrite(lo, 0u64); close(); }
+                            lo == len => {
+                                have i < lo by { rewrite(lo, len); close(); }
+                                close();
+                            }
+                            not utf8::continuation(data[lo]) => {
+                                apply(utf8::interior(data, a, b, lo));
+                                close();
+                            }
+                        }
                     } else { close(); }
                 }
                 have b <= hi by {
                     if hi < b {
-                        have hi != 0u64 by { close(); }
-                        have hi != len by { close(); }
-                        apply(utf8::interior(data, a, b, hi));
-                        close();
+                        cases {
+                            hi == 0u64 => {
+                                have hi <= i by { rewrite(hi, 0u64); close(); }
+                                close();
+                            }
+                            hi == len => { rewrite(hi, len); close(); }
+                            not utf8::continuation(data[hi]) => {
+                                apply(utf8::interior(data, a, b, hi));
+                                close();
+                            }
+                        }
                     } else { close(); }
                 }
                 witness(a, b);
