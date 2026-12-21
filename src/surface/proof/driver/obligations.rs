@@ -97,6 +97,46 @@ impl Drop for BundleWrittenFormsGuard {
     }
 }
 
+/// The written call can be prepared directly when arguments just assemble
+/// values. This includes the constructors the C frontend uses to package
+/// variadic arguments. Inspect every field and both arms of a conditional.
+/// A nested load or address computation still needs the bare execution.
+fn value_call_argument(argument: &ProgramExpression) -> bool {
+    use ProgramExpression as E;
+    let atom = |arg: &E| matches!(arg, E::Variable(_) | E::Value(_));
+    match argument {
+        E::Add(l, r) | E::Subtract(l, r) | E::Multiply(l, r) => return atom(l) && atom(r),
+        _ if atom(argument) => return true,
+        _ => {}
+    }
+    // A list of variadic arguments can be as deep as the argument count.
+    let mut pending = vec![argument];
+    while let Some(arg) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match arg {
+            E::Value(_) | E::Variable(_) | E::StringLiteral(_) => {}
+            E::Cast { expression, .. } => pending.push(expression),
+            E::EnumConstruct { fields, .. } => pending.extend(fields),
+            E::Ternary {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                pending.extend([
+                    condition.as_ref(),
+                    then_branch.as_ref(),
+                    else_branch.as_ref(),
+                ]);
+            }
+            E::BitwiseAnd(left, right) | E::BitwiseOr(left, right) | E::BitwiseXor(left, right) => {
+                pending.extend([left.as_ref(), right.as_ref()]);
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Closes the back-edge bundle as `close_invariants() by { ... }` with
     /// `close()` on each member. The bundle conjoins its members, balanced for
@@ -447,19 +487,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     ..
                 },
             ) => {
-                let value = |arg: &ProgramExpression| {
-                    matches!(
-                        arg,
-                        ProgramExpression::Variable(_) | ProgramExpression::Value(_)
-                    )
-                };
                 !implicit_solve_disabled()
-                    && arguments.iter().all(|arg| match arg {
-                        ProgramExpression::Add(left, right)
-                        | ProgramExpression::Subtract(left, right)
-                        | ProgramExpression::Multiply(left, right) => value(left) && value(right),
-                        _ => value(arg),
-                    })
+                    && arguments.iter().all(value_call_argument)
                     && driver_proof.execution_context().is_some_and(|context| {
                         let Some(function) =
                             context.function_environment.get_function(function_name)
