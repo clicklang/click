@@ -11913,6 +11913,28 @@ fn low_word_casts_in_conditionals_round_trip_after_rewrite() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.5s in the parallel gate"]
+fn a_sum_of_low_words_keeps_each_addend_after_rewrite() {
+    // A length can be rewritten to a narrowed sum after its consumer
+    // has already added another field. Casting the entire sum would
+    // combine its offsets, which changes the term on replay.
+    let mut fixture = ConditionalRoundTrip::new(MachineIntegerType::Int32, "int32");
+    fixture.state = fixture.state.with_local(
+        "w",
+        MachineIntegerType::UInt64.symbolic_value(Variable(999712)),
+    );
+    for (expression, narrow) in [
+        ("1 + x", "(1u64 + w) as int32"),
+        ("x + 2", "(w + 3u64) as int32"),
+    ] {
+        let original = fixture.lower(&format!("({expression}) as int32 == 7"));
+        let equality = fixture.lower(&format!("x == {narrow}"));
+        fixture.check(&original, &equality, expression, false);
+    }
+}
+
+#[test]
 fn recorded_volatile_read_slots_retain_the_producer_value() {
     let _session = crate::kernel::VerificationSession::enter();
     let root = crate::kernel::KernelTerm::variable(

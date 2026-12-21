@@ -1185,10 +1185,14 @@ const NIGHTLY: &[&str] = &[
     "signed_product_lower_guard_requires_the_reversed_order.md", // 2.0s
     "signed_product_needs_guard_for_the_actual_divisor.md",  // 2.0s
     "snprintf_call_map_names_a_local_c_string.md",           // 1.1s
+    "snprintf_character_and_percent.md",                     // 3.7s
     "snprintf_copies_a_c_string_the_caller_views.md",        // 0.7s
     "snprintf_counts_the_characters_that_do_not_fit.md",     // 1.3s
+    "snprintf_integer_rank.md",                              // 3.7s
+    "snprintf_length_modifiers.md",                          // 0.8s
     "snprintf_states_its_result_sign_and_terminator.md",     // 1.7s
     "snprintf_with_a_literal_format_states_each_character.md", // 2.6s
+    "snprintf_wrong_rank.md",                                // 2.5s
     "solve_bounds_an_unsigned_quotient_by_its_operand.md",   // 2.7s
     "solve_closes_a_64_bit_order_chain.md",                  // 0.6s
     "solve_closes_an_equality_from_opposite_bounds_at_every_width.md", // 1.1s

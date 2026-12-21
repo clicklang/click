@@ -104,7 +104,7 @@ int32 unit(char buf[]) {
             close();
         } }
     }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(unit.string_literal(1) as (const uint8 *), 2u64), List<PrintField>::Nil) });
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(unit.string_literal(1) as (const uint8 *), 2u64), List<PrintField>::Nil) });
 }
 
 int32 separator(char buf[], int32 no_space) {
@@ -146,7 +146,7 @@ int32 separator(char buf[], int32 no_space) {
                 close();
             } }
         }
-        step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(0u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(1) as (const uint8 *), 0u64), List<PrintField>::Nil) });
+        step(snprintf, { count: 1, lengths: List<uint64>::Cons(0u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(1) as (const uint8 *), 0u64), List<PrintField>::Nil) });
         step_until(function.exit); close();
     } else {
         have stdio::buffer_fields(separator.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
@@ -187,7 +187,7 @@ int32 separator(char buf[], int32 no_space) {
                 close();
             } }
         }
-        step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(2) as (const uint8 *), 1u64), List<PrintField>::Nil) });
+        step(snprintf, { count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(2) as (const uint8 *), 1u64), List<PrintField>::Nil) });
         step_until(function.exit); close();
     }
 }
@@ -236,7 +236,7 @@ int32 prefix(char buf[], int32 i) {
             close();
         } }
     }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(prefix.string_literal(1) as (const uint8 *), 1u64), List<PrintField>::Nil) });
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(prefix.string_literal(1) as (const uint8 *), 1u64), List<PrintField>::Nil) });
 }
 ```
 

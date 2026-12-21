@@ -38,7 +38,7 @@ int32 direct(char buf[], const char *s) {
     have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == s as (const uint8 *) by { close(); }
     have stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0) == 2u64 by { close(); }
     have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == direct.string_literal(0) as (const uint8 *) by { close(); }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
 }
 
 int32 chained(char buf[], const char *s, const char *t) {
@@ -57,7 +57,7 @@ int32 chained(char buf[], const char *s, const char *t) {
     have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == s as (const uint8 *) by { close(); }
     have stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0) == 2u64 by { close(); }
     have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == chained.string_literal(0) as (const uint8 *) by { close(); }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
 }
 ```
 

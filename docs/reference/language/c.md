@@ -2272,18 +2272,28 @@ A call to `snprintf`, declared as `int snprintf(char *s, size_t n, const char
 `click verify` reports it as `C library: snprintf`. The C front end packages
 arguments after the format into `List<VarArg>` using the ordinary promotion
 rules. The caller may pass a variable format if it can prove the format's
-content. The contract accepts ordinary bytes, `%%`, `%u`, `%d`, `%i`, `%c`,
-and `%s`; decimal conversions support zero padding and a field width.
-Unsupported conversions and mismatched argument types or counts create an
-invalid field, whose length exceeds the contract's result bound.
+content. The contract accepts ordinary bytes, `%%`, `%c`, `%s` and the
+same signed and unsigned decimal conversions as the stream contracts,
+including `l` and `ll`. Decimal fields support zero padding and a width
+up to 4096. Unsupported conversions and mismatched argument types or
+counts create an invalid field, whose length exceeds the result bound.
 
-The call step supplies `n`, the length of the format's C string; `count`,
-the number of `%s` fields; `lengths`, a list of their lengths; and `fields`,
-the parsed output plan. For example, an empty format and no variable
-arguments use `step(snprintf, { n: 0u64, count: 0,
-lengths: List<uint64>::Nil, fields: List<PrintField>::Nil })`.
-The format and argument list come from the C call. A `%s` field requires a
-`click::c::string::cstr_at` view for its pointer and corresponding length.
+The C call supplies the format and arguments. A string literal or a
+unique matching `cstr_at` view supplies the format's length `n`. A proof
+can still specify `n` explicitly. The call map gives `count`, the number
+of `%s` fields, `lengths`, their lengths in order, and `fields`, the
+complete output plan. Click checks the plan against the format at call
+entry. Each `%s` also requires a `click::c::string::cstr_at` view for the
+selected pointer and length.
+
+An empty format with no arguments uses
+`step(snprintf, { count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Nil })`.
+
+<!-- verified-example: mdtests/snprintf_with_a_variable_format.md -->
+<!-- verified-example: mdtests/snprintf_integer_rank.md -->
+<!-- verified-example: mdtests/snprintf_length_modifiers.md -->
+<!-- verified-example: mdtests/snprintf_character_and_percent.md -->
+<!-- verified-example: mdtests/snprintf_wrong_rank.md -->
 
 The contract owns `uninitialized(buffer[0..size])`, accepts an unwritten
 buffer, and bounds `size` and the output count by `INT_MAX`. It returns the

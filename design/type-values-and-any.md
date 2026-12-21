@@ -391,3 +391,28 @@ of `type` just for printf.
    which of `n`, `count`, `lengths` and `fields` can be derived from
    selected inputs. Type information alone supplies neither string lengths
    nor memory views.
+
+## What a buffer call can infer
+
+The buffer and stream contracts share the final decimal conversion
+check. At the last byte of a directive, `stdio::conversion` calls
+`stdio::format_accepts` with one byte left, one argument and the number
+of `l` modifiers already consumed. Only an accepted directive can return
+to the text state on that byte. The buffer parser handles literal percent
+separately because it consumes no argument. The stream permits unused
+arguments. The buffer plan must consume every argument and string length.
+
+| Input | Source at the call |
+| --- | --- |
+| `n` | The [ordinary value-parameter lookup](../src/kernel/functions.rs) selects the length of a literal or a unique held format view. Other map entries can still be explicit. |
+| `count` | A valid plan fixes this to the number of string lengths. The [iterated view](../src/surface/validation/definition_validation.rs) needs an `int32` parameter or literal as its upper bound. A list-length expression cannot supply that bound today. |
+| `lengths` | The caller selects a length for each string and proves the corresponding view. A promoted pointer can name strings of different lengths in different states. |
+| `fields` | The format and argument values at call entry, together with the lengths, determine the plan. The contract checks the selected plan by equality. |
+
+Keeping `fields` as a checked witness gives the caller an exact name for
+the plan in the postcondition about each output byte. Substituting
+`old(buffer_fields(...))` throughout the postconditions makes even a
+literal-byte proof instantiate a different quantified fact. A computed
+entry value with a reusable name would address that issue for contracts
+in general. No formatter-specific name or input inference is needed in
+the C frontend.

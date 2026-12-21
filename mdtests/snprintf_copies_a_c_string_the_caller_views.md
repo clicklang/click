@@ -33,7 +33,7 @@ int run(char buf[], const char* name) {
     have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) + 1u64) implies defined(stdio::string_arg(List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(name as (const uint8 *))), List::Nil), 0)[k]) } by {
         intro() { intro() { have k < 1u64 by { close(); } instantiate(forall (k: uint64) { 0u64 <= k and k < 1u64 implies defined(stdio::string_arg(List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(name as (const uint8 *))), List::Nil), 0)[k]) }, k); close(); } }
     }
-    step(snprintf, { fields: List<PrintField>::Cons(PrintField::String(name as (const uint8 *), 0u64), List<PrintField>::Nil), n: 2u64, count: 1, lengths: List<uint64>::Cons(0u64, List<uint64>::Nil) });
+    step(snprintf, { fields: List<PrintField>::Cons(PrintField::String(name as (const uint8 *), 0u64), List<PrintField>::Nil), count: 1, lengths: List<uint64>::Cons(0u64, List<uint64>::Nil) });
 }
 ```
 

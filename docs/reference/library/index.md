@@ -5700,25 +5700,43 @@ function invalid_format() -> List<PrintField> {
 
 #### `conversion`
 
+Use `stdio::conversion(s, k, longs, arg, width, zero)` for a single
+numeric or character field. The first three arguments replace the old
+byte argument. They identify the format, its final conversion byte and
+the number of preceding `l` modifiers. The decimal case shares the stream
+contract's final `format_accepts` transition and checks the argument's
+package tag. The buffer parser handles `%%` and `%s` separately.
+
 ```click
-function conversion(c: uint8, arg: VarArg, width: uint64, zero: uint64) -> PrintField {
-    match arg {
-        VarArg::Arg(kind, payload) => match payload {
-            pack<int32>(v) =>
-                if kind == CArgType::Int {
-                    if c == 99u8 and width == 0u64 and zero == 0u64 {
-                        PrintField::Byte(v as uint8)
-                    } else {
-                        if c == 100u8 or c == 105u8 { PrintField::Number(arg, width, zero) }
-                        else { PrintField::Invalid }
+function conversion(s: uint8[], k: uint64, longs: uint64, arg: VarArg, width: uint64, zero: uint64)
+    -> PrintField
+{
+    if stdarg::payload_matches(arg) {
+        if s[k] == 99u8 {
+            if longs == 0u64 and width == 0u64 and zero == 0u64 {
+                match arg {
+                    VarArg::Arg(_, payload) => match payload {
+                        pack<int32>(v) => PrintField::Byte(v as uint8),
+                        _ => PrintField::Invalid,
+                    },
+                }
+            } else { PrintField::Invalid }
+        } else {
+            if s[k] == 37u8 {
+                PrintField::Invalid
+            } else {
+                if stdio::format_accepts(s, k, 1, List::Cons(arg, List<VarArg>::Nil),
+                        FormatState::Directive(zero, 0u64, longs)) {
+                    match arg {
+                        VarArg::Arg(_, payload) => match payload {
+                            pack<uint32>(v) => PrintField::Unsigned(v, width, zero),
+                            _ => PrintField::Number(arg, width, zero),
+                        },
                     }
-                } else { PrintField::Invalid },
-            pack<uint32>(v) =>
-                if kind == CArgType::UInt and c == 117u8 { PrintField::Unsigned(v, width, zero) }
-                else { PrintField::Invalid },
-            _ => PrintField::Invalid,
-        },
-    }
+                } else { PrintField::Invalid }
+            }
+        }
+    } else { PrintField::Invalid }
 }
 ```
 
@@ -5779,8 +5797,22 @@ function buffer_fields(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
                                             stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, tail, count - 1, false, 0u64, 0u64)),
                                     }
                                 } else {
-                                    List::Cons(stdio::conversion(s[k], arg, width, zero),
-                                        stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, lengths, count, false, 0u64, 0u64))
+                                    if s[k] == 108u8 {
+                                        if remaining < 2 { stdio::invalid_format() } else {
+                                            if s[k + 1u64] == 108u8 {
+                                                if remaining < 3 { stdio::invalid_format() } else {
+                                                    List::Cons(stdio::conversion(s, k + 2u64, 2u64, arg, width, zero),
+                                                        stdio::buffer_fields(s, k + 3u64, remaining - 3, rest, lengths, count, false, 0u64, 0u64))
+                                                }
+                                            } else {
+                                                List::Cons(stdio::conversion(s, k + 1u64, 1u64, arg, width, zero),
+                                                    stdio::buffer_fields(s, k + 2u64, remaining - 2, rest, lengths, count, false, 0u64, 0u64))
+                                            }
+                                        }
+                                    } else {
+                                        List::Cons(stdio::conversion(s, k, 0u64, arg, width, zero),
+                                            stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, lengths, count, false, 0u64, 0u64))
+                                    }
                                 },
                         }
                     }
@@ -7642,9 +7674,11 @@ on the hosted target ([formatted output](../language/c.md#formatted-output)).
 ### `snprintf`
 
 ```click
-// C11 7.21.6.5. The field list describes the complete, unclipped
-// output. Invalid formats contribute an out-of-range field. At most
-// INT_MAX fields of length at most INT_MAX + 1 fit in a uint64 sum.
+// C11 7.21.6.5. A literal or a unique view supplies n. For each %s,
+// count and lengths select one view in call order. Check the plan at
+// entry so the output facts can refer to those same fields after writing.
+// Invalid formats contribute an out-of-range field. At most INT_MAX
+// fields of length at most INT_MAX + 1 fit in a uint64 sum.
 int32 snprintf(uint8 buffer[], uint64 size, const uint8 *format, ...args) {
     let n: uint64;
     let count: int32;
@@ -7675,9 +7709,11 @@ int32 snprintf(uint8 buffer[], uint64 size, const uint8 *format, ...args) {
 ```
 
 **Meaning:** The caller supplies a format view, a complete field plan, and
-views for any `%s` arguments. The result counts the full output even when
-`size` clips the bytes written. If `size` is positive, the last available
-byte is the terminator when the result does not fit.
+views for any `%s` arguments. Click can infer the format length from its
+view. See the [formatted output rules](../language/c.md#formatted-output)
+for the call map and integer ranks. The result counts the full output
+even when `size` clips the bytes written. If `size` is positive and the
+result does not fit, the last available byte holds the terminator.
 
 **Verified use:** [`mdtests/snprintf_counts_the_characters_that_do_not_fit.md`](https://github.com/clicklang/click/blob/master/mdtests/snprintf_counts_the_characters_that_do_not_fit.md).
 
