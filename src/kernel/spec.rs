@@ -11032,22 +11032,17 @@ pub(super) fn pointer_comparison_proposition(
         ComparisonOperator::LessThan
         | ComparisonOperator::LessEqual
         | ComparisonOperator::GreaterThan
-        | ComparisonOperator::GreaterEqual
-            if left.base == right.base =>
-        {
-            let left =
-                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&left.offset)?;
-            let right =
-                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&right.offset)?;
+        | ComparisonOperator::GreaterEqual => {
+            let width = left
+                .program_type()
+                .pointee_width()
+                .or_else(|| right.program_type().pointee_width())
+                .unwrap_or(1);
             (
-                pointer_order_condition(left.operand_view(), right.operand_view(), operator),
+                pointer_order_condition(left.address(), right.address(), width, operator)?,
                 true,
             )
         }
-        ComparisonOperator::LessThan
-        | ComparisonOperator::LessEqual
-        | ComparisonOperator::GreaterThan
-        | ComparisonOperator::GreaterEqual => return None,
     };
     Some(Proposition::condition_is(condition, value))
 }

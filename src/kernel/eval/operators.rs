@@ -2484,8 +2484,34 @@ fn order_relation(operator: ComparisonOperator) -> CompareRelation {
     }
 }
 
-/// The signed 32-bit order of two element or byte coordinates.
+/// Order addresses in one allocation. Only offsets from the same origin
+/// are comparable directly. In particular, two independently loaded
+/// pointers can both have displacement zero and still be ordered.
 pub(in crate::kernel) fn pointer_order_condition(
+    left: &Address,
+    right: &Address,
+    byte_width: u32,
+    operator: ComparisonOperator,
+) -> Option<StoredConditionTerm> {
+    if left.base == right.base {
+        let (left, right) = pointer_element_indices(left, right, byte_width)?;
+        return Some(int32_order_condition(
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+            operator,
+        ));
+    }
+    let [left, right] = [left, right].map(|address| {
+        KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, address, None)
+    });
+    Some(StoredConditionTerm::unsigned_word64_order_views(
+        order_relation(operator),
+        MachineOperandView::Shared(&left),
+        MachineOperandView::Shared(&right),
+    ))
+}
+
+fn int32_order_condition(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
     operator: ComparisonOperator,
@@ -2985,7 +3011,8 @@ pub(super) fn apply_program_comparison(
                 obligations,
                 assumptions,
                 move |left, right, facts, obligations| {
-                    let Some((left, right)) = pointer_element_indices(&left, &right, byte_width)
+                    let Some(condition) =
+                        pointer_order_condition(&left, &right, byte_width, operator)
                     else {
                         return vec![ExpressionPath {
                             outcome: ExpressionOutcome::RuntimeError(
@@ -2995,16 +3022,7 @@ pub(super) fn apply_program_comparison(
                             obligations,
                         }];
                     };
-                    condition_as_program_int32_paths(
-                        pointer_order_condition(
-                            MachineOperandView::Shared(&left),
-                            MachineOperandView::Shared(&right),
-                            operator,
-                        ),
-                        facts,
-                        obligations,
-                        assumptions,
-                    )
+                    condition_as_program_int32_paths(condition, facts, obligations, assumptions)
                 },
             )
         }
@@ -3036,7 +3054,7 @@ pub(super) fn apply_program_comparison(
                 return Vec::new();
             };
             condition_as_program_int32_paths(
-                pointer_order_condition(
+                int32_order_condition(
                     MachineOperandView::Shared(&left),
                     MachineOperandView::Shared(&right),
                     operator,

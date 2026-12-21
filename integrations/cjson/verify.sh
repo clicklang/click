@@ -67,7 +67,7 @@ cp "$integration_dir"/cjson-*.click "$work_dir/source/"
 # Verify every sidecar and name each one that fails, so one failure does not
 # hide the others.
 failed=()
-for sidecar in is-number-null is-number-tag parse-string-empty \
+for sidecar in is-number-null is-number-tag parse-string-empty parse-string-allocation-failure \
     buffer-skip-whitespace parse-hex4 utf16-short utf16-literal-to-utf8; do
     "${CLICK:-click}" verify --locked "$work_dir/source/cjson-$sidecar.click" ||
         failed+=("cjson-$sidecar.click")
