@@ -8167,6 +8167,12 @@ pub enum RuntimeError {
     /// which the facts do not decide. `range` is the range whose endpoint
     /// `count` is, or becomes, that product. Diagnostic only.
     WideRangeRespellingMayWrap(Box<WideRangeNoWrap>),
+    /// A store found a candidate owner but could not prove byte coverage.
+    /// Keep the requested resource for the normal resource-opening path.
+    WriteBound {
+        resource: Box<ResourceFact>,
+        bound: Box<StoredConditionTerm>,
+    },
     /// An operation requires the current initialization's lifecycle owner.
     MissingMutexLive {
         mutex: Address,

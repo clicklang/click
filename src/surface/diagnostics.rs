@@ -1891,6 +1891,12 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::HeapAllocationSizeAboveInt32 => {
             crate::kernel::RuntimeError::HEAP_ALLOCATION_SIZE_ABOVE_INT32_MESSAGE.to_string()
         }
+        crate::kernel::RuntimeError::WriteBound { bound, .. } => {
+            let comparison = crate::surface::proof_diagnostics::render::render_write_bound(
+                bound, parameter_binding,
+            );
+            format!("could not prove the write is within the owned range\n  required uint64 bound `{comparison}`")
+        }
         crate::kernel::RuntimeError::WideRangeRespellingMayWrap(no_wrap) => {
             describe_wide_range_no_wrap(no_wrap, parameter_binding)
         }

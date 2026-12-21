@@ -33,5 +33,5 @@ int32 grow(size_t m) {
 ```
 
 ```expect
-fail: missing resource fact `owns ((char *)q)[(m * 4)..((m + 1) * 4)]`
+fail: required uint64 bound `to_integer(m) < to_integer(m)`
 ```
