@@ -149,6 +149,7 @@ impl Inputs<'_> {
                     _ => return Err(WalkError::Invalid),
                 }
             }
+            (KernelType::Algebraic(_), Head::Atom) => {}
             (KernelType::Algebraic(_), Head::Variable(name)) => {
                 if collecting_connection_variables() {
                     variables.insert(name);

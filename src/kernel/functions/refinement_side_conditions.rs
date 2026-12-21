@@ -301,6 +301,7 @@ pub(super) fn state_independent_node(node: SpecNode<'_>) -> Visit<()> {
             | SpecIntegerExpression::RangeFold { .. } => Visit::Stop(()),
         },
         SpecNode::Algebraic(algebraic) => match &algebraic.node {
+            SpecAlgebraicExpressionNode::TypeValue(_) => Visit::Skip,
             SpecAlgebraicExpressionNode::ResourceField(_) => Visit::Stop(()),
             SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {
                 Visit::Skip
@@ -394,7 +395,8 @@ pub(super) fn stateful_memory_refinement_node(node: SpecNode<'_>) -> Visit<()> {
         // filtered by the same rule, so an algebraic clause is admitted exactly
         // when its scalar leaves are.
         SpecNode::Algebraic(algebraic) => match &algebraic.node {
-            SpecAlgebraicExpressionNode::Variable(_)
+            SpecAlgebraicExpressionNode::TypeValue(_)
+            | SpecAlgebraicExpressionNode::Variable(_)
             | SpecAlgebraicExpressionNode::Binding(_)
             | SpecAlgebraicExpressionNode::ResourceField(_) => Visit::Skip,
             SpecAlgebraicExpressionNode::Constructor { .. }
@@ -552,9 +554,9 @@ pub(in crate::kernel) fn spec_algebraic_match_can_retain_arms(
 pub(super) fn obligation_free_node(node: SpecNode<'_>) -> Visit<()> {
     match node {
         SpecNode::Algebraic(algebraic) => match &algebraic.node {
-            SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {
-                Visit::Skip
-            }
+            SpecAlgebraicExpressionNode::TypeValue(_)
+            | SpecAlgebraicExpressionNode::Variable(_)
+            | SpecAlgebraicExpressionNode::Binding(_) => Visit::Skip,
             SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
                 if call.name() == "to_nat" =>
             {

@@ -143,7 +143,8 @@ impl KernelTermNode {
         use Payload as P;
         use std::slice::from_ref as one;
         let (head, children): (_, &[KernelTerm]) = match self {
-            K::ThreadHandle(_)
+            K::TypeValue(_)
+            | K::ThreadHandle(_)
             | K::BoolLiteral(_)
             | K::IntegerLiteral(_)
             | K::MachineLiteral(_)

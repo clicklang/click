@@ -1104,6 +1104,7 @@ fn collect_algebraic_term_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match &term.node {
+        AlgebraicTermNode::TypeValue(_) => {}
         AlgebraicTermNode::Variable(variable) => {
             if collecting_connection_variables() {
                 variables.insert(*variable);
@@ -1630,6 +1631,7 @@ fn collect_algebraic_term_bound_identities(
     integer_seen: &mut SeenTerms,
 ) {
     match &term.node {
+        AlgebraicTermNode::TypeValue(_) => {}
         AlgebraicTermNode::Variable(variable) => {
             variables.insert(*variable);
         }
@@ -2880,7 +2882,7 @@ fn collect_algebraic_free_integer_variables(
         return;
     }
     match &term.node {
-        AlgebraicTermNode::Variable(_) => {}
+        AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
         AlgebraicTermNode::Constructor { fields, .. } => {
             for field in fields {
                 if crate::instrumentation::checked_collection_exhausted() {
@@ -3085,7 +3087,7 @@ fn collect_algebraic_variables(
         return;
     }
     match &term.node {
-        AlgebraicTermNode::Variable(_) => {}
+        AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
         AlgebraicTermNode::Constructor { fields, .. } => {
             for field in fields {
                 if crate::instrumentation::checked_collection_exhausted() {
@@ -4805,7 +4807,9 @@ fn collect_algebraic_scope_summary(
         return IntegerScopeSummary::default();
     }
     match &term.node {
-        AlgebraicTermNode::Variable(_) => IntegerScopeSummary::default(),
+        AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {
+            IntegerScopeSummary::default()
+        }
         AlgebraicTermNode::Constructor { fields, .. } => {
             let mut summary = IntegerScopeSummary::default();
             for field in fields {
@@ -5251,7 +5255,7 @@ impl BinderVariables<'_> {
             return;
         }
         match &term.node {
-            AlgebraicTermNode::Variable(_) => {}
+            AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
             AlgebraicTermNode::Constructor { fields, .. } => {
                 for field in fields {
                     if crate::instrumentation::checked_collection_exhausted() {

@@ -129,7 +129,27 @@ impl Ord for AlgebraicType {
     }
 }
 
+impl AlgebraicValueType {
+    /// Opaque specification primitives are inhabited leaves. Their
+    /// interpretation is independent of the enclosing declaration graph.
+    pub(in crate::kernel) fn spec_primitive(&self) -> Option<AlgebraicType> {
+        let Self::Application(app) = self else {
+            return None;
+        };
+        match (app.name(), app.arguments()) {
+            ("type", []) => Some(AlgebraicType::type_value()),
+            _ => None,
+        }
+    }
+}
+
 impl AlgebraicType {
+    pub fn type_value() -> Self {
+        static TYPE: LazyLock<AlgebraicType> =
+            LazyLock::new(|| AlgebraicType::primitive(TypeApplication::new("type".into(), vec![])));
+        TYPE.clone()
+    }
+
     /// A monomorphic declaration from a program frontend. The only
     /// recursive reference it can introduce is to itself. An external
     /// application is selected through a supplied, already resolved type.
@@ -177,6 +197,7 @@ impl AlgebraicType {
                 crate::instrumentation::record_deterministic_work(1);
                 match field {
                     AlgebraicValueType::Application(_) if field == &root => recursive = true,
+                    AlgebraicValueType::Application(_) if field.spec_primitive().is_some() => {}
                     AlgebraicValueType::Application(app) => {
                         let schema = available.get(field).ok_or_else(|| {
                             format!("missing declaration of `{}` in `{name}`", app.name())
@@ -226,7 +247,7 @@ impl AlgebraicType {
         }
     }
 
-    /// A primitive is opaque and has a fixed-width representation.
+    /// A primitive is opaque. Only program primitives have storage.
     /// Its typed arguments are retained even though it has no constructors.
     pub fn primitive(application: TypeApplication) -> Self {
         Self {
@@ -551,7 +572,9 @@ impl AlgebraicSchemas {
             for variant in variants.iter() {
                 let start = edges[i].len();
                 for field in &variant.fields {
-                    if let AlgebraicValueType::Application(_) = field {
+                    if let AlgebraicValueType::Application(_) = field
+                        && field.spec_primitive().is_none()
+                    {
                         match index.get(field) {
                             Some(&j) => edges[i].push(j),
                             None => complete[i] = false,
@@ -624,12 +647,18 @@ impl AlgebraicSchemas {
         value_type: &AlgebraicValueType,
         ty: &AlgebraicType,
     ) -> bool {
+        if let Some(primitive) = value_type.spec_primitive() {
+            return *ty == primitive;
+        }
         let scope = self.0.imports.get(value_type).unwrap_or(self);
         scope.0.definitions.get(value_type) == Some(&ty.definition)
     }
 
     pub fn resolve(&self, root: &AlgebraicValueType) -> Option<AlgebraicType> {
         crate::instrumentation::record_deterministic_work(1);
+        if let Some(primitive) = root.spec_primitive() {
+            return Some(primitive);
+        }
         let scope = self.0.imports.get(root).unwrap_or(self);
         Some(AlgebraicType {
             definition: scope.0.definitions.get(root)?.clone(),

@@ -51,6 +51,13 @@ impl PureFactContext {
         {
             return Some(true);
         }
+        use crate::kernel::KernelTermNode;
+        if let [KernelTermNode::TypeValue(a), KernelTermNode::TypeValue(b)] =
+            operands.map(|root| root.node())
+            && let Some(equal) = a.quoted_equality(b)
+        {
+            return Some(equal);
+        }
         // Only actual constructor witnesses support disjointness.
         if let [Some(a), Some(b)] = operands
             .map(|root| self.known_stored_algebraic_constructor(AlgebraicOperand::Root(root)))

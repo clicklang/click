@@ -1019,6 +1019,7 @@ enum AlphaProgramValueKey {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaAlgebraicKey {
+    TypeValue(crate::kernel::AlgebraicValueType),
     Choice(
         Canonical<AlphaConditionKey>,
         Canonical<Self>,
@@ -2701,6 +2702,7 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
 ) -> Option<AlphaAlgebraicKey> {
     alpha_work_checkpoint(bindings, 1)?;
     Some(match &term.node {
+        AlgebraicTermNode::TypeValue(ty) => AlphaAlgebraicKey::TypeValue(ty.clone()),
         AlgebraicTermNode::Variable(variable) => AlphaAlgebraicKey::Variable(
             term.algebraic_type.clone(),
             bindings

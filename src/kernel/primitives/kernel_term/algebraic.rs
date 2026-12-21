@@ -27,6 +27,9 @@ impl KernelTermImport {
             crate::instrumentation::record_deterministic_work(1);
             match task {
                 Task::Term(term) => match &term.node {
+                    AlgebraicTermNode::TypeValue(key) => {
+                        values.push(KernelTerm::type_value(key.clone()))
+                    }
                     AlgebraicTermNode::Variable(variable) => values.push(KernelTerm::variable(
                         KernelType::Algebraic(term.algebraic_type.clone()),
                         *variable,
@@ -149,6 +152,13 @@ impl KernelTermImport {
 }
 
 impl KernelTerm {
+    pub(in crate::kernel) fn type_value(key: AlgebraicValueType) -> Self {
+        Self::intern(
+            KernelType::Algebraic(AlgebraicType::type_value()),
+            KernelTermNode::TypeValue(key),
+        )
+    }
+
     /// Borrow the explicit native output of an algebraic root.
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn algebraic_native_term(&self) -> Option<&AlgebraicTerm> {
@@ -265,6 +275,11 @@ impl KernelTermExport {
                                 .map(Task::Enter),
                         );
                         pending.extend(matched.arguments.iter().rev().map(Task::Enter));
+                    } else if let KernelTermNode::TypeValue(key) = root.node() {
+                        values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
+                            algebraic_type: AlgebraicType::type_value(),
+                            node: AlgebraicTermNode::TypeValue(key.clone()),
+                        }));
                     } else if let KernelTermNode::AlgebraicRead(read) = root.node() {
                         let KernelType::Algebraic(ty) = root.ty() else {
                             unreachable!()
@@ -623,7 +638,8 @@ impl KernelTerm {
         }
         let layer = self.node().layer();
         match (self.ty(), layer.head) {
-            (KernelType::Integer, _) | (KernelType::Algebraic(_), Head::Variable(_)) => {}
+            (KernelType::Integer, _)
+            | (KernelType::Algebraic(_), Head::Variable(_) | Head::Atom) => {}
             (KernelType::Algebraic(_), Head::Constructor(_))
             | (_, Head::Parameter | Head::Array(_)) => {
                 pending.extend(layer.children.iter().rev().map(Root));

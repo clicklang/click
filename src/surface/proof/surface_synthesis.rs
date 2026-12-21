@@ -7746,6 +7746,7 @@ fn raise_kernel_term_dispatch(
         Node::Match(matched) => {
             matches::raise_match(matched, parameter_binding, state, bound_variables)?
         }
+        Node::TypeValue(key) => quoted_type(key),
         Node::Constructor(_) if let Some(field) = raise_held_algebraic_field(term, state) => field,
         Node::Constructor(constructor) => {
             let schema = constructor.algebraic_type.variant(&constructor.variant);
@@ -16935,6 +16936,12 @@ fn raise_float_read_place(
     ))
 }
 
+fn quoted_type(key: &crate::kernel::AlgebraicValueType) -> SyntaxTerm {
+    SyntaxTerm::TypeValue(Box::new(
+        crate::surface::generics::click_type_from_algebraic_value_type(key),
+    ))
+}
+
 /// The source spelling of an algebraic value: a held instance's model field
 /// as `instance.field`, from the origin the state's path recorded for it and
 /// the instance the state holds under that identity, and a constructor as
@@ -16965,6 +16972,7 @@ fn synthesize_surface_algebraic_unaudited(
         return Some(name.reference());
     }
     match &term.node {
+        crate::kernel::AlgebraicTermNode::TypeValue(key) => Some(quoted_type(key)),
         crate::kernel::AlgebraicTermNode::If { .. } => {
             let root = crate::kernel::KernelTermImport::default().algebraic(term);
             raise_kernel_term(&root, parameter_binding, state, bound_variables)

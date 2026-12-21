@@ -1,6 +1,8 @@
 # Type values and `any`
 
-Proposed. All examples below sketch new syntax. The first client is a C
+Quotation with `type(A)` and first-class values of `type` are implemented.
+The remaining sections describe the proposed package and C library work.
+The first client is a C
 variadic contract, but the same operations should work in a theorem that
 imports no program.
 

@@ -89,6 +89,7 @@ impl KernelTerm {
                 continue;
             }
             match (left.node(), right.node()) {
+                (KernelTermNode::TypeValue(a), KernelTermNode::TypeValue(b)) if a == b => {}
                 (KernelTermNode::Variable(a), KernelTermNode::Variable(b)) if a == b => {}
                 (KernelTermNode::IntegerLiteral(a), KernelTermNode::IntegerLiteral(b))
                     if a == b => {}

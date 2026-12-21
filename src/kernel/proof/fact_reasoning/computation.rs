@@ -1007,6 +1007,11 @@ fn algebraic_equality(left: &KernelTerm, right: &KernelTerm) -> Option<bool> {
     if (projected_left.is_some() || projected_right.is_some()) && left == right {
         return Some(true);
     }
+    if let (KernelTermNode::TypeValue(a), KernelTermNode::TypeValue(b)) =
+        (left.node(), right.node())
+    {
+        return a.quoted_equality(b);
+    }
     let (KernelTermNode::Constructor(left), KernelTermNode::Constructor(right)) =
         (left.node(), right.node())
     else {

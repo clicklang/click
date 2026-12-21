@@ -314,6 +314,9 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
             stored_program_values_definitely_distinct(left, right)
         }
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
+            if let (Some(a), Some(b)) = (left.quoted_type(), right.quoted_type()) {
+                return a.quoted_equality(b) == Some(false);
+            }
             // Different arguments of an opaque call establish no
             // disequality. Only the constructor rule needs its fields.
             if left.algebraic_type() == right.algebraic_type()
@@ -485,6 +488,10 @@ fn algebraic_terms_definitely_distinct(left: &AlgebraicTerm, right: &AlgebraicTe
         return true;
     }
     match (&left.node, &right.node) {
+        (AlgebraicTermNode::TypeValue(a), AlgebraicTermNode::TypeValue(b)) => {
+            a.quoted_equality(b) == Some(false)
+        }
+
         (
             AlgebraicTermNode::Constructor {
                 variant: left_variant,

@@ -538,6 +538,7 @@ fn old_collect_spec_algebraic_bound_identities(
     integer_seen: &mut SeenTerms,
 ) {
     match &expression.node {
+        SpecAlgebraicExpressionNode::TypeValue(_) => {}
         SpecAlgebraicExpressionNode::Variable(variable) => {
             variables.insert(*variable);
         }
@@ -763,7 +764,8 @@ fn old_collect_spec_algebraic_expression_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match &expression.node {
-        SpecAlgebraicExpressionNode::ResourceField(_) => {}
+        SpecAlgebraicExpressionNode::TypeValue(_)
+        | SpecAlgebraicExpressionNode::ResourceField(_) => {}
         SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {}
         SpecAlgebraicExpressionNode::ProgramValue(value) => {
             old_collect_spec_expression_bitvector_variables(value, variables)

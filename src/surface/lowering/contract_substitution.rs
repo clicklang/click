@@ -1157,6 +1157,7 @@ fn rewrite_contract_expression_exact(
         SyntaxTerm::ResourceField(_)
         | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::Binding(_)
+        | SyntaxTerm::TypeValue(_)
         | SyntaxTerm::IntegerLiteral(_) => (expression.clone(), false),
         SyntaxTerm::CUnary { operand, op } => {
             let (operand, changed) = unary(operand);
@@ -3748,7 +3749,7 @@ fn substitute_contract_expression_node(
             pointee_constant: *pointee_constant,
         }),
 
-        SyntaxTerm::IntegerLiteral(_) => Ok(expression.clone()),
+        SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerLiteral(_) => Ok(expression.clone()),
         SyntaxTerm::ResourceField(access)
             if let Some(fields) = substitutions.body_field_values
                 && access.identity == crate::kernel::InstanceRef::Body
@@ -4511,7 +4512,7 @@ fn convert_program_expression(
 ) -> Option<ProgramExpression> {
     let convert = |expression: &SyntaxTerm| convert_program_expression(expression, mode);
     match expression {
-        SyntaxTerm::IntegerContext(_) => None,
+        SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerContext(_) => None,
 
         SyntaxTerm::Proposition(_) => None,
         SyntaxTerm::Resource(_) => None,

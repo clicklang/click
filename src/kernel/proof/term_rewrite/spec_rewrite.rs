@@ -471,6 +471,7 @@ fn collect_spec_algebraic_carriers(
         return;
     }
     match &expression.node {
+        SpecAlgebraicExpressionNode::TypeValue(_) => {}
         SpecAlgebraicExpressionNode::Variable(variable) => {
             variables.algebraic.insert(*variable);
         }
@@ -1531,6 +1532,9 @@ impl<'a> TermRewrite<'a> {
     ) -> Result<SpecAlgebraicExpression, SpecRewriteError> {
         self.spec_visit()?;
         let node = match &expression.node {
+            SpecAlgebraicExpressionNode::TypeValue(key) => {
+                SpecAlgebraicExpressionNode::TypeValue(key.clone())
+            }
             SpecAlgebraicExpressionNode::Variable(variable) => {
                 if let Some(mapped) = self.scope.algebraic.get(variable) {
                     SpecAlgebraicExpressionNode::Variable(*mapped)

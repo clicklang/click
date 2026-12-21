@@ -21,6 +21,7 @@ enum Node {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 enum Atom {
+    TypeValue(crate::kernel::AlgebraicValueType),
     Tag(u8),
     Type(AlgebraicType),
     Name(String),
@@ -203,6 +204,7 @@ impl AlgebraicStorageKey {
         }
         let mut parts = vec![Self::atom(Atom::Type(ty.clone()))];
         match root.node() {
+            KernelTermNode::TypeValue(ty) => parts.push(Self::atom(Atom::TypeValue(ty.clone()))),
             KernelTermNode::Constructor(c) => parts.extend([
                 Self::tag(1),
                 Self::atom(Atom::Name(c.variant.clone())),

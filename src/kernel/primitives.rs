@@ -4006,6 +4006,8 @@ pub enum SpecIntegerRangeFoldIndex {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecAlgebraicExpressionNode {
+    /// A resolved type expression in specification data.
+    TypeValue(AlgebraicValueType),
     Variable(Variable),
     Binding(BindingName),
     ResourceField(ResourceFieldProjection),
@@ -4134,6 +4136,7 @@ pub struct AlgebraicTerm {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum AlgebraicTermNode {
+    TypeValue(AlgebraicValueType),
     Variable(Variable),
     Constructor {
         variant: String,
@@ -4632,7 +4635,7 @@ impl AlgebraicTerm {
                     }
                 }
                 Node::Algebraic(term) => match &term.node {
-                    AlgebraicTermNode::Variable(_) => {}
+                    AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
                     AlgebraicTermNode::Constructor { fields, .. } => {
                         for field in fields {
                             match field {
@@ -4766,6 +4769,7 @@ impl AlgebraicTerm {
             return false;
         }
         match &self.node {
+            AlgebraicTermNode::TypeValue(_) => self.algebraic_type == AlgebraicType::type_value(),
             AlgebraicTermNode::Variable(_) => true,
             // Only a value whose C carrier is a type's, an abstract type
             // parameter's or a Rust enum's, is loaded.

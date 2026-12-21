@@ -290,7 +290,9 @@ impl TermRewrite<'_> {
             | Head::Parameter
             | Head::Constructor(_)
             | Head::AlgebraicCall(_) => return Ok(None),
-            Head::If if matches!(term.ty(), KernelType::Algebraic(_)) => return Ok(None),
+            Head::If | Head::Atom if matches!(term.ty(), KernelType::Algebraic(_)) => {
+                return Ok(None);
+            }
             Head::Integer(_) | Head::If
                 if term.ty() == &KernelType::Integer
                     && !self.comparison_arithmetic

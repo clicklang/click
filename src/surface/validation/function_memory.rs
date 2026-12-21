@@ -377,7 +377,8 @@ fn check_expression(
         | SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
         | SyntaxTerm::RegionParameter { .. } => return Err(()),
-        SyntaxTerm::IntegerLiteral(_)
+        SyntaxTerm::TypeValue(_)
+        | SyntaxTerm::IntegerLiteral(_)
         | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::Binding(_)
         | SyntaxTerm::ProgramBinding(_) => {}

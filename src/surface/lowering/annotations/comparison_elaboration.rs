@@ -110,7 +110,9 @@ fn at_entry_operand(term: &SyntaxTerm) -> &SyntaxTerm {
 fn algebraic_value(term: &SyntaxTerm) -> bool {
     match term {
         SyntaxTerm::Old(operand) => algebraic_value(operand),
-        SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. } => true,
+        SyntaxTerm::TypeValue(_)
+        | SyntaxTerm::AlgebraicConstructor { .. }
+        | SyntaxTerm::AlgebraicVariable { .. } => true,
         _ => false,
     }
 }
@@ -1239,6 +1241,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::SequenceLiteral { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::IntegerContext { .. }
+            | SurfaceTerm::TypeValue { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
@@ -1908,6 +1911,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::RegionAllocation { .. }
             | SurfaceTerm::RegionResultField { .. }
             | SurfaceTerm::Program { .. }
+            | SurfaceTerm::TypeValue { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
@@ -2037,6 +2041,12 @@ impl AnnotationLowerer<'_> {
         }
         if let SurfaceTerm::Unbound { name } = term {
             return Err(format!("unbound variable `{name}`"));
+        }
+        if let SurfaceTerm::TypeValue { key } = term {
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: AlgebraicType::type_value(),
+                node: SpecAlgebraicExpressionNode::TypeValue(key.clone()),
+            });
         }
         // Reads an enum program value.
         if let SurfaceTerm::EnumValue { enum_type, value } = term {
@@ -6022,6 +6032,19 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        if let SyntaxTerm::TypeValue(ty) = &term {
+            let key = super::click_type_to_algebraic_value_type(ty).and_then(|key| {
+                self.definitions
+                    .functions
+                    .datatypes()?
+                    .check_quotation(&key)?;
+                Ok(key)
+            });
+            return match key {
+                Ok(key) => SurfaceTerm::TypeValue { key },
+                Err(message) => SurfaceTerm::Refused { message },
+            };
+        }
         // A generated binder the clause declares, or the scope binds, at an
         // algebraic type: lowering reads it among the algebraic bindings.
         if let Some(binder) = term.generated_binder()

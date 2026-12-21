@@ -1066,6 +1066,7 @@ fn theorem_application_argument_type(
         return Ok(Some(return_type));
     }
     match argument {
+        SyntaxTerm::TypeValue(_) => return Ok(Some(ClickType::type_value())),
         SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
         | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
             return Ok(Some(ClickType::Algebraic(algebraic_type.clone())));

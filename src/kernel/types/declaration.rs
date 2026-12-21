@@ -244,7 +244,7 @@ impl<'a> Compiler<'a> {
                 if self.kind == DeclarationKind::Record && kind != DeclarationKind::Record {
                     return Err(format!("record `{owner}` cannot embed model type `{name}`"));
                 }
-                if kind == DeclarationKind::Primitive {
+                if kind == DeclarationKind::Primitive && name != "type" {
                     return Err(format!(
                         "variant `{owner}::{variant}` holds the Click library primitive type `{name}`, which a `spec enum` field cannot hold yet"
                     ));
@@ -493,13 +493,13 @@ impl DatatypeDeclarations {
         Ok(ty)
     }
 
-    fn build_instance(
-        &self,
-        selected: &Declaration,
-        root: &TypeApplication,
-    ) -> Result<AlgebraicType, String> {
-        let name = root.name();
-        let arguments = root.arguments();
+    /// Quotation checks the names and arities of the written applications
+    /// without opening their definitions or instantiating the field graph.
+    pub fn check_quotation(&self, key: &Value) -> Result<(), String> {
+        self.check_arguments("type", std::slice::from_ref(key))
+    }
+
+    fn check_arguments(&self, name: &str, arguments: &[Value]) -> Result<(), String> {
         let mut seen = std::collections::HashSet::new();
         let mut inputs: Vec<_> = arguments.iter().collect();
         while let Some(input) = inputs.pop() {
@@ -518,6 +518,17 @@ impl DatatypeDeclarations {
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    fn build_instance(
+        &self,
+        selected: &Declaration,
+        root: &TypeApplication,
+    ) -> Result<AlgebraicType, String> {
+        let name = root.name();
+        let arguments = root.arguments();
+        self.check_arguments(name, arguments)?;
         if selected.variants.is_none() {
             return Ok(AlgebraicType::primitive(root.clone()));
         }
@@ -547,7 +558,9 @@ impl DatatypeDeclarations {
                         .iter()
                         .map(|&slot| {
                             let field = &values[slot];
-                            if let Value::Application(nested) = field {
+                            if let Value::Application(nested) = field
+                                && field.spec_primitive().is_none()
+                            {
                                 pending.push(nested.clone());
                             }
                             field.clone()

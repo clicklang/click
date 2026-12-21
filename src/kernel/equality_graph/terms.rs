@@ -220,6 +220,8 @@ enum Node {
     Function(congruence::ResultSort, Arc<str>, usize),
     Float(congruence::FloatHead),
     PointerFunctionIdentity(crate::kernel::SharedPureApplication),
+    TypeParameter(String),
+    TypeConstructor(crate::kernel::types::TypeHead, usize),
     AlgebraicVariable(crate::kernel::AlgebraicType, Variable),
     AlgebraicConstructor(crate::kernel::AlgebraicType, String, usize),
     Read(ReadKey, ReadResult),
@@ -433,6 +435,9 @@ pub(super) struct TermClasses {
     // Each head already identifies the datatype, variant and arity,
     // or the complete pointer shape. Lookup needs only the arity.
     constructor_heads: PersistentMap<u64, usize>,
+    // Key by canonical application identity. Ordering two nested applications
+    // structurally would re-walk their shared prefixes on every lookup.
+    quotations: Option<imbl::HashMap<crate::kernel::AlgebraicValueType, u64>>,
     constructor_applications: PersistentMap<u64, u64>,
     argument_tags: PersistentSet<u64>,
     condition_kinds: PersistentSet<(congruence::ConditionKind, bool)>,
@@ -1639,7 +1644,7 @@ impl TermClasses {
         }
         let id = self.nodes.len() as u64;
         match &node {
-            Node::AlgebraicConstructor(_, _, arity) => {
+            Node::TypeConstructor(_, arity) | Node::AlgebraicConstructor(_, _, arity) => {
                 self.constructor_heads.insert(id, *arity);
             }
             Node::PointerConstructor { wide } => {

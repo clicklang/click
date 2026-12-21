@@ -232,7 +232,8 @@ impl<'a> SpecNode<'a> {
                 }
             },
             N::Algebraic(algebraic) => match &algebraic.node {
-                SpecAlgebraicExpressionNode::Variable(_)
+                SpecAlgebraicExpressionNode::TypeValue(_)
+                | SpecAlgebraicExpressionNode::Variable(_)
                 | SpecAlgebraicExpressionNode::Binding(_)
                 | SpecAlgebraicExpressionNode::ResourceField(_) => {}
                 SpecAlgebraicExpressionNode::Constructor { fields, .. } => {
