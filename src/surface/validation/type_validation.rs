@@ -64,12 +64,28 @@ pub(super) fn theorem_type_environment(theorem: &TheoremDefinition) -> BinderMap
         .parameters()
         .iter()
         .filter_map(|parameter| {
-            parameter
-                .click_type()
-                .interface_type()
-                .map(|interface_type| (parameter.name().to_string(), interface_type))
+            // Keep the rigid carrier for a generic argument when a call's
+            // result type also depends on that argument. The logical check
+            // has already checked the parameter in its declaration scope.
+            let ty = match parameter.click_type() {
+                ClickType::Parameter(name) => {
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name))
+                }
+                ty => ty.interface_type()?,
+            };
+            Some((parameter.name().to_string(), ty))
         })
         .collect()
+}
+
+/// The scalar pass also visits uninstantiated theorem clauses. A rigid
+/// parameter is evidence for generic inference, but its machine category
+/// is known only at a concrete application (e.g. an interval index in
+/// separation::contains_rebase). An enum has a fixed category even though
+/// it also uses a named carrier.
+fn can_check_integer_at_instantiation(ty: InterfaceType) -> bool {
+    machine_integer_source_type(ty)
+        || matches!(ty, InterfaceType::Parameter(name) if name.algebraic_type().is_parameter())
 }
 
 pub(super) fn validate_proposition_expression_types(
@@ -345,7 +361,7 @@ pub(super) fn validate_theorem_proposition_expression_types(
     )
 }
 
-fn validate_scoped_proposition_expression_types(
+pub(super) fn validate_scoped_proposition_expression_types(
     proposition: &SyntaxProposition,
     variables: &BinderMap<InterfaceType>,
     integer_bindings: &BinderSet,
@@ -1266,6 +1282,7 @@ pub(super) fn with_function_parameter_types<T>(
             let ty = ClickFunctionType {
                 value_parameter: true,
                 type_parameters: Vec::new(),
+                packable_parameters: Default::default(),
                 return_type: *result.clone(),
                 parameters: parameters
                     .iter()
@@ -1754,7 +1771,7 @@ impl ScopedSpecTypes<'_> {
                     }
                     SpecValueType::Scalar(interface_type) => {
                         if let Some(interface_type) = interface_type
-                            && !machine_integer_source_type(interface_type)
+                            && !can_check_integer_at_instantiation(interface_type)
                         {
                             return Err(ClickError::new(
                                 "to_integer expects a signed or unsigned machine integer",
@@ -2703,7 +2720,8 @@ fn infer_spec_value_type(
             };
             Ok(SpecValueType::Algebraic(application.clone()))
         }
-        SyntaxTerm::TypeValue(_) => Ok(SpecValueType::Algebraic(
+        SyntaxTerm::Package { form, .. } => Ok(SpecValueType::Algebraic(form.result())),
+        SyntaxTerm::TypeOf(_) | SyntaxTerm::TypeValue(_) => Ok(SpecValueType::Algebraic(
             AlgebraicTypeApplication::concrete("type"),
         )),
         SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => {
@@ -2877,7 +2895,7 @@ fn infer_spec_value_type(
             }
             if let Some(actual) =
                 infer_contract_expression_type(argument, variables, click_functions, context)?
-                && !machine_integer_source_type(actual)
+                && !can_check_integer_at_instantiation(actual)
             {
                 return Err(ClickError::new(
                     "to_integer expects a signed or unsigned machine integer",
@@ -2922,6 +2940,13 @@ fn infer_spec_value_type(
                             )? {
                                 SpecValueType::Algebraic(application) => {
                                     Some(ClickType::Algebraic(application))
+                                }
+                                // A rigid theorem binding denotes the same T as
+                                // a T nested inside an argument such as Vec<T>.
+                                SpecValueType::Scalar(Some(InterfaceType::Parameter(name)))
+                                    if name.algebraic_type().is_parameter() =>
+                                {
+                                    Some(ClickType::Parameter(name.name().to_owned()))
                                 }
                                 // A Rust enum's value is its spec enum's,
                                 // `Option<uint32>`, as a type argument reads it.
@@ -3647,7 +3672,9 @@ pub(super) fn infer_contract_expression_type(
             }
             infer_contract_expression_type(inner, variables, click_functions, context)
         }
-        SyntaxTerm::TypeValue(_)
+        SyntaxTerm::Package { .. }
+        | SyntaxTerm::TypeOf(_)
+        | SyntaxTerm::TypeValue(_)
         | SyntaxTerm::AlgebraicConstructor { .. }
         | SyntaxTerm::AlgebraicVariable { .. } => Err(ClickError::new(format!(
             "algebraic values are only valid in algebraic equality or as a `match` scrutinee in {context}"
@@ -3904,7 +3931,7 @@ pub(super) fn infer_contract_expression_type(
                 }
                 if let Some(actual) =
                     infer_contract_expression_type(argument, variables, click_functions, context)?
-                    && !machine_integer_source_type(actual)
+                    && !can_check_integer_at_instantiation(actual)
                 {
                     return Err(ClickError::new(
                         "to_integer expects a signed or unsigned machine integer",
@@ -4471,7 +4498,7 @@ pub(super) fn type_is_float(interface_type: InterfaceType) -> bool {
     )
 }
 
-fn arithmetic_result_type(
+pub(in crate::surface) fn arithmetic_result_type(
     left: Option<InterfaceType>,
     right: Option<InterfaceType>,
 ) -> Option<InterfaceType> {
@@ -4946,7 +4973,7 @@ pub(super) fn validate_click_function_expression(
     validate_contract_expression_calls(expression, click_functions, context)
 }
 
-fn validate_contract_expression_calls(
+pub(super) fn validate_contract_expression_calls(
     expression: &SyntaxTerm,
     click_functions: &BTreeMap<String, usize>,
     context: &str,

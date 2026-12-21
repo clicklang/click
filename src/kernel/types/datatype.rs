@@ -138,12 +138,19 @@ impl AlgebraicValueType {
         };
         match (app.name(), app.arguments()) {
             ("type", []) => Some(AlgebraicType::type_value()),
+            ("any", []) => Some(AlgebraicType::any()),
             _ => None,
         }
     }
 }
 
 impl AlgebraicType {
+    pub fn any() -> Self {
+        static ANY: LazyLock<AlgebraicType> =
+            LazyLock::new(|| AlgebraicType::primitive(TypeApplication::new("any".into(), vec![])));
+        ANY.clone()
+    }
+
     pub fn type_value() -> Self {
         static TYPE: LazyLock<AlgebraicType> =
             LazyLock::new(|| AlgebraicType::primitive(TypeApplication::new("type".into(), vec![])));

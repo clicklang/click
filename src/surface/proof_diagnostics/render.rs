@@ -2543,6 +2543,22 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         match &term.node {
+            AlgebraicTermNode::Package { operation, operand } => {
+                use crate::kernel::PackageOperation as Op;
+                match operation {
+                    Op::Pack(_) => self.push("pack("),
+                    Op::Tag => self.push("tag("),
+                    Op::Project => {
+                        self.push("unpack<");
+                        if let [target] = term.algebraic_type.arguments() {
+                            self.algebraic_value_type(target);
+                        }
+                        self.push(">(");
+                    }
+                }
+                self.algebraic_value(operand);
+                self.push(")");
+            }
             AlgebraicTermNode::TypeValue(key) => {
                 self.push("type(");
                 self.algebraic_value_type(key);

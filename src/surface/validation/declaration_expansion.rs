@@ -973,7 +973,10 @@ fn resolve_contract_value_parameters(
     }
     let env = ClickFunctionEnvironment::with_algebraic_types(&[], types);
     env.datatypes().map_err(ClickError::new)?;
-    let definitions = types.iter().map(|d| (d.name(), d)).collect();
+    let definitions = types
+        .iter()
+        .map(|d| (d.name(), d))
+        .collect::<BTreeMap<_, _>>();
     for parameter in parameters {
         let ClickType::Algebraic(application) = &parameter.click_type else {
             unreachable!()
@@ -3653,6 +3656,8 @@ fn expand_declared_resource_expression_children(
                 .collect::<Result<_, _>>()?,
         },
 
+        SyntaxTerm::Package { form, operand } => form.apply(recurse(*operand)?),
+        SyntaxTerm::TypeOf(value) => SyntaxTerm::TypeOf(Box::new(recurse(*value)?)),
         SyntaxTerm::IntegerContext(value) => SyntaxTerm::IntegerContext(Box::new(recurse(*value)?)),
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,

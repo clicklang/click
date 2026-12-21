@@ -108,6 +108,7 @@ pub(in crate::kernel) enum Head<'a> {
     Fold(&'a KernelFold),
     Match(&'a KernelMatch),
     Constructor(&'a KernelConstructor),
+    Package(&'a PackageOperation),
     Call(&'a str),
     Words(&'a str),
     FloatCall(&'a KernelFloatCall),
@@ -153,6 +154,7 @@ impl KernelTermNode {
             K::Fold(fold) => (H::Fold(fold), &fold.arguments),
             K::Match(m) => (H::Match(m), &m.arguments),
             K::Constructor(c) => (H::Constructor(c), &c.fields),
+            K::Package { operation, operand } => (H::Package(operation), one(operand)),
             K::Call { name, arguments } => (H::Call(name), arguments),
             K::MachineWordCall { name, arguments } => (H::Words(name), arguments),
             K::FloatCall(c) => (H::FloatCall(c), &c.arguments),
@@ -538,6 +540,12 @@ impl KernelTerm {
                 )
             }
             H::Constructor(c) => Some(c.with_fields(children)?.into_term()),
+            H::Package(operation) => {
+                let KernelType::Algebraic(result) = self.ty() else {
+                    return None;
+                };
+                Self::package(result, operation, one(children))
+            }
             H::FloatCall(c) => Some(Self::float_call(
                 c.format,
                 c.name.clone(),

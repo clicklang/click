@@ -8467,6 +8467,18 @@ fn describe_contract_expression_grouping_casts(
                 .join(", ")
         ),
 
+        SyntaxTerm::Package { form, operand } => {
+            use crate::surface::PackageForm;
+            let name = match form {
+                PackageForm::Pack => "pack".into(),
+                PackageForm::Tag => "tag".into(),
+                PackageForm::Project(target) => format!("unpack<{}>", describe_click_type(target)),
+            };
+            format!("{name}({})", describe_contract_expression(operand))
+        }
+        SyntaxTerm::TypeOf(operand) => {
+            format!("type_of({})", describe_contract_expression(operand))
+        }
         SyntaxTerm::TypeValue(ty) => format!(
             "type({})",
             crate::surface::validation::describe_click_type(ty)

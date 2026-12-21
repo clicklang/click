@@ -2634,7 +2634,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::ResourceField(_) => Err(ClickError::new(
             "resource fields are symbolic Click values, not C arguments",
         )),
-        SyntaxTerm::TypeValue(_) | SyntaxTerm::AlgebraicVariable { .. }
+        SyntaxTerm::Package {..} | SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::AlgebraicConstructor { .. }
         | SyntaxTerm::AlgebraicMatch { .. } => Err(ClickError::new(
             "declared resource arguments do not yet accept algebraic values",

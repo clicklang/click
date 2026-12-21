@@ -7746,6 +7746,36 @@ fn raise_kernel_term_dispatch(
         Node::Match(matched) => {
             matches::raise_match(matched, parameter_binding, state, bound_variables)?
         }
+        Node::Package { operation, operand } => {
+            use crate::kernel::PackageOperation;
+            use crate::surface::PackageForm;
+            match operation {
+                PackageOperation::Pack(option) => {
+                    let [key] = option.arguments() else {
+                        return None;
+                    };
+                    // Unlike a constructor, pack gives its operand no type
+                    // context. Retain an explicit Integer ascription.
+                    let field_type =
+                        (key != &crate::kernel::AlgebraicValueType::Integer).then_some(key);
+                    let value = raise_constructor_field(operand, field_type, inputs)?;
+                    PackageForm::Pack.apply(value)
+                }
+                PackageOperation::Tag => PackageForm::Tag.apply(recurse(operand)?),
+                PackageOperation::Project => {
+                    let KernelType::Algebraic(option) = term.ty() else {
+                        return None;
+                    };
+                    let [target] = option.arguments() else {
+                        return None;
+                    };
+                    PackageForm::Project(Box::new(
+                        crate::surface::generics::click_type_from_algebraic_value_type(target),
+                    ))
+                    .apply(recurse(operand)?)
+                }
+            }
+        }
         Node::TypeValue(key) => quoted_type(key),
         Node::Constructor(_) if let Some(field) = raise_held_algebraic_field(term, state) => field,
         Node::Constructor(constructor) => {
@@ -16973,7 +17003,8 @@ fn synthesize_surface_algebraic_unaudited(
     }
     match &term.node {
         crate::kernel::AlgebraicTermNode::TypeValue(key) => Some(quoted_type(key)),
-        crate::kernel::AlgebraicTermNode::If { .. } => {
+        crate::kernel::AlgebraicTermNode::Package { .. }
+        | crate::kernel::AlgebraicTermNode::If { .. } => {
             let root = crate::kernel::KernelTermImport::default().algebraic(term);
             raise_kernel_term(&root, parameter_binding, state, bound_variables)
         }

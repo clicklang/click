@@ -4004,6 +4004,29 @@ pub enum SpecIntegerRangeFoldIndex {
     },
 }
 
+/// A pack retains the resolved Option<T> schema for its typed observation.
+/// This is also the result type of Project. No payload selector exists outside
+/// the Some branch, including when T is empty.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum PackageOperation {
+    Pack(AlgebraicType),
+    Tag,
+    Project,
+}
+
+impl AlgebraicType {
+    /// Check the observation type at the kernel boundary. The T stored in
+    /// Some must be the T we quote, even for a phantom or empty payload.
+    pub(in crate::kernel) fn package_target(&self) -> Option<&AlgebraicValueType> {
+        let [key] = self.arguments() else { return None };
+        (self.name() == "Option"
+            && self.variants().len() == 2
+            && self.variant("None")?.fields.is_empty()
+            && self.variant("Some")?.fields.as_slice() == std::slice::from_ref(key))
+        .then_some(key)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecAlgebraicExpressionNode {
     Variable(Variable),
@@ -4030,6 +4053,10 @@ pub enum SpecAlgebraicExpressionNode {
     ProgramValue(Box<SpecExpression>),
     /// A resolved type expression in specification data.
     TypeValue(AlgebraicValueType),
+    Package {
+        operation: PackageOperation,
+        operand: Box<SpecAlgebraicValue>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -4162,6 +4189,32 @@ pub enum AlgebraicTermNode {
         pointer: Box<Address>,
     },
     TypeValue(AlgebraicValueType),
+    Package {
+        operation: PackageOperation,
+        operand: Box<AlgebraicValue>,
+    },
+}
+
+impl SpecAlgebraicExpressionNode {
+    /// The stored values of a constructor or a package operation.
+    pub(in crate::kernel) fn data_fields(&self) -> &[SpecAlgebraicValue] {
+        match self {
+            Self::Package { operand, .. } => std::slice::from_ref(operand.as_ref()),
+            Self::Constructor { fields, .. } => fields,
+            _ => &[],
+        }
+    }
+}
+
+impl AlgebraicTermNode {
+    /// The stored values of a constructor or a package operation.
+    pub(in crate::kernel) fn data_fields(&self) -> &[AlgebraicValue] {
+        match self {
+            Self::Package { operand, .. } => std::slice::from_ref(operand.as_ref()),
+            Self::Constructor { fields, .. } => fields,
+            _ => &[],
+        }
+    }
 }
 
 impl AlgebraicTermNode {
@@ -4636,8 +4689,9 @@ impl AlgebraicTerm {
                 }
                 Node::Algebraic(term) => match &term.node {
                     AlgebraicTermNode::TypeValue(_) | AlgebraicTermNode::Variable(_) => {}
-                    AlgebraicTermNode::Constructor { fields, .. } => {
-                        for field in fields {
+                    node @ (AlgebraicTermNode::Package { .. }
+                    | AlgebraicTermNode::Constructor { .. }) => {
+                        for field in node.data_fields() {
                             match field {
                                 AlgebraicValue::Program(v) => pending.push(Node::Value(v)),
                                 AlgebraicValue::Integer(_) => {}
@@ -4769,6 +4823,35 @@ impl AlgebraicTerm {
             return false;
         }
         match &self.node {
+            AlgebraicTermNode::Package { operation, operand } => {
+                let ty = &self.algebraic_type;
+                match operation {
+                    PackageOperation::Pack(observation) => {
+                        ty == &AlgebraicType::any()
+                            && observation.package_target().is_some_and(|key| {
+                                match operand.as_ref() {
+                                    AlgebraicValue::Program(value) => {
+                                        key.accepts_program_value(value)
+                                    }
+                                    AlgebraicValue::Integer(_) => {
+                                        key == &AlgebraicValueType::Integer
+                                    }
+                                    AlgebraicValue::Algebraic(value) => {
+                                        &value.algebraic_type.value_type() == key
+                                            && value.is_well_formed()
+                                    }
+                                }
+                            })
+                    }
+                    PackageOperation::Tag | PackageOperation::Project => {
+                        matches!(operand.as_ref(), AlgebraicValue::Algebraic(value) if value.algebraic_type == AlgebraicType::any() && value.is_well_formed())
+                            && match operation {
+                                PackageOperation::Tag => ty == &AlgebraicType::type_value(),
+                                _ => ty.package_target().is_some(),
+                            }
+                    }
+                }
+            }
             AlgebraicTermNode::TypeValue(_) => self.algebraic_type == AlgebraicType::type_value(),
             AlgebraicTermNode::Variable(_) => true,
             // Only a value whose C carrier is a type's, an abstract type

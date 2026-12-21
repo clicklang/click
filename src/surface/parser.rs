@@ -8,6 +8,7 @@ mod cpp_syntax;
 mod float_bits;
 mod name_table;
 mod object_model;
+mod packages;
 mod rust_generic_functions;
 mod rust_generic_resources;
 mod rust_generic_traits;
@@ -3919,7 +3920,7 @@ impl Parser {
     fn parse_predicate_definition(&mut self) -> Result<PredicateDefinition, ClickError> {
         self.expect_ident_spelling("predicate")?;
         let name = self.expect_ident("predicate name")?;
-        let type_parameters = self.parse_click_type_parameters()?;
+        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -3937,6 +3938,7 @@ impl Parser {
         Ok(PredicateDefinition {
             name,
             type_parameters,
+            packable_parameters,
             parameters,
             body,
         })
@@ -3945,7 +3947,7 @@ impl Parser {
     fn parse_click_function_definition(&mut self) -> Result<ClickFunctionDefinition, ClickError> {
         self.expect_ident_spelling("function")?;
         let name = self.expect_ident("function name")?;
-        let type_parameters = self.parse_click_type_parameters()?;
+        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -3999,6 +4001,7 @@ impl Parser {
             return Ok(ClickFunctionDefinition {
                 name,
                 type_parameters,
+                packable_parameters,
                 parameters: parsed_parameters.parameters,
                 return_type,
                 return_object_class,
@@ -4036,6 +4039,7 @@ impl Parser {
         Ok(ClickFunctionDefinition {
             name,
             type_parameters,
+            packable_parameters,
             parameters,
             return_type,
             return_object_class,
@@ -4858,7 +4862,7 @@ impl Parser {
         }
         let name_position = self.here();
         let name = self.expect_ident("theorem name")?;
-        let type_parameters = self.parse_click_type_parameters()?;
+        let (type_parameters, packable_parameters) = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -5192,6 +5196,7 @@ impl Parser {
             },
             name,
             type_parameters,
+            packable_parameters,
             parameters,
             executes: executes.map(|execution| TheoremExecution {
                 target_instances,
@@ -7370,14 +7375,23 @@ impl Parser {
         }
     }
 
-    fn parse_click_type_parameters(&mut self) -> Result<Vec<String>, ClickError> {
+    fn parse_click_type_parameters(
+        &mut self,
+    ) -> Result<(Vec<String>, BTreeSet<String>), ClickError> {
+        let mut packable = BTreeSet::new();
         if self.peek() != Some(&Token::LessThan) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), packable));
         }
         self.position += 1;
         let mut parameters = Vec::new();
         loop {
-            parameters.push(self.expect_ident("type parameter")?);
+            let parameter = self.expect_ident("type parameter")?;
+            if self.peek() == Some(&Token::Colon) {
+                self.position += 1;
+                self.expect_ident_spelling("Packable")?;
+                packable.insert(parameter.clone());
+            }
+            parameters.push(parameter);
             match self.peek() {
                 Some(Token::Comma) => self.position += 1,
                 Some(Token::GreaterThan) => {
@@ -7393,7 +7407,7 @@ impl Parser {
                 None => return Err(self.error("expected `>` after type parameters")),
             }
         }
-        Ok(parameters)
+        Ok((parameters, packable))
     }
 
     fn scalar_struct_value_type(&self, struct_name: &str) -> Result<InterfaceType, ClickError> {
@@ -9225,6 +9239,16 @@ impl Parser {
         self.parse_reveal_application()
     }
 
+    // Existing declarations with these names keep their ordinary call
+    // grammar, including when the call is the target of `reveal`.
+    fn package_builtin(&self, name: &str) -> bool {
+        matches!(name, "pack" | "tag" | "type_of")
+            && !self.symbols.is_pure_function(name)
+            && !self
+                .symbols
+                .declares(names::DeclarationKind::Predicate, name)
+    }
+
     fn parse_reveal_application(&mut self) -> Result<SyntaxProposition, ClickError> {
         match self.parse_proposition_or_call()? {
             PropositionOrCall::Call(call) => Ok(SyntaxProposition::PredicateCall {
@@ -9930,6 +9954,7 @@ impl Parser {
             // A pure `count(old(len), len)` is an ordinary call. Only the
             // complete one-resource form uses the population grammar.
             && !(self.peek_ident() == Some("count") && self.looks_like_resource_count())
+            && !self.peek_ident().is_some_and(|name|self.package_builtin(name))
             && !matches!(
                 self.peek_ident(),
                 Some(
@@ -11795,6 +11820,9 @@ impl Parser {
             // proof keeps, as a `branch` does.
             let ensuring = self.parse_optional_join_interface()?;
             self.expect(Token::LBrace)?;
+            if self.starts_package_pattern() {
+                return self.parse_package_proof(scrutinee, ensuring);
+            }
             let mut arms = Vec::new();
             while self.peek() != Some(&Token::RBrace) {
                 // A tuple pattern, `(a, b) => { ... }` (`design/tuples.md`).
@@ -16731,6 +16759,9 @@ impl Parser {
         self.position += 1;
         let scrutinee = self.parse_contract_expression()?;
         self.expect(Token::LBrace)?;
+        if self.starts_package_pattern() {
+            return self.parse_package_expression(scrutinee, bool_arms);
+        }
         let mut arms = Vec::new();
         while self.peek() != Some(&Token::RBrace) {
             // A tuple pattern, `(a, b) => ...` (`design/tuples.md`).
@@ -17321,8 +17352,28 @@ impl Parser {
             )));
         }
 
+        if self.peek_ident() == Some("unpack") && self.peek_next() == Some(&Token::LessThan) {
+            return self.parse_package_observation();
+        }
         if self.peek_next() == Some(&Token::LParen) {
             match self.peek_ident() {
+                Some(name @ ("pack" | "tag")) if self.package_builtin(name) => {
+                    let form = if name == "pack" {
+                        super::PackageForm::Pack
+                    } else {
+                        super::PackageForm::Tag
+                    };
+                    self.position += 2;
+                    let operand = self.parse_contract_expression()?;
+                    self.expect(Token::RParen)?;
+                    return Ok(form.apply(operand));
+                }
+                Some("type_of") if self.package_builtin("type_of") => {
+                    self.position += 2;
+                    let expression = self.parse_contract_expression()?;
+                    self.expect(Token::RParen)?;
+                    return Ok(SyntaxTerm::TypeOf(Box::new(expression)));
+                }
                 Some("type") => {
                     self.position += 2;
                     let (ty, _) = self.parse_click_type()?;

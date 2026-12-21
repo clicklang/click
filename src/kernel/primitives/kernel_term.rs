@@ -37,6 +37,7 @@ pub(in crate::kernel) use written_word::PredicateWord;
 use written_word::WrittenWordInput;
 pub(crate) use written_word::{WrittenMixedCall, WrittenWordSlot};
 mod matches;
+mod package;
 pub(crate) use matches::KernelConstructor;
 pub use matches::KernelMatch;
 pub use matches::KernelMatchArm;
@@ -282,6 +283,10 @@ pub enum KernelTermNode {
     },
     /// The canonical logical type key, independent of source spelling.
     TypeValue(AlgebraicValueType),
+    Package {
+        operation: PackageOperation,
+        operand: KernelTerm,
+    },
 }
 
 /// The written application owns its argument descriptors. Distinct producers

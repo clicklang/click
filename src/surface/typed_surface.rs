@@ -77,6 +77,11 @@ pub(crate) enum LeafType {
 /// A typed Surface term.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceTerm {
+    Package {
+        operation: crate::kernel::PackageOperation,
+        algebraic_type: crate::kernel::AlgebraicType,
+        operand: Box<SurfaceField>,
+    },
     /// A checked quotation at the logical type selected by the declaration.
     TypeValue {
         key: crate::kernel::AlgebraicValueType,
@@ -1602,6 +1607,31 @@ fn let_value_refines<'a>(
     }
 }
 
+/// Compare package operands and ordinary constructor fields identically.
+#[cfg(debug_assertions)]
+fn field_refines<'a>(
+    field: &'a SurfaceField,
+    context_field: &'a SurfaceField,
+    terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
+) -> bool {
+    match (field, context_field) {
+        (SurfaceField::Integer(field), SurfaceField::Integer(context))
+        | (SurfaceField::Algebraic(field), SurfaceField::Algebraic(context)) => {
+            terms.push((field, context))
+        }
+        (
+            SurfaceField::Program(SurfaceProgramField::Native { term, conversion }),
+            SurfaceField::Program(SurfaceProgramField::Native {
+                term: context_term,
+                conversion: context_conversion,
+            }),
+        ) if conversion == context_conversion => terms.push((term, context_term)),
+        (field, context) if field == context => {}
+        _ => return false,
+    }
+    true
+}
+
 /// Whether the stored term refines the lowering context's at this node:
 /// the context could not type it or leaves it unbound, or both are the same form with the same
 /// non-term parts. Its subterms are queued on `terms`, and its clauses on
@@ -2085,6 +2115,20 @@ fn refines_term<'a>(
             }
         }
         (
+            T::Package {
+                operation,
+                algebraic_type,
+                operand,
+            },
+            T::Package {
+                operation: context_operation,
+                algebraic_type: context_type,
+                operand: context_operand,
+            },
+        ) if operation == context_operation && algebraic_type == context_type => {
+            return field_refines(operand, context_operand, terms);
+        }
+        (
             T::AlgebraicConstructor {
                 algebraic_type,
                 variant,
@@ -2100,20 +2144,8 @@ fn refines_term<'a>(
             && fields.len() == context_fields.len() =>
         {
             for (field, context_field) in fields.iter().zip(context_fields) {
-                match (field, context_field) {
-                    (SurfaceField::Integer(field), SurfaceField::Integer(context))
-                    | (SurfaceField::Algebraic(field), SurfaceField::Algebraic(context)) => {
-                        pair(field, context)
-                    }
-                    (
-                        SurfaceField::Program(SurfaceProgramField::Native { term, conversion }),
-                        SurfaceField::Program(SurfaceProgramField::Native {
-                            term: context_term,
-                            conversion: context_conversion,
-                        }),
-                    ) if conversion == context_conversion => pair(term, context_term),
-                    (field, context) if field == context => {}
-                    _ => return false,
+                if !field_refines(field, context_field, terms) {
+                    return false;
                 }
             }
         }

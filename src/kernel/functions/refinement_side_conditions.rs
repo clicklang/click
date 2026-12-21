@@ -306,7 +306,8 @@ pub(super) fn state_independent_node(node: SpecNode<'_>) -> Visit<()> {
             SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {
                 Visit::Skip
             }
-            SpecAlgebraicExpressionNode::Constructor { .. }
+            SpecAlgebraicExpressionNode::Package { .. }
+            | SpecAlgebraicExpressionNode::Constructor { .. }
             | SpecAlgebraicExpressionNode::Match { .. }
             | SpecAlgebraicExpressionNode::If { .. }
             | SpecAlgebraicExpressionNode::PureFunctionApplication { .. }
@@ -399,7 +400,8 @@ pub(super) fn stateful_memory_refinement_node(node: SpecNode<'_>) -> Visit<()> {
             | SpecAlgebraicExpressionNode::Variable(_)
             | SpecAlgebraicExpressionNode::Binding(_)
             | SpecAlgebraicExpressionNode::ResourceField(_) => Visit::Skip,
-            SpecAlgebraicExpressionNode::Constructor { .. }
+            SpecAlgebraicExpressionNode::Package { .. }
+            | SpecAlgebraicExpressionNode::Constructor { .. }
             | SpecAlgebraicExpressionNode::Match { .. }
             | SpecAlgebraicExpressionNode::If { .. }
             | SpecAlgebraicExpressionNode::PureFunctionApplication { .. }
@@ -562,7 +564,8 @@ pub(super) fn obligation_free_node(node: SpecNode<'_>) -> Visit<()> {
             {
                 Visit::Stop(())
             }
-            SpecAlgebraicExpressionNode::Constructor { .. }
+            SpecAlgebraicExpressionNode::Package { .. }
+            | SpecAlgebraicExpressionNode::Constructor { .. }
             | SpecAlgebraicExpressionNode::PureFunctionApplication { .. }
             | SpecAlgebraicExpressionNode::ProgramValue(_) => Visit::Descend,
             SpecAlgebraicExpressionNode::Match { scrutinee, arms } => {

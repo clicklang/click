@@ -64,3 +64,53 @@ fn substitution_is_per_operation_and_environment() {
         "{samples:?}"
     );
 }
+
+/// Only the last type stores a T. Its requirement must propagate once
+/// around the whole recursive group, without making U live or reopening
+/// any declaration when a use site asks for the first type's bound.
+#[test]
+fn stored_parameter_requirements_cross_a_recursive_group_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let samples = [16, 64, 256].map(|size| {
+        let parameters = ["T".to_string(), "U".to_string()];
+        let names: Vec<_> = (0..size).map(|i| format!("Node{i:03}")).collect();
+        let fields: Vec<_> = (0..size)
+            .map(|i| {
+                let mut fields = vec![Field::App(
+                    &names[(i + 1) % size],
+                    vec![Field::Name("T"), Field::Name("U")],
+                )];
+                if i + 1 == size {
+                    fields.push(Field::Name("T"));
+                }
+                fields
+            })
+            .collect();
+        let empty: &[Field] = &[];
+        let inputs = names
+            .iter()
+            .zip(&fields)
+            .map(|(name, fields)| {
+                DatatypeDeclaration::model(
+                    name,
+                    &parameters,
+                    vec![("End", empty), ("Next", fields)],
+                )
+            })
+            .collect();
+        let (env, build) =
+            measure_deterministic_work(|| DatatypeDeclarations::new(inputs).unwrap());
+        let (required, lookup) =
+            measure_deterministic_work(|| env.packable_parameters(&names[0], 2).unwrap());
+        assert_eq!(required, &[0]);
+        (build, lookup)
+    });
+    assert!(
+        samples.windows(2).all(|pair| {
+            let (a, x) = pair[0];
+            let (b, y) = pair[1];
+            a > 0 && b <= 5 * a && x > 0 && x == y
+        }),
+        "{samples:?}"
+    );
+}

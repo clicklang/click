@@ -19,6 +19,7 @@ impl KernelTermImport {
             Argument(&'a PureFunctionArgument),
             Call(&'a AlgebraicType, &'a str, &'a [PureFunctionArgument]),
             Match(&'a AlgebraicType, &'a [AlgebraicResultMatchArm]),
+            Package(&'a AlgebraicType, &'a PackageOperation),
             Finish(&'a AlgebraicType, &'a str, usize),
         }
         let mut pending = vec![Task::Term(source)];
@@ -27,6 +28,10 @@ impl KernelTermImport {
             crate::instrumentation::record_deterministic_work(1);
             match task {
                 Task::Term(term) => match &term.node {
+                    AlgebraicTermNode::Package { operation, operand } => {
+                        pending.push(Task::Package(&term.algebraic_type, operation));
+                        pending.push(Task::Field(operand));
+                    }
                     AlgebraicTermNode::TypeValue(key) => {
                         values.push(KernelTerm::type_value(key.clone()))
                     }
@@ -139,6 +144,16 @@ impl KernelTermImport {
                 Task::Field(AlgebraicValue::Program(value)) => {
                     values.push(self.program_value(value))
                 }
+                Task::Package(ty, operation) => {
+                    let operand = values.pop().expect("one package operand");
+                    values.push(KernelTerm::intern(
+                        KernelType::Algebraic(ty.clone()),
+                        KernelTermNode::Package {
+                            operation: operation.clone(),
+                            operand,
+                        },
+                    ));
+                }
                 Task::Finish(ty, variant, count) => {
                     let fields = values.split_off(values.len() - count);
                     values.push(
@@ -246,6 +261,7 @@ impl KernelTermExport {
             ProgramParameter,
             If(&'a AlgebraicType, &'a KernelTerm),
             Finish(&'a KernelMatch),
+            Package(&'a AlgebraicType, &'a PackageOperation),
             Constructor(&'a KernelConstructor),
             Call(&'a KernelAlgebraicCall),
             SharedMachine(&'a SharedMachineIntegerTerm),
@@ -275,6 +291,13 @@ impl KernelTermExport {
                                 .map(Task::Enter),
                         );
                         pending.extend(matched.arguments.iter().rev().map(Task::Enter));
+                    } else if let (
+                        KernelType::Algebraic(ty),
+                        KernelTermNode::Package { operation, operand },
+                    ) = (root.ty(), root.node())
+                    {
+                        pending.push(Task::Package(ty, operation));
+                        pending.push(Task::Enter(operand));
                     } else if let KernelTermNode::TypeValue(key) = root.node() {
                         values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                             algebraic_type: AlgebraicType::type_value(),
@@ -364,6 +387,19 @@ impl KernelTermExport {
                         node: AlgebraicTermNode::PureFunctionApplication {
                             name: call.name.clone(),
                             arguments,
+                        },
+                    }));
+                }
+                Task::Package(ty, operation) => {
+                    let field = values.pop().ok_or("missing package operand")?;
+                    values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
+                        algebraic_type: ty.clone(),
+                        node: AlgebraicTermNode::Package {
+                            operation: operation.clone(),
+                            operand: Box::new(Self::algebraic_field(
+                                field,
+                                "unsupported package operand",
+                            )?),
                         },
                     }));
                 }
@@ -640,7 +676,7 @@ impl KernelTerm {
         match (self.ty(), layer.head) {
             (KernelType::Integer, _)
             | (KernelType::Algebraic(_), Head::Variable(_) | Head::Atom) => {}
-            (KernelType::Algebraic(_), Head::Constructor(_))
+            (KernelType::Algebraic(_), Head::Constructor(_) | Head::Package(_))
             | (_, Head::Parameter | Head::Array(_)) => {
                 pending.extend(layer.children.iter().rev().map(Root));
             }

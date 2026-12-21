@@ -547,7 +547,9 @@ impl Analysis<'_> {
                     }
                 }
             }
-            SyntaxTerm::TypeValue(_)
+            SyntaxTerm::Package { .. }
+            | SyntaxTerm::TypeValue(_)
+            | SyntaxTerm::TypeOf(_)
             | SyntaxTerm::IntegerLiteral(_)
             | SyntaxTerm::QualifiedC { .. }
             | SyntaxTerm::ResourceField(_)

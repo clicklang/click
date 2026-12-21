@@ -31,6 +31,7 @@ enum Atom {
     Memory(ProgramPoint),
     Address(AddressKey),
     TypeValue(crate::kernel::AlgebraicValueType),
+    Package(crate::kernel::PackageOperation),
 }
 impl AlgebraicStorageKey {
     /// Hash-conses `node`. Its children were built before it, so a node
@@ -204,6 +205,10 @@ impl AlgebraicStorageKey {
         }
         let mut parts = vec![Self::atom(Atom::Type(ty.clone()))];
         match root.node() {
+            KernelTermNode::Package { operation, operand } => parts.extend([
+                Self::atom(Atom::Package(operation.clone())),
+                Self::field(operand),
+            ]),
             KernelTermNode::TypeValue(ty) => parts.push(Self::atom(Atom::TypeValue(ty.clone()))),
             KernelTermNode::Constructor(c) => parts.extend([
                 Self::tag(1),

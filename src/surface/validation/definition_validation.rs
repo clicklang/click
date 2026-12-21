@@ -21,10 +21,11 @@ pub(in crate::surface) fn resource_fact_checks() -> usize {
     RESOURCE_FACT_CHECKS.with(std::cell::Cell::get)
 }
 
-fn function_type(definition: &ClickFunctionDefinition) -> ClickFunctionType {
+pub(super) fn function_type(definition: &ClickFunctionDefinition) -> ClickFunctionType {
     ClickFunctionType {
         value_parameter: false,
         type_parameters: definition.type_parameters().to_vec(),
+        packable_parameters: definition.packable_parameters.clone(),
         parameters: definition
             .parameters()
             .iter()
@@ -95,7 +96,7 @@ pub(in crate::surface) fn validate_module_definitions(
     // A failure before the first declaration belongs to none of them.
     crate::surface::clear_ambient_proof_source();
     let algebraic_types = combined_algebraic_type_definitions(file)?;
-    validate_algebraic_type_declarations(&algebraic_types)?;
+    let datatypes = validate_algebraic_type_declarations(&algebraic_types)?;
     reject_unimported_library_citations(file, local)?;
     let library = &file_library(file)?.file;
     let bodies = [library, local];
@@ -179,6 +180,7 @@ pub(in crate::surface) fn validate_module_definitions(
         local,
         library,
         &algebraic_types,
+        &datatypes,
         &predicate_definition_map,
         &resource_definition_map,
         &mut click_function_types,
@@ -2129,7 +2131,9 @@ impl<'a> ResourceReadCollector<'a> {
     ) -> Result<(), ClickError> {
         let resource_name = self.resource_name;
         match expression {
-            SyntaxTerm::IntegerContext(value) => self.expression(value, reads),
+            SyntaxTerm::Package { operand: value, .. } | SyntaxTerm::IntegerContext(value) => {
+                self.expression(value, reads)
+            }
 
             SyntaxTerm::Proposition(proposition) => self.proposition(proposition, reads),
             SyntaxTerm::Resource(_) => Ok(()),
@@ -2148,7 +2152,9 @@ impl<'a> ResourceReadCollector<'a> {
                 Ok(())
             }
 
-            SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerLiteral(_) => Ok(()),
+            SyntaxTerm::TypeOf(_) | SyntaxTerm::TypeValue(_) | SyntaxTerm::IntegerLiteral(_) => {
+                Ok(())
+            }
             SyntaxTerm::CUnary { operand: inner, .. }
             | SyntaxTerm::MemoryLoad { pointer: inner, .. }
             | SyntaxTerm::Negate(inner) => self.expression(inner, reads),

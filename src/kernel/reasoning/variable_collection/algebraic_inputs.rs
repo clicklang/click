@@ -172,7 +172,7 @@ impl Inputs<'_> {
             }
             (
                 KernelType::Algebraic(_),
-                Head::Constructor(_) | Head::If | Head::AlgebraicCall(_),
+                Head::Constructor(_) | Head::Package(_) | Head::If | Head::AlgebraicCall(_),
             )
             | (_, Head::Parameter) => return Ok(Step::Descend),
             (KernelType::ArrayRef(_), Head::Array(point)) => {
@@ -284,7 +284,9 @@ impl Operation for Inputs<'_> {
             }
         }
         match head {
-            Head::If | Head::Constructor(_) | Head::AlgebraicCall(_) => return Ok(Step::Descend),
+            Head::If | Head::Constructor(_) | Head::Package(_) | Head::AlgebraicCall(_) => {
+                return Ok(Step::Descend);
+            }
             Head::Variable(_) if matches!(term.ty(), KernelType::Algebraic(_)) => {}
             _ if !*free && term.ty() == &KernelType::Integer => {
                 match head {

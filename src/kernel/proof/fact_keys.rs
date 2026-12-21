@@ -1019,6 +1019,12 @@ enum AlphaProgramValueKey {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+enum AlphaDataHead {
+    Variant(String),
+    Package(crate::kernel::PackageOperation),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaAlgebraicKey {
     Choice(
         Canonical<AlphaConditionKey>,
@@ -1026,9 +1032,9 @@ enum AlphaAlgebraicKey {
         Canonical<Self>,
     ),
     Variable(crate::kernel::AlgebraicType, AlphaVariableKey),
-    Constructor {
+    Data {
         algebraic_type: crate::kernel::AlgebraicType,
-        variant: String,
+        head: AlphaDataHead,
         fields: Vec<AlphaAlgebraicValueKey>,
     },
     /// A function's algebraic result, such as the slice a library iterator
@@ -2713,34 +2719,47 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
                 .copied()
                 .map_or(AlphaVariableKey::Free(*variable), AlphaVariableKey::Bound),
         ),
-        AlgebraicTermNode::Constructor { variant, fields } => AlphaAlgebraicKey::Constructor {
-            algebraic_type: term.algebraic_type.clone(),
-            variant: variant.clone(),
-            fields: fields
-                .iter()
-                .map(|field| {
-                    Some(match field {
-                        AlgebraicValue::Program(value) => AlphaAlgebraicValueKey::Program(
-                            Canonical::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
-                                value,
-                                bindings,
-                                next_binder,
-                            )?),
-                        ),
-                        AlgebraicValue::Integer(value) => AlphaAlgebraicValueKey::Integer(
-                            alpha_integer_key_with_bindings(value, bindings, next_binder)?,
-                        ),
-                        AlgebraicValue::Algebraic(value) => AlphaAlgebraicValueKey::Algebraic(
-                            Canonical::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
-                                value,
-                                bindings,
-                                next_binder,
-                            )?),
-                        ),
+        node @ (AlgebraicTermNode::Constructor { .. } | AlgebraicTermNode::Package { .. }) => {
+            AlphaAlgebraicKey::Data {
+                algebraic_type: term.algebraic_type.clone(),
+                head: match node {
+                    AlgebraicTermNode::Constructor { variant, .. } => {
+                        AlphaDataHead::Variant(variant.clone())
+                    }
+                    AlgebraicTermNode::Package { operation, .. } => {
+                        AlphaDataHead::Package(operation.clone())
+                    }
+                    _ => unreachable!(),
+                },
+                fields: node
+                    .data_fields()
+                    .iter()
+                    .map(|field| {
+                        Some(match field {
+                            AlgebraicValue::Program(value) => {
+                                AlphaAlgebraicValueKey::Program(Canonical::new(
+                                    alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
+                                        value,
+                                        bindings,
+                                        next_binder,
+                                    )?,
+                                ))
+                            }
+                            AlgebraicValue::Integer(value) => AlphaAlgebraicValueKey::Integer(
+                                alpha_integer_key_with_bindings(value, bindings, next_binder)?,
+                            ),
+                            AlgebraicValue::Algebraic(value) => AlphaAlgebraicValueKey::Algebraic(
+                                Canonical::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
+                                    value,
+                                    bindings,
+                                    next_binder,
+                                )?),
+                            ),
+                        })
                     })
-                })
-                .collect::<Option<Vec<_>>>()?,
-        },
+                    .collect::<Option<Vec<_>>>()?,
+            }
+        }
         AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
             AlphaAlgebraicKey::PureFunctionApplication {
                 algebraic_type: term.algebraic_type.clone(),

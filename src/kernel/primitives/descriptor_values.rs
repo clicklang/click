@@ -2285,6 +2285,19 @@ impl StoredAlgebraicTerm {
             StoredAlgebraic::Shared(root) => algebraic_for_root(root),
         }
     }
+    pub(in crate::kernel) fn packed_type(&self) -> Option<&AlgebraicValueType> {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => match &value.term.node {
+                AlgebraicTermNode::Package {
+                    operation: PackageOperation::Pack(option),
+                    ..
+                } => option.package_target(),
+                _ => None,
+            },
+            StoredAlgebraic::Shared(root) => root.packed_type(),
+        }
+    }
+
     pub(in crate::kernel) fn quoted_type(&self) -> Option<&AlgebraicValueType> {
         match &self.0 {
             StoredAlgebraic::Input(value) => match &value.term.node {

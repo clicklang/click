@@ -210,6 +210,7 @@ mod audit {
                 N::TypeConstructor(_, n) => {
                     Sort(Algebraic(crate::kernel::AlgebraicType::type_value()), *n)
                 }
+                N::Package(ty, _) => Sort(Algebraic(ty.clone()), 1),
                 N::AlgebraicVariable(ty, _) => Sort(Algebraic(ty.clone()), 0),
                 N::AlgebraicConstructor(ty, _, n) => Sort(Algebraic(ty.clone()), *n),
                 N::Read(_, result) => {

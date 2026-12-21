@@ -128,6 +128,8 @@ impl<'a> AnalysisInput<'a> {
         match term {
             T::IntegerContext(inner)
             | T::Old(inner)
+            | T::Package { operand: inner, .. }
+            | T::TypeOf(inner)
             | T::Exact(inner)
             | T::Negate(inner)
             | T::BitwiseNot(inner)
@@ -493,6 +495,11 @@ pub(in crate::surface) fn collect_click_function_calls(
 }
 
 fn collect_click_function_calls_one(expression: &SyntaxTerm, calls: &mut BTreeSet<String>) {
+    // A static type query needs lexical dependencies for substitution,
+    // but evaluating the query does not call any function in its operand.
+    if matches!(expression, SyntaxTerm::TypeOf(_)) {
+        return;
+    }
     if let Ok(Some(reduced)) = lambdas::reduce_head(expression) {
         collect_click_function_calls(&reduced, calls);
         return;

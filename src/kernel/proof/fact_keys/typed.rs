@@ -617,9 +617,16 @@ impl<const LOADS: bool> Keys<'_, LOADS> {
                 name: call.name.clone(),
                 arguments: inputs.map(Key::argument).collect(),
             }),
-            Head::Constructor(c) => algebraic(Algebraic::Constructor {
-                algebraic_type: c.algebraic_type.clone(),
-                variant: c.variant.clone(),
+            head @ (Head::Constructor(_) | Head::Package(_)) => algebraic(Algebraic::Data {
+                algebraic_type: match term.ty() {
+                    KernelType::Algebraic(ty) => ty.clone(),
+                    _ => return None,
+                },
+                head: match head {
+                    Head::Constructor(c) => AlphaDataHead::Variant(c.variant.clone()),
+                    Head::Package(op) => AlphaDataHead::Package(op.clone()),
+                    _ => unreachable!(),
+                },
                 fields: inputs
                     .map(|input| {
                         Some(match input.argument() {

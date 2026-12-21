@@ -151,6 +151,7 @@ pub(super) fn abstract_theorem_callbacks(
         let definition = ClickFunctionDefinition {
             name,
             type_parameters: vec![],
+            packable_parameters: Default::default(),
             parameters: parameters
                 .iter()
                 .enumerate()

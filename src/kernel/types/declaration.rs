@@ -94,6 +94,8 @@ pub trait DatatypeField: Sized {
     fn form(&self) -> FieldForm<'_, Self>;
 }
 
+mod packability;
+
 pub struct DatatypeDeclarations {
     declarations: BTreeMap<String, Declaration>,
     // A closed enumeration has no fields to substitute. Its constructor
@@ -134,6 +136,9 @@ pub(in crate::kernel) fn clear_instances() {
 #[derive(Debug, Eq, PartialEq)]
 struct Declaration {
     parameters: Vec<String>,
+    // Only the parameters reachable through stored fields constrain a pack.
+    // None denotes an ineligible declaration, even without parameters.
+    packable: Option<Vec<usize>>,
     nodes: Vec<Operation>,
     variants: Option<Vec<Constructor>>,
     classes: AlgebraicFieldObjectClasses,
@@ -244,7 +249,7 @@ impl<'a> Compiler<'a> {
                 if self.kind == DeclarationKind::Record && kind != DeclarationKind::Record {
                     return Err(format!("record `{owner}` cannot embed model type `{name}`"));
                 }
-                if kind == DeclarationKind::Primitive && name != "type" {
+                if kind == DeclarationKind::Primitive && !matches!(name, "type" | "any") {
                     return Err(format!(
                         "variant `{owner}::{variant}` holds the Click library primitive type `{name}`, which a `spec enum` field cannot hold yet"
                     ));
@@ -383,6 +388,13 @@ impl DatatypeDeclarations {
                 owner.to_owned(),
                 Declaration {
                     parameters: source.parameters.to_vec(),
+                    packable: match source.kind {
+                        DeclarationKind::Model => Some(Vec::new()),
+                        DeclarationKind::Primitive if matches!(owner, "type" | "any") => {
+                            Some(Vec::new())
+                        }
+                        _ => None,
+                    },
                     nodes: compiler.nodes,
                     variants,
                     classes,
@@ -412,6 +424,7 @@ impl DatatypeDeclarations {
                 "recursive algebraic datatype `{name}` has no finite constructor value"
             ));
         }
+        packability::summarize(&mut declarations);
         static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
         let scope = NEXT_SCOPE
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -491,6 +504,15 @@ impl DatatypeDeclarations {
         let ty = result?;
         INSTANCES.with(|memo| memo.borrow_mut().insert(key, (ty.clone(), charge)));
         Ok(ty)
+    }
+
+    /// Parameter positions whose values can occur in this datatype. A
+    /// phantom argument still contributes to type identity.
+    pub fn packable_parameters(&self, name: &str, arity: usize) -> Result<&[usize], String> {
+        self.lookup(name, arity)?
+            .packable
+            .as_deref()
+            .ok_or_else(|| format!("type `{name}` is not Packable"))
     }
 
     /// Quotation checks the names and arities of the written applications
@@ -633,14 +655,14 @@ mod tests {
     use super::*;
 
     #[derive(Clone)]
-    enum Field {
+    enum Field<'a> {
         Name(&'static str),
         Program(ProgramType),
-        App(&'static str, Vec<Field>),
+        App(&'a str, Vec<Field<'a>>),
         Integer,
     }
 
-    impl DatatypeField for Field {
+    impl DatatypeField for Field<'_> {
         fn form(&self) -> FieldForm<'_, Self> {
             match self {
                 Self::Name(name) => FieldForm::Parameter(name),
@@ -653,6 +675,29 @@ mod tests {
                 Self::Integer => FieldForm::Integer,
             }
         }
+    }
+
+    #[test]
+    fn only_parameter_positions_stored_by_a_recursive_group_need_packable() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameters = ["T".to_string(), "U".to_string()];
+        let args = || vec![Field::Name("T"), Field::Name("U")];
+        let left = [Field::App("Right", args())];
+        let right = [
+            Field::App("Left", args()),
+            Field::Name("U"),
+            Field::App("Phantom", args()),
+        ];
+        let empty: &[Field] = &[];
+        let env = DatatypeDeclarations::new(vec![
+            DatatypeDeclaration::model("Left", &parameters, vec![("End", empty), ("More", &left)]),
+            DatatypeDeclaration::model("Right", &parameters, vec![("Next", &right)]),
+            DatatypeDeclaration::model("Phantom", &parameters, vec![("Nil", empty)]),
+        ])
+        .unwrap();
+        assert_eq!(env.packable_parameters("Left", 2).unwrap(), &[1]);
+        assert_eq!(env.packable_parameters("Right", 2).unwrap(), &[1]);
+        assert!(env.packable_parameters("Phantom", 2).unwrap().is_empty());
     }
 
     #[test]

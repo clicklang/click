@@ -155,7 +155,10 @@ pub(in crate::surface) fn verify_theorem_definition(
         symbolic.name = theorem.name().to_string();
         verify_concrete_theorem_definition(
             &symbolic,
-            spec_definitions,
+            SpecDefinitions {
+                packable_parameters: &theorem.packable_parameters,
+                ..spec_definitions
+            },
             theorem_environment,
             function_environment,
         )
@@ -2852,6 +2855,8 @@ fn click_function_applications_with(
             }
             SyntaxTerm::Field { base, .. }
             | SyntaxTerm::Old(base)
+            | SyntaxTerm::Package { operand: base, .. }
+            | SyntaxTerm::TypeOf(base)
             | SyntaxTerm::Exact(base)
             | SyntaxTerm::At {
                 expression: base, ..
@@ -4269,6 +4274,7 @@ mod tests {
             .push(crate::surface::ClickFunctionDefinition {
                 name: "observe".into(),
                 type_parameters: Vec::new(),
+                packable_parameters: Default::default(),
                 parameters,
                 return_type: ClickType::Integer,
                 return_object_class: None,
