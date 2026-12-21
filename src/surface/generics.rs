@@ -654,6 +654,9 @@ pub(super) fn syntactic_expression_type(
         }
 
         SyntaxTerm::Resource(_) => Some(ClickType::Resource),
+        // A resolved field already carries its instantiated type, even
+        // when it is the only argument that determines T in a reveal.
+        SyntaxTerm::ResourceField(access) => access.click_type.clone(),
         SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {
             default_numeral_click_type(expression)
         }

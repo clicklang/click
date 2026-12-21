@@ -1161,7 +1161,9 @@ fn spec_value_matches_click_type(actual: &SpecValueType, expected: &ClickType) -
             click_types_compatible(*actual, *expected)
         }
         (SpecValueType::Integer, ClickType::Integer) => true,
-        (SpecValueType::Algebraic(actual), ClickType::Algebraic(expected)) => actual == expected,
+        (SpecValueType::Algebraic(_), ClickType::Algebraic(expected)) => {
+            actual == &scalar_application(expected.clone())
+        }
         _ => false,
     }
 }
@@ -2620,36 +2622,43 @@ fn return_type_needs_instantiation(click_type: &ClickType) -> bool {
     }
 }
 
-/// An abstract Rust interface carries `T` as a program type, including
-/// inside the result of a method such as `item(self) -> Option<T>`. A
-/// theorem can instead use the lexical parameter directly inside `Vec<T>`.
-/// Give the scalar pass the same inference key for both spellings at
-/// every argument position. Concrete enum and primitive carriers keep
-/// their declared applications.
-fn scalar_inference_argument(value: SpecValueType) -> Option<ClickType> {
-    fn project(ty: &mut ClickType) {
-        match ty {
-            ClickType::Program(InterfaceType::Parameter(name))
-                if name.algebraic_type().is_parameter() =>
-            {
-                *ty = ClickType::Parameter(name.name().to_owned());
-            }
-            ClickType::Algebraic(app) => app.arguments.iter_mut().for_each(project),
-            _ => {}
+/// A program interface carries an abstract T as a program type. In a
+/// logical application, that is the same argument as the lexical T.
+/// Normalize on entry to the scalar pass. A C++ resource field List<T>
+/// and the result of rest(field) must agree even when only the latter
+/// went through generic inference. Concrete enum carriers stay concrete.
+fn project_scalar_argument(ty: &mut ClickType) {
+    match ty {
+        ClickType::Program(InterfaceType::Parameter(name))
+            if name.algebraic_type().is_parameter() =>
+        {
+            *ty = ClickType::Parameter(name.name().to_owned());
         }
+        ClickType::Algebraic(app) => app.arguments.iter_mut().for_each(project_scalar_argument),
+        _ => {}
     }
-    let mut argument = match value {
-        SpecValueType::Algebraic(app) => ClickType::Algebraic(app),
-        SpecValueType::Scalar(Some(ty)) => AlgebraicTypeApplication::of_enum_interface_type(ty)
-            .map_or(ClickType::Program(ty), ClickType::Algebraic),
-        SpecValueType::Integer => ClickType::Integer,
+}
+
+fn scalar_application(mut app: AlgebraicTypeApplication) -> SpecValueType {
+    app.arguments.iter_mut().for_each(project_scalar_argument);
+    SpecValueType::Algebraic(app)
+}
+
+fn scalar_inference_argument(value: SpecValueType) -> Option<ClickType> {
+    match value {
+        SpecValueType::Algebraic(app) => Some(ClickType::Algebraic(app)),
+        SpecValueType::Scalar(Some(ty)) => {
+            let mut argument = AlgebraicTypeApplication::of_enum_interface_type(ty)
+                .map_or(ClickType::Program(ty), ClickType::Algebraic);
+            project_scalar_argument(&mut argument);
+            Some(argument)
+        }
+        SpecValueType::Integer => Some(ClickType::Integer),
         SpecValueType::Scalar(None)
         | SpecValueType::Sequence(_)
         | SpecValueType::Function(_)
-        | SpecValueType::Proposition => return None,
-    };
-    project(&mut argument);
-    Some(argument)
+        | SpecValueType::Proposition => None,
+    }
 }
 
 fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
@@ -2662,7 +2671,7 @@ fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
         }
         ClickType::Integer => SpecValueType::Integer,
         ClickType::Program(interface_type) => SpecValueType::Scalar(Some(*interface_type)),
-        ClickType::Algebraic(application) => SpecValueType::Algebraic(application.clone()),
+        ClickType::Algebraic(application) => scalar_application(application.clone()),
         ClickType::Function { .. } | ClickType::Parameter(_) => SpecValueType::Scalar(None),
     })
 }
@@ -2735,7 +2744,7 @@ fn infer_spec_value_type(
                 ClickType::Proposition => SpecValueType::Proposition,
                 ClickType::Integer => SpecValueType::Integer,
                 ClickType::Program(ty) => SpecValueType::Scalar(Some(ty)),
-                ClickType::Algebraic(ty) => SpecValueType::Algebraic(ty),
+                ClickType::Algebraic(ty) => scalar_application(ty),
                 ty @ ClickType::Function { .. } => SpecValueType::Function(ty),
                 ClickType::Parameter(_) | ClickType::Resource => SpecValueType::Scalar(None),
             },
@@ -2750,17 +2759,15 @@ fn infer_spec_value_type(
             let Some(ClickType::Algebraic(application)) = &access.click_type else {
                 unreachable!()
             };
-            Ok(SpecValueType::Algebraic(application.clone()))
+            Ok(scalar_application(application.clone()))
         }
-        SyntaxTerm::Package { form, .. } => Ok(SpecValueType::Algebraic(form.result())),
+        SyntaxTerm::Package { form, .. } => Ok(scalar_application(form.result())),
         SyntaxTerm::TypeOf(_) | SyntaxTerm::TypeValue(_) => Ok(SpecValueType::Algebraic(
             AlgebraicTypeApplication::concrete("type"),
         )),
-        SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => {
-            Ok(SpecValueType::Algebraic(algebraic_type.clone()))
-        }
-        SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
-            Ok(SpecValueType::Algebraic(algebraic_type.clone()))
+        SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
+        | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
+            Ok(scalar_application(algebraic_type.clone()))
         }
         SyntaxTerm::If {
             then_branch,
@@ -5252,11 +5259,31 @@ fn scalar_inference_projects_abstract_types_inside_applications() {
     assert_eq!(t, ClickType::Parameter("T".into()));
     assert_ne!(t, u);
     let nested = |item| option(ClickType::Algebraic(option(item)));
+    // A field read keeps the type of its declaration. Its scalar type
+    // must also agree with a generic result before another call uses it.
+    let declared = ClickType::Algebraic(nested(ClickType::Program(carrier("T"))));
+    let field = SyntaxTerm::ResourceField(ResourceFieldAccess {
+        owner: "before".into(),
+        resource_name: "stack".into(),
+        identity: InstanceId::from_variable(Variable(0)).into(),
+        children: Vec::new(),
+        field: "items".into(),
+        field_index: 0,
+        click_type: Some(declared.clone()),
+        point_scope: PointScope::Lexical,
+    });
+    let inferred =
+        infer_spec_value_type(&field, &BinderMap::new(), &BinderMap::new(), "field").unwrap();
+    assert!(spec_value_matches_click_type(&inferred, &declared));
+    assert!(!spec_value_matches_click_type(
+        &inferred,
+        &ClickType::Algebraic(nested(u.clone()))
+    ));
+    assert_eq!(inferred, SpecValueType::Algebraic(nested(t.clone())));
+    assert_ne!(inferred, SpecValueType::Algebraic(nested(u)));
     assert_eq!(
-        scalar_inference_argument(SpecValueType::Algebraic(nested(ClickType::Program(
-            carrier("T")
-        )))),
-        Some(ClickType::Algebraic(nested(t))),
+        scalar_inference_argument(inferred),
+        Some(ClickType::Algebraic(nested(t)))
     );
 }
 
