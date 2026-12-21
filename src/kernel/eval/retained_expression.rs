@@ -77,6 +77,33 @@ fn evaluate_arithmetic_operand(
     evaluate_expression_value_paths(state, expression, assumptions, budget)
 }
 
+// Keep the leaf's complete value and facts off the recursive evaluator's
+// frame. Nested arithmetic only needs its operands and their paths.
+fn retained_producer_paths(
+    root: KernelTerm,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    budget.consume_expression_step()?;
+    budget.check_path_width(1)?;
+    let value = ExecutionValue::Shared(root);
+    let mut facts = ExecutionFacts::new();
+    let outcome = if let Some((format, word)) = value.written_machine()
+        && format.bits() == 128
+        && !format.accepts_wide_operand(word.written_input_view())
+    {
+        ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+    } else {
+        super::expression::add_retained_local_range_facts(&mut facts, assumptions, &value);
+        ExpressionOutcome::Value(value)
+    };
+    Ok(vec![ExecutionValuePath {
+        outcome,
+        facts,
+        obligations: vec![],
+    }])
+}
+
 pub(in crate::kernel) fn evaluate_expression_value_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -105,24 +132,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             return Ok(paths);
         }
         ProgramExpression::Value(value) if let Some(root) = value.producer_root() => {
-            budget.consume_expression_step()?;
-            budget.check_path_width(1)?;
-            let value = ExecutionValue::Shared(root);
-            let mut facts = ExecutionFacts::new();
-            let outcome = if let Some((format, word)) = value.written_machine()
-                && format.bits() == 128
-                && !format.accepts_wide_operand(word.written_input_view())
-            {
-                ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
-            } else {
-                super::expression::add_retained_local_range_facts(&mut facts, assumptions, &value);
-                ExpressionOutcome::Value(value)
-            };
-            return Ok(vec![ExecutionValuePath {
-                outcome,
-                facts,
-                obligations: vec![],
-            }]);
+            return retained_producer_paths(root, assumptions, budget);
         }
         ProgramExpression::TypedLoad {
             pointer,
@@ -183,6 +193,16 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             }
             budget.check_path_width(paths.len())?;
             return Ok(paths);
+        }
+        ProgramExpression::Pack { observation, value } => {
+            budget.consume_expression_step()?;
+            return super::expression::evaluate_program_pack_paths(
+                state,
+                observation,
+                value,
+                assumptions,
+                budget,
+            );
         }
         ProgramExpression::EnumConstruct {
             enum_type,

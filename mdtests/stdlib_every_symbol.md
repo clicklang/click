@@ -184,10 +184,12 @@ They write a conversion with `stdio::field_width`, `stdio::argument_negative`,
 `stdio::argument_length`, used by
 [`printf_states_the_characters_of_a_conversion.md`](printf_states_the_characters_of_a_conversion.md).
 
-The `VarArg` datatype, the variable arguments a variadic C call passes, is
-used by
+A variadic C call passes a list of `VarArg` packages with `CArgType`
+descriptors. Both datatypes are used by
 [`a_variadic_contract_reads_its_variable_arguments.md`](a_variadic_contract_reads_its_variable_arguments.md)
 and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
+[`variadic_malformed_pairs.md`](variadic_malformed_pairs.md) checks
+`stdarg::payload_matches` and `stdarg::well_typed`.
 
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),

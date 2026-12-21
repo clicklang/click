@@ -4311,6 +4311,10 @@ pub(in crate::surface) fn substitute_program_expression_in(
         ProgramExpression::FloatNegate(expression) => {
             Ok(ProgramExpression::FloatNegate(boxed(expression)?))
         }
+        ProgramExpression::Pack { observation, value } => Ok(ProgramExpression::Pack {
+            observation: observation.clone(),
+            value: boxed(value)?,
+        }),
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,

@@ -170,6 +170,7 @@ impl Parser {
             value: Box::new(CExpression::Variable(name)),
             interface_type,
             pointee_constant: false,
+            pointee_volatile: false,
         })
     }
 
@@ -239,6 +240,7 @@ impl Parser {
             value: Box::new(CExpression::Variable(name)),
             interface_type: InterfaceType::struct_type(&struct_name),
             pointee_constant: false,
+            pointee_volatile: false,
         })
     }
 
@@ -299,8 +301,8 @@ impl Parser {
                 CExpression::Int32Literal(_)
                 | CExpression::UInt8Literal(_)
                 | CExpression::UInt32Literal(_)
-                | CExpression::Int64Literal(_)
-                | CExpression::UInt64Literal(_)
+                | CExpression::Int64Literal(..)
+                | CExpression::UInt64Literal(..)
                 | CExpression::Float32Literal(_)
                 | CExpression::Float64Literal(_) => return true,
                 CExpression::Variable(name) | CExpression::ScalarUpdate { name, .. } => {

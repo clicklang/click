@@ -6118,6 +6118,26 @@ impl Elaborator<'_> {
         // A program's constructor of a `spec enum` is that constructor
         // applied to its fields, each the program value it names, as
         // lowering reads it.
+        if let SyntaxTerm::ProgramExpression(ProgramExpression::Pack { observation, value }) = &term
+        {
+            let [key] = observation.arguments() else {
+                return SurfaceTerm::Refused {
+                    message: "invalid call argument package".into(),
+                };
+            };
+            let Some(field) =
+                self.program_field(&SyntaxTerm::ProgramExpression(*value.clone()), key, typing)
+            else {
+                return SurfaceTerm::Refused {
+                    message: "expected a promoted program argument".into(),
+                };
+            };
+            return SurfaceTerm::Package {
+                operation: crate::kernel::PackageOperation::Pack(observation.clone()),
+                algebraic_type: AlgebraicType::any(),
+                operand: Box::new(crate::surface::SurfaceField::Program(field)),
+            };
+        }
         if let SyntaxTerm::ProgramExpression(ProgramExpression::EnumConstruct {
             enum_type,
             variant,

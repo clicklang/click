@@ -4183,6 +4183,9 @@ pub(in crate::surface) fn infer_program_expression_type(
                 _ => None,
             }
         }
+        ProgramExpression::Pack { .. } => Some(InterfaceType::Parameter(
+            crate::kernel::TypeParameterName::of(&crate::kernel::AlgebraicType::any()),
+        )),
         ProgramExpression::EnumConstruct { enum_type, .. } => {
             Some(InterfaceType::Parameter(*enum_type))
         }

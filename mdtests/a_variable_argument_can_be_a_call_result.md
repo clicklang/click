@@ -21,11 +21,10 @@ function first_int(args: List<VarArg>) -> int32 {
     match args {
         List::Nil => 0,
         List::Cons(head, tail) => match head {
-            VarArg::Int(value) => value,
-            VarArg::UInt(value) => 0,
-            VarArg::Long(value) => 0,
-            VarArg::CharPtr(p) => 0,
-            VarArg::ULong(value) => 0,
+            VarArg::Arg(kind, payload) => match payload {
+                pack<int32>(value) => if kind == CArgType::Int { value } else { 0 },
+                _ => 0,
+            },
         },
     }
 }

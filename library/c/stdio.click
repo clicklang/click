@@ -936,22 +936,24 @@ function field_width(s: uint8[], j: uint64, digits: int32) -> uint64
 // even for the least value of its type.
 function argument_negative(arg: VarArg) -> Bool {
     match arg {
-        VarArg::Int(value) => value < 0,
-        VarArg::UInt(value) => false,
-        VarArg::Long(value) => value < 0i64,
-        VarArg::CharPtr(p) => false,
-        VarArg::ULong(value) => false,
+        VarArg::Arg(_, payload) => match payload {
+            pack<int32>(value) => value < 0,
+            pack<int64>(value) => value < 0i64,
+            _ => false,
+        },
     }
 }
 
 function argument_magnitude(arg: VarArg) -> uint64 {
     match arg {
-        VarArg::Int(value) => stdio::magnitude(value),
-        VarArg::UInt(value) => value as uint64,
-        VarArg::Long(value) =>
-            if value < 0i64 { 18446744073709551615u64 - value as uint64 + 1u64 } else { value as uint64 },
-        VarArg::CharPtr(p) => 0u64,
-        VarArg::ULong(value) => value,
+        VarArg::Arg(_, payload) => match payload {
+            pack<int32>(value) => stdio::magnitude(value),
+            pack<uint32>(value) => value as uint64,
+            pack<int64>(value) =>
+                if value < 0i64 { 18446744073709551615u64 - value as uint64 + 1u64 } else { value as uint64 },
+            pack<uint64>(value) => value,
+            _ => 0u64,
+        },
     }
 }
 
@@ -1022,6 +1024,9 @@ function argument_length(arg: VarArg, width: uint64) -> int32 {
     stdio::field_length(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width) as int32
 }
 
+// The stream contracts check stdarg::well_typed separately. This pass
+// needs only the promoted descriptors, including the rank of each integer.
+//
 // Whether the format is one Click models and the arguments match its
 // conversions: `%d` and `%i` read an `int`, or with `l` or `ll` a `long`
 // or `long long`; `%u` reads the unsigned type of the same rank. Both
@@ -1075,39 +1080,42 @@ function format_accepts(s: uint8[], k: uint64, remaining: int32, args: List<VarA
                                 match args {
                                     List::Nil => false,
                                     List::Cons(arg, rest) => match arg {
-                                        VarArg::Int(value) =>
-                                            if s[k] == 100u8 or s[k] == 105u8 {
+                                        VarArg::Arg(kind, _) => match kind {
+                                            CArgType::Int =>
                                                 if longs == 0u64 {
+                                                    if s[k] == 100u8 or s[k] == 105u8 {
+                                                        stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                    } else { false }
+                                                } else { false },
+                                            CArgType::UInt =>
+                                                if longs == 0u64 and s[k] == 117u8 {
                                                     stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
-                                                } else {
-                                                    false
-                                                }
-                                            } else {
-                                                false
-                                            },
-                                        VarArg::UInt(value) =>
-                                            if s[k] == 117u8 and longs == 0u64 {
-                                                stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
-                                            } else {
-                                                false
-                                            },
-                                        VarArg::Long(value) =>
-                                            if s[k] == 100u8 or s[k] == 105u8 {
-                                                if longs > 0u64 {
+                                                } else { false },
+                                            CArgType::Long =>
+                                                if longs == 1u64 {
+                                                    if s[k] == 100u8 or s[k] == 105u8 {
+                                                        stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                    } else { false }
+                                                } else { false },
+                                            CArgType::ULong =>
+                                                if longs == 1u64 and s[k] == 117u8 {
                                                     stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
-                                                } else {
-                                                    false
-                                                }
-                                            } else {
-                                                false
-                                            },
-                                        VarArg::CharPtr(p) => false,
-                                        VarArg::ULong(value) =>
-                                            if s[k] == 117u8 and longs > 0u64 {
-                                                stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
-                                            } else {
-                                                false
-                                            },
+                                                } else { false },
+                                            CArgType::LongLong =>
+                                                if longs == 2u64 {
+                                                    if s[k] == 100u8 or s[k] == 105u8 {
+                                                        stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                    } else { false }
+                                                } else { false },
+                                            CArgType::ULongLong =>
+                                                if longs == 2u64 and s[k] == 117u8 {
+                                                    stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                } else { false },
+                                            CArgType::CharPtr => false,
+                                            CArgType::ConstCharPtr => false,
+                                            CArgType::IntPtr => false,
+                                            CArgType::ConstIntPtr => false,
+                                        },
                                     },
                                 }
                             }
@@ -1215,11 +1223,15 @@ function string_arg(args: List<VarArg>, i: int32) -> uint8* decreases args {
     match args {
         List::Nil => 0,
         List::Cons(arg, rest) => match arg {
-            VarArg::CharPtr(p) => if i == 0 { p } else { stdio::string_arg(rest, i - 1) },
-            VarArg::Int(_) => stdio::string_arg(rest, i),
-            VarArg::UInt(_) => stdio::string_arg(rest, i),
-            VarArg::Long(_) => stdio::string_arg(rest, i),
-            VarArg::ULong(_) => stdio::string_arg(rest, i),
+            VarArg::Arg(kind, payload) =>
+                if kind == CArgType::CharPtr or kind == CArgType::ConstCharPtr {
+                    match payload {
+                        pack<uint8*>(p) => if i == 0 { p } else { stdio::string_arg(rest, i - 1) },
+                        _ => stdio::string_arg(rest, i),
+                    }
+                } else {
+                    stdio::string_arg(rest, i)
+                },
         },
     }
 }
@@ -1237,17 +1249,21 @@ function invalid_format() -> List<PrintField> {
 
 function conversion(c: uint8, arg: VarArg, width: uint64, zero: uint64) -> PrintField {
     match arg {
-        VarArg::Int(v) =>
-            if c == 99u8 and width == 0u64 and zero == 0u64 {
-                PrintField::Byte(v as uint8)
-            } else {
-                if c == 100u8 or c == 105u8 { PrintField::Number(arg, width, zero) }
-                else { PrintField::Invalid }
-            },
-        VarArg::UInt(v) => if c == 117u8 { PrintField::Unsigned(v, width, zero) } else { PrintField::Invalid },
-        VarArg::Long(_) => PrintField::Invalid,
-        VarArg::ULong(_) => PrintField::Invalid,
-        VarArg::CharPtr(_) => PrintField::Invalid,
+        VarArg::Arg(kind, payload) => match payload {
+            pack<int32>(v) =>
+                if kind == CArgType::Int {
+                    if c == 99u8 and width == 0u64 and zero == 0u64 {
+                        PrintField::Byte(v as uint8)
+                    } else {
+                        if c == 100u8 or c == 105u8 { PrintField::Number(arg, width, zero) }
+                        else { PrintField::Invalid }
+                    }
+                } else { PrintField::Invalid },
+            pack<uint32>(v) =>
+                if kind == CArgType::UInt and c == 117u8 { PrintField::Unsigned(v, width, zero) }
+                else { PrintField::Invalid },
+            _ => PrintField::Invalid,
+        },
     }
 }
 
@@ -1294,11 +1310,13 @@ function buffer_fields(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
                                         List::Nil => stdio::invalid_format(),
                                         List::Cons(n, tail) => List::Cons(
                                             match arg {
-                                                VarArg::CharPtr(p) => if n <= 2147483647u64 { PrintField::String(p, n) } else { PrintField::Invalid },
-                                                VarArg::Int(_) => PrintField::Invalid,
-                                                VarArg::UInt(_) => PrintField::Invalid,
-                                                VarArg::Long(_) => PrintField::Invalid,
-                                                VarArg::ULong(_) => PrintField::Invalid,
+                                                VarArg::Arg(kind, payload) =>
+                                                    if kind == CArgType::CharPtr or kind == CArgType::ConstCharPtr {
+                                                        match payload {
+                                                            pack<uint8*>(p) => if n <= 2147483647u64 { PrintField::String(p, n) } else { PrintField::Invalid },
+                                                            _ => PrintField::Invalid,
+                                                        }
+                                                    } else { PrintField::Invalid },
                                             },
                                             stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, tail, count - 1, false, 0u64, 0u64)),
                                     }

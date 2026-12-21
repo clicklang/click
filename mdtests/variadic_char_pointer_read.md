@@ -20,11 +20,13 @@ function text(args: List<VarArg>) -> uint8* {
     match args {
         List::Nil => 0,
         List::Cons(head, tail) => match head {
-            VarArg::CharPtr(p) => p,
-            VarArg::Int(i) => 0,
-            VarArg::UInt(i) => 0,
-            VarArg::Long(i) => 0,
-            VarArg::ULong(i) => 0,
+            VarArg::Arg(kind, payload) =>
+                if kind == CArgType::CharPtr or kind == CArgType::ConstCharPtr {
+                    match payload {
+                        pack<uint8*>(p) => p,
+                        _ => 0,
+                    }
+                } else { 0 },
         },
     }
 }

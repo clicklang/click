@@ -6,6 +6,9 @@
 use super::*;
 use crate::languages::interface::StorageDeclaration;
 
+#[cfg(test)]
+mod variadic_tests;
+
 /// Parses the verifying C translation units and links them: declarations
 /// checked compatible, globals merged across units and file-scope `static`s
 /// kept to their own unit. Each function comes with the source defining it.
@@ -1057,6 +1060,7 @@ pub(super) fn parse_c_source_unit(
                 &header_line_map,
                 target,
                 &c_sources.interface_candidates,
+                crate::surface::validation::variadic_types,
             )
             .map_err(|error| {
                 ClickError::new(format!("failed to parse C header `{header_path}`: {error}"))
@@ -1072,6 +1076,7 @@ pub(super) fn parse_c_source_unit(
             &line_map,
             target,
             &c_sources.interface_candidates,
+            crate::surface::validation::variadic_types,
         )
         .map_err(|error| {
             ClickError::new(format!("failed to parse C source `{source_path}`: {error}"))
@@ -1094,6 +1099,7 @@ pub(super) fn parse_c_source_unit(
             import.promise_attributes(),
             target,
             &c_sources.interface_candidates,
+            crate::surface::validation::variadic_types,
         )
         .map_err(|error| {
             ClickError::new(format!(
@@ -1597,6 +1603,7 @@ pub(super) fn validate_modeled_pthread_binding(
         reference.line_map(),
         CTarget::X86_64LinuxUserspace,
         &BTreeSet::new(),
+        crate::surface::validation::variadic_types,
     )
     .map_err(|error| {
         ClickError::new(format!("invalid built-in pthread model: {error}"))

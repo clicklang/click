@@ -6050,8 +6050,20 @@ id = "library.theorem.integer::uint64_shift_left_exact"
 path = "reference/library/index.md#integeruint64_shift_left_exact"
 
 [[item]]
+id = "library.type.CArgType"
+path = "reference/library/index.md#cargtype"
+
+[[item]]
 id = "library.type.VarArg"
 path = "reference/library/index.md#vararg"
+
+[[item]]
+id = "library.function.stdarg::payload_matches"
+path = "reference/library/index.md#stdargpayload_matches"
+
+[[item]]
+id = "library.function.stdarg::well_typed"
+path = "reference/library/index.md#stdargwell_typed"
 
 [[item]]
 id = "library.type.WriteAttempt"

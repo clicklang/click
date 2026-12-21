@@ -622,8 +622,8 @@ impl Parser {
                         value,
                         CExpression::Int32Literal(_)
                             | CExpression::UInt32Literal(_)
-                            | CExpression::Int64Literal(_)
-                            | CExpression::UInt64Literal(_)
+                            | CExpression::Int64Literal(..)
+                            | CExpression::UInt64Literal(..)
                             | CExpression::UInt8Literal(_)
                             | CExpression::Float32Literal(_)
                             | CExpression::Float64Literal(_)

@@ -53,10 +53,10 @@ int32 copy_name(char buf[], int32 n) {
     have copy_name.string_literal(0)[0] == 37 by { close(); }
     have copy_name.string_literal(0)[1] == 115 by { close(); }
     have stdio::buffer_fields(copy_name.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
-    have stdio::buffer_fields(copy_name.string_literal(0), 1u64, 1, List<VarArg>::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List<VarArg>::Nil), List<uint64>::Cons(n as uint64, List<uint64>::Nil), 1, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil) by { close(); }
-    have stdio::buffer_fields(copy_name.string_literal(0), 0u64, 2, List<VarArg>::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List<VarArg>::Nil), List<uint64>::Cons(n as uint64, List<uint64>::Nil), 1, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil) by { close(); }
+    have stdio::buffer_fields(copy_name.string_literal(0), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(tmp as (const uint8 *))), List<VarArg>::Nil), List<uint64>::Cons(n as uint64, List<uint64>::Nil), 1, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil) by { close(); }
+    have stdio::buffer_fields(copy_name.string_literal(0), 0u64, 2, List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(tmp as (const uint8 *))), List<VarArg>::Nil), List<uint64>::Cons(n as uint64, List<uint64>::Nil), 1, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil) by { close(); }
     have stdio::output_size(List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil)) == n as uint64 by { close(); }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List<VarArg>::Nil), 0) == tmp as (const uint8 *) by { close(); }
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(tmp as (const uint8 *))), List<VarArg>::Nil), 0) == tmp as (const uint8 *) by { close(); }
     have stdio::string_size(List<uint64>::Cons(n as uint64, List<uint64>::Nil), 0) == n as uint64 by { close(); }
     step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(n as uint64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil) });
 }
