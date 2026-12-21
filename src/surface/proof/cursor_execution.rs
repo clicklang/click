@@ -4608,6 +4608,7 @@ pub(super) fn describe_statement_head(statement: &ProgramStatement) -> String {
         ProgramStatement::HeapFree { pointer } => {
             format!("free({})", describe_program_expression(pointer))
         }
+        ProgramStatement::AssertSeparate { label, .. } => format!("assert {label}"),
         ProgramStatement::Assert { condition, .. } => {
             format!("assert({})", describe_program_expression(condition))
         }

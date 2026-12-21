@@ -939,6 +939,7 @@ pub(super) fn statement_writes_aggregate_parameter(
         | ProgramStatement::Assign { .. }
         | ProgramStatement::HeapAllocate { .. }
         | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::AssertSeparate { .. }
         | ProgramStatement::Assert { .. }
         | ProgramStatement::StepValue { .. }
         | ProgramStatement::LoopTest { .. }

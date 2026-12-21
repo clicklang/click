@@ -5191,6 +5191,7 @@ fn c_syntax_models_missing_else_and_empty_statements_as_skip() {
             | syntax::CStatement::AggregateCopy { .. }
             | syntax::CStatement::Update { .. }
             | syntax::CStatement::Assert { .. }
+            | syntax::CStatement::AssertSeparate { .. }
             | syntax::CStatement::StepValue { .. }
             | syntax::CStatement::BuiltinConstantP { .. }
             | syntax::CStatement::LoopTest { .. } => false,

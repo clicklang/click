@@ -77,7 +77,12 @@ pub(super) fn summarize(function: &ProgramFunction, summary: &mut AddressTakenSu
             | ProgramStatement::TypedStore { pointer, value, .. } => {
                 expressions.extend([(pointer, false), (value, false)]);
             }
-            ProgramStatement::CopyAggregate { target, source, .. }
+            ProgramStatement::AssertSeparate {
+                left: target,
+                right: source,
+                ..
+            }
+            | ProgramStatement::CopyAggregate { target, source, .. }
             | ProgramStatement::InitializeScalarArray { target, source, .. }
             | ProgramStatement::Update {
                 target,
