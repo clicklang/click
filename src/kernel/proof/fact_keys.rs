@@ -1019,7 +1019,6 @@ enum AlphaProgramValueKey {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaAlgebraicKey {
-    TypeValue(crate::kernel::AlgebraicValueType),
     Choice(
         Canonical<AlphaConditionKey>,
         Canonical<Self>,
@@ -1051,6 +1050,7 @@ enum AlphaAlgebraicKey {
         scrutinee: Canonical<AlphaAlgebraicKey>,
         arms: Vec<match_keys::Arm<Canonical<AlphaAlgebraicKey>>>,
     },
+    TypeValue(crate::kernel::AlgebraicValueType),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]

@@ -4006,8 +4006,6 @@ pub enum SpecIntegerRangeFoldIndex {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecAlgebraicExpressionNode {
-    /// A resolved type expression in specification data.
-    TypeValue(AlgebraicValueType),
     Variable(Variable),
     Binding(BindingName),
     ResourceField(ResourceFieldProjection),
@@ -4030,6 +4028,8 @@ pub enum SpecAlgebraicExpressionNode {
     /// The algebraic value a C value of this type holds: a Rust enum
     /// parameter, local or result, `ProgramValue::Parameter`.
     ProgramValue(Box<SpecExpression>),
+    /// A resolved type expression in specification data.
+    TypeValue(AlgebraicValueType),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -4136,7 +4136,6 @@ pub struct AlgebraicTerm {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum AlgebraicTermNode {
-    TypeValue(AlgebraicValueType),
     Variable(Variable),
     Constructor {
         variant: String,
@@ -4162,6 +4161,7 @@ pub enum AlgebraicTermNode {
         point: ProgramPoint,
         pointer: Box<Address>,
     },
+    TypeValue(AlgebraicValueType),
 }
 
 impl AlgebraicTermNode {

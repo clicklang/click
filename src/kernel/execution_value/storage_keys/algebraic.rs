@@ -21,7 +21,6 @@ enum Node {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 enum Atom {
-    TypeValue(crate::kernel::AlgebraicValueType),
     Tag(u8),
     Type(AlgebraicType),
     Name(String),
@@ -31,6 +30,7 @@ enum Atom {
     Condition(ConditionStorageKey),
     Memory(ProgramPoint),
     Address(AddressKey),
+    TypeValue(crate::kernel::AlgebraicValueType),
 }
 impl AlgebraicStorageKey {
     /// Hash-conses `node`. Its children were built before it, so a node

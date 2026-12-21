@@ -81,8 +81,6 @@ pub enum KernelIntegerOperator {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum KernelTermNode {
-    /// The canonical logical type key, independent of source spelling.
-    TypeValue(AlgebraicValueType),
     ThreadHandle(ThreadHandleId),
     /// The usize length of the slice returned by this exact application.
     ApplicationCount(KernelApplicationCount),
@@ -282,6 +280,8 @@ pub enum KernelTermNode {
         format: KernelFloatType,
         arguments: [KernelTerm; 2],
     },
+    /// The canonical logical type key, independent of source spelling.
+    TypeValue(AlgebraicValueType),
 }
 
 /// The written application owns its argument descriptors. Distinct producers
