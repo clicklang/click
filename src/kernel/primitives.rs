@@ -17080,6 +17080,10 @@ impl FactAdmissionOrder {
         }
     }
 
+    pub(super) fn shares_order_with(&self, other: &Self) -> bool {
+        self.next == other.next && self.ordinals.ptr_eq(&other.ordinals)
+    }
+
     /// The ordinal `fact` was admitted with.
     pub(super) fn ordinal(&self, fact: &Proposition) -> Option<u64> {
         crate::instrumentation::record_deterministic_work(1);

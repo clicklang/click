@@ -9182,6 +9182,50 @@ impl PureFactContext {
         self.restricted_to_stored_facts(conditions, propositions)
     }
 
+    /// A connected selection comes directly from the atomic indexes. In
+    /// shared indexes each admission ordinal names one stored proposition.
+    /// Also require every input inherited by restricted_to_stored_facts to
+    /// agree. Equal fact counts or a content fingerprint would not suffice.
+    pub(in crate::kernel) fn shares_restriction_source(&self, other: &Self) -> bool {
+        self.holds_the_facts_of(other)
+            && self
+                .atomic_connection_facts
+                .shares_root_with(&other.atomic_connection_facts)
+            && self
+                .atomic_ground_facts
+                .shares_root_with(&other.atomic_ground_facts)
+            && self
+                .atomic_quantified_facts
+                .shares_root_with(&other.atomic_quantified_facts)
+            && self.reasoning_policy == other.reasoning_policy
+            && self.fact_admission.shares_order_with(&other.fact_admission)
+            && self.variable_widths.ptr_eq(&other.variable_widths)
+            && std::sync::Arc::ptr_eq(
+                &self.execution_variable_ceiling.cached,
+                &other.execution_variable_ceiling.cached,
+            )
+            && self
+                .equality_graph
+                .shares_read_configuration_with(&other.equality_graph)
+            && self
+                .equality_graph
+                .admitted
+                .typed_pointer_read_definitions
+                .shares_root_with(&other.equality_graph.admitted.typed_pointer_read_definitions)
+    }
+
+    /// Only share a restriction within one search attempt and one generation
+    /// of its read definitions. Session restore replaces the table itself.
+    pub(in crate::kernel) fn restriction_epoch(&self) -> Option<(u64, u64, u64)> {
+        (!reads_as_written() && self.equality_graph.reads_current_logical_reads()).then(|| {
+            (
+                crate::kernel::verification_session_generation(),
+                attempt_memo_salt(),
+                self.equality_graph.logical_read_generation(),
+            )
+        })
+    }
+
     pub(crate) fn restricted_to_stored_facts(
         &self,
         conditions: &[(StoredConditionTerm, bool)],

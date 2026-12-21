@@ -152,3 +152,37 @@ fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
         }
     }
 }
+
+#[test]
+fn repeated_connected_trials_share_indexes_and_check_each_goal() {
+    for size in [8, 16, 32, 64] {
+        let (context, goal, _) = selection(size, Variable(785_003));
+        let unrelated = StoredConditionTerm::variable(Variable(785_011));
+        let source = context.assume_condition_field(unrelated.clone(), true);
+        let (conditions, propositions, _, _) =
+            connected_atomic_premises(&source, &goal, &[], true, false, false).unwrap();
+        assert_eq!(propositions.len(), size);
+        let trial = || connected_context(&source, &conditions, &propositions);
+        with_solve_atomic_reduction_cache(|| {
+            let (initial, first_work) = crate::instrumentation::measure_deterministic_work(trial);
+            let scalar = connected_context(&source, &conditions, &[]);
+            let (again, repeated) = crate::instrumentation::measure_deterministic_work(trial);
+            assert!(again.holds_the_facts_of(&initial));
+            assert!(scalar.holds_the_facts_of(&connected_context(&source, &conditions, &[])));
+            assert!(repeated < first_work);
+            assert!(
+                repeated <= size + conditions.len() + 8,
+                "{size} premises charged {repeated}"
+            );
+            let proves = |query| {
+                again
+                    .selected_for_test()
+                    .proves_atomic_for_derivation_with_id(query, true)
+                    .0
+                    .is_some()
+            };
+            assert!(proves(&goal));
+            assert!(!proves(&Proposition::condition_is(unrelated.clone(), true)));
+        });
+    }
+}
