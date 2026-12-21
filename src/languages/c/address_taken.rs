@@ -275,15 +275,15 @@ pub fn child_expressions<'a>(
         | CExpression::Int32Literal(_)
         | CExpression::UInt8Literal(_)
         | CExpression::UInt32Literal(_)
-        | CExpression::Int64Literal(_)
-        | CExpression::UInt64Literal(_)
+        | CExpression::Int64Literal(..)
+        | CExpression::UInt64Literal(..)
         | CExpression::Float32Literal(_)
         | CExpression::Float64Literal(_)
         | CExpression::SizeOfStruct { .. }
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => {}
         CExpression::Call { arguments, .. } => expressions.extend(arguments.iter()),
-        CExpression::VariableArguments(arguments) => {
+        CExpression::VariableArguments(_, arguments) => {
             expressions.extend(arguments.iter().map(|(_, argument)| argument));
         }
         CExpression::IndirectCall {

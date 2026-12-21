@@ -3373,6 +3373,34 @@ fn pointer_word_certificates_keep_address_arithmetic_when_printed() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.1s in the parallel gate"]
+fn an_excessive_decimal_width_expands_within_the_parser_limit() {
+    // Each digit adds one multiply and one addition. The last rewrite
+    // puts that expression inside a conditional in a match arm.
+    let sources = [("out.c", r#"const char *run(void) { return "%40960d"; }"#)];
+    let source = r#"import click::c::stdio;
+import click::c::stdarg;
+verifying "out.c";
+
+const char *run() {
+    ensures result == run.string_literal(0);
+} by {
+    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack(17))) by close();
+    have stdio::buffer_fields(run.string_literal(0), 0u64, 7,
+        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack(17)), List<VarArg>::Nil),
+        List<uint64>::Nil, 0, false, 0u64, 0u64)
+        == List<PrintField>::Cons(PrintField::Invalid, List<PrintField>::Nil) by close();
+    step_until(function.exit);
+    close();
+}"#;
+    let claim = crate::surface::claim_labels::claim(source, &sources, "step_until(function.exit);");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_03")]
 fn numeric_cast_certificates_keep_integer_default_arithmetic_when_printed() {
     let source = r#"theorem numeric_cast(word: uint64) {

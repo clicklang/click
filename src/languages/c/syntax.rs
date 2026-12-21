@@ -1023,12 +1023,14 @@ fn kernel_stored_literal_value(
         InterfaceType::Int64(_) | InterfaceType::UInt64(_) => {
             let format = MachineIntegerType::from_program_type(interface_type.to_kernel_type())?;
             let bits = match initializer {
-                CExpression::Int64Literal(value)
+                CExpression::Int64Literal(value, _)
                     if format == MachineIntegerType::Int64 || *value >= 0 =>
                 {
                     *value as u64
                 }
-                CExpression::UInt64Literal(value) if format == MachineIntegerType::UInt64 => *value,
+                CExpression::UInt64Literal(value, _) if format == MachineIntegerType::UInt64 => {
+                    *value
+                }
                 CExpression::Int32Literal(value) => i64::from(*value as i32) as u64,
                 CExpression::UInt8Literal(value) => u64::from(*value),
                 CExpression::UInt32Literal(value) => u64::from(*value),
@@ -2624,7 +2626,7 @@ fn widened_stride(index: CExpression, width: u32) -> CExpression {
             pointee_constant: false,
             explicit_qualification: false,
         }),
-        Box::new(CExpression::Int64Literal(i64::from(width))),
+        Box::new(CExpression::Int64Literal(i64::from(width), LongRank::Long)),
     )
 }
 
@@ -2731,7 +2733,10 @@ pub enum CExpression {
     /// the default argument promotions and named by the `VarArg` variant
     /// that holds it: one `List<VarArg>` value, the call's last argument
     /// (`crate::languages::c::variadic`).
-    VariableArguments(Vec<(&'static str, CExpression)>),
+    VariableArguments(
+        super::variadic::Constructors,
+        Vec<(super::variadic::Promoted, CExpression)>,
+    ),
     /// A GNU builtin with an unevaluated operand.
     BuiltinConstantP {
         position: Option<SourcePosition>,
@@ -2819,6 +2824,7 @@ pub enum CExpression {
         value: Box<CExpression>,
         interface_type: InterfaceType,
         pointee_constant: bool,
+        pointee_volatile: bool,
     },
     FloatNegate(Box<CExpression>),
     FloatClassification {
@@ -2833,8 +2839,9 @@ pub enum CExpression {
     Int32Literal(u32),
     UInt8Literal(u8),
     UInt32Literal(u32),
-    Int64Literal(i64),
-    UInt64Literal(u64),
+    // Retain the C rank until argument promotion and type selection.
+    Int64Literal(i64, LongRank),
+    UInt64Literal(u64, LongRank),
     /// The IEEE-754 binary32 representation used by the typed float model.
     Float32Literal(u32),
     /// The IEEE-754 binary64 representation used by the typed double model.
@@ -4285,7 +4292,7 @@ impl CExpression {
             },
             Self::Void => crate::kernel::program_void_value(),
             Self::Variable(name) => crate::kernel::program_expression::variable(name.clone()),
-            Self::VariableArguments(arguments) => super::variadic::arguments_expression(
+            Self::VariableArguments(types, arguments) => types.arguments_expression(
                 arguments
                     .iter()
                     .map(|(variant, argument)| (*variant, argument.lower_expression())),
@@ -4391,8 +4398,12 @@ impl CExpression {
             Self::Int32Literal(value) => crate::kernel::program_expression::int32_literal(*value),
             Self::UInt8Literal(value) => crate::kernel::program_expression::uint8_literal(*value),
             Self::UInt32Literal(value) => crate::kernel::program_expression::uint32_literal(*value),
-            Self::Int64Literal(value) => crate::kernel::program_expression::int64_literal(*value),
-            Self::UInt64Literal(value) => crate::kernel::program_expression::uint64_literal(*value),
+            Self::Int64Literal(value, _) => {
+                crate::kernel::program_expression::int64_literal(*value)
+            }
+            Self::UInt64Literal(value, _) => {
+                crate::kernel::program_expression::uint64_literal(*value)
+            }
             Self::Float32Literal(bits) => crate::kernel::program_expression::float32_literal(*bits),
             Self::Float64Literal(bits) => crate::kernel::program_expression::float64_literal(*bits),
             Self::SizeOfStruct { bytes, .. } | Self::SizeOfType { bytes, .. } => {
@@ -4705,6 +4716,11 @@ impl CHeadTypedef {
     }
 }
 
+/// Standalone syntax tests have no Click library environment.
+fn no_variadic_library() -> Result<&'static super::variadic::Types, String> {
+    Err("a variadic call needs the Click stdarg declarations".into())
+}
+
 /// [`parse_translation_unit_for_target`] under the default target.
 #[cfg(any(test, feature = "test-support"))]
 pub fn parse_translation_unit_for_source(
@@ -4718,6 +4734,7 @@ pub fn parse_translation_unit_for_source(
         line_map,
         super::target::CTarget::SUPPORTED,
         &BTreeSet::new(),
+        no_variadic_library,
     )
 }
 
@@ -4729,6 +4746,7 @@ pub fn parse_translation_unit_for_target(
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
     interfaces: &BTreeSet<String>,
+    variadic_types: super::variadic::Resolver,
 ) -> Result<CTranslationUnit, CSyntaxError> {
     let mut unit = Parser::new_with_source_identity_and_line_map(
         source,
@@ -4736,7 +4754,7 @@ pub fn parse_translation_unit_for_target(
         Some(source_identity),
         line_map,
     )?
-    .with_interfaces(interfaces)
+    .with_interfaces(interfaces, variadic_types)
     .with_target(target)
     .parse_translation_unit()?;
     unit.builtin_pthread_declarations = unit
@@ -4770,6 +4788,7 @@ pub(crate) fn parse_translation_unit_for_import(
         promises,
         super::target::CTarget::SUPPORTED,
         &BTreeSet::new(),
+        no_variadic_library,
     )
 }
 
@@ -4782,10 +4801,11 @@ pub fn parse_translation_unit_for_import_target(
     promises: PromiseAttributes,
     target: super::target::CTarget,
     interfaces: &BTreeSet<String>,
+    variadic_types: super::variadic::Resolver,
 ) -> Result<CTranslationUnit, CSyntaxError> {
     let mut parser =
         Parser::new_with_source_identity_and_map(source, target.abi(), Some(source_identity), map)?
-            .with_interfaces(interfaces)
+            .with_interfaces(interfaces, variadic_types)
             .with_target(target);
     parser.refuse_promises = promises == PromiseAttributes::Refuse;
     parser.parse_translation_unit()
@@ -4874,7 +4894,13 @@ pub fn validate_header_for_target(
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
 ) -> Result<(), CSyntaxError> {
-    validate_header_with_interfaces(source, line_map, target, &BTreeSet::new())
+    validate_header_with_interfaces(
+        source,
+        line_map,
+        target,
+        &BTreeSet::new(),
+        no_variadic_library,
+    )
 }
 
 pub fn validate_header_with_interfaces(
@@ -4882,9 +4908,10 @@ pub fn validate_header_with_interfaces(
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
     interfaces: &BTreeSet<String>,
+    variadic_types: super::variadic::Resolver,
 ) -> Result<(), CSyntaxError> {
     Parser::new_with_source_identity_and_line_map(source, target.abi(), None, line_map)?
-        .with_interfaces(interfaces)
+        .with_interfaces(interfaces, variadic_types)
         .with_target(target)
         .parse_header()
 }
@@ -5881,14 +5908,14 @@ fn evaluate_static_integer_expression(
     expression: &CExpression,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
     match expression {
-        CExpression::VariableArguments(_) => Err(StaticIntegerEvaluationError::NotConstant),
+        CExpression::VariableArguments(..) => Err(StaticIntegerEvaluationError::NotConstant),
         CExpression::Int32Literal(value) => {
             checked_static_signed(i128::from(i32::from_ne_bytes(value.to_ne_bytes())), 32)
         }
         CExpression::UInt8Literal(value) => checked_static_signed(i128::from(*value), 32),
         CExpression::UInt32Literal(value) => checked_static_unsigned(u128::from(*value), 32),
-        CExpression::Int64Literal(value) => checked_static_signed(i128::from(*value), 64),
-        CExpression::UInt64Literal(value) => checked_static_unsigned(u128::from(*value), 64),
+        CExpression::Int64Literal(value, _) => checked_static_signed(i128::from(*value), 64),
+        CExpression::UInt64Literal(value, _) => checked_static_unsigned(u128::from(*value), 64),
         CExpression::SizeOfStruct { bytes, .. }
         | CExpression::SizeOfUnion { bytes, .. }
         | CExpression::SizeOfType { bytes, .. } => checked_static_unsigned(u128::from(*bytes), 64),
@@ -6109,8 +6136,14 @@ fn static_integer_literal_for_type(
         .ok_or(StaticIntegerEvaluationError::NotConstant)?;
     let value = convert_static_integer_modulo(value, kind == StaticIntegerKind::Signed, bits);
     Ok(match (kind, bits) {
-        (StaticIntegerKind::Signed, 64) => CExpression::Int64Literal(value as i64),
-        (StaticIntegerKind::Unsigned, 64) => CExpression::UInt64Literal(value as u64),
+        (StaticIntegerKind::Signed, 64) => CExpression::Int64Literal(
+            value as i64,
+            interface_type.long_rank().expect("64-bit integer rank"),
+        ),
+        (StaticIntegerKind::Unsigned, 64) => CExpression::UInt64Literal(
+            value as u64,
+            interface_type.long_rank().expect("64-bit integer rank"),
+        ),
         (StaticIntegerKind::Signed, _) => CExpression::Int32Literal((value as i32) as u32),
         (StaticIntegerKind::Unsigned, _) => CExpression::UInt32Literal(value as u32),
     })
@@ -6224,11 +6257,11 @@ fn validate_aggregate_initializer(
     let valid = match interface_type {
         InterfaceType::Int64(_) => matches!(
             initializer,
-            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | Int64Literal(_)
+            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | Int64Literal(..)
         ),
         InterfaceType::UInt64(_) => match initializer {
-            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | UInt64Literal(_) => true,
-            Int64Literal(value) => *value >= 0,
+            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | UInt64Literal(..) => true,
+            Int64Literal(value, _) => *value >= 0,
             _ => false,
         },
         ty if ty.is_object_pointer() => {
@@ -6396,8 +6429,8 @@ fn zero_initializer_value(interface_type: InterfaceType) -> CExpression {
         InterfaceType::Char(PlainChar::Signed) => CExpression::Int32Literal(0),
         InterfaceType::UInt8 => CExpression::UInt8Literal(0),
         InterfaceType::UInt32 => CExpression::UInt32Literal(0),
-        InterfaceType::Int64(_) => CExpression::Int64Literal(0),
-        InterfaceType::UInt64(_) => CExpression::UInt64Literal(0),
+        InterfaceType::Int64(rank) => CExpression::Int64Literal(0, rank),
+        InterfaceType::UInt64(rank) => CExpression::UInt64Literal(0, rank),
         InterfaceType::Int8
         | InterfaceType::Bool
         | InterfaceType::Int16
@@ -6548,7 +6581,7 @@ fn contains_aggregate_where(
         return true;
     }
     match expression {
-        CExpression::VariableArguments(_) => false,
+        CExpression::VariableArguments(..) => false,
         CExpression::ScalarUpdate { .. } => false,
         CExpression::AggregateAddress { .. } | CExpression::UnionAddress { .. } => true,
         CExpression::Field { field_type, .. } => matches!(field_type, InterfaceType::Struct(_)),
@@ -6602,8 +6635,8 @@ fn contains_aggregate_where(
         | CExpression::Int32Literal(_)
         | CExpression::UInt8Literal(_)
         | CExpression::UInt32Literal(_)
-        | CExpression::Int64Literal(_)
-        | CExpression::UInt64Literal(_)
+        | CExpression::Int64Literal(..)
+        | CExpression::UInt64Literal(..)
         | CExpression::Float32Literal(_)
         | CExpression::Float64Literal(_)
         | CExpression::SizeOfStruct { .. }
@@ -7007,6 +7040,7 @@ struct Parser {
     file_literals: Vec<CStringLiteral>,
     string_literals: Vec<CStringLiteral>,
     interface_candidates: BTreeSet<String>,
+    variadic_types: super::variadic::Resolver,
     header_mode: bool,
     source_identity: Option<String>,
     current_function_source_name: Option<String>,
@@ -7300,7 +7334,12 @@ impl Parser {
         })
     }
 
-    fn with_interfaces(mut self, names: &BTreeSet<String>) -> Self {
+    fn with_interfaces(
+        mut self,
+        names: &BTreeSet<String>,
+        variadic_types: super::variadic::Resolver,
+    ) -> Self {
+        self.variadic_types = variadic_types;
         self.interface_candidates.clone_from(names);
         self
     }
@@ -7451,6 +7490,7 @@ impl Parser {
             file_literals: Vec::new(),
             string_literals: Vec::new(),
             interface_candidates: BTreeSet::new(),
+            variadic_types: no_variadic_library,
             header_mode: false,
             source_identity: source_identity.map(str::to_string),
             current_function_source_name: None,
@@ -7763,7 +7803,19 @@ impl Parser {
     /// static type. This mirrors [`Self::expression_pointee_is_constant`].
     fn expression_pointee_is_volatile(&self, expression: &CExpression) -> bool {
         match expression {
-            CExpression::Variable(name) => self.variable_pointee_is_volatile(name),
+            // C11 6.5.16p3. An assignment has the converted type of its
+            // left operand. Lvalue conversion drops top-level qualifiers
+            // while the pointed-to object stays volatile.
+            CExpression::Variable(name)
+            | CExpression::Assignment {
+                target: CAssignmentTarget::Variable(name),
+                ..
+            }
+            | CExpression::ScalarUpdate { name, .. } => self.variable_pointee_is_volatile(name),
+            CExpression::SequentialRead { target, .. }
+            | CExpression::SequentialWrite { target, .. } => {
+                self.expression_pointee_is_volatile(target)
+            }
             CExpression::AddressOf(target) => self.expression_is_volatile_lvalue(target),
             CExpression::PointerOffsetBytes { pointer, .. }
             | CExpression::Subobject { pointer, .. }
@@ -7773,6 +7825,9 @@ impl Parser {
                     || self.expression_pointee_is_volatile(right)
             }
             CExpression::Cast {
+                pointee_volatile, ..
+            }
+            | CExpression::StatementExpression {
                 pointee_volatile, ..
             } => *pointee_volatile,
             CExpression::Ternary {
@@ -10457,7 +10512,7 @@ impl Parser {
                     CExpression::SizeOfStruct { bytes, .. }
                     | CExpression::SizeOfUnion { bytes, .. }
                     | CExpression::SizeOfType { bytes, .. } => bytes,
-                    CExpression::UInt64Literal(bytes) => u32::try_from(bytes)
+                    CExpression::UInt64Literal(bytes, _) => u32::try_from(bytes)
                         .map_err(|_| self.error_here("array length is out of range"))?,
                     _ => {
                         return Err(
@@ -14306,13 +14361,13 @@ impl Parser {
         // formed again from the lowered values.
         let mut arguments = arguments;
         let variable_variants = match arguments.last() {
-            Some(CExpression::VariableArguments(_)) => {
-                let Some(CExpression::VariableArguments(variable)) = arguments.pop() else {
+            Some(CExpression::VariableArguments(..)) => {
+                let Some(CExpression::VariableArguments(types, variable)) = arguments.pop() else {
                     unreachable!("the last argument was just matched");
                 };
                 let (variants, variable): (Vec<_>, Vec<_>) = variable.into_iter().unzip();
                 arguments.extend(variable);
-                Some(variants)
+                Some((types, variants))
             }
             _ => None,
         };
@@ -14375,9 +14430,10 @@ impl Parser {
                 earlier_assignment_position = assignment_position;
             }
         }
-        if let Some(variants) = variable_variants {
+        if let Some((types, variants)) = variable_variants {
             let variable = lowered_arguments.split_off(lowered_arguments.len() - variants.len());
             lowered_arguments.push(CExpression::VariableArguments(
+                types,
                 variants.into_iter().zip(variable).collect(),
             ));
         }
@@ -14433,8 +14489,8 @@ impl Parser {
             CExpression::Int32Literal(_)
             | CExpression::UInt8Literal(_)
             | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_) => true,
+            | CExpression::Int64Literal(..)
+            | CExpression::UInt64Literal(..) => true,
             CExpression::Variable(name)
                 if self
                     .variable_types
@@ -14575,8 +14631,8 @@ impl Parser {
                     index.as_ref(),
                     CExpression::Int32Literal(_)
                         | CExpression::UInt32Literal(_)
-                        | CExpression::Int64Literal(_)
-                        | CExpression::UInt64Literal(_)
+                        | CExpression::Int64Literal(..)
+                        | CExpression::UInt64Literal(..)
                 ) =>
             {
                 let CExpression::Variable(source @ BindingName::Local(_)) = base.as_ref() else {
@@ -14738,8 +14794,8 @@ impl Parser {
             CExpression::Int32Literal(_)
             | CExpression::UInt8Literal(_)
             | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_) => Some(Vec::new()),
+            | CExpression::Int64Literal(..)
+            | CExpression::UInt64Literal(..) => Some(Vec::new()),
             CExpression::Variable(name) => {
                 if self.variable_types.struct_value(name).is_some() {
                     return None;
@@ -15891,8 +15947,8 @@ impl Parser {
     /// The arguments of a call to a variadic function: the named ones, then
     /// one `List<VarArg>` of the rest, each after the default argument
     /// promotions (C11 6.5.2.2p6-7). A narrower integer is promoted to
-    /// `int`; Click models `int`, `unsigned int`, `long` and `unsigned long`
-    /// and plain character pointers (`crate::languages::c::variadic`).
+    /// `int`. Retain rank and pointed-to qualifications before lowering
+    /// to the logical type of the package.
     fn variable_call_arguments(
         &mut self,
         source_name: &str,
@@ -15905,48 +15961,41 @@ impl Parser {
                 arguments.len()
             )));
         }
+        let types = (self.variadic_types)().map_err(|error| self.error_at_previous(error))?;
         let mut variable = Vec::with_capacity(arguments.len() - fixed);
         for (offset, mut argument) in arguments.split_off(fixed).into_iter().enumerate() {
             let source_type = self.source_expression_type(&argument);
             let promoted = match source_type {
-                Some(
-                    InterfaceType::Bool
-                    | InterfaceType::Char(_)
-                    | InterfaceType::Int8
-                    | InterfaceType::UInt8
-                    | InterfaceType::Int16
-                    | InterfaceType::UInt16,
-                ) => Some(InterfaceType::Int32),
-                // Preserve the address on either plain-char ABI. Only a plain
-                // char pointer (including array decay) selects the byte view.
-                Some(
-                    InterfaceType::Pointer(interned!(InterfaceType::Char(_)))
-                    | InterfaceType::Array(interned!(InterfaceType::Char(_)), _),
-                ) if !self.expression_pointee_is_volatile(&argument) => {
-                    Some(InterfaceType::UInt8.ptr())
+                Some(ty @ (InterfaceType::Pointer(_) | InterfaceType::Array(..))) => {
+                    if self.expression_pointee_is_volatile(&argument) {
+                        return Err(self.error_at_previous(format!(
+                            "argument {} of `{source_name}` points to volatile data. Variable arguments require a non-volatile pointee",
+                            fixed + offset + 1,
+                        )));
+                    }
+                    ty.subscript_type().map(InterfaceType::ptr)
                 }
-                Some(ty) if ty.is_c_integer() => Some(ty),
-                _ => None,
+                Some(ty) => integer_promotion_type(ty),
+                None => None,
             };
-            let Some((promoted, variant)) = promoted.and_then(|promoted| {
-                super::variadic::variant_for_promoted_type(promoted)
-                    .map(|variant| (promoted, variant))
-            }) else {
+            let pointee_constant = promoted.is_some_and(|ty| ty.is_pointer())
+                && self.expression_pointee_is_constant(&argument);
+            let Some((promoted, variant)) = promoted
+                .map(|ty| types.promoted(ty, pointee_constant))
+                .transpose()
+                .map_err(|error| self.error_at_previous(error))?
+                .flatten()
+            else {
                 return Err(self.error_at_previous(format!(
-                    "argument {} of `{source_name}` {}; Click models variable arguments of type `int`, `unsigned int`, `long` and `unsigned long`, narrower integers promoted to `int`, and plain `char` pointers",
+                    "argument {} of `{source_name}` {}; Click models variable arguments of type `int`, `unsigned int`, `long`, `unsigned long`, `long long`, `unsigned long long`, narrower integers promoted to `int`, and non-volatile plain `char` and `int` pointers",
                     fixed + offset + 1,
                     source_type.map_or_else(
                         || "is an unmodeled value".to_string(),
-                        |interface_type| format!(
-                            "has type `{}`",
-                            interface_type.c_spelling()
-                        )
+                        |interface_type| format!("has type `{}`", interface_type.c_spelling())
                     )
                 )));
             };
             if source_type != Some(promoted) {
-                let pointee_constant =
-                    promoted.is_pointer() && self.expression_pointee_is_constant(&argument);
                 argument = CExpression::Cast {
                     expression: Box::new(argument),
                     interface_type: promoted,
@@ -15958,7 +16007,7 @@ impl Parser {
             }
             variable.push((variant, argument));
         }
-        arguments.push(CExpression::VariableArguments(variable));
+        arguments.push(CExpression::VariableArguments(types.constructors, variable));
         Ok(arguments)
     }
 
@@ -17294,7 +17343,7 @@ impl Parser {
 
     fn expression_is_float(&self, expression: &CExpression) -> bool {
         match expression {
-            CExpression::VariableArguments(_) => false,
+            CExpression::VariableArguments(..) => false,
             CExpression::StepResult { interface_type, .. } => {
                 matches!(
                     interface_type,
@@ -17365,8 +17414,8 @@ impl Parser {
             | CExpression::Int32Literal(_)
             | CExpression::UInt8Literal(_)
             | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_)
+            | CExpression::Int64Literal(..)
+            | CExpression::UInt64Literal(..)
             | CExpression::SizeOfStruct { .. }
             | CExpression::SizeOfUnion { .. }
             | CExpression::SizeOfType { .. }
@@ -17448,7 +17497,7 @@ impl Parser {
 
     fn source_expression_type(&self, expression: &CExpression) -> Option<InterfaceType> {
         match expression {
-            CExpression::VariableArguments(_) => None,
+            CExpression::VariableArguments(..) => None,
             CExpression::StepResult { interface_type, .. } => *interface_type,
             CExpression::StringLiteral(literal) => Some(
                 InterfaceType::Char(literal.plain_char())
@@ -17542,8 +17591,8 @@ impl Parser {
             }
             CExpression::UInt8Literal(_) => Some(InterfaceType::UInt8),
             CExpression::UInt32Literal(_) => Some(InterfaceType::UInt32),
-            CExpression::Int64Literal(_) => Some(InterfaceType::Int64(LongRank::Long)),
-            CExpression::UInt64Literal(_) => Some(InterfaceType::UInt64(LongRank::Long)),
+            CExpression::Int64Literal(_, rank) => Some(InterfaceType::Int64(*rank)),
+            CExpression::UInt64Literal(_, rank) => Some(InterfaceType::UInt64(*rank)),
             CExpression::SizeOfStruct { .. }
             | CExpression::SizeOfUnion { .. }
             | CExpression::SizeOfType { .. } => Some(InterfaceType::UInt64(LongRank::Long)),
@@ -18142,7 +18191,10 @@ impl Parser {
             .get(&member)
             .ok_or_else(|| self.error_here(format!("struct `{name}` has no member `{member}`")))?;
         // size_t is unsigned 64-bit on both supported x86-64 targets.
-        Ok(CExpression::UInt64Literal(u64::from(field.offset_bytes())))
+        Ok(CExpression::UInt64Literal(
+            u64::from(field.offset_bytes()),
+            LongRank::Long,
+        ))
     }
 
     fn parse_types_compatible_operand(&mut self) -> Result<ParsedType, CSyntaxError> {
@@ -18238,7 +18290,7 @@ impl Parser {
                     object.size_bytes()
                 };
                 self.position += 2;
-                return Ok(CExpression::UInt64Literal(u64::from(bytes)));
+                return Ok(CExpression::UInt64Literal(u64::from(bytes), LongRank::Long));
             }
             if !self.is_type_start() {
                 // `sizeof(expression)`: the operand is not evaluated; only
@@ -18428,7 +18480,10 @@ impl Parser {
                         "GNU statement expressions require a modeled scalar or pointer final value",
                     ));
                 }
+                // Resolve both qualifiers while a pointer declared in
+                // the expression's block still has its binding.
                 let pointee_constant = candidate.expression_pointee_is_constant(&value);
+                let pointee_volatile = candidate.expression_pointee_is_volatile(&value);
                 *self = candidate;
                 self.expect(Token::RBrace)?;
                 self.expect(Token::RParen)?;
@@ -18450,6 +18505,7 @@ impl Parser {
                     value: Box::new(value),
                     interface_type,
                     pointee_constant,
+                    pointee_volatile,
                 });
             }
 
@@ -18824,18 +18880,22 @@ fn parse_integer_literal_expression(literal: &str) -> Result<CExpression, &'stat
     let has_long = matches!(suffix.as_str(), "l" | "ll" | "ul" | "lu" | "ull" | "llu");
     let has_unsigned = matches!(suffix.as_str(), "u" | "ul" | "lu" | "ull" | "llu");
 
+    let rank = match suffix.as_str() {
+        "ll" | "ull" | "llu" => LongRank::LongLong,
+        _ => LongRank::Long,
+    };
     if has_long {
         if has_unsigned {
             return if magnitude <= u64::MAX {
-                Ok(CExpression::UInt64Literal(magnitude))
+                Ok(CExpression::UInt64Literal(magnitude, rank))
             } else {
                 Err("the value is too large")
             };
         }
         return if magnitude <= i64::MAX as u64 {
-            Ok(CExpression::Int64Literal(magnitude as i64))
+            Ok(CExpression::Int64Literal(magnitude as i64, rank))
         } else if is_non_decimal && magnitude <= u64::MAX {
-            Ok(CExpression::UInt64Literal(magnitude))
+            Ok(CExpression::UInt64Literal(magnitude, rank))
         } else {
             Err("the value is too large for a signed integer literal")
         };
@@ -18845,7 +18905,7 @@ fn parse_integer_literal_expression(literal: &str) -> Result<CExpression, &'stat
         return if magnitude <= u32::MAX as u64 {
             Ok(CExpression::UInt32Literal(magnitude as u32))
         } else if magnitude <= u64::MAX {
-            Ok(CExpression::UInt64Literal(magnitude))
+            Ok(CExpression::UInt64Literal(magnitude, rank))
         } else {
             Err("the value is too large")
         };
@@ -18857,9 +18917,9 @@ fn parse_integer_literal_expression(literal: &str) -> Result<CExpression, &'stat
     if magnitude <= i32::MAX as u64 {
         Ok(CExpression::Int32Literal(magnitude as u32))
     } else if magnitude <= i64::MAX as u64 {
-        Ok(CExpression::Int64Literal(magnitude as i64))
+        Ok(CExpression::Int64Literal(magnitude as i64, rank))
     } else if is_non_decimal && magnitude <= u64::MAX {
-        Ok(CExpression::UInt64Literal(magnitude))
+        Ok(CExpression::UInt64Literal(magnitude, rank))
     } else {
         Err("the value is too large for a signed integer literal")
     }
@@ -18869,8 +18929,10 @@ fn negate_integer_literal_expression(expression: CExpression) -> CExpression {
     match expression {
         CExpression::Int32Literal(value) => CExpression::Int32Literal(0u32.wrapping_sub(value)),
         CExpression::UInt32Literal(value) => CExpression::UInt32Literal(0u32.wrapping_sub(value)),
-        CExpression::Int64Literal(value) => CExpression::Int64Literal(-value),
-        CExpression::UInt64Literal(value) => CExpression::UInt64Literal(0u64.wrapping_sub(value)),
+        CExpression::Int64Literal(value, rank) => CExpression::Int64Literal(-value, rank),
+        CExpression::UInt64Literal(value, rank) => {
+            CExpression::UInt64Literal(0u64.wrapping_sub(value), rank)
+        }
         _ => unreachable!("integer literal parser returned a non-integer expression"),
     }
 }
@@ -19442,7 +19504,7 @@ fn first_effect_position(
         }
     };
     match expression {
-        CExpression::VariableArguments(arguments) => {
+        CExpression::VariableArguments(_, arguments) => {
             arguments.iter().find_map(|(_, argument)| search(argument))
         }
         CExpression::ScalarUpdate { position, .. } => position_for(Assignment, position),
@@ -19521,8 +19583,8 @@ fn first_effect_position(
         | CExpression::Int32Literal(_)
         | CExpression::UInt8Literal(_)
         | CExpression::UInt32Literal(_)
-        | CExpression::Int64Literal(_)
-        | CExpression::UInt64Literal(_)
+        | CExpression::Int64Literal(..)
+        | CExpression::UInt64Literal(..)
         | CExpression::Float32Literal(_)
         | CExpression::Float64Literal(_)
         | CExpression::SizeOfStruct { .. }
@@ -19581,7 +19643,7 @@ enum ValueRead<'a> {
 fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool {
     let reads = |child: &CExpression| expression_reads_value(child, kind);
     match expression {
-        CExpression::VariableArguments(arguments) => {
+        CExpression::VariableArguments(_, arguments) => {
             arguments.iter().any(|(_, argument)| reads(argument))
         }
         CExpression::ScalarUpdate { .. } => true,
@@ -19591,8 +19653,8 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
         | CExpression::Int32Literal(_)
         | CExpression::UInt8Literal(_)
         | CExpression::UInt32Literal(_)
-        | CExpression::Int64Literal(_)
-        | CExpression::UInt64Literal(_)
+        | CExpression::Int64Literal(..)
+        | CExpression::UInt64Literal(..)
         | CExpression::Float32Literal(_)
         | CExpression::Float64Literal(_)
         | CExpression::SizeOfStruct { .. }

@@ -1,125 +1,126 @@
-//! A call's variable arguments, as the value a variadic `extern` contract
-//! reads.
-//!
-//! A C call to a function declared with `...` passes its arguments after the
-//! named ones as one value, a `List<VarArg>`: one `VarArg` per argument,
-//! after the default argument promotions (C11 6.5.2.2p6-7), first argument
-//! first. `VarArg` is the `spec enum` of `library/c/stdarg.click`; the
-//! contract names that list with its last parameter, `...args`
-//! (docs/reference/language/c.md#variadic-calls).
-//!
-//! The kernel type built here is that `spec enum`'s: a kernel type's identity
-//! is its name, arguments and variants, so this one and the surface's resolved
-//! `List<VarArg>` are the same type.
+//! A variadic contract receives a List<VarArg> in call order. A VarArg
+//! records the promoted C type alongside its logical package. Resolve all
+//! constructors against the library, including the empty list on a call
+//! with only fixed arguments.
 
+use super::target::LongRank;
 use crate::kernel::{
-    AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramExpression, TypeParameterName,
+    AlgebraicValueType, DatatypeDeclarations, ProgramExpression, TypeParameterName,
 };
 use crate::languages::interface::InterfaceType;
-use std::sync::Arc;
 
-/// The name of the `spec enum` one variable argument is a value of.
-pub(crate) const VARIABLE_ARGUMENT_TYPE: &str = "VarArg";
-
-/// The library module that declares [`VARIABLE_ARGUMENT_TYPE`].
+/// The declaration that a parameter spelled `...args` imports.
 pub const STDARG_MODULE: &str = "library/c/stdarg.click";
 
-/// The `VarArg` variant that holds an argument of each promoted type.
-static VARIANTS: std::sync::LazyLock<[(&str, InterfaceType); 5]> = std::sync::LazyLock::new(|| {
-    [
-        ("Int", InterfaceType::Int32),
-        ("UInt", InterfaceType::UInt32),
-        (
-            "Long",
-            InterfaceType::Int64(crate::languages::c::syntax::LongRank::Long),
-        ),
-        (
-            "ULong",
-            InterfaceType::UInt64(crate::languages::c::syntax::LongRank::Long),
-        ),
-        ("CharPtr", InterfaceType::UInt8.ptr()),
-    ]
-});
+/// Surface provides the declaration environment to the program frontend.
+/// The parser needs it only when it sees a variadic call.
+pub type Resolver = fn() -> Result<&'static Types, String>;
 
-fn variable_argument_variants() -> Arc<[AlgebraicVariantType]> {
-    VARIANTS
-        .iter()
-        .map(|(name, interface_type)| AlgebraicVariantType {
-            name: (*name).to_string(),
-            fields: vec![AlgebraicValueType::Program(interface_type.to_kernel_type())],
+pub struct Types {
+    pub constructors: Constructors,
+    declarations: DatatypeDeclarations,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Constructors {
+    descriptor: TypeParameterName,
+    argument: TypeParameterName,
+    pub list: TypeParameterName,
+}
+
+/// Prepared before unsequenced-argument checking. `observation` is the
+/// Option<T> used by an ordinary typed package match.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Promoted {
+    variant: &'static str,
+    observation: TypeParameterName,
+}
+
+impl Types {
+    pub fn resolve(declarations: DatatypeDeclarations) -> Result<Self, String> {
+        let descriptor = declarations.instantiate("CArgType", &[])?;
+        let argument = declarations.instantiate("VarArg", &[])?;
+        let list = declarations.instantiate("List", &[argument.value_type()])?;
+        let constructors = Constructors {
+            descriptor: TypeParameterName::of(&descriptor),
+            argument: TypeParameterName::of(&argument),
+            list: TypeParameterName::of(&list),
+        };
+        Ok(Self {
+            constructors,
+            declarations,
         })
-        .collect()
+    }
+
+    /// Project the C type only after selecting its descriptor. In particular
+    /// both signed 64-bit ranks have the same logical int64 payload, and
+    /// either plain-char ABI uses the library's byte view.
+    pub(super) fn promoted(
+        &self,
+        ty: InterfaceType,
+        constant: bool,
+    ) -> Result<Option<(InterfaceType, Promoted)>, String> {
+        use InterfaceType as C;
+        crate::instrumentation::record_deterministic_work(1);
+        let (variant, payload) = match ty {
+            C::Int32 => ("Int", ty),
+            C::UInt32 => ("UInt", ty),
+            C::Int64(LongRank::Long) => ("Long", ty),
+            C::UInt64(LongRank::Long) => ("ULong", ty),
+            C::Int64(LongRank::LongLong) => ("LongLong", ty),
+            C::UInt64(LongRank::LongLong) => ("ULongLong", ty),
+            C::Pointer(_) if matches!(ty.pointee(), Some(C::Char(_))) => (
+                if constant { "ConstCharPtr" } else { "CharPtr" },
+                C::UInt8.ptr(),
+            ),
+            C::Pointer(_) if ty.pointee() == Some(C::Int32) => {
+                (if constant { "ConstIntPtr" } else { "IntPtr" }, ty)
+            }
+            _ => return Ok(None),
+        };
+        if self
+            .constructors
+            .descriptor
+            .algebraic_type()
+            .variant(variant)
+            .is_none_or(|v| !v.fields.is_empty())
+        {
+            return Err(format!("missing library constructor `CArgType::{variant}`"));
+        }
+        let key = AlgebraicValueType::Program(payload.to_kernel_type());
+        let option = self.declarations.instantiate("Option", &[key])?;
+        Ok(Some((
+            payload,
+            Promoted {
+                variant,
+                observation: TypeParameterName::of(&option),
+            },
+        )))
+    }
 }
 
-/// The kernel type of one variable argument, `VarArg`.
-pub(crate) fn variable_argument_type() -> TypeParameterName {
-    static TYPE: std::sync::OnceLock<TypeParameterName> = std::sync::OnceLock::new();
-    *TYPE.get_or_init(|| {
-        let ty = AlgebraicType::single(
-            VARIABLE_ARGUMENT_TYPE.into(),
-            vec![],
-            variable_argument_variants(),
+impl Constructors {
+    pub(super) fn arguments_expression(
+        self,
+        arguments: impl DoubleEndedIterator<Item = (Promoted, ProgramExpression)>,
+    ) -> ProgramExpression {
+        let construct = |enum_type, variant: &str, fields| ProgramExpression::EnumConstruct {
+            enum_type,
+            variant: variant.into(),
+            fields,
+        };
+        arguments.rev().fold(
+            construct(self.list, "Nil", vec![]),
+            |tail, (promoted, value)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let descriptor = construct(self.descriptor, promoted.variant, vec![]);
+                let package = ProgramExpression::Pack {
+                    observation: promoted.observation.algebraic_type(),
+                    value: Box::new(value),
+                };
+                let argument = construct(self.argument, "Arg", vec![descriptor, package]);
+                construct(self.list, "Cons", vec![argument, tail])
+            },
         )
-        .expect("VarArg definition");
-        TypeParameterName::of(&ty)
-    })
-}
-
-/// The kernel type of a call's variable arguments, `List<VarArg>`.
-pub fn variable_arguments_type() -> TypeParameterName {
-    static TYPE: std::sync::OnceLock<TypeParameterName> = std::sync::OnceLock::new();
-    *TYPE.get_or_init(|| {
-        let argument = variable_argument_type().algebraic_type();
-        let arguments = vec![argument.value_type()];
-        let list = AlgebraicValueType::application("List".into(), arguments.clone());
-        let variants = Arc::from([
-            AlgebraicVariantType {
-                name: "Nil".into(),
-                fields: vec![],
-            },
-            AlgebraicVariantType {
-                name: "Cons".into(),
-                fields: vec![argument.value_type(), list],
-            },
-        ]);
-        let ty = AlgebraicType::with_imports("List".into(), arguments, variants, [argument])
-            .expect("List<VarArg> definition");
-        TypeParameterName::of(&ty)
-    })
-}
-
-/// The `VarArg` variant that holds an argument of promoted type
-/// `interface_type`, or `None` when Click does not model passing a value of
-/// that type through `...`.
-pub(crate) fn variant_for_promoted_type(interface_type: InterfaceType) -> Option<&'static str> {
-    VARIANTS
-        .iter()
-        .find(|(_, held)| held.to_kernel_type() == interface_type.to_kernel_type())
-        .map(|(name, _)| *name)
-}
-
-/// The list expression of `arguments`, each already promoted and paired with
-/// its `VarArg` variant.
-pub(crate) fn arguments_expression(
-    arguments: impl DoubleEndedIterator<Item = (&'static str, ProgramExpression)>,
-) -> ProgramExpression {
-    arguments.rev().fold(
-        ProgramExpression::EnumConstruct {
-            enum_type: variable_arguments_type(),
-            variant: "Nil".to_string(),
-            fields: Vec::new(),
-        },
-        |tail, (variant, value)| ProgramExpression::EnumConstruct {
-            enum_type: variable_arguments_type(),
-            variant: "Cons".to_string(),
-            fields: vec![
-                ProgramExpression::EnumConstruct {
-                    enum_type: variable_argument_type(),
-                    variant: variant.to_string(),
-                    fields: vec![value],
-                },
-                tail,
-            ],
-        },
-    )
+    }
 }

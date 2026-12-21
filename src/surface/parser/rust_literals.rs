@@ -219,7 +219,10 @@ impl IntegerLiteral {
             let constant = self.checked_constant(negative)?;
             let format = constant.format();
             if format == crate::kernel::MachineIntegerType::UInt64 {
-                return Ok(CExpression::UInt64Literal(constant_u64(constant.bits())));
+                return Ok(CExpression::UInt64Literal(
+                    constant_u64(constant.bits()),
+                    LongRank::Long,
+                ));
             }
             format
                 .constant_value(constant)
@@ -242,7 +245,7 @@ impl IntegerLiteral {
             } else if magnitude <= i64::MAX as u64 {
                 ProgramValue::int64_literal(magnitude as i64)
             } else {
-                return Ok(CExpression::UInt64Literal(magnitude));
+                return Ok(CExpression::UInt64Literal(magnitude, LongRank::Long));
             }
         };
         // Narrow literal casts spell the signed or unsigned mathematical value
@@ -287,7 +290,7 @@ impl IntegerLiteral {
                     crate::kernel::MachineOperandView::Shared(literal_word.operand_root())
                         .written_literal_bits() =>
             {
-                CExpression::Int64Literal(constant_i64(value))
+                CExpression::Int64Literal(constant_i64(value), LongRank::Long)
             }
             _ => unreachable!("literal constants"),
         })
@@ -348,7 +351,7 @@ mod tests {
         };
         assert_eq!(
             parser("-0x8000_0000i64").parse_ensure_expression().unwrap(),
-            CExpression::Int64Literal(-2147483648)
+            CExpression::Int64Literal(-2147483648, LongRank::Long)
         );
         assert_eq!(
             parser("-(0x8000_0000i32)")
@@ -390,7 +393,7 @@ mod tests {
             parser("-0x8000_0000_0000_0000isize")
                 .parse_ensure_expression()
                 .unwrap(),
-            CExpression::Int64Literal(i64::MIN)
+            CExpression::Int64Literal(i64::MIN, LongRank::Long)
         );
         for invalid in ["0x8000_0000i32", "-(0x8000_0000i32 + 0)", "65536u16"] {
             assert!(
@@ -411,12 +414,24 @@ mod tests {
             ("0x8000_0000_0000_0000usize", 1 << 63),
             ("18446744073709551615u64", u64::MAX),
         ] {
-            assert_eq!(parse(source).unwrap(), CExpression::UInt64Literal(value));
+            assert_eq!(
+                parse(source).unwrap(),
+                CExpression::UInt64Literal(value, LongRank::Long)
+            );
         }
         for (source, expected) in [
-            ("9223372036854775807", CExpression::Int64Literal(i64::MAX)),
-            ("9223372036854775808", CExpression::UInt64Literal(1 << 63)),
-            ("18446744073709551615", CExpression::UInt64Literal(u64::MAX)),
+            (
+                "9223372036854775807",
+                CExpression::Int64Literal(i64::MAX, LongRank::Long),
+            ),
+            (
+                "9223372036854775808",
+                CExpression::UInt64Literal(1 << 63, LongRank::Long),
+            ),
+            (
+                "18446744073709551615",
+                CExpression::UInt64Literal(u64::MAX, LongRank::Long),
+            ),
         ] {
             assert_eq!(
                 IntegerLiteral::parse(source)

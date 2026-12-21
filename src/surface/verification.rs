@@ -4088,7 +4088,7 @@ fn c_statement_calls_recording(
                     collect_function_addresses(argument, names);
                 }
             }
-            syntax::CExpression::VariableArguments(arguments) => {
+            syntax::CExpression::VariableArguments(_, arguments) => {
                 for (_, argument) in arguments {
                     collect_function_addresses(argument, names);
                 }
@@ -4195,8 +4195,8 @@ fn c_statement_calls_recording(
             | syntax::CExpression::Int32Literal(_)
             | syntax::CExpression::UInt8Literal(_)
             | syntax::CExpression::UInt32Literal(_)
-            | syntax::CExpression::Int64Literal(_)
-            | syntax::CExpression::UInt64Literal(_)
+            | syntax::CExpression::Int64Literal(..)
+            | syntax::CExpression::UInt64Literal(..)
             | syntax::CExpression::Float32Literal(_)
             | syntax::CExpression::Float64Literal(_)
             | syntax::CExpression::SizeOfStruct { .. }
@@ -5460,22 +5460,24 @@ fn import_verified_sources(
         .iter()
         .filter(|function| function.is_external())
         .map(|function| {
-            let variable_arguments = function
-                .signature()
-                .parameters()
-                .iter()
-                // A contract's `let` value parameters follow `...args`.
-                .any(|parameter| {
-                    matches!(
-                        parameter.click_type,
-                        ClickType::Program(InterfaceType::Parameter(parameter_type))
-                            if parameter_type
-                                == crate::languages::c::variadic::variable_arguments_type()
-                    )
-                });
-            (function.signature().name(), variable_arguments)
+            // A contract's `let` value parameters follow `...args`.
+            let mut variadic = false;
+            for parameter in function.signature().parameters() {
+                if let ClickType::Program(InterfaceType::Parameter(ty)) = parameter.click_type
+                    && ty.name() == "List"
+                    && ty
+                        == crate::surface::validation::variadic_types()
+                            .map_err(ClickError::new)?
+                            .constructors
+                            .list
+                {
+                    variadic = true;
+                    break;
+                }
+            }
+            Ok((function.signature().name(), variadic))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, ClickError>>()?;
     c_frontend::link_c_units(
         &file.verifying_sources,
         file.selected_c_target(),

@@ -18,11 +18,10 @@ function first_is_int(args: List<VarArg>) -> Bool {
     match args {
         List::Nil => false,
         List::Cons(head, tail) => match head {
-            VarArg::Int(value) => true,
-            VarArg::UInt(value) => false,
-            VarArg::Long(value) => false,
-            VarArg::CharPtr(p) => false,
-            VarArg::ULong(value) => false,
+            VarArg::Arg(kind, payload) => match payload {
+                pack<int32>(_) => kind == CArgType::Int,
+                _ => false,
+            },
         },
     }
 }
@@ -38,5 +37,5 @@ int32 run(int32 a, uint32 b) {
 ```
 
 ```expect
-fail:unproved obligation: `first_is_int(List<VarArg>::Cons(VarArg::UInt(b), List<VarArg>::Cons(VarArg::Int(a), List<VarArg>::Nil()))) == true`
+fail:unproved obligation: `first_is_int(List<VarArg>::Cons(VarArg::Arg(CArgType::UInt(), pack(b)), List<VarArg>::Cons(VarArg::Arg(CArgType::Int(), pack(a)), List<VarArg>::Nil()))) == true`
 ```

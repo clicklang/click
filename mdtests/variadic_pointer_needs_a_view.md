@@ -18,7 +18,7 @@ verifying "no_view.c";
 extern int first_byte(const char *base, ...args) {
     let n: uint64;
     views string::cstr_at(base, n);
-    requires args == List::Cons(VarArg::CharPtr(base as (const uint8 *)), List::Nil);
+    requires args == List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(base as (const uint8 *))), List::Nil);
     ensures result == (base[0] as uint8) as int32;
 }
 

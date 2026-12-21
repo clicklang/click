@@ -1826,6 +1826,10 @@ impl<'a> TermRewrite<'a> {
             ProgramExpression::FloatNegate(value) => {
                 ProgramExpression::FloatNegate(Box::new(self.rewrite_program_expression(value)?))
             }
+            ProgramExpression::Pack { observation, value } => ProgramExpression::Pack {
+                observation: observation.clone(),
+                value: Box::new(self.rewrite_program_expression(value)?),
+            },
             ProgramExpression::EnumConstruct {
                 enum_type,
                 variant,

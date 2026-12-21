@@ -14363,12 +14363,12 @@ fn relative_indices_raise_scaled_terms_and_cancel_common_displacements() {
         (
             at(add(add(c(8), k()), c(4))),
             at(c(8)),
-            [Some("((k * 4) + 4)"), Some("(k + 1)"), None],
+            [Some("(k * 4 + 4)"), Some("(k + 1)"), None],
         ),
         (
             at(add(add(c(8), k()), c(-4))),
             at(c(8)),
-            [Some("((k * 4) - 4)"), Some("(k - 1)"), None],
+            [Some("(k * 4 - 4)"), Some("(k - 1)"), None],
         ),
         (at(add(c(8), j())), at(c(8)), [Some("j"), None, None]),
         (at(add(k(), j())), at(k()), [Some("j"), None, None]),
@@ -14377,7 +14377,7 @@ fn relative_indices_raise_scaled_terms_and_cancel_common_displacements() {
             at(add(k(), c(8))),
             [Some("(j + 8)"), None, None],
         ),
-        (at(k()), at(j()), [Some("((k * 4) - j)"), None, None]),
+        (at(k()), at(j()), [Some("(k * 4 - j)"), None, None]),
     ];
     for (pointer, base, expected) in pairs {
         for (width, expected) in [1, 4, 8].into_iter().zip(expected) {

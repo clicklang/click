@@ -1554,6 +1554,12 @@ pub(super) fn evaluate_native_expression_paths(
                 .map(ExpressionPath::into_native)
                 .collect()
         }
+        ProgramExpression::Pack { observation, value } => {
+            evaluate_program_pack_paths(state, observation, value, assumptions, budget)?
+                .into_iter()
+                .map(ExpressionPath::into_native)
+                .collect()
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -2603,6 +2609,41 @@ pub(super) fn evaluate_program_enum_construct_paths(
         });
     }
     budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
+/// Evaluate the promoted expression exactly once. Preserve its path,
+/// definedness obligations and pointer identity, using the same projection
+/// from a source value to a logical field as an ordinary constructor.
+pub(super) fn evaluate_program_pack_paths(
+    state: &ExecutionState,
+    observation: &crate::kernel::AlgebraicType,
+    value: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExpressionPath<crate::kernel::execution_value::ExecutionValue>>> {
+    use crate::kernel::{AlgebraicType, PackageOperation};
+    let mut paths = super::retained_expression::evaluate_expression_value_paths(
+        state,
+        value,
+        assumptions,
+        budget,
+    )?;
+    let operation = PackageOperation::Pack(observation.clone());
+    for path in &mut paths {
+        if let ExpressionOutcome::Value(value) = &path.outcome {
+            let package = observation
+                .package_target()
+                .and_then(|ty| retained_enum_field_value(ty, value.clone()))
+                .and_then(|payload| {
+                    KernelTerm::package(&AlgebraicType::any(), &operation, payload)
+                });
+            path.outcome = match package {
+                Some(package) => ExpressionOutcome::Value(package.into()),
+                None => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+            };
+        }
+    }
     Ok(paths)
 }
 

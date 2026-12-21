@@ -19,11 +19,13 @@ function item(args: List<VarArg>, i: int32) -> uint8* decreases i {
             item(tail, i - 1)
         } else {
             match head {
-                VarArg::CharPtr(p) => p,
-                VarArg::Int(i0) => 0,
-                VarArg::UInt(i0) => 0,
-                VarArg::Long(i0) => 0,
-                VarArg::ULong(i0) => 0,
+                VarArg::Arg(kind, payload) =>
+                    if kind == CArgType::CharPtr or kind == CArgType::ConstCharPtr {
+                        match payload {
+                            pack<uint8*>(p) => p,
+                            _ => 0,
+                        }
+                    } else { 0 },
             }
         },
     }
@@ -51,14 +53,14 @@ int run(const char *s, const char *t) {
     have nth(List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Nil)), 0) == 1u64 by { close(); }
     have nth(List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Nil)), 1) == 2u64 by { close(); }
     have item(List::Cons(
-            VarArg::UInt(7u32),
-            List::Cons(VarArg::CharPtr(s as (const uint8 *)),
-                List::Cons(VarArg::CharPtr(t as (const uint8 *)), List::Nil))
+            VarArg::Arg(CArgType::UInt, pack(7u32)),
+            List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+                List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(t as (const uint8 *))), List::Nil))
         ), 1) == s as (const uint8 *) by { close(); }
     have item(List::Cons(
-            VarArg::UInt(7u32),
-            List::Cons(VarArg::CharPtr(s as (const uint8 *)),
-                List::Cons(VarArg::CharPtr(t as (const uint8 *)), List::Nil))
+            VarArg::Arg(CArgType::UInt, pack(7u32)),
+            List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+                List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(t as (const uint8 *))), List::Nil))
         ), 2) == t as (const uint8 *) by { close(); }
     step(show, { lengths: List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Nil)) });
 }

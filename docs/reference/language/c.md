@@ -2102,22 +2102,47 @@ Other program-entry preconditions remain unsupported.
 A call to a function declared with `...` passes its variable arguments to
 the function's `extern` contract as one value, the contract's last
 parameter, written `...args`. Its type is `List<VarArg>`, one element per
-variable argument, first argument first. `VarArg` is the `spec enum` of
-[`library/c/stdarg.click`](../library/index.md#clickcstdarg). Each argument
-is first given the default argument promotions (C11 6.5.2.2p6-7):
+variable argument in source order. The [stdarg declarations](../library/index.md#clickcstdarg)
+define one constructor, `VarArg::Arg(kind, payload)`. Its first field is
+a `CArgType` descriptor and its second is an [`any` package](index.md#packages).
+C applies the default argument promotions once (C11 6.5.2.2p6-7).
 
-| Argument type | `VarArg` case |
-| --- | --- |
-| `_Bool`, `char`, `signed char`, `unsigned char`, `short`, `unsigned short`, `int` | `Int(int32)`, the value converted to `int` |
-| `unsigned int` | `UInt(uint32)` |
-| `long`, `long long` | `Long(int64)` |
-| `unsigned long`, `unsigned long long` | `ULong(uint64)` |
-| `char *`, `const char *`, plain character arrays and string literals | `CharPtr(uint8*)`, the address as a byte pointer |
+| Argument type | Descriptor | Payload type |
+| --- | --- | --- |
+| `_Bool`, `char`, `signed char`, `unsigned char`, `short`, `unsigned short`, `int` | `Int` | `int32` |
+| `unsigned int` | `UInt` | `uint32` |
+| `long` | `Long` | `int64` |
+| `long long` | `LongLong` | `int64` |
+| `unsigned long` | `ULong` | `uint64` |
+| `unsigned long long` | `ULongLong` | `uint64` |
+| `char *`, string literal | `CharPtr` | `uint8*` |
+| `const char *` | `ConstCharPtr` | `uint8*` |
+| `int *` | `IntPtr` | `int32*` |
+| `const int *` | `ConstIntPtr` | `int32*` |
 
-A character array decays to a pointer to its first element. The pointer
-keeps its address and offset. A `CharPtr` carries no permission to read or
-write its target. The contract must separately require the appropriate
-view or ownership. A null character pointer is still a `CharPtr`.
+A typedef has its target's descriptor. The suffixes of `7L`, `7LL`,
+`7UL` and `7ULL` select four distinct descriptors, including after
+unary minus. Arrays decay to pointers to their
+first element. A pointer keeps its address, offset and provenance. Plain
+`char` uses a byte view on both character ABIs. A null pointer keeps its
+declared type. A package conveys no authority to read or write memory.
+A pointer to volatile data is outside the supported subset.
+
+**Migration.** Replace the former payload-specific constructors such as
+`VarArg::Int(v)` with `VarArg::Arg(CArgType::Int, pack(v))`. Pattern
+matches first bind the two fields and then test the package. Check the
+descriptor whenever C distinguishes types that have the same Click
+representation. The verifier checks a package's tag independently of its
+sibling field. A specification can construct a mismatched pair.
+
+Once the contract has checked the promoted C type, a generic helper with
+`T: Packable` can use a fallback of type `T` to select the payload. For
+example, a fallback of type `int64` matches both `long` and `long long`.
+
+<!-- verified-example: mdtests/variadic_generic.md -->
+<!-- verified-example: mdtests/variadic_int_pointer.md -->
+<!-- verified-example: mdtests/variable_arguments_are_promoted.md -->
+
 A view of a named parameter can cover a pointer extracted from the list
 when the contract relates that pointer to the parameter and bounds its
 offset.
@@ -2145,11 +2170,10 @@ function first_int(args: List<VarArg>) -> int32 {
     match args {
         List::Nil => 0,
         List::Cons(head, tail) => match head {
-            VarArg::Int(value) => value,
-            VarArg::UInt(value) => 0,
-            VarArg::Long(value) => 0,
-            VarArg::CharPtr(p) => 0,
-            VarArg::ULong(value) => 0,
+            VarArg::Arg(kind, payload) => match payload {
+                pack<int32>(value) => if kind == CArgType::Int { value } else { 0 },
+                _ => 0,
+            },
         },
     }
 }
@@ -2161,7 +2185,7 @@ extern int32 first(int32 count, ...args) {
 ```
 
 At the call `first(2, a, b)`, with `int a` and `unsigned int b`, `args` is
-`List::Cons(VarArg::Int(a), List::Cons(VarArg::UInt(b), List::Nil))`. A
+`List::Cons(VarArg::Arg(CArgType::Int, pack(a)), List::Cons(VarArg::Arg(CArgType::UInt, pack(b)), List::Nil))`. A
 precondition over the list is proved like any other; one that evaluates a
 `match` over the list is proved with `close()` in a `have` before the step,
 or with `reveal` when the function is recursive
@@ -2175,7 +2199,7 @@ The contract has `...args` exactly when C declares the function with
 `...`; either mismatch is refused
 (`mdtests/a_variadic_contract_without_variable_arguments_is_refused.md`,
 `mdtests/variable_arguments_on_a_fixed_arity_function_are_refused.md`). A
-variable argument of another type, such as an `int *` or a `double`, is
+variable argument of another type, such as a `long *` or a `double`, is
 refused at the call's line
 (`mdtests/a_variable_argument_of_an_unmodeled_type_is_refused.md`).
 `printf`, `fprintf`, and `snprintf` have Click contracts over their variable
@@ -2195,23 +2219,33 @@ on error. A failure can produce partial output, and success can leave data
 buffered. The [stdio specification library](../library/index.md#clickcstdio)
 defines `write_requests` for projecting the history onto just the requests.
 
+The descriptor has to agree with the modifier. For example `%ld`
+requires `Long` and `%lld` requires `LongLong`, both with an `int64`
+payload. Swapping the arguments fails the format precondition.
+
+<!-- verified-example: mdtests/printf_integer_rank.md -->
+<!-- verified-example: mdtests/printf_long_requires_long.md -->
+<!-- verified-example: mdtests/printf_long_long_requires_long_long.md -->
+<!-- verified-example: mdtests/variadic_malformed_pairs.md -->
+
 `fprintf` has one Click contract, `library/c/fprintf.interface.click`, and
 `printf` has the same contract with the stream `stdout`,
 `library/c/printf.interface.click`; the C front end's name table selects each
-for its projected declaration. It reads
-the format as a C string the caller views: it requires
-`click::c::stdio::format_accepts` of the format's `n` bytes and the variable
-arguments, which holds when each conversion reads an argument of its type
-(`%d` and `%i` an `int`, `%u` an `unsigned int`, and with `l` or `ll` the
-64-bit type of the same signedness), and states the characters written as
+for its projected declaration. Both read the caller's view of the format
+as a C string of length `n`. The precondition
+`click::c::stdio::format_accepts` checks the promoted C descriptors at
+each conversion. The precondition `click::c::stdarg::well_typed` checks
+each package tag against its descriptor. A specification that constructs
+a pair by hand can check it with `click::c::stdarg::payload_matches`.
+The contracts state the characters written as
 `click::c::stdio::format_output` and their count as
-`click::c::stdio::format_length`. Arguments after those the format converts are
-ignored (C11 7.21.6.1p2). The contract reads any format the caller views,
+`click::c::stdio::format_length`. C evaluates any remaining arguments
+and ignores their values (C11 7.21.6.1p2). The contract reads any format the caller views,
 but a format other than a string literal also needs the stream's write shown
 separate from the caller's view of it, which the abstract `stream` resource
 cannot yet state; a string literal's storage is separate by construction, so
 in practice the format is a literal. For a literal
-format, `close()` evaluates the three functions one level at a time, so a
+format, `close()` evaluates these functions one level at a time, so a
 caller's proof states the output it expects with no written steps
 (`mdtests/printf_and_fprintf_share_the_streams_write_history.md`,
 `mdtests/fprintf_ignores_arguments_its_format_does_not_convert.md`,
@@ -3528,7 +3562,7 @@ These are not general C features yet:
   only target ABI size, alignment, and aggregate layout are recognized
 - variadic function definitions, their addresses, and variadic
   function-pointer signatures; only the body-less prototype is retained.
-  A call's variable arguments may be integers or plain character pointers
+  A call's variable arguments may be integers or pointers to plain `char` or `int`
   ([variadic calls](#variadic-calls))
 - volatile forms outside the sequential scalar model described above
 - const-qualified automatic struct objects, and broader qualifier

@@ -116,6 +116,7 @@ fn value_call_argument(argument: &ProgramExpression) -> bool {
         match arg {
             E::Value(_) | E::Variable(_) | E::StringLiteral(_) => {}
             E::Cast { expression, .. } => pending.push(expression),
+            E::Pack { value, .. } => pending.push(value),
             E::EnumConstruct { fields, .. } => pending.extend(fields),
             E::Ternary {
                 condition,

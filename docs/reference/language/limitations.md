@@ -134,9 +134,9 @@ viewability remain outside the model. `memcpy` and `memcmp` read under
 
 A body-less variadic prototype such as `int report(const char *format, ...);`
 is retained as a declaration. A call to it is checked against its `extern`
-contract, which reads integers and plain character pointers in one
+contract, which reads integers and pointers to plain `char` or `int` in one
 `List<VarArg>` ([variadic calls](c.md#variadic-calls)). A variable argument
-of another type, such as an `int *` or a `double`, is refused. Uses of its
+of another type, such as a `long *` or a `double`, is refused. Uses of its
 address, variadic definitions, and variadic function-pointer signatures are
 rejected with a located diagnostic.
 
