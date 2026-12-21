@@ -1305,39 +1305,35 @@ fn cpp_mdtest_imports_match_the_pinned_exporter() {
         .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
         .filter_map(|path| {
             let mdtest = read_mdtest(&path).ok()?;
-            mdtest.cpp_source.is_some().then_some((path, mdtest))
+            mdtest.cpp_source.as_ref()?;
+            Some((path, mdtest, std::sync::OnceLock::new()))
         })
         .collect::<Vec<_>>();
     fixtures.sort_by(|left, right| left.0.cmp(&right.0));
-    let exported = std::thread::scope(|scope| {
-        let handles = fixtures
-            .iter()
-            .map(|(path, mdtest)| {
-                let exporter = &exporter;
-                scope.spawn(move || {
-                    (
-                        path.clone(),
-                        mdtest
-                            .cpp_source
-                            .as_ref()
-                            .unwrap()
-                            .import_directory
-                            .clone()
-                            .unwrap(),
-                        export_cpp_mdtest_import(mdtest, exporter),
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .map(|handle| handle.join().unwrap())
-            .collect::<Vec<_>>()
-    });
+    // Each export starts compiler processes. Starting every fixture at once
+    // can exhaust the exporter's identity deadline before it gets CPU time.
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let failures = limits::run_parallel(
+        &fixtures,
+        workers.min(fixtures.len()),
+        |(_, mdtest, slot)| {
+            let files = export_cpp_mdtest_import(mdtest, &exporter)?;
+            slot.set(files).expect("each fixture is exported once");
+            Ok(())
+        },
+    );
+
+    // Keep comparisons, refresh writes and the first export failure in path order.
     let mut problems = Vec::new();
     let mut kept = std::collections::BTreeSet::new();
-    for (path, directory, files) in exported {
-        let files = files.unwrap_or_else(|error| panic!("`{}`: {error}", path.display()));
+    for (index, (path, mdtest, files)) in fixtures.into_iter().enumerate() {
+        if let Some((failed, error)) = failures.first()
+            && *failed == index
+        {
+            panic!("`{}`: {error}", path.display());
+        }
+        let directory = mdtest.cpp_source.unwrap().import_directory.unwrap();
+        let files = files.into_inner().expect("a successful export has files");
         kept.insert(directory.clone());
         let checked_in = checked_in_files(&directory);
         if same_import(&checked_in, &files) {
