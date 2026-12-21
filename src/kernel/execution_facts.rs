@@ -450,25 +450,15 @@ impl ExecutionFacts {
             remaining: self.data.len,
         }
     }
-    /// The facts after the first `start`, oldest first. Whole plain blocks
-    /// before `start` are passed over by their length, so a long shared
-    /// prefix is not read.
+    /// The facts after the first `start`, oldest first. Walk from the end
+    /// so a shared prefix can contain any number of plain or context blocks.
     pub(crate) fn facts_from(&self, start: usize) -> Vec<&ExecutionPureFact> {
-        let mut skip = start;
-        let mut suffix = Vec::new();
-        for block in &self.data.blocks {
-            match block {
-                FactBlock::Facts(facts) if skip >= facts.len() => skip -= facts.len(),
-                FactBlock::Facts(facts) => {
-                    suffix.extend((skip..facts.len()).map(|index| facts[index].as_ref()));
-                    skip = 0;
-                }
-                FactBlock::Context { .. } => {
-                    suffix.extend(block.iter().skip(skip));
-                    skip = 0;
-                }
-            }
-        }
+        let mut suffix: Vec<_> = self
+            .iter()
+            .rev()
+            .take(self.len().saturating_sub(start))
+            .collect();
+        suffix.reverse();
         suffix
     }
 

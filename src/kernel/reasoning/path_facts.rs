@@ -1392,9 +1392,7 @@ fn add_path_fact_with_visibility_after_effect(
     // the path fact already follows is proof search inside lowering; keeping
     // the fact instead costs one fact-store entry and keeps the path's public
     // post-state exact.
-    if assumptions.proves_exact(&proposition)
-        || facts.iter().any(|fact| fact.proposition() == &proposition)
-    {
+    if assumptions.proves_exact(&proposition) || facts.contains_proposition(&proposition) {
         return Some(());
     }
 

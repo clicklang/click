@@ -182,6 +182,69 @@ fn loop_entry_joint_goal_scales_with_declarations_and_ignores_ambient_facts() {
     }
 }
 
+// The head must retain each declaration but file its facts only once, even
+// when the declarations extend a large surrounding context.
+#[test]
+fn loop_head_extends_the_assumed_prefix_once_per_member() {
+    let state = ExecutionState::new().with_local(
+        "i",
+        crate::kernel::test_terms::int32_variable_value(912_347),
+    );
+    let mut samples = Vec::new();
+    for size in [8, 16, 32, 64] {
+        let checks = ordered_invariant_bounds(size);
+        let mut costs = Vec::new();
+        for ambient in [0, 128] {
+            crate::kernel::clear_machine_observation_memo();
+            let mut base = PureFactContext::new();
+            for i in 0..ambient {
+                base = base.assume_proposition(Proposition::Predicate {
+                    name: format!("unrelated_{i}"),
+                    arguments: vec![],
+                });
+            }
+            let before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
+            let (heads, work) = crate::instrumentation::measure_deterministic_work(|| {
+                crate::kernel::loops::assume_invariant_checks(
+                    &state,
+                    &state,
+                    &checks,
+                    &IntegerTerm::var(Variable(9_999)),
+                    &base,
+                    &[],
+                    &[],
+                    &mut ExecutionBudget::default(),
+                )
+                .expect("the head can assume all the bounds")
+            });
+            let entries = crate::kernel::reasoning::path_facts::context_rebuild_entries() - before;
+            let [(facts, obligations, declarations)] = heads.as_slice() else {
+                panic!("expected one invariant reading");
+            };
+            assert_eq!(declarations.len(), size);
+            assert!(obligations.is_empty());
+            assert_eq!(facts.len(), size + 1);
+            assert!(
+                facts
+                    .iter()
+                    .skip(1)
+                    .map(|f| f.proposition())
+                    .eq(declarations.iter())
+            );
+            assert!(
+                entries <= 2 * size,
+                "{size} members rebuilt {entries} entries"
+            );
+            costs.push(work);
+        }
+        assert!(costs[1] <= costs[0] + 32, "{size} members: {costs:?}");
+        samples.push(costs[0]);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 2 * pair[0] + pair[0] / 2 + 64, "{samples:?}");
+    }
+}
+
 // The back-edge closer must extend its checked assumptions once per member,
 // rather than rebuilding the growing guard prefix for every declaration.
 #[test]

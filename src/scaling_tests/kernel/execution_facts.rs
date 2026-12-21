@@ -9,6 +9,30 @@ fn equation(index: u64) -> Proposition {
     )
 }
 
+// The first unpublished position can fall beyond a context block. Only read
+// the suffix, even if every earlier step published a separate block.
+#[test]
+fn fact_suffix_reads_only_the_tail_after_shared_context_blocks() {
+    for size in [4, 16, 64] {
+        let mut facts = ExecutionFacts::new();
+        let mut context = crate::kernel::PureFactContext::new();
+        for i in 0..size {
+            context = context.assume_proposition(equation(i));
+            facts.append_context(&context.execution_fact_projection);
+        }
+        facts.push(ExecutionPureFact::new(equation(size)));
+        let prefix = facts.len();
+        let a = ExecutionPureFact::certified(equation(size + 1));
+        let b = ExecutionPureFact::internal(equation(size + 2));
+        facts.push(a.clone());
+        facts.push(b.clone());
+        take_fact_reads();
+        assert_eq!(facts.facts_from(prefix), [&a, &b]);
+        assert!(facts.facts_from(facts.len()).is_empty());
+        assert_eq!(take_fact_reads(), 2);
+    }
+}
+
 /// Each of eight forks of an indexed prefix of `size` facts appends its own
 /// public and internal facts and an indexed stream of `effects` effects
 /// (merged into the prefix's index when short, kept as a layer when long),
