@@ -47,6 +47,23 @@ impl Elaborator<'_> {
     ) -> Result<Option<ClickType>, String> {
         use crate::surface::validation::arithmetic_result_type;
         match operand {
+            // A proof can name an expression call directly, including
+            // one used as a variadic argument. Reuse the selector's
+            // declared or recorded type. No proof fact or memory read is
+            // needed to type the result.
+            SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionAllocation(_) => {
+                return match self.native_surface_term(operand.clone(), typing) {
+                    SurfaceTerm::RegionResult { ty, .. }
+                    | SurfaceTerm::RegionParameter { ty, .. }
+                    | SurfaceTerm::RegionAllocation { ty, .. } => {
+                        Ok(Some(ClickType::Program(InterfaceType::from(ty))))
+                    }
+                    SurfaceTerm::Refused { message } => Err(message),
+                    _ => Ok(None),
+                };
+            }
             SyntaxTerm::CUnary {
                 op: CUnaryOp::Load,
                 operand: pointer,
