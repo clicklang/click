@@ -8392,6 +8392,23 @@ impl ResourceContext {
         byte_width: u32,
         assumptions: &PureFactContext,
     ) -> Option<&MemoryRange> {
+        self.designated_memory_write_range_with_bound(
+            pointer,
+            provenance,
+            byte_width,
+            assumptions,
+            None,
+        )
+    }
+
+    pub(in crate::kernel) fn designated_memory_write_range_with_bound(
+        &self,
+        pointer: &Address,
+        provenance: Option<(&Address, Option<&Address>)>,
+        byte_width: u32,
+        assumptions: &PureFactContext,
+        failed_bound: Option<&mut Option<StoredConditionTerm>>,
+    ) -> Option<&MemoryRange> {
         if let Some(range) =
             self.symbolic_object_holding_field(pointer, provenance, byte_width, true, assumptions)
         {
@@ -8408,7 +8425,13 @@ impl ResourceContext {
                 return None;
             }
             let address = entries.address()?;
-            if memory_resource_fact_permits_write(resource, &address, byte_width, assumptions) {
+            if memory_resource_fact_permits_write(
+                resource,
+                &address,
+                byte_width,
+                assumptions,
+                failed_bound,
+            ) {
                 return Some(range);
             }
             return None;
@@ -11979,6 +12002,7 @@ fn memory_resource_fact_permits_write(
     pointer: &Address,
     byte_width: u32,
     assumptions: &PureFactContext,
+    failed_bound: Option<&mut Option<StoredConditionTerm>>,
 ) -> bool {
     match resource {
         ResourceFact::Own(
@@ -11996,7 +12020,12 @@ fn memory_resource_fact_permits_write(
                         RangeBound::Stored(end),
                         range.element_width(),
                     ),
-                    None => assumptions.pointer_access_in_wide_range(pointer, byte_width, range),
+                    None => assumptions.pointer_access_in_wide_range_with_bound(
+                        pointer,
+                        byte_width,
+                        range,
+                        failed_bound,
+                    ),
                 }
         }
         ResourceFact::Own(

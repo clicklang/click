@@ -2079,6 +2079,25 @@ pub(in crate::surface) fn render_machine_word(
     surface::source_machine_word(word, format, &mut MemoryStateLabels::naming(binding))
 }
 
+/// Keep arithmetic inside each machine operand. Without the conversions
+/// the displayed inequality could instead state a mathematical bound.
+pub(in crate::surface) fn render_write_bound(
+    bound: &crate::kernel::StoredConditionTerm,
+    binding: ParameterBinding<'_>,
+) -> String {
+    let (format, relation, operands) = bound
+        .producer_view()
+        .comparison()
+        .expect("a written uint64 range comparison");
+    let mut labels = MemoryStateLabels::naming(binding);
+    let [left, right] =
+        operands.map(|word| surface::source_machine_word(word, format, &mut labels));
+    format!(
+        "to_integer({left}) {} to_integer({right})",
+        relation.program_symbol()
+    )
+}
+
 /// Render `left operator right` under one set of labels, so two distinct
 /// unnamed values on the two sides are told apart and one value read on both
 /// sides keeps one name. Rendering each side on its own restarts the labels

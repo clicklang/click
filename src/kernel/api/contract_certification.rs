@@ -1016,6 +1016,7 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::HeapAllocationSizeAboveInt32 => {
             RuntimeError::HEAP_ALLOCATION_SIZE_ABOVE_INT32_MESSAGE.to_string()
         }
+        RuntimeError::WriteBound { .. } => "could not prove the write is within the owned range".to_string(),
         RuntimeError::WideRangeRespellingMayWrap(no_wrap) => format!(
             "a range of {}-byte elements needs its endpoint times {} to not wrap (at most UINT64_MAX)",
             no_wrap

@@ -14076,6 +14076,9 @@ impl ClickError {
         error: &crate::kernel::RuntimeError,
     ) -> Self {
         match error {
+            crate::kernel::RuntimeError::WriteBound { resource, bound } => self
+                .with_missing_resource(resource)
+                .with_reported_goal(Proposition::condition_is(bound.as_ref().clone(), true)),
             crate::kernel::RuntimeError::MissingResource { resource } => {
                 self.with_missing_resource(resource)
             }
