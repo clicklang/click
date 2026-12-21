@@ -92,6 +92,12 @@ fn pack_formation_rejects_a_fabricated_tag_and_keeps_open_observations() {
             ..
         }
     ));
+    // A call with either kind of argument can itself return a machine
+    // integer. The argument bridge must preserve the logical operand.
+    for term in [&packed, &symbolic, &KernelTerm::type_value(u.value_type())] {
+        let argument = KernelTermExport::default().argument(term).unwrap();
+        assert_eq!(&KernelTermImport::default().argument(&argument), term);
+    }
     let hit = KernelTerm::package(&a, &Op::Project, packed).unwrap();
     let KernelTermNode::Constructor(some) = hit.node() else {
         panic!("Some")

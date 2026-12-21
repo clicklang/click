@@ -30,6 +30,21 @@ pub(in crate::surface) use surface::source_click_call;
 pub(in crate::surface) use surface::source_stored_value;
 mod trace_facts;
 
+// pack(0) already means an int32. A constructor can infer the type of
+// a null pointer from its field but a package must spell the cast.
+fn packed_null_pointer(option: &crate::kernel::AlgebraicType) -> Option<String> {
+    let [key @ AlgebraicValueType::Program(ty)] = option.arguments() else {
+        return None;
+    };
+    ty.is_thin_pointer().then(|| {
+        let ty = crate::surface::generics::click_type_from_algebraic_value_type(key);
+        format!(
+            "pack(0u64 as ({}))",
+            crate::surface::validation::describe_click_type(&ty)
+        )
+    })
+}
+
 const MAX_BYTES: usize = 32 * 1024;
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 96;
@@ -2545,19 +2560,27 @@ impl Renderer<'_> {
         match &term.node {
             AlgebraicTermNode::Package { operation, operand } => {
                 use crate::kernel::PackageOperation as Op;
-                match operation {
-                    Op::Pack(_) => self.push("pack("),
-                    Op::Tag => self.push("tag("),
-                    Op::Project => {
-                        self.push("unpack<");
-                        if let [target] = term.algebraic_type.arguments() {
-                            self.algebraic_value_type(target);
+                if let Op::Pack(option) = operation
+                    && let AlgebraicValue::Program(ProgramValue::Pointer(p)) = operand.as_ref()
+                    && p.address() == &Address::null()
+                    && let Some(typed) = packed_null_pointer(option)
+                {
+                    self.push(&typed);
+                } else {
+                    match operation {
+                        Op::Pack(_) => self.push("pack("),
+                        Op::Tag => self.push("tag("),
+                        Op::Project => {
+                            self.push("unpack<");
+                            if let [target] = term.algebraic_type.arguments() {
+                                self.algebraic_value_type(target);
+                            }
+                            self.push(">(");
                         }
-                        self.push(">(");
                     }
+                    self.algebraic_value(operand);
+                    self.push(")");
                 }
-                self.algebraic_value(operand);
-                self.push(")");
             }
             AlgebraicTermNode::TypeValue(key) => {
                 self.push("type(");

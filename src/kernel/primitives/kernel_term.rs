@@ -4153,6 +4153,8 @@ impl KernelTermExport {
                     | KernelTermNode::AlgebraicRead(_)
                     | KernelTermNode::Constructor(_)
                     | KernelTermNode::Variable(_)
+                    | KernelTermNode::TypeValue(_)
+                    | KernelTermNode::Package { .. }
             )
         {
             return self.algebraic(term).map(PureFunctionArgument::algebraic);

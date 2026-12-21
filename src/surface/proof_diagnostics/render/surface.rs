@@ -4100,6 +4100,12 @@ fn package(
 ) -> Option<Spelled> {
     use crate::kernel::PackageOperation as Op;
     let name = match operation {
+        Op::Pack(option)
+            if value.text == "0"
+                && let Some(typed) = super::packed_null_pointer(option) =>
+        {
+            return Some(atom(typed));
+        }
         Op::Pack(_) => "pack".to_owned(),
         Op::Tag => "tag".to_owned(),
         Op::Project => {

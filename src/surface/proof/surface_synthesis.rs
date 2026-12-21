@@ -7754,11 +7754,24 @@ fn raise_kernel_term_dispatch(
                     let [key] = option.arguments() else {
                         return None;
                     };
-                    // Unlike a constructor, pack gives its operand no type
-                    // context. Retain an explicit Integer ascription.
-                    let field_type =
-                        (key != &crate::kernel::AlgebraicValueType::Integer).then_some(key);
-                    let value = raise_constructor_field(operand, field_type, inputs)?;
+                    // pack has no expected operand type. Restore the
+                    // ascription a field would get from its constructor,
+                    // including the pointer view of a raw address or null.
+                    use crate::kernel::AlgebraicValueType as Ty;
+                    let field_type = (key != &Ty::Integer).then_some(key);
+                    let mut value = raise_constructor_field(operand, field_type, inputs)?;
+                    if let Ty::Program(ty) = key
+                        && ty.is_thin_pointer()
+                    {
+                        if matches!(&value, SyntaxTerm::IntegerLiteral(lit) if lit == "0") {
+                            // The byte-view cast of a machine int32 is
+                            // illegal. Spell the address at pointer width.
+                            value = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                ProgramValue::uint64_literal(0),
+                            ));
+                        }
+                        value = synthesize_observation_operand(value, *ty)?;
+                    }
                     PackageForm::Pack.apply(value)
                 }
                 PackageOperation::Tag => PackageForm::Tag.apply(recurse(operand)?),
