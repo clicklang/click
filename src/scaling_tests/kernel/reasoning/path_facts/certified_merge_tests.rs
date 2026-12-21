@@ -80,3 +80,26 @@ fn certified_fact_merge_is_linear_in_the_supplied_delta() {
         );
     }
 }
+
+// Invariant paths can also carry non-condition facts such as predicates.
+// They must use the same growing index for duplicate suppression.
+#[test]
+fn appending_predicates_does_not_walk_earlier_path_facts() {
+    use crate::kernel::execution_facts::take_fact_reads;
+
+    let base = PureFactContext::new();
+    for size in [8, 32, 128] {
+        let mut facts = ExecutionFacts::new();
+        take_fact_reads();
+        for i in 0..size {
+            let predicate = Proposition::Predicate {
+                name: format!("at_head_{i}"),
+                arguments: vec![],
+            };
+            add_path_fact(&mut facts, &base, predicate.clone()).unwrap();
+            add_path_fact(&mut facts, &base, predicate).unwrap();
+        }
+        assert_eq!(facts.len(), size);
+        assert_eq!(take_fact_reads(), 0);
+    }
+}

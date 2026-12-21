@@ -7785,21 +7785,36 @@ fn assume_invariant_checks_explained(
         ),
         true,
     )));
-    // Each lowering path forks this declaration history. Keep its prefix
-    // persistent so a loop with many explicit invariants does not clone the
-    // whole preceding clause vector at every declaration.
-    let mut contexts = vec![(
-        head_facts,
-        prefix_obligations.to_vec(),
-        crate::kernel::proof::PersistentSequence::default(),
-    )];
+    // Each lowering path forks both the declared hypotheses and the context
+    // that has already admitted a prefix of its facts. The next declaration
+    // needs just the suffix, and the final declaration needs no successor.
+    struct HeadPath {
+        facts: ExecutionFacts,
+        declarations: crate::kernel::proof::PersistentSequence<Proposition>,
+        prepared: PureFactContext,
+        prepared_len: usize,
+    }
+    let mut contexts = vec![HeadPath {
+        facts: head_facts,
+        declarations: Default::default(),
+        prepared: assumptions.clone(),
+        prepared_len: 0,
+    }];
     for (declaration, check) in invariant_checks.iter().enumerate() {
         let mut next_contexts = Vec::new();
         let mut lowered_any = false;
         let dropped_span_before = budget.dropped_range_span().is_some();
-        for (facts, obligations, invariant_propositions) in contexts {
+        for head in contexts {
+            let mut prepared = head.prepared;
+            let delta = head.facts.facts_from(head.prepared_len);
+            crate::kernel::reasoning::path_facts::count_context_rebuild_entries(delta.len());
+            for fact in delta {
+                prepared = prepared.assume_execution_pure_fact(fact);
+            }
+            // Caller obligations still come last. Keep them and any terms
+            // registered by this lowering out of the shared fact prefix.
             let effective_assumptions =
-                assumptions_with_path_context(assumptions, &facts, &obligations);
+                assumptions_with_path_context(&prepared, &[], prefix_obligations);
             for path in crate::kernel::spec::lower_assumed_interface_proposition(
                 state,
                 check.proposition(),
@@ -7822,13 +7837,7 @@ fn assume_invariant_checks_explained(
                         .into_iter()
                         .map(|obligation| ExecutionPureFact::new(obligation.proposition)),
                 );
-                let Some((mut facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                    &facts,
-                    &obligations,
-                    &path_facts,
-                    &[],
-                    assumptions,
-                ) else {
+                let Some(mut facts) = merge_facts(&head.facts, &path_facts, assumptions) else {
                     continue;
                 };
                 // A loop invariant is an explicit induction hypothesis at the
@@ -7837,36 +7846,31 @@ fn assume_invariant_checks_explained(
                 // used for that derivation may belong to an earlier state
                 // and are not a substitute for this loop's hypothesis after
                 // havoc.
-                let mut invariant_propositions = invariant_propositions.clone();
-                invariant_propositions.push(path.proposition.clone());
-                if assumptions.proves_exact(&path.proposition)
-                    || facts
-                        .iter()
-                        .any(|fact| fact.proposition() == &path.proposition)
-                {
-                    if !facts
-                        .iter()
-                        .any(|fact| fact.proposition() == &path.proposition)
-                    {
+                let mut declarations = head.declarations.clone();
+                declarations.push(path.proposition.clone());
+                if !facts.contains_proposition(&path.proposition) {
+                    if assumptions.proves_exact(&path.proposition) {
                         facts.push(ExecutionPureFact::new(path.proposition));
-                    }
-                    next_contexts.push((facts, obligations, invariant_propositions));
-                } else {
-                    let before = facts.len();
-                    if add_path_fact(&mut facts, assumptions, path.proposition.clone()).is_some() {
-                        // A condition inferred from the enclosing context is
-                        // consistent but add_path_fact need not emit it. The
-                        // loop head still owes its declared hypothesis to the
-                        // separate preservation proof and exit correspondence.
+                    } else {
+                        let before = facts.len();
+                        if add_path_fact(&mut facts, assumptions, path.proposition.clone())
+                            .is_none()
+                        {
+                            continue;
+                        }
+                        // Restore an inferred condition omitted by add_path_fact.
+                        // Intrinsic truths carry no induction information.
                         if facts.len() == before && !equation_states_nothing(&path.proposition) {
-                            // Intrinsic truths carry no induction information.
-                            // Keep their existing omission so explicit closure
-                            // scripts still see the same reflexive obligation.
                             facts.push(ExecutionPureFact::new(path.proposition));
                         }
-                        next_contexts.push((facts, obligations, invariant_propositions));
                     }
                 }
+                next_contexts.push(HeadPath {
+                    facts,
+                    declarations,
+                    prepared: prepared.clone(),
+                    prepared_len: head.facts.len(),
+                });
             }
         }
         if next_contexts.is_empty() {
@@ -7883,7 +7887,7 @@ fn assume_invariant_checks_explained(
                 "it has no reading at the loop head".to_string()
             };
             return Ok((
-                next_contexts,
+                Vec::new(),
                 Some(HeadInvariantRefusal {
                     declaration,
                     reason,
@@ -7892,6 +7896,10 @@ fn assume_invariant_checks_explained(
         }
         contexts = next_contexts;
     }
+    let contexts = contexts
+        .into_iter()
+        .map(|path| (path.facts, prefix_obligations.to_vec(), path.declarations))
+        .collect();
     Ok((contexts, None))
 }
 
