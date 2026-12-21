@@ -574,6 +574,28 @@ impl Pointer {
     /// [`Self::with_element_count`] and narrowing [`Self::as_ptr`].
     pub fn with_type(mut self, program_type: ProgramType) -> Self {
         if self.program_type() != program_type {
+            if self.program_type().is_character_pointer()
+                && program_type.is_character_pointer()
+                && matches!(self.address().base, AddressBase::StringLiteral { .. })
+                && matches!(
+                    self.address().offset.view(),
+                    crate::kernel::OffsetView::Constant(0)
+                )
+            {
+                // Both directions retain the very same object, bounds,
+                // qualifiers and evidence. A round trip restores its handle.
+                return LITERAL_CHARACTER_VIEWS.with(|views| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let mut views = views.borrow_mut();
+                    if let Some(view) = views.get(&self.0) {
+                        return Self(view.clone());
+                    }
+                    let view = self.0.with_binding_type(program_type);
+                    views.insert(self.0.clone(), view.clone());
+                    views.insert(view.clone(), self.0);
+                    Self(view)
+                });
+            }
             check_retyping(self.program_type(), program_type);
             self.update(|value| value.program_type = program_type);
         }

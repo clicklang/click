@@ -30,6 +30,7 @@ The `snprintf` interface exercises the `PrintField` and `PrintByte` plans,
 `stdio::print_length`, `stdio::output_size`, `stdio::output_byte`,
 `stdio::string_arg`, and `stdio::string_size` in
 [`snprintf_counts_the_characters_that_do_not_fit.md`](snprintf_counts_the_characters_that_do_not_fit.md),
+[`snprintf_integer_rank.md`](snprintf_integer_rank.md),
 [`a_formatted_length_with_empty_pieces_round_trips.md`](a_formatted_length_with_empty_pieces_round_trips.md),
 and [`snprintf_copies_a_c_string_the_caller_views.md`](snprintf_copies_a_c_string_the_caller_views.md).
 

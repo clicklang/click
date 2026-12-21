@@ -3,6 +3,50 @@ use super::*;
 use crate::kernel::effective_type::{CAccessClass, CScalarClass};
 
 #[test]
+fn literal_character_views_reuse_the_exact_producer_at_constant_cost() {
+    use crate::kernel::{StringLiteralId, SymbolicMemory, VerificationSession};
+    let literal = |ordinal| {
+        let address = SymbolicMemory::string_literal_pointer(
+            &StringLiteralId::new("run", ordinal),
+            b"hello\0",
+        );
+        Pointer::new(address, ProgramType::Int8.ptr())
+    };
+    let mut costs = Vec::new();
+    for size in [16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let original = literal(0);
+        let view = original.clone().with_type(ProgramType::UInt8.ptr());
+        // An equal address cannot supply another producer's provenance.
+        let different = original
+            .clone()
+            .with_provenance(literal(1).address().clone());
+        let other_view = different.clone().with_type(ProgramType::UInt8.ptr());
+        assert_eq!(view.address(), other_view.address());
+        assert_ne!(view.provenance(), other_view.provenance());
+        assert_eq!(other_view.provenance(), different.provenance());
+        assert_eq!(
+            other_view.with_type(ProgramType::Int8.ptr()).shared(),
+            different.shared()
+        );
+        for ordinal in 1..size {
+            let other = literal(ordinal).with_type(ProgramType::UInt8.ptr());
+            assert_ne!(view.shared(), other.shared());
+        }
+        let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
+            original.clone().with_type(ProgramType::UInt8.ptr())
+        });
+        assert_eq!(view.shared(), again.shared());
+        assert_eq!(
+            original.shared(),
+            again.with_type(ProgramType::Int8.ptr()).shared()
+        );
+        costs.push(work);
+    }
+    assert!(costs.windows(2).all(|pair| pair[0] == pair[1]), "{costs:?}");
+}
+
+#[test]
 fn complete_pointer_import_retains_persistent_evidence_without_traversal() {
     for size in [16, 64, 256] {
         let mut source = complete_source();

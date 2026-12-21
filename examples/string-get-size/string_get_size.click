@@ -8,6 +8,7 @@
 // fits and ends the buffer when it does not.
 import click::c::string;
 import click::c::stdio;
+import click::c::stdarg;
 import click::integer;
 import click::separation;
 verifying "string_get_size.c";
@@ -240,6 +241,16 @@ tactic format_plan(x: uint32, frac: const uint8*, nf: uint64, sep: const uint8*,
         reveal(stdio::buffer_fields(string_get_size.string_literal(20), 2u64, 8, List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(frac)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(sep)), List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(suffix)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(end)), List<VarArg>::Nil)))), List<uint64>::Cons(nf, List<uint64>::Cons(ns, List<uint64>::Cons(nu, List<uint64>::Cons(nb, List<uint64>::Nil)))), 4, false, 0u64, 0u64));
         close();
     }
+    have stdarg::payload_matches(VarArg::Arg(CArgType::UInt, pack(x))) by close();
+    have stdio::format_accepts(string_get_size.string_literal(20), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List<VarArg>::Nil), FormatState::Directive(0u64, 0u64, 0u64)) by {
+        reveal(stdio::format_accepts(string_get_size.string_literal(20), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List<VarArg>::Nil), FormatState::Directive(0u64, 0u64, 0u64)));
+        close();
+    }
+    have stdio::conversion(string_get_size.string_literal(20), 1u64, 0u64, VarArg::Arg(CArgType::UInt, pack(x)), 0u64, 0u64)
+        == PrintField::Unsigned(x, 0u64, 0u64) by {
+        reveal(stdio::conversion(string_get_size.string_literal(20), 1u64, 0u64, VarArg::Arg(CArgType::UInt, pack(x)), 0u64, 0u64));
+        close();
+    }
     have stdio::buffer_fields(string_get_size.string_literal(20), 1u64, 9, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(frac)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(sep)), List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(suffix)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(end)), List<VarArg>::Nil))))), List<uint64>::Cons(nf, List<uint64>::Cons(ns, List<uint64>::Cons(nu, List<uint64>::Cons(nb, List<uint64>::Nil)))), 4, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::Unsigned(x, 0u64, 0u64), List<PrintField>::Cons(PrintField::String(frac, nf), List<PrintField>::Cons(PrintField::String(sep, ns), List<PrintField>::Cons(PrintField::String(suffix, nu), List<PrintField>::Cons(PrintField::String(end, nb), List<PrintField>::Nil))))) by {
         reveal(stdio::buffer_fields(string_get_size.string_literal(20), 1u64, 9, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(frac)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(sep)), List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(suffix)), List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(end)), List<VarArg>::Nil))))), List<uint64>::Cons(nf, List<uint64>::Cons(ns, List<uint64>::Cons(nu, List<uint64>::Cons(nb, List<uint64>::Nil)))), 4, true, 0u64, 0u64));
         close();
@@ -370,7 +381,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 if (units & 2147483648u32) != 0u32 {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                     });
@@ -379,7 +390,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 } else {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                     });
@@ -390,7 +401,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 if (units & 2147483648u32) != 0u32 {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                     });
@@ -399,7 +410,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 } else {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                     });
@@ -413,7 +424,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 if (units & 2147483648u32) != 0u32 {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                     });
@@ -422,7 +433,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 } else {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                     });
@@ -433,7 +444,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 if (units & 2147483648u32) != 0u32 {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                     });
@@ -442,7 +453,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 } else {
                     format_plan(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), 0u64, string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                     });
@@ -1001,13 +1012,23 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 // sets the zero flag and the second sets the width.
                 apply(padded_length_at_least_width(remainder as uint64, 3u64));
                 have stdio::buffer_fields(string_get_size.string_literal(18), 5u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { reveal(stdio::buffer_fields(string_get_size.string_literal(18), 5u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64)); close(); }
+                have stdarg::payload_matches(VarArg::Arg(CArgType::UInt, pack(remainder))) by close();
+                have stdio::format_accepts(string_get_size.string_literal(18), 4u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), FormatState::Directive(1u64, 0u64, 0u64)) by {
+                    reveal(stdio::format_accepts(string_get_size.string_literal(18), 4u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), FormatState::Directive(1u64, 0u64, 0u64)));
+                    close();
+                }
+                have stdio::conversion(string_get_size.string_literal(18), 4u64, 0u64, VarArg::Arg(CArgType::UInt, pack(remainder)), 3u64, 1u64)
+                    == PrintField::Unsigned(remainder, 3u64, 1u64) by {
+                    reveal(stdio::conversion(string_get_size.string_literal(18), 4u64, 0u64, VarArg::Arg(CArgType::UInt, pack(remainder)), 3u64, 1u64));
+                    close();
+                }
                 have stdio::buffer_fields(string_get_size.string_literal(18), 4u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, true, 3u64, 1u64) == List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil) by { reveal(stdio::buffer_fields(string_get_size.string_literal(18), 4u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, true, 3u64, 1u64)); close(); }
                 have stdio::buffer_fields(string_get_size.string_literal(18), 3u64, 2, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, true, 0u64, 1u64) == List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil) by { reveal(stdio::buffer_fields(string_get_size.string_literal(18), 3u64, 2, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, true, 0u64, 1u64)); close(); }
                 have stdio::buffer_fields(string_get_size.string_literal(18), 2u64, 3, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil) by { reveal(stdio::buffer_fields(string_get_size.string_literal(18), 2u64, 3, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, true, 0u64, 0u64)); close(); }
                 have stdio::buffer_fields(string_get_size.string_literal(18), 1u64, 4, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil) by { reveal(stdio::buffer_fields(string_get_size.string_literal(18), 1u64, 4, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, false, 0u64, 0u64)); close(); }
                 have stdio::buffer_fields(string_get_size.string_literal(18), 0u64, 5, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::Byte(46u8), List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil)) by { reveal(stdio::buffer_fields(string_get_size.string_literal(18), 0u64, 5, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List<VarArg>::Nil), List<uint64>::Nil, 0, false, 0u64, 0u64)); close(); }
                 fraction_plan(remainder);
-                step(snprintf, { n: 5u64, count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Cons(PrintField::Byte(46u8), List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil)) });
+                step(snprintf, { count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Cons(PrintField::Byte(46u8), List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil)) });
                 have 0u64 < stdio::output_size(List<PrintField>::Cons(PrintField::Byte(46u8), List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil))) and to_integer(0u64) + 1 < 12 by { close(); }
                 instantiate(forall (k: uint64) { k < stdio::output_size(List<PrintField>::Cons(PrintField::Byte(46u8), List<PrintField>::Cons(PrintField::Unsigned(remainder, 3u64, 1u64), List<PrintField>::Nil))) and to_integer(k) + 1 < 12 implies defined(((tmp + k) as (uint8*))[0u64]) }, 0u64);
                 have defined((tmp as (uint8*))[0u64]) by { close(); }
@@ -1230,7 +1251,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 if (units & 2147483648u32) != 0u32 {
                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(3u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                     });
@@ -1239,7 +1260,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 } else {
                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(3u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                     });
@@ -1250,7 +1271,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 if (units & 2147483648u32) != 0u32 {
                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(3u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                     });
@@ -1259,7 +1280,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 } else {
                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                     step(snprintf, {
-                        n: 10u64, count: 4,
+                        count: 4,
                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(3u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(19) as (const uint8*), 3u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                     });
@@ -1280,7 +1301,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1289,7 +1310,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1300,7 +1321,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1309,7 +1330,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(13) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1326,7 +1347,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -1335,7 +1356,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -1346,7 +1367,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -1355,7 +1376,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(14) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -1372,7 +1393,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1381,7 +1402,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1392,7 +1413,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1401,7 +1422,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(15) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1418,7 +1439,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1427,7 +1448,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1438,7 +1459,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1447,7 +1468,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(16) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1464,7 +1485,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1473,7 +1494,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1484,7 +1505,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1493,7 +1514,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(17) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1513,7 +1534,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1522,7 +1543,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1533,7 +1554,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1542,7 +1563,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(9) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1559,7 +1580,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -1568,7 +1589,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -1579,7 +1600,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -1588,7 +1609,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(10) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -1605,7 +1626,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1614,7 +1635,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1625,7 +1646,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1634,7 +1655,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(11) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1651,7 +1672,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1660,7 +1681,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1671,7 +1692,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1680,7 +1701,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(12) as (const uint8*), 2u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1701,7 +1722,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1710,7 +1731,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1721,7 +1742,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1730,7 +1751,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(4) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1747,7 +1768,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -1756,7 +1777,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -1767,7 +1788,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -1776,7 +1797,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(5) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -1793,7 +1814,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1802,7 +1823,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1813,7 +1834,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -1822,7 +1843,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(6) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -1839,7 +1860,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1848,7 +1869,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1859,7 +1880,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1868,7 +1889,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(7) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1885,7 +1906,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1894,7 +1915,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1905,7 +1926,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         if (units & 2147483648u32) != 0u32 {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                             });
@@ -1914,7 +1935,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                         } else {
                                             format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                             step(snprintf, {
-                                                n: 10u64, count: 4,
+                                                count: 4,
                                                 lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                                 fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(8) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                             });
@@ -1934,7 +1955,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1943,7 +1964,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1954,7 +1975,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             if (units & 2147483648u32) != 0u32 {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                 });
@@ -1963,7 +1984,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             } else {
                                 format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                 step(snprintf, {
-                                    n: 10u64, count: 4,
+                                    count: 4,
                                     lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                     fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(0) as (const uint8*), 0u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                 });
@@ -1980,7 +2001,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -1989,7 +2010,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -2000,7 +2021,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 if (units & 2147483648u32) != 0u32 {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                     });
@@ -2009,7 +2030,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                 } else {
                                     format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                     step(snprintf, {
-                                        n: 10u64, count: 4,
+                                        count: 4,
                                         lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                         fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(1) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                     });
@@ -2026,7 +2047,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -2035,7 +2056,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -2046,7 +2067,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -2055,7 +2076,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(2) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -2072,7 +2093,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -2081,7 +2102,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(0u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(21) as (const uint8*), 0u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });
@@ -2092,7 +2113,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     if (units & 2147483648u32) != 0u32 {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(0u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(23) as (const uint8*), 0u64)
                                         });
@@ -2101,7 +2122,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                                     } else {
                                         format_plan(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64);
                                         step(snprintf, {
-                                            n: 10u64, count: 4,
+                                            count: 4,
                                             lengths: List<uint64>::Cons(tmp_len(j), List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Cons(1u64, List<uint64>::Nil)))),
                                             fields: size_fields(size as uint32, tmp as (const uint8*), tmp_len(j), string_get_size.string_literal(22) as (const uint8*), 1u64, string_get_size.string_literal(3) as (const uint8*), 1u64, string_get_size.string_literal(24) as (const uint8*), 1u64)
                                         });

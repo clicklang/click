@@ -3872,6 +3872,60 @@ fn indexed_reads_through_pointer_calls_round_trip() {
     assert_every_record_round_trips(&lines);
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.1s in the parallel gate"]
+fn a_rewritten_boolean_conditional_selects_the_same_algebraic_arm_on_replay() {
+    for (value, result) in [("true", "A"), ("false", "B")] {
+        let source = format!(
+            r#"spec enum Choice {{ A, B, }}
+function other(x: int32) -> Bool {{ x == 4 }}
+function decide(x: int32) -> Bool {{ if x <= 0 {{ {value} }} else {{ other(x) }} }}
+function choose(x: int32) -> Choice {{ if decide(x) {{ Choice::A }} else {{ Choice::B }} }}
+theorem closed() {{
+    ensures choose(0) == Choice::{result} by {{
+        reveal(choose(0));
+        rewrite(choose(0), if decide(0) {{ Choice::A }} else {{ Choice::B }});
+        have decide(0) == {value} by {{ reveal(decide(0)); close(); }}
+        reveal(decide(0));
+        rewrite(decide(0), if 0 <= 0 {{ {value} }} else {{ other(0) }});
+        close();
+    }}
+}}"#
+        );
+        let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+            verify_click_theorems(&source).unwrap();
+        });
+        assert!(!lines.is_empty());
+        assert_every_record_round_trips(&lines);
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.0s in the parallel gate"]
+fn a_literal_address_compared_with_plain_char_round_trips() {
+    let programs = [("out.c", r#"const char *run(char *buf) { return "%llu"; }"#)];
+    let source = r#"spec enum Choice { A, B, }
+verifying "out.c";
+function decide(k: Bool) -> Bool { k }
+const char* run(char buf[]) {
+    ensures result == run.string_literal(0);
+} by {
+    have decide(true) == true by close();
+    have (if decide(true) == true {
+        if run.string_literal(0) == buf { Choice::B } else { Choice::A }
+    } else { Choice::A }) == (if run.string_literal(0) == buf { Choice::B } else { Choice::A }) by close();
+    step_until(function.exit);
+    close();
+}"#;
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &programs).unwrap();
+    });
+    assert!(!lines.is_empty());
+    assert_every_record_round_trips(&lines);
+}
+
 fn mdtest_audit_lines(fixture: &str) -> Vec<String> {
     let (source, programs) = super::expansion_tests::mdtest_sources(fixture);
     let programs = crate::source::source_refs(&programs);

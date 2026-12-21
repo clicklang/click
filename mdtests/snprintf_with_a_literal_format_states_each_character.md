@@ -22,7 +22,7 @@ int run(char buf[]) {
     have stdio::buffer_fields(run.string_literal(0), 0u64, 1, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil) by { close(); }
     have stdio::output_size(List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil)) == 1u64 by { close(); }
     have stdio::output_byte(List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil), 0u64) == PrintByte::Rendered(65u8) by { close(); }
-    step(snprintf, { n: 1u64, count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil) });
+    step(snprintf, { count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil) });
     have buf[0] == 65 by {
         instantiate(forall (k: uint64) { k < stdio::output_size(List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil)) and to_integer(k) + 1 < 3 implies ((buf + k) as (uint8*))[0u64] == match stdio::output_byte(List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil), k) { PrintByte::Rendered(b) => b, PrintByte::Copy(p, j) => p[j] } }, 0u64);
         have 0u64 < stdio::output_size(List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Nil)) and to_integer(0u64) + 1 < 3 by { close(); }

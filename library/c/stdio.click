@@ -1247,24 +1247,40 @@ function invalid_format() -> List<PrintField> {
     List::Cons(PrintField::Invalid, List<PrintField>::Nil)
 }
 
-function conversion(c: uint8, arg: VarArg, width: uint64, zero: uint64) -> PrintField {
-    match arg {
-        VarArg::Arg(kind, payload) => match payload {
-            pack<int32>(v) =>
-                if kind == CArgType::Int {
-                    if c == 99u8 and width == 0u64 and zero == 0u64 {
-                        PrintField::Byte(v as uint8)
-                    } else {
-                        if c == 100u8 or c == 105u8 { PrintField::Number(arg, width, zero) }
-                        else { PrintField::Invalid }
+// The byte at k ends one directive. Use the same one-byte transition
+// as a stream, starting with the length modifier already consumed. %%
+// consumes no argument and is handled by buffer_fields. The buffer model
+// additionally supports %c and keeps the unsigned field used by proofs
+// of decimal length and padding.
+function conversion(s: uint8[], k: uint64, longs: uint64, arg: VarArg, width: uint64, zero: uint64)
+    -> PrintField
+{
+    if stdarg::payload_matches(arg) {
+        if s[k] == 99u8 {
+            if longs == 0u64 and width == 0u64 and zero == 0u64 {
+                match arg {
+                    VarArg::Arg(_, payload) => match payload {
+                        pack<int32>(v) => PrintField::Byte(v as uint8),
+                        _ => PrintField::Invalid,
+                    },
+                }
+            } else { PrintField::Invalid }
+        } else {
+            if s[k] == 37u8 {
+                PrintField::Invalid
+            } else {
+                if stdio::format_accepts(s, k, 1, List::Cons(arg, List<VarArg>::Nil),
+                        FormatState::Directive(zero, 0u64, longs)) {
+                    match arg {
+                        VarArg::Arg(_, payload) => match payload {
+                            pack<uint32>(v) => PrintField::Unsigned(v, width, zero),
+                            _ => PrintField::Number(arg, width, zero),
+                        },
                     }
-                } else { PrintField::Invalid },
-            pack<uint32>(v) =>
-                if kind == CArgType::UInt and c == 117u8 { PrintField::Unsigned(v, width, zero) }
-                else { PrintField::Invalid },
-            _ => PrintField::Invalid,
-        },
-    }
+                } else { PrintField::Invalid }
+            }
+        }
+    } else { PrintField::Invalid }
 }
 
 function buffer_fields(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>,
@@ -1321,8 +1337,22 @@ function buffer_fields(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
                                             stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, tail, count - 1, false, 0u64, 0u64)),
                                     }
                                 } else {
-                                    List::Cons(stdio::conversion(s[k], arg, width, zero),
-                                        stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, lengths, count, false, 0u64, 0u64))
+                                    if s[k] == 108u8 {
+                                        if remaining < 2 { stdio::invalid_format() } else {
+                                            if s[k + 1u64] == 108u8 {
+                                                if remaining < 3 { stdio::invalid_format() } else {
+                                                    List::Cons(stdio::conversion(s, k + 2u64, 2u64, arg, width, zero),
+                                                        stdio::buffer_fields(s, k + 3u64, remaining - 3, rest, lengths, count, false, 0u64, 0u64))
+                                                }
+                                            } else {
+                                                List::Cons(stdio::conversion(s, k + 1u64, 1u64, arg, width, zero),
+                                                    stdio::buffer_fields(s, k + 2u64, remaining - 2, rest, lengths, count, false, 0u64, 0u64))
+                                            }
+                                        }
+                                    } else {
+                                        List::Cons(stdio::conversion(s, k, 0u64, arg, width, zero),
+                                            stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, lengths, count, false, 0u64, 0u64))
+                                    }
                                 },
                         }
                     }

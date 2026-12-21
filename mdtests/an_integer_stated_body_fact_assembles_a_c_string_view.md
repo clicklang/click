@@ -76,7 +76,7 @@ int32 copy_name(char buf[], int32 n) {
     have separate(memory(tmp[0u64..n as uint64 + 1u64]), memory((copy_name.string_literal(0) as (uint8 *))[0..3]) * memory(buf[0..8])) by { close(); }
     have tmp[n as uint64] == 0u8 by { close(); }
     fold(string::cstr_at(tmp as (const uint8 *), n as uint64));
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(n as uint64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil) });
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(n as uint64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), n as uint64), List<PrintField>::Nil) });
     unfold(string::cstr_at(tmp as (const uint8 *), n as uint64));
 }
 ```

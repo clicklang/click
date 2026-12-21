@@ -1,6 +1,8 @@
-// C11 7.21.6.5. The field list describes the complete, unclipped
-// output. Invalid formats contribute an out-of-range field. At most
-// INT_MAX fields of length at most INT_MAX + 1 fit in a uint64 sum.
+// C11 7.21.6.5. A literal or a unique view supplies n. For each %s,
+// count and lengths select one view in call order. Check the plan at
+// entry so the output facts can refer to those same fields after writing.
+// Invalid formats contribute an out-of-range field. At most INT_MAX
+// fields of length at most INT_MAX + 1 fit in a uint64 sum.
 int32 snprintf(uint8 buffer[], uint64 size, const uint8 *format, ...args) {
     let n: uint64;
     let count: int32;
