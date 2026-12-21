@@ -467,7 +467,7 @@ at the store's pre-state. Keep arithmetic inside `to_integer` when proving
 it. For example, `to_integer(i + 1u64) < to_integer(n)` bounds the computed
 machine sum. Writing `i + 1u64 < n` bounds a mathematical sum and can
 leave the store's check open. See
-[the cursor example](../../mdtests/a_wide_store_reports_the_machine_index_bound.md).
+[the cursor example](https://github.com/clicklang/click/blob/master/mdtests/a_wide_store_reports_the_machine_index_bound.md).
 
 A refused subobject access retains its bounds requirement on the `goal:`
 line. Concrete bounds use byte-range containment. Opaque bounds print
