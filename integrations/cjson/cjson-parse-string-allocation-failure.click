@@ -160,6 +160,9 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     apply(integer::uint64_subtract_to_integer(stop, input_buffer->offset));
     apply(integer::uint8_pointer_add_associate_uint64(input_buffer->content, input_buffer->offset, stop - input_buffer->offset));
     have input_buffer->offset + (stop - input_buffer->offset) == stop by { close(); }
+    apply(integer::uint64_add_to_integer(input_buffer->offset, stop - input_buffer->offset));
+    have to_integer(input_buffer->offset + (stop - input_buffer->offset)) == to_integer(stop) by { close(); }
+    have program::input_end == input_buffer->content + (input_buffer->offset + (stop - input_buffer->offset)) by { close(); }
     have program::input_end == (input_buffer->content + input_buffer->offset) + (stop - input_buffer->offset) by { close(); }
     have program::input_end != 0 by { close(); }
     have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }

@@ -21,29 +21,22 @@ below on the target revision before changing the kernel.
 ## cJSON loop exit
 
 The second loop of `parse_string` tests `input_pointer < input_end`.
-Run `click verify design/pointer-cases/order.click` from the repository root.
-The [reduced C loop](pointer-cases/order.c) sets `p = end` on its only
-iteration. The [proof](pointer-cases/order.click) carries
-`same_allocation(p, end)` and decreases by `to_integer(end - p)`.
+The [loop exit regression](../mdtests/loop_exit_orders_independent_pointers.md)
+carries `same_allocation(p, end)` and decreases by `to_integer(end - p)`.
+Execution and proof lowering share `pointer_order_condition` in
+[the kernel](../src/kernel/eval/operators.rs). A shared allocation allows
+the C comparison. Only a shared coordinate origin allows an order test
+on displacements alone. Keep the [independent field loads](../mdtests/loaded_pointers_can_be_strictly_ordered.md)
+as a negative check. Two zero displacements can denote different addresses.
 
-Execution reaches the exit, where recording the negated guard fails with
-“cannot compare `uint8*` and `uint8*` with `<`”. Compare
-`apply_same_allocation_pointer_operation` in [C evaluation](../src/kernel/eval/operators.rs)
-with `pointer_comparison_proposition` in [proof lowering](../src/kernel/spec.rs).
-The latter requires identical bases for order. Two parameters can have
-different symbolic bases even when their allocation is known to agree.
-
-Check that execution and the proof use comparable positions relative to
-the same origin, with the same element width, range and definedness
-conditions. Simply deleting the base check risks comparing two unrelated
-zero offsets. Exercise both `p < end` and `p < base + n` with unsigned
-`n`, including one-past and zero iterations. Preserve refusals for
+Keep the [wide offset limit](../mdtests/c_pointer_comparison_offset_limit.md)
+separate from this case. Preserve refusals for
 [null order](../mdtests/c_pointer_nullable_self_order_is_undefined.md) and
 [distance across objects](../mdtests/c_pointer_distance_rejects_distinct_objects.md).
 
 ## cJSON read identity and expansion
 
-The [allocation-failure proof](pointer-cases/cjson-parse-string-allocation-failure.click)
+The [allocation-failure proof](../integrations/cjson/cjson-parse-string-allocation-failure.click)
 isolates the first scan. A closing quote exists, intervening bytes contain
 neither quotes nor escapes, and the allocator always returns null. The
 result is zero, the input offset advances by one and both item fields
@@ -58,7 +51,7 @@ temporary harness runs the probe in place of the integration suite.
 ```bash
 export CJSON_CHECKOUT=/path/to/cJSON
 probe=$(mktemp -d)
-cp integrations/cjson/cjson-*.click design/pointer-cases/cjson-*.click "$probe/"
+cp integrations/cjson/cjson-*.click "$probe/"
 sed '/^# Verify every sidecar/,$d' integrations/cjson/verify.sh > "$probe/run.sh"
 cat >> "$probe/run.sh" <<'PROBE'
 cd "$work_dir/source"
@@ -70,9 +63,8 @@ PROBE
 bash "$probe/run.sh" "$CJSON_CHECKOUT"
 ```
 
-On `3d92c9ac99`, verification passed but expansion could not spell a
-pointer load at a named point plus an offset. Of 459 audited facts, 13
-could not be raised and six lowered differently. One example was
+Claim expansion and checked replay succeed. The audit still finds facts
+that cannot be raised or that lower differently. One example is
 
 ```click
 address(input_end) == address(old(input_buffer->content) + (old(input_buffer->offset) + 1u64))
