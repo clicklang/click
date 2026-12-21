@@ -2000,7 +2000,12 @@ fn execution_statement_source_cost(statement: &ProgramStatement) -> ProgramSourc
                 );
                 cost.add_expression(program_expression_source_steps(value));
             }
-            ProgramStatement::CopyAggregate { target, source, .. }
+            ProgramStatement::AssertSeparate {
+                left: target,
+                right: source,
+                ..
+            }
+            | ProgramStatement::CopyAggregate { target, source, .. }
             | ProgramStatement::InitializeScalarArray { target, source, .. } => {
                 cost.add_expression(program_expression_source_steps(target));
                 cost.add_expression(program_expression_source_steps(source));

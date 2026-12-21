@@ -4072,6 +4072,7 @@ fn c_statement_calls_recording(
             | syntax::CStatement::SequentialStore { .. }
             | syntax::CStatement::AggregateCopy { .. }
             | syntax::CStatement::Update { .. }
+            | syntax::CStatement::AssertSeparate { .. }
             | syntax::CStatement::Assert { .. }
             | syntax::CStatement::BuiltinConstantP { .. }
             | syntax::CStatement::StepValue { .. }
@@ -4394,7 +4395,12 @@ fn c_statement_calls_recording(
                 collect_function_addresses(expression, &mut dependencies);
                 calls.extend(dependencies);
             }
-            syntax::CStatement::Store { pointer, value, .. } => {
+            syntax::CStatement::AssertSeparate {
+                left: pointer,
+                right: value,
+                ..
+            }
+            | syntax::CStatement::Store { pointer, value, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(pointer, &mut dependencies);
                 collect_function_addresses(value, &mut dependencies);

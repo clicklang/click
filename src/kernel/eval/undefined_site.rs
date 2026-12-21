@@ -119,7 +119,12 @@ pub(super) fn statement_expressions<'a>(
             expressions.push((pointer, false));
             expressions.push((value, false));
         }
-        ProgramStatement::CopyAggregate { target, source, .. }
+        ProgramStatement::AssertSeparate {
+            left: target,
+            right: source,
+            ..
+        }
+        | ProgramStatement::CopyAggregate { target, source, .. }
         | ProgramStatement::InitializeScalarArray { target, source, .. } => {
             expressions.push((target, false));
             expressions.push((source, false));
