@@ -2620,6 +2620,38 @@ fn return_type_needs_instantiation(click_type: &ClickType) -> bool {
     }
 }
 
+/// An abstract Rust interface carries `T` as a program type, including
+/// inside the result of a method such as `item(self) -> Option<T>`. A
+/// theorem can instead use the lexical parameter directly inside `Vec<T>`.
+/// Give the scalar pass the same inference key for both spellings at
+/// every argument position. Concrete enum and primitive carriers keep
+/// their declared applications.
+fn scalar_inference_argument(value: SpecValueType) -> Option<ClickType> {
+    fn project(ty: &mut ClickType) {
+        match ty {
+            ClickType::Program(InterfaceType::Parameter(name))
+                if name.algebraic_type().is_parameter() =>
+            {
+                *ty = ClickType::Parameter(name.name().to_owned());
+            }
+            ClickType::Algebraic(app) => app.arguments.iter_mut().for_each(project),
+            _ => {}
+        }
+    }
+    let mut argument = match value {
+        SpecValueType::Algebraic(app) => ClickType::Algebraic(app),
+        SpecValueType::Scalar(Some(ty)) => AlgebraicTypeApplication::of_enum_interface_type(ty)
+            .map_or(ClickType::Program(ty), ClickType::Algebraic),
+        SpecValueType::Integer => ClickType::Integer,
+        SpecValueType::Scalar(None)
+        | SpecValueType::Sequence(_)
+        | SpecValueType::Function(_)
+        | SpecValueType::Proposition => return None,
+    };
+    project(&mut argument);
+    Some(argument)
+}
+
 fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
     Ok(match ty {
         ClickType::Proposition => SpecValueType::Proposition,
@@ -2931,42 +2963,8 @@ fn infer_spec_value_type(
                 let actual_types = arguments
                     .iter()
                     .map(|argument| {
-                        Ok(
-                            match infer_spec_value_type(
-                                argument,
-                                variables,
-                                click_functions,
-                                context,
-                            )? {
-                                SpecValueType::Algebraic(application) => {
-                                    Some(ClickType::Algebraic(application))
-                                }
-                                // A rigid theorem binding denotes the same T as
-                                // a T nested inside an argument such as Vec<T>.
-                                SpecValueType::Scalar(Some(InterfaceType::Parameter(name)))
-                                    if name.algebraic_type().is_parameter() =>
-                                {
-                                    Some(ClickType::Parameter(name.name().to_owned()))
-                                }
-                                // A Rust enum's value is its spec enum's,
-                                // `Option<uint32>`, as a type argument reads it.
-                                SpecValueType::Scalar(interface_type) => {
-                                    interface_type.map(|interface_type| {
-                                        AlgebraicTypeApplication::of_enum_interface_type(
-                                            interface_type,
-                                        )
-                                        .map_or(
-                                            ClickType::Program(interface_type),
-                                            ClickType::Algebraic,
-                                        )
-                                    })
-                                }
-                                SpecValueType::Integer => Some(ClickType::Integer),
-                                SpecValueType::Sequence(_)
-                                | SpecValueType::Function(_)
-                                | SpecValueType::Proposition => None,
-                            },
-                        )
+                        infer_spec_value_type(argument, variables, click_functions, context)
+                            .map(scalar_inference_argument)
                     })
                     .collect::<Result<Vec<_>, ClickError>>()?;
                 Some(
@@ -5239,6 +5237,27 @@ fn deep_add_requires_more_than_128_additions_and_preserves_literal_widths() {
             .all(|term| matches!(term, SyntaxTerm::IntegerLiteral(_)))
     );
     assert_eq!(deep_literal_add_type(&oversized), None);
+}
+
+#[test]
+fn scalar_inference_projects_abstract_types_inside_applications() {
+    let carrier = |name| InterfaceType::Parameter(crate::kernel::TypeParameterName::intern(name));
+    let option = |item| {
+        let mut ty = AlgebraicTypeApplication::concrete("Option");
+        ty.arguments.push(item);
+        ty
+    };
+    let t = scalar_inference_argument(SpecValueType::Scalar(Some(carrier("T")))).unwrap();
+    let u = scalar_inference_argument(SpecValueType::Scalar(Some(carrier("U")))).unwrap();
+    assert_eq!(t, ClickType::Parameter("T".into()));
+    assert_ne!(t, u);
+    let nested = |item| option(ClickType::Algebraic(option(item)));
+    assert_eq!(
+        scalar_inference_argument(SpecValueType::Algebraic(nested(ClickType::Program(
+            carrier("T")
+        )))),
+        Some(ClickType::Algebraic(nested(t))),
+    );
 }
 
 #[cfg(test)]
