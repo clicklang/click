@@ -3838,20 +3838,27 @@ theorem uint64_or_low_bits_bit(k: int32, j: int32, x: uint64, y: uint64, q: Inte
         apply(integer::uint64_divide_to_integer(y, 2u64));
         apply(integer::truncation_identity(to_integer(y), 2));
         have to_integer(y) == to_integer(y / 2u64) * 2 + to_integer(y % 2u64) by { close(); }
-        apply(integer::positive_divisor_remainder_lower(to_integer(y), 2));
-        have 0 <= to_integer(y % 2u64) by { close(); }
-        have to_integer(y / 2u64) <= integer::power_of_two(j) - 1 by { close(); }
+        // Halving y gives a value below the next smaller power of two.
+        have to_integer(y / 2u64) <= integer::power_of_two(j) - 1 by {
+            have 0 < integer::power_of_two(j) by { deduce(1 <= integer::power_of_two(j)); }
+            have to_integer(y) < integer::power_of_two(j) * 2 by {
+                deduce(to_integer(y) <= integer::power_of_two(k) - 1,
+                    integer::power_of_two(k) == 2 * integer::power_of_two(j));
+            }
+            apply(integer::positive_divisor_quotient_strict_upper(to_integer(y), 2, integer::power_of_two(j)));
+            apply(integer::le_sub_one_of_lt(truncating_quotient(to_integer(y), 2), integer::power_of_two(j)));
+            rewrite(to_integer(y / 2u64), truncating_quotient(to_integer(y), 2));
+        }
         have to_integer((x / 2u64) | (y / 2u64)) == to_integer(x / 2u64) + to_integer(y / 2u64) by { close(); }
         apply(integer::uint64_or_bits(x, y));
         have to_integer(x) == to_integer(x / 2u64) * 2 by { close(); }
-        have 2 * to_integer((x / 2u64) | (y / 2u64)) + to_integer(x % 2u64) + to_integer(y % 2u64) - to_integer(x % 2u64) * to_integer(y % 2u64) == 2 * to_integer((x / 2u64) | (y / 2u64)) + to_integer(y % 2u64) by {
-            rewrite(to_integer(x % 2u64), 0);
-            close();
-        }
-        have to_integer(x | y) == 2 * to_integer((x / 2u64) | (y / 2u64)) + to_integer(y % 2u64) by { close(); }
-        have 2 * to_integer((x / 2u64) | (y / 2u64)) == 2 * (to_integer(x / 2u64) + to_integer(y / 2u64)) by {
-            rewrite(to_integer((x / 2u64) | (y / 2u64)), to_integer(x / 2u64) + to_integer(y / 2u64));
-        }
+        // The low bit of x is zero. Use the induction hypothesis for the high bits.
+        rewrite(to_integer(x | y), 2 * to_integer((x / 2u64) | (y / 2u64)) + to_integer(x % 2u64)
+            + to_integer(y % 2u64) - to_integer(x % 2u64) * to_integer(y % 2u64));
+        rewrite(to_integer(x % 2u64), 0);
+        rewrite(to_integer((x / 2u64) | (y / 2u64)), to_integer(x / 2u64) + to_integer(y / 2u64));
+        rewrite(to_integer(x), to_integer(x / 2u64) * 2);
+        rewrite(to_integer(y), to_integer(y / 2u64) * 2 + to_integer(y % 2u64));
         close();
     }
 }
