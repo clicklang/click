@@ -101,11 +101,13 @@ impl Drop for BundleWrittenFormsGuard {
 /// values. This includes the constructors the C frontend uses to package
 /// variadic arguments. Inspect every field and both arms of a conditional.
 /// A nested load or address computation still needs the bare execution.
-fn value_call_argument(argument: &ProgramExpression) -> bool {
+fn value_call_argument(argument: &ProgramExpression, allow_arithmetic: bool) -> bool {
     use ProgramExpression as E;
     let atom = |arg: &E| matches!(arg, E::Variable(_) | E::Value(_));
     match argument {
-        E::Add(l, r) | E::Subtract(l, r) | E::Multiply(l, r) => return atom(l) && atom(r),
+        E::Add(l, r) | E::Subtract(l, r) | E::Multiply(l, r) => {
+            return allow_arithmetic && atom(l) && atom(r);
+        }
         _ if atom(argument) => return true,
         _ => {}
     }
@@ -467,11 +469,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         };
         let is_switch = matches!(step, ProofStep::Step)
             && matches!(statement, Some(ProgramStatement::Switch { .. }));
-        // Prepare the written obligations once for direct calls on values
-        // and simple arithmetic. Address-taking and inline reads still need
-        // the bare execution's state. With live views, require an explicit
-        // memory write: consuming a borrowing head can itself release the
-        // view, so its abstract footprint is not an entry write bound.
+        // A direct call through a contract can prepare its written proofs
+        // once. Address-taking and calls that execute an inline body still
+        // need the bare execution's state. With live views, require an
+        // explicit memory write. Consuming a borrowing head can release
+        // the view, so its abstract footprint is not an entry write bound.
         let written_call = match statement {
             Some(
                 ProgramStatement::Call {
@@ -489,14 +491,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 },
             ) => {
                 !implicit_solve_disabled()
-                    && arguments.iter().all(value_call_argument)
                     && driver_proof.execution_context().is_some_and(|context| {
                         let Some(function) =
                             context.function_environment.get_function(function_name)
                         else {
                             return false;
                         };
-                        !function.has_inline_body()
+                        // Keep inline arithmetic on its original bare path.
+                        // A known argument can make a + 1 safe there without
+                        // adding an overflow proof to the expansion.
+                        let allow_arithmetic = !function.has_inline_body();
+                        !context.function_environment.executes_inline_body(function)
+                            && arguments
+                                .iter()
+                                .all(|arg| value_call_argument(arg, allow_arithmetic))
                             && driver_proof.execution().is_some_and(|execution| {
                                 let borrows = execution.core.reached_state().borrow_ledger();
                                 borrows.is_none_or(|ledger| !ledger.has_active_memory_borrows())

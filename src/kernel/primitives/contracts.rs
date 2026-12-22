@@ -4769,6 +4769,15 @@ impl ExecutionEnvironment {
         self
     }
 
+    /// Whether a direct call runs the helper's C body at the call site.
+    /// A verified contract, including one on an inline helper, takes
+    /// precedence over executing the body.
+    pub fn executes_inline_body(&self, function: &ProgramFunction) -> bool {
+        function.has_inline_body()
+            && self.get_verified_function_rule(function.name()).is_none()
+            && self.get_external_function_rule(function.name()).is_none()
+    }
+
     pub(in crate::kernel) fn get_verified_function_rule(
         &self,
         name: &str,
