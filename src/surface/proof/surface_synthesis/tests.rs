@@ -3379,6 +3379,54 @@ fn an_unplaced_pointer_load_raises_untyped_and_round_trips() {
 }
 
 #[test]
+fn a_current_pointer_read_through_an_old_address_round_trips_its_cast() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let name = |s: &str| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(s.into()));
+    let read = SyntaxTerm::MemoryLoad {
+        pointer: Box::new(SyntaxTerm::Old(Box::new(name("owner")))),
+        value_type: ProgramType::Opaque.ptr(),
+        volatile: false,
+        pointee_constant: false,
+    };
+    let fact = SyntaxProposition::Comparison {
+        left: synthesize_observation_operand(read, ProgramType::UInt64.ptr()).unwrap(),
+        operator: ComparisonOperator::Equal,
+        right: name("data"),
+    };
+    let text = crate::surface::printing::source_click_proposition(&fact);
+    let parsed = parser::parse(&format!(
+        "void probe(uint8* owner, uint64* data) {{ ensures true; }} by {{
+            have {text} by {{ close(); }}
+        }}"
+    ))
+    .unwrap_or_else(|error| panic!("{text}: {error}"));
+    let Some(SourceProof::Script(script)) = parsed.function_blocks()[0].grouped_proof() else {
+        panic!("expected a proof script");
+    };
+    let [ProofTactic::Have(have)] = script.as_slice() else {
+        panic!("expected a pointer comparison");
+    };
+    let reparsed = &have.proposition;
+    let pointer = |id, ty| ProgramValue::typed_pointer(Address::symbolic(Variable(id)), ty);
+    let entry = ExecutionState::new()
+        .with_local("owner", pointer(10, ProgramType::UInt8.ptr()))
+        .with_local("data", pointer(11, ProgramType::UInt64.ptr()));
+    let current = entry
+        .clone()
+        .with_local("owner", pointer(12, ProgramType::UInt8.ptr()));
+    let lower = |written| {
+        relower_written_proposition_with_states(
+            written,
+            &entry,
+            &current,
+            &RecordedStates::default(),
+        )
+        .unwrap()
+    };
+    assert_eq!(lower(reparsed), lower(&fact), "{text}");
+}
+
+#[test]
 fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
     let (state, requirement, variable) =
         example_load_defining_requirement("owned-string:wrong-retained_state", "owner", 0);

@@ -4563,8 +4563,10 @@ fn source_backed_call_requirement_surface(
                         &context.parsed_function.parameters()[slot],
                         *parameter_type,
                     ),
-                    None => caller_embedded_record_argument(argument, context.parsed_function)
-                        .unwrap_or_else(|| source_call_argument_surface(argument)),
+                    None => {
+                        caller_record_argument(argument, context.parsed_function, *parameter_type)
+                            .unwrap_or_else(|| source_call_argument_surface(argument))
+                    }
                 }
             };
             (parameter.clone(), argument)
@@ -4957,9 +4959,10 @@ pub(in crate::surface::proof) fn source_backed_direct_caller_requirement(
 
 /// Resolve a nominal embedded-reference cast through its declared offset/type
 /// index. A zero-offset child retains its own field path and receiver type.
-fn caller_embedded_record_argument(
+fn caller_record_argument(
     argument: &ProgramExpression,
     function: &crate::languages::interface::ImportedFunction,
+    expected: Option<ProgramType>,
 ) -> Option<SyntaxTerm> {
     let mut root = argument;
     let mut projections = Vec::new();
@@ -4985,12 +4988,24 @@ fn caller_embedded_record_argument(
         projections.push((offset, *target, implicit_view));
         root = parent;
     }
-    if projections.is_empty() {
-        return None;
-    }
     let ProgramExpression::Variable(binding) = root else {
         return None;
     };
+    // A local record used as a reference argument names the object itself.
+    // Its address is the receiver, so `memory(*self)` becomes `memory(local)`.
+    if let Some(ty @ InterfaceType::Struct(_)) = function.local_types().get(binding)
+        && expected.and_then(ProgramType::pointee) == Some(ty.to_kernel_type())
+        && projections.iter().all(|&(offset, target, implicit)| {
+            implicit && offset == 0 && *ty == InterfaceType::Struct(target)
+        })
+    {
+        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(
+            Box::new(super::surface_synthesis::source_c_argument(root)),
+        )));
+    }
+    if projections.is_empty() {
+        return None;
+    }
     let parameter = function
         .parameters()
         .iter()
