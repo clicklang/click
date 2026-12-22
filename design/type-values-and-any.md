@@ -1,8 +1,8 @@
 # Type values and `any`
 
 Click implements first-class type values, static type queries and
-[packages](../docs/reference/language/index.md#packages). The C library
-migration below is proposed. C variadic contracts are the first client,
+[packages](../docs/reference/language/index.md#packages).
+[C variadic contracts](../docs/reference/language/c.md#variadic-calls) are the first client,
 but the same operations work in a theorem that imports no program.
 
 The central rule is that quoting a type commutes with instantiating a
@@ -88,17 +88,18 @@ instantiation. Reject an ambiguous name, a bare type constructor like
 | `List<T>` and `List<U>` | Equal exactly when `T` and `U` coincide | The same nominal constructor is injective. |
 | C `long` and `long long` lowered to Click `int64` | Equal as Click payload types | The C call must retain rank separately. |
 
-The [Surface parser](../src/surface/parser.rs) already keeps exact
-integer rank in C declaration heads and erases it in ordinary specification
-types. Preserve exact signature checking. At the boundary to logical
-values, project the resolved type to its specification identity, including
-nested arguments. Use that same projection for quotation, packing and
-generic substitution. Audit [generic inference](../src/surface/generics.rs)
-in particular. It currently compares inferred `ClickType` values directly,
-so feeding a raw declaration head to one path and a normalized type to
-another can give different answers. Test both paths with a typedef for
-`long long` and a generic identity function. Never use this projection to
-decide whether two C prototypes agree.
+The [Surface parser](../src/surface/parser.rs) keeps exact integer
+rank in C declaration heads. [Generic inference](../src/surface/generics.rs)
+normalizes each actual argument before binding it or comparing it with a
+previous binding. The projection erases rank and maps plain `char` to
+the target's byte type, including under pointers and nested applications.
+Quotation, packing and generic substitution use that same logical identity.
+
+In the [typedef test](../mdtests/type_values_from_c.md), the result of
+`identity(x)` for a `long long` typedef and a parameter declared `long`
+can both bind the same `T`. In the [printf test](../mdtests/printf_integer_rank.md)
+each parameter still requires its own format. A C prototype comparison
+also keeps the original ranks.
 
 A type value contains a canonical key. Retain the checked declaration
 environment needed to interpret that key and the provenance needed to
@@ -299,12 +300,15 @@ copies an ownership resource or prolongs a borrow.
 
 ## C variadic contracts
 
-Today [the frontend](../src/languages/c/variadic.rs) reconstructs the
-five variants of [VarArg](../library/c/stdarg.click) and selects one by
-kernel type. [The parser](../src/surface/parser.rs) gives `...args` the
+[The frontend](../src/languages/c/variadic.rs) resolves the library's
+[VarArg](../library/c/stdarg.click) and attaches a promoted C type to
+each package. [The parser](../src/surface/parser.rs) gives `...args` the
 type `List<VarArg>`. The [stdio helpers](../library/c/stdio.click)
-match that closed enum. The [snprintf interface](../library/c/snprintf.interface.click)
-already handles variable formats under its source name.
+check the descriptor and package. For streams, `stdio::format_accepts`
+checks the format against the descriptors and `stdarg::well_typed` checks
+all the tags. For buffers, `stdio::buffer_fields` matches packages as it
+constructs the output plan. The [snprintf interface](../library/c/snprintf.interface.click)
+handles literal and variable formats under its source name.
 
 A bare `List<any>` works for a language whose argument identity survives
 lowering. On the hosted C target consider these calls.
@@ -387,3 +391,28 @@ of `type` just for printf.
    which of `n`, `count`, `lengths` and `fields` can be derived from
    selected inputs. Type information alone supplies neither string lengths
    nor memory views.
+
+## What a buffer call can infer
+
+The buffer and stream contracts share the final decimal conversion
+check. At the last byte of a directive, `stdio::conversion` calls
+`stdio::format_accepts` with one byte left, one argument and the number
+of `l` modifiers already consumed. Only an accepted directive can return
+to the text state on that byte. The buffer parser handles literal percent
+separately because it consumes no argument. The stream permits unused
+arguments. The buffer plan must consume every argument and string length.
+
+| Input | Source at the call |
+| --- | --- |
+| `n` | The [ordinary value-parameter lookup](../src/kernel/functions.rs) selects the length of a literal or a unique held format view. Other map entries can still be explicit. |
+| `count` | A valid plan fixes this to the number of string lengths. The [iterated view](../src/surface/validation/definition_validation.rs) needs an `int32` parameter or literal as its upper bound. A list-length expression cannot supply that bound today. |
+| `lengths` | The caller selects a length for each string and proves the corresponding view. A promoted pointer can name strings of different lengths in different states. |
+| `fields` | The format and argument values at call entry, together with the lengths, determine the plan. The contract checks the selected plan by equality. |
+
+Keeping `fields` as a checked witness gives the caller an exact name for
+the plan in the postcondition about each output byte. Substituting
+`old(buffer_fields(...))` throughout the postconditions makes even a
+literal-byte proof instantiate a different quantified fact. A computed
+entry value with a reusable name would address that issue for contracts
+in general. No formatter-specific name or input inference is needed in
+the C frontend.

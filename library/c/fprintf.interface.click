@@ -12,6 +12,7 @@ int32 fprintf(FILE* file, const uint8* format, ...args) {
     views click::c::string::cstr_at(format, n);
     requires n <= 2147483647u64;
     requires click::c::stdio::format_accepts(format, 0u64, n as int32, args, FormatState::Text);
+    requires click::c::stdarg::well_typed(args);
     owns out: click::c::stdio::stream(file);
     ensures result == click::c::stdio::format_length(format, 0u64, n as int32, args, FormatState::Text, 0) or result < 0;
     ensures out.write_history == List::Cons(

@@ -978,6 +978,33 @@ fn memcmp_stored_byte_order_expands_without_normalize() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.1s in the parallel gate"]
+fn conditional_on_a_literal_character_view_cold_replays() {
+    // The same argument occurs on both sides. Expansion spells out the
+    // change of signedness that is implicit in the original call.
+    let sources = [("out.c", r#"const char *run(void) { return "%llu"; }"#)];
+    let source = r#"spec enum Choice { A, B, }
+verifying "out.c";
+function pick(s: uint8*) -> Choice { Choice::A }
+function decide(k: Bool) -> Bool { k }
+
+const char* run() {
+    ensures result == run.string_literal(0);
+} by {
+    have decide(true) == true by close();
+    have (if decide(true) == true { pick(run.string_literal(0)) } else { Choice::A })
+        == pick(run.string_literal(0)) by close();
+    step_until(function.exit);
+    close();
+}"#;
+    let claim = crate::surface::claim_labels::claim(source, &sources, "step_until(function.exit);");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
 fn nested_bool_function_reveal_expands_and_replays() {
     let (source, _) = mdtest_sources("mdtests/a_bool_pure_function_states_a_claim.md");
     let claim = crate::surface::claim_labels::claim(
@@ -3370,6 +3397,34 @@ fn pointer_word_certificates_keep_address_arithmetic_when_printed() {
     );
     assert_ne!(false_result, expanded);
     assert!(verify_click_theorems(&false_result).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.1s in the parallel gate"]
+fn an_excessive_decimal_width_expands_within_the_parser_limit() {
+    // Each digit adds one multiply and one addition. The last rewrite
+    // puts that expression inside a conditional in a match arm.
+    let sources = [("out.c", r#"const char *run(void) { return "%40960d"; }"#)];
+    let source = r#"import click::c::stdio;
+import click::c::stdarg;
+verifying "out.c";
+
+const char *run() {
+    ensures result == run.string_literal(0);
+} by {
+    have stdarg::payload_matches(VarArg::Arg(CArgType::Int, pack(17))) by close();
+    have stdio::buffer_fields(run.string_literal(0), 0u64, 7,
+        List<VarArg>::Cons(VarArg::Arg(CArgType::Int, pack(17)), List<VarArg>::Nil),
+        List<uint64>::Nil, 0, false, 0u64, 0u64)
+        == List<PrintField>::Cons(PrintField::Invalid, List<PrintField>::Nil) by close();
+    step_until(function.exit);
+    close();
+}"#;
+    let claim = crate::surface::claim_labels::claim(source, &sources, "step_until(function.exit);");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[test]

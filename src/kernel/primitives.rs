@@ -3458,6 +3458,13 @@ pub enum ProgramExpression {
         data: Box<ProgramExpression>,
         count: Box<ProgramExpression>,
     },
+    /// The logical package of a call argument after the source language's
+    /// conversions. The observation is the resolved Option<T> used by a
+    /// typed match. No data or tag is stored in the program's memory.
+    Pack {
+        observation: AlgebraicType,
+        value: Box<ProgramExpression>,
+    },
 }
 
 /// Optional source origin attached to a typed place. Two expressions that
@@ -8160,6 +8167,12 @@ pub enum RuntimeError {
     /// which the facts do not decide. `range` is the range whose endpoint
     /// `count` is, or becomes, that product. Diagnostic only.
     WideRangeRespellingMayWrap(Box<WideRangeNoWrap>),
+    /// A store found a candidate owner but could not prove byte coverage.
+    /// Keep the requested resource for the normal resource-opening path.
+    WriteBound {
+        resource: Box<ResourceFact>,
+        bound: Box<StoredConditionTerm>,
+    },
     /// An operation requires the current initialization's lifecycle owner.
     MissingMutexLive {
         mutex: Address,

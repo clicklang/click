@@ -777,9 +777,30 @@ fn integer_expression_kind(
         SyntaxTerm::ResourceField(access) if access.click_type == Some(ClickType::Integer) => {
             Some(true)
         }
-        SyntaxTerm::Call { name, .. } => click_functions
-            .get(name)
-            .and_then(|function| (function.return_type == ClickType::Integer).then_some(true)),
+        SyntaxTerm::Call { name, arguments } => {
+            let signature = click_functions.get(name)?;
+            match &signature.return_type {
+                ClickType::Integer => Some(true),
+                // A direct T parameter can supply an Integer result. This is
+                // only a context hint. The scoped pass still checks the
+                // arguments and their common substitution.
+                result @ ClickType::Parameter(_) => signature
+                    .parameters
+                    .iter()
+                    .zip(arguments)
+                    .any(|(parameter, argument)| {
+                        parameter.click_type() == result
+                            && integer_expression_kind(
+                                argument,
+                                integer_bindings,
+                                click_functions,
+                                locals,
+                            ) == Some(true)
+                    })
+                    .then_some(true),
+                _ => None,
+            }
+        }
         SyntaxTerm::Binding(name) => {
             (locals.contains(name) || integer_bindings.contains(name)).then_some(true)
         }
@@ -1541,8 +1562,8 @@ impl ScopedSpecTypes<'_> {
                 let inner = self.infer(inner, expected_integer)?;
                 match inner {
                     SpecValueType::Integer => Ok(SpecValueType::Integer),
-                    SpecValueType::Scalar(interface_type) => {
-                        Ok(SpecValueType::Scalar(interface_type))
+                    SpecValueType::Scalar(ty) => {
+                        Ok(SpecValueType::Scalar(arithmetic_result_type(ty, ty)))
                     }
                     other => Err(ClickError::new(format!(
                         "negation expects a scalar or Integer in {context}, got {}",
@@ -1561,13 +1582,7 @@ impl ScopedSpecTypes<'_> {
                 }
                 let left_c = scoped_scalar_type(&left);
                 let right_c = scoped_scalar_type(&right);
-                let result = match expression {
-                    SyntaxTerm::Add(_, _) => pointer_arithmetic_type(left_c, right_c)
-                        .or_else(|| arithmetic_result_type(left_c, right_c)),
-                    SyntaxTerm::Subtract(_, _) => subtract_expression_type(left_c, right_c),
-                    SyntaxTerm::Multiply(_, _) => arithmetic_result_type(left_c, right_c),
-                    _ => unreachable!(),
-                };
+                let result = binary_result_type(expression, left_c, right_c);
                 Ok(SpecValueType::Scalar(result))
             }
             SyntaxTerm::Divide(left, right) => {
@@ -1666,8 +1681,10 @@ impl ScopedSpecTypes<'_> {
                 if matches!(&then_type, SpecValueType::Integer)
                     || matches!(&else_type, SpecValueType::Integer)
                 {
-                    if matches!(&then_type, SpecValueType::Integer)
-                        && matches!(&else_type, SpecValueType::Integer)
+                    if (then_type == SpecValueType::Integer
+                        || is_untyped_integer_literal_expression(then_branch))
+                        && (else_type == SpecValueType::Integer
+                            || is_untyped_integer_literal_expression(else_branch))
                     {
                         Ok(SpecValueType::Integer)
                     } else {
@@ -1806,11 +1823,27 @@ impl ScopedSpecTypes<'_> {
                         context,
                     )?));
                 };
+                // Keep the result's actual type for arithmetic around a
+                // generic call. This pass can lack algebraic evidence, so
+                // only resolve a direct result parameter from known inputs.
+                let mut instance =
+                    matches!(function.return_type, ClickType::Parameter(_)).then(Vec::new);
                 for (index, (parameter, argument)) in
                     function.parameters.iter().zip(arguments).enumerate()
                 {
                     let expected = parameter.click_type();
+                    if matches!(expected, ClickType::Parameter(_))
+                        && generics::is_bare_numeral(argument)
+                    {
+                        if let Some(actuals) = &mut instance {
+                            actuals.push(generics::default_numeral_click_type(argument));
+                        }
+                        continue;
+                    }
                     let actual = self.infer(argument, matches!(expected, ClickType::Integer))?;
+                    if let Some(actuals) = &mut instance {
+                        actuals.push(scalar_inference_argument(actual.clone()));
+                    }
                     if matches!(expected, ClickType::Function { .. }) {
                         if !spec_value_matches_click_type(&actual, expected) {
                             return Err(ClickError::new(format!(
@@ -1877,6 +1910,20 @@ impl ScopedSpecTypes<'_> {
                     )
                 {
                     return infer_spec_value_type(expression, variables, click_functions, context);
+                }
+                if let (Some(actuals), ClickType::Parameter(binder)) =
+                    (instance, &function.return_type)
+                    && let Ok(substitution) = generics::infer_type_substitution(
+                        "function",
+                        name,
+                        &function.type_parameters,
+                        function.parameters.iter().map(|p| p.click_type()),
+                        arguments,
+                        actuals,
+                    )
+                    && let Some(result) = substitution.get(binder)
+                {
+                    return function_result_type(result);
                 }
                 function_result_type(&function.return_type)
             }
@@ -2250,6 +2297,24 @@ fn validate_comparison_expression_types_without_lambda(
     let right_type = infer_spec_value_type(right, variables, click_functions, context)?;
     refuse_bool_literal_comparison(left, &left_type, right, &right_type, context)?;
     refuse_bool_integer_comparison(left, &left_type, operator, right, &right_type, context)?;
+    // A generic result may first become known as Integer after
+    // substitution. The other operand can be a contextual numeral.
+    if left_type == SpecValueType::Integer || right_type == SpecValueType::Integer {
+        if (left_type != SpecValueType::Integer && !is_untyped_integer_literal_expression(left))
+            || (right_type != SpecValueType::Integer
+                && !is_untyped_integer_literal_expression(right))
+        {
+            return Err(ClickError::new(format!(
+                "mathematical Integer expressions cannot be compared with C values in {context}"
+            )));
+        }
+        if operator == ComparisonOperator::In {
+            return Err(ClickError::new(format!(
+                "mathematical Integer expressions do not support `in` comparisons in {context}"
+            )));
+        }
+        return Ok(());
+    }
     match (left_type, right_type) {
         (SpecValueType::Function(_) | SpecValueType::Proposition, _)
         | (_, SpecValueType::Function(_) | SpecValueType::Proposition) => Err(ClickError::new(
@@ -2970,6 +3035,9 @@ fn infer_spec_value_type(
                 let actual_types = arguments
                     .iter()
                     .map(|argument| {
+                        if generics::is_bare_numeral(argument) {
+                            return Ok(generics::default_numeral_click_type(argument));
+                        }
                         infer_spec_value_type(argument, variables, click_functions, context)
                             .map(scalar_inference_argument)
                     })
@@ -2982,7 +3050,8 @@ fn infer_spec_value_type(
                         function
                             .parameters
                             .iter()
-                            .map(|parameter| parameter.click_type().clone()),
+                            .map(|parameter| parameter.click_type()),
+                        arguments,
                         actual_types,
                     )
                     .map_err(ClickError::new)?,
@@ -3006,7 +3075,7 @@ fn infer_spec_value_type(
     }
 }
 
-pub(super) fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
+pub(in crate::surface) fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
     match expression {
         SyntaxTerm::IntegerLiteral(_) => true,
         SyntaxTerm::Negate(inner) => is_untyped_integer_literal_expression(inner),
@@ -3675,7 +3744,8 @@ pub(super) fn infer_contract_expression_type(
             {
                 return Ok(Some(InterfaceType::Int32));
             }
-            infer_contract_expression_type(inner, variables, click_functions, context)
+            let ty = infer_contract_expression_type(inner, variables, click_functions, context)?;
+            Ok(arithmetic_result_type(ty, ty))
         }
         SyntaxTerm::Package { .. }
         | SyntaxTerm::TypeOf(_)
@@ -4183,6 +4253,9 @@ pub(in crate::surface) fn infer_program_expression_type(
                 _ => None,
             }
         }
+        ProgramExpression::Pack { .. } => Some(InterfaceType::Parameter(
+            crate::kernel::TypeParameterName::of(&crate::kernel::AlgebraicType::any()),
+        )),
         ProgramExpression::EnumConstruct { enum_type, .. } => {
             Some(InterfaceType::Parameter(*enum_type))
         }
@@ -4501,6 +4574,21 @@ pub(super) fn type_is_float(interface_type: InterfaceType) -> bool {
         interface_type,
         InterfaceType::Float32 | InterfaceType::Float64
     )
+}
+
+/// Result of ordinary arithmetic outside an explicit result context.
+pub(in crate::surface) fn binary_result_type(
+    expression: &SyntaxTerm,
+    left: Option<InterfaceType>,
+    right: Option<InterfaceType>,
+) -> Option<InterfaceType> {
+    match expression {
+        SyntaxTerm::Add(..) => {
+            pointer_arithmetic_type(left, right).or_else(|| arithmetic_result_type(left, right))
+        }
+        SyntaxTerm::Subtract(..) => subtract_expression_type(left, right),
+        _ => arithmetic_result_type(left, right),
+    }
 }
 
 pub(in crate::surface) fn arithmetic_result_type(

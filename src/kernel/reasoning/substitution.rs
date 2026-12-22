@@ -5782,6 +5782,10 @@ fn walk_program_expression<S: VariableSubstitution + ?Sized>(
         ProgramExpression::FloatNegate(expression) => {
             ProgramExpression::FloatNegate(boxed(expression))
         }
+        ProgramExpression::Pack { observation, value } => ProgramExpression::Pack {
+            observation: observation.clone(),
+            value: boxed(value),
+        },
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,

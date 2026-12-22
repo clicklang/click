@@ -10,11 +10,13 @@ function string_arg(args: List<VarArg>, i: int32) -> uint8* {
     match args {
         List::Nil => 0,
         List::Cons(arg, rest) => match arg {
-            VarArg::CharPtr(p) => p,
-            VarArg::Int(_) => 0,
-            VarArg::UInt(_) => 0,
-            VarArg::Long(_) => 0,
-            VarArg::ULong(_) => 0,
+            VarArg::Arg(kind, payload) =>
+                if kind == CArgType::CharPtr or kind == CArgType::ConstCharPtr {
+                    match payload {
+                        pack<uint8*>(p) => p,
+                        _ => 0,
+                    }
+                } else { 0 },
         },
     }
 }
@@ -30,10 +32,10 @@ void run() {
 } by {
     step();
     step();
-    have string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0) == tmp as (const uint8 *) by { close(); }
-    have string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[0u64] == 0u8 by { close(); }
+    have string_arg(List::Cons(VarArg::Arg(CArgType::CharPtr, pack(tmp as (const uint8 *))), List::Nil), 0) == tmp as (const uint8 *) by { close(); }
+    have string_arg(List::Cons(VarArg::Arg(CArgType::CharPtr, pack(tmp as (const uint8 *))), List::Nil), 0)[0u64] == 0u8 by { close(); }
     have string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) == 0u64 by { close(); }
-    have string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by { close(); }
+    have string_arg(List::Cons(VarArg::Arg(CArgType::CharPtr, pack(tmp as (const uint8 *))), List::Nil), 0)[string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by { close(); }
     have tmp[string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by { close(); }
 }
 ```

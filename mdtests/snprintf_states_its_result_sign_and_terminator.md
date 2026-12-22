@@ -16,7 +16,7 @@ int run(char buf[]) {
     ensures 0 <= result;
     ensures buf[0] == 0;
 } by {
-    step(snprintf, { n: 0u64, count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Nil });
+    step(snprintf, { count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Nil });
     step();
     have result == 0 by { close(); }
     have result as uint64 < 3u64 by { close(); }

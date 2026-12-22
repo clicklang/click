@@ -16,7 +16,7 @@ int run(char buf[], const char* fmt) {
     owns buf[0..3];
     ensures result == 0;
 } by {
-    step(snprintf, { n: 0u64, count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Nil });
+    step(snprintf, { count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Nil });
 }
 ```
 

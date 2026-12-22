@@ -17,11 +17,13 @@ function item(args: List<VarArg>, i: int32) -> uint8* decreases i {
             item(tail, i - 1)
         } else {
             match head {
-                VarArg::CharPtr(p) => p,
-                VarArg::Int(i0) => 0,
-                VarArg::UInt(i0) => 0,
-                VarArg::Long(i0) => 0,
-                VarArg::ULong(i0) => 0,
+                VarArg::Arg(kind, payload) =>
+                    if kind == CArgType::CharPtr or kind == CArgType::ConstCharPtr {
+                        match payload {
+                            pack<uint8*>(p) => p,
+                            _ => 0,
+                        }
+                    } else { 0 },
             }
         },
     }
@@ -40,12 +42,12 @@ int run(const char *s, int k) {
     ensures result == k;
 } by {
     have item(List::Cons(
-            VarArg::CharPtr(s as (const uint8 *)),
-            List::Cons(VarArg::CharPtr(s as (const uint8 *)), List::Nil)
+            VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+            List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List::Nil)
         ), 0) == s as (const uint8 *)
         and item(List::Cons(
-            VarArg::CharPtr(s as (const uint8 *)),
-            List::Cons(VarArg::CharPtr(s as (const uint8 *)), List::Nil)
+            VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+            List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List::Nil)
         ), 1) == s as (const uint8 *) by { close(); }
     step();
 }
@@ -55,12 +57,12 @@ int literal(const char *s) {
     ensures result == 2;
 } by {
     have item(List::Cons(
-            VarArg::CharPtr(s as (const uint8 *)),
-            List::Cons(VarArg::CharPtr(literal.string_literal(0) as (uint8 *)), List::Nil)
+            VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+            List::Cons(VarArg::Arg(CArgType::CharPtr, pack(literal.string_literal(0) as (uint8 *))), List::Nil)
         ), 0) == s as (const uint8 *)
         and item(List::Cons(
-            VarArg::CharPtr(s as (const uint8 *)),
-            List::Cons(VarArg::CharPtr(literal.string_literal(0) as (uint8 *)), List::Nil)
+            VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+            List::Cons(VarArg::Arg(CArgType::CharPtr, pack(literal.string_literal(0) as (uint8 *))), List::Nil)
         ), 1) == literal.string_literal(0) as (uint8 *) by { close(); }
     step();
 }

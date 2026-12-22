@@ -410,6 +410,43 @@ fn library_modules() -> Result<&'static [LibraryModule], ClickError> {
     Ok(LIBRARY_MODULES.get_or_init(|| modules))
 }
 
+/// The variadic interface is needed while parsing the prelude's own
+/// extern declarations and while preparing C units, before a sidecar
+/// selects its modules. Bootstrap just the declarations those types use
+/// through the ordinary library loader. Publish only a successful result
+/// so a budget refusal cannot poison a later verification.
+pub(in crate::surface) fn variadic_types()
+-> Result<&'static crate::languages::c::variadic::Types, String> {
+    use crate::languages::c::variadic::{STDARG_MODULE, Types};
+    static TYPES: std::sync::OnceLock<Types> = std::sync::OnceLock::new();
+    if let Some(types) = TYPES.get() {
+        return Ok(types);
+    }
+    let selected: Vec<_> = CLICK_LIBRARY_MODULES
+        .iter()
+        .copied()
+        .filter(|(path, _)| {
+            matches!(
+                *path,
+                "library/primitives.click"
+                    | "library/nat.click"
+                    | "library/list.click"
+                    | "library/option.click"
+                    | STDARG_MODULE
+            )
+        })
+        .collect();
+    let modules = load_library_modules(&selected).map_err(|e| e.message().to_owned())?;
+    let definitions = modules
+        .into_iter()
+        .flat_map(|module| module.file.algebraic_type_definitions)
+        .collect::<Vec<_>>();
+    let types = Types::resolve(crate::surface::datatype_declarations::compile(
+        &definitions,
+    )?)?;
+    Ok(TYPES.get_or_init(|| types))
+}
+
 /// The `let` value parameters of the Click library's declaration of the C
 /// function `name`: `strlen`'s `let n: uint64;` is `n`. A call map in a
 /// program's sidecar names them.
@@ -3096,6 +3133,11 @@ fn expand_declared_resource_proposition_one(
             resource_definitions
                 .constructors
                 .resolve_comparison(&mut left, &mut right);
+            if operator != ComparisonOperator::In {
+                resource_definitions
+                    .constructors
+                    .observe_generic_comparison(&mut left, &mut right);
+            }
             Ok(SyntaxProposition::Comparison {
                 left,
                 operator,

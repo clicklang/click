@@ -48,6 +48,7 @@ macro_rules! child_visitor {
                 Negate(expression)
                 | FloatNegate(expression)
                 | FloatClassification { expression, .. }
+                | Pack { value: expression, .. }
                 | EnumField {
                     value: expression, ..
                 }

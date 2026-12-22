@@ -6786,7 +6786,10 @@ impl Parser {
                     .insert(crate::languages::c::variadic::STDARG_MODULE);
                 parameters.push(FunctionParameter {
                     click_type: ClickType::Program(InterfaceType::Parameter(
-                        crate::languages::c::variadic::variable_arguments_type(),
+                        crate::surface::validation::variadic_types()
+                            .map_err(ClickError::new)?
+                            .constructors
+                            .list,
                     )),
                     name,
                     constant: false,
@@ -18640,7 +18643,7 @@ impl Parser {
             }
             if self.peek_next() == Some(&Token::Int64MinimumMagnitude) {
                 self.position += 2;
-                return Ok(CExpression::Int64Literal(i64::MIN));
+                return Ok(CExpression::Int64Literal(i64::MIN, LongRank::Long));
             }
             if let Some(value) = self.peek_next().and_then(negatable_int32_magnitude) {
                 self.position += 2;
@@ -18740,8 +18743,8 @@ impl Parser {
             Some(Token::Int64MinimumMagnitude) => Err(self.error(
                 "positive int64 literal `9223372036854775808i64` is outside 0..9223372036854775807; this magnitude is allowed only after unary minus",
             )),
-            Some(Token::Int64Number(value)) => Ok(CExpression::Int64Literal(value)),
-            Some(Token::UInt64Number(value)) => Ok(CExpression::UInt64Literal(value)),
+            Some(Token::Int64Number(value)) => Ok(CExpression::Int64Literal(value, LongRank::Long)),
+            Some(Token::UInt64Number(value)) => Ok(CExpression::UInt64Literal(value, LongRank::Long)),
             Some(Token::CharLiteral(value)) => Ok(
                 match self.character_constant_value(value)? {
                     ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.operand_view().written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),

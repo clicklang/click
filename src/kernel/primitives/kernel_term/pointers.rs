@@ -234,6 +234,14 @@ thread_local! {
     static THEOREM_PARAMETER_POINTERS: std::cell::RefCell<
         HashMap<TheoremParameterPointerKey, Pointer>,
     > = Default::default();
+
+    /// A source literal has two character views. An authored cast, a
+    /// parameter conversion and the same cast read back from an expanded
+    /// proof must all name the same producer. Key by the complete source
+    /// handle, never the bytes, address or logical pointer equality.
+    static LITERAL_CHARACTER_VIEWS: std::cell::RefCell<
+        HashMap<SharedPointer, SharedPointer>,
+    > = Default::default();
 }
 
 impl Pointer {
@@ -292,8 +300,9 @@ impl Pointer {
         pointer
     }
 
-    pub(crate) fn clear_session_theorem_parameters() {
+    pub(crate) fn clear_session_pointers() {
         THEOREM_PARAMETER_POINTERS.with(|pointers| pointers.borrow_mut().clear());
+        LITERAL_CHARACTER_VIEWS.with(|views| views.borrow_mut().clear());
     }
 }
 

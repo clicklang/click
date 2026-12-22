@@ -30,6 +30,7 @@ The `snprintf` interface exercises the `PrintField` and `PrintByte` plans,
 `stdio::print_length`, `stdio::output_size`, `stdio::output_byte`,
 `stdio::string_arg`, and `stdio::string_size` in
 [`snprintf_counts_the_characters_that_do_not_fit.md`](snprintf_counts_the_characters_that_do_not_fit.md),
+[`snprintf_integer_rank.md`](snprintf_integer_rank.md),
 [`a_formatted_length_with_empty_pieces_round_trips.md`](a_formatted_length_with_empty_pieces_round_trips.md),
 and [`snprintf_copies_a_c_string_the_caller_views.md`](snprintf_copies_a_c_string_the_caller_views.md).
 
@@ -184,10 +185,12 @@ They write a conversion with `stdio::field_width`, `stdio::argument_negative`,
 `stdio::argument_length`, used by
 [`printf_states_the_characters_of_a_conversion.md`](printf_states_the_characters_of_a_conversion.md).
 
-The `VarArg` datatype, the variable arguments a variadic C call passes, is
-used by
+A variadic C call passes a list of `VarArg` packages with `CArgType`
+descriptors. Both datatypes are used by
 [`a_variadic_contract_reads_its_variable_arguments.md`](a_variadic_contract_reads_its_variable_arguments.md)
 and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
+[`variadic_malformed_pairs.md`](variadic_malformed_pairs.md) checks
+`stdarg::payload_matches` and `stdarg::well_typed`.
 
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),

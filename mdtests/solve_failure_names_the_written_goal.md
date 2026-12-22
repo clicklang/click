@@ -16,5 +16,5 @@ uint64 bound(uint64 a, uint64 b) { ensures result == a; } by {
 ```
 
 ```expect
-fail: could not establish `to_integer(a) <= to_integer((b - (b % 4u64)))`
+fail: could not establish `to_integer(a) <= to_integer((b - b % 4u64))`
 ```

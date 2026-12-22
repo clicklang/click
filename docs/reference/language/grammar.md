@@ -505,7 +505,8 @@ that leaves out its type arguments takes them from one of two places:
 - Its own arguments, by their declared types: a declaration parameter, the
   binder of a `match` arm or of a proof `match` arm (typed from
   its scrutinee), a quantifier binder, a typed `let`, a resource field,
-  another constructor whose type is known, or a pure-function call's result.
+  another constructor whose type is known, a pure-function call's result,
+  or arithmetic with a typed operand (`mdtests/generic_arithmetic.md`).
 - The type its position expects: a pure function's result type, the
   parameter of the function, predicate or theorem it is passed to (once the
   call's other arguments fix that parameter's type arguments), the field of

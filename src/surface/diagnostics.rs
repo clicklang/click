@@ -1891,6 +1891,12 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::HeapAllocationSizeAboveInt32 => {
             crate::kernel::RuntimeError::HEAP_ALLOCATION_SIZE_ABOVE_INT32_MESSAGE.to_string()
         }
+        crate::kernel::RuntimeError::WriteBound { bound, .. } => {
+            let comparison = crate::surface::proof_diagnostics::render::render_write_bound(
+                bound, parameter_binding,
+            );
+            format!("could not prove the write is within the owned range\n  required uint64 bound `{comparison}`")
+        }
         crate::kernel::RuntimeError::WideRangeRespellingMayWrap(no_wrap) => {
             describe_wide_range_no_wrap(no_wrap, parameter_binding)
         }
@@ -7346,6 +7352,9 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         ProgramExpression::Negate(expression) | ProgramExpression::FloatNegate(expression) => {
             format!("-{}", describe_program_expression(expression))
         }
+        ProgramExpression::Pack { value, .. } => {
+            format!("pack({})", describe_program_expression(value))
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -8403,6 +8412,25 @@ pub(super) fn describe_contract_expression(expression: &SyntaxTerm) -> String {
     describe_contract_expression_grouping_casts(expression, true)
 }
 
+/// Braces delimit a conditional branch and commas delimit match arms.
+/// Grouping a conditional again at each of these boundaries can push an
+/// expanded rewrite past the parser's parenthesis limit.
+fn describe_branch(expression: &SyntaxTerm) -> String {
+    match expression {
+        SyntaxTerm::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => format!(
+            "if {} {{ {} }} else {{ {} }}",
+            printing::source_click_proposition(condition),
+            describe_branch(then_branch),
+            describe_branch(else_branch)
+        ),
+        _ => describe_contract_expression(expression),
+    }
+}
+
 fn describe_contract_expression_grouping_casts(
     expression: &SyntaxTerm,
     group_cast: bool,
@@ -8574,7 +8602,7 @@ fn describe_contract_expression_grouping_casts(
                             bindings.join(", ")
                         )
                     };
-                    format!("{pattern} => {}", describe_contract_expression(&arm.body))
+                    format!("{pattern} => {}", describe_branch(&arm.body))
                 })
                 .collect::<Vec<_>>();
             format!("match {scrutinee} {{ {} }}", arms.join(", "))
@@ -8605,10 +8633,14 @@ fn describe_contract_expression_grouping_casts(
         } => format!(
             "load<{}>({})",
             typed_load_type_argument(*value_type, *volatile, *pointee_constant),
-            describe_contract_expression(pointer)
+            describe_contract_expression_grouping_casts(pointer, false)
         ),
         SyntaxTerm::CUnary { operand, op } => {
-            let operand = describe_contract_expression(operand);
+            // load<T>(...) already delimits the entire pointer cast.
+            let operand = describe_contract_expression_grouping_casts(
+                operand,
+                !matches!(op, CUnaryOp::TypedLoad(_)),
+            );
             match op {
                 CUnaryOp::FunctionAddress { .. } => format!("&{operand}"),
                 CUnaryOp::Cast(CastShape {
@@ -8827,20 +8859,9 @@ fn describe_contract_expression_grouping_casts(
                 .map(|index| format!("[{}]", describe_contract_expression(index)))
                 .collect::<String>()
         ),
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => format!(
-            // This describer also prints expanded proof text, so a
-            // conditional must come back as the syntax that wrote it. The
-            // parentheses are what let the result sit where a term is
-            // expected, as in `result == (if c { a } else { b })`.
-            "(if {} {{ {} }} else {{ {} }})",
-            printing::source_click_proposition(condition),
-            describe_contract_expression(then_branch),
-            describe_contract_expression(else_branch)
-        ),
+        // Outside a branch the term can sit on either side of a
+        // comparison, so group the outermost conditional.
+        SyntaxTerm::If { .. } => format!("({})", describe_branch(expression)),
         SyntaxTerm::RangeFold {
             start,
             end,
@@ -8948,11 +8969,22 @@ fn describe_contract_expression_grouping_casts(
     }
 }
 
-/// A cast binds more tightly than addition and subtraction. Its own operand
-/// still needs grouping when it contains arithmetic, but grouping the cast
-/// itself adds another level at every step of an unfolded recurrence.
+/// Products and casts bind more tightly than addition and subtraction.
+/// Grouping each product again can exceed the parser's depth limit when
+/// expanding a decimal recurrence. Its operands still keep their own
+/// grouping, including casts to the left of a `*` and nested quotients.
 fn describe_additive_operand(expression: &SyntaxTerm) -> String {
-    describe_contract_expression_grouping_casts(expression, false)
+    let (left, op, right) = match expression {
+        SyntaxTerm::Multiply(left, right) => (left, "*", right),
+        SyntaxTerm::Divide(left, right) => (left, "/", right),
+        SyntaxTerm::Remainder(left, right) => (left, "%", right),
+        _ => return describe_contract_expression_grouping_casts(expression, false),
+    };
+    format!(
+        "{} {op} {}",
+        describe_contract_expression(left),
+        describe_contract_expression(right)
+    )
 }
 
 fn describe_additive_contract_expression(expression: &SyntaxTerm) -> String {
@@ -9983,6 +10015,39 @@ mod boolean_value_diagnostic_tests {
     use super::*;
     use crate::kernel::{ExecutionValue, KernelTerm, KernelType, StoredConditionTerm};
     use crate::languages::interface::{ImportedParameter, InterfaceType};
+
+    #[test]
+    fn expanded_decimal_width_preserves_addition_before_the_next_product() {
+        let number = |n: u32| SyntaxTerm::IntegerLiteral(n.to_string());
+        let mut width = number(0);
+        for digit in 1..=9 {
+            width = SyntaxTerm::Add(
+                Box::new(SyntaxTerm::Multiply(Box::new(width), Box::new(number(10)))),
+                Box::new(number(digit)),
+            );
+        }
+        let printed = describe_contract_expression(&width);
+        assert!(printed.contains("(0 * 10 + 1) * 10 + 2"), "{printed}");
+        let source = format!("function width() -> int32 {{ {printed} }}");
+        crate::surface::parser::parse_file_items(&source).unwrap();
+    }
+
+    #[test]
+    fn nested_conditional_branches_reparse_with_one_enclosing_pair() {
+        let number = || SyntaxTerm::IntegerLiteral("0".into());
+        let mut value = number();
+        for _ in 0..10 {
+            value = SyntaxTerm::If {
+                condition: Box::new(SyntaxProposition::Value(crate::surface::bool_literal(true))),
+                then_branch: Box::new(number()),
+                else_branch: Box::new(value),
+            };
+        }
+        let printed = describe_contract_expression(&value);
+        assert_eq!(printed.matches("(if ").count(), 1, "{printed}");
+        let source = format!("function nested() -> int32 {{ {printed} }}");
+        crate::surface::parser::parse_file_items(&source).unwrap();
+    }
 
     #[test]
     fn unresolved_boolean_diagnostics_borrow_only_the_written_read() {

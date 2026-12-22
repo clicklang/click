@@ -1086,6 +1086,9 @@ const NIGHTLY: &[&str] = &[
     "preserve_empty_arm_reports_frontier.md",                // 0.6s
     "preserve_runs_the_rest_of_the_body.md",                 // 1.4s
     "printf_and_fprintf_share_the_streams_write_history.md", // 7.9s
+    "printf_integer_rank.md",                                // 4.6s
+    "printf_long_long_requires_long_long.md",                // 11.2s
+    "printf_long_requires_long.md",                          // 8.4s
     "printf_refuses_a_conversion_it_does_not_model.md",      // 0.9s
     "private_state_mutation_reset.md",                       // 1.3s
     "produced_population_count_in_ensured_predicate.md",     // 0.6s
@@ -1182,10 +1185,14 @@ const NIGHTLY: &[&str] = &[
     "signed_product_lower_guard_requires_the_reversed_order.md", // 2.0s
     "signed_product_needs_guard_for_the_actual_divisor.md",  // 2.0s
     "snprintf_call_map_names_a_local_c_string.md",           // 1.1s
+    "snprintf_character_and_percent.md",                     // 3.7s
     "snprintf_copies_a_c_string_the_caller_views.md",        // 0.7s
     "snprintf_counts_the_characters_that_do_not_fit.md",     // 1.3s
+    "snprintf_integer_rank.md",                              // 3.7s
+    "snprintf_length_modifiers.md",                          // 0.8s
     "snprintf_states_its_result_sign_and_terminator.md",     // 1.7s
     "snprintf_with_a_literal_format_states_each_character.md", // 2.6s
+    "snprintf_wrong_rank.md",                                // 2.5s
     "solve_bounds_an_unsigned_quotient_by_its_operand.md",   // 2.7s
     "solve_closes_a_64_bit_order_chain.md",                  // 0.6s
     "solve_closes_an_equality_from_opposite_bounds_at_every_width.md", // 1.1s
@@ -1268,6 +1275,7 @@ const NIGHTLY: &[&str] = &[
     "user_tactic_requires_obligations.md",                   // 1.2s
     "using_lists_accept_premises_that_hold_without_facts.md", // 0.8s
     "variable_arguments_are_promoted.md",                    // 0.7s
+    "variadic_generic.md",                                   // 1.1s
     "viewable_range_requirement_stated_explicitly.md",       // 2.0s
     "viewable_requirement_supports_a_narrower_span.md",      // 2.1s
     "viewed_memory_call_frame_rejects_an_iterated_owner_borrow.md", // 0.8s

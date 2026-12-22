@@ -5436,30 +5436,54 @@ fn raise_signed_low_word_sum(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let (MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right]) = term.binary()? else {
+    // Rewriting a list of field lengths can expose several constants
+    // before the last low word. Keep the exact association and side of
+    // each addend so reading back the cast recreates that same sum.
+    let mut low_word = term;
+    let mut addends = Vec::new();
+    while let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
+        low_word.binary()
+    {
+        let (constant, rest, constant_on_left) =
+            match (left.word32_constant(), right.word32_constant()) {
+                (Some(constant), None) => (constant, right, true),
+                (None, Some(constant)) => (constant, left, false),
+                _ => return None,
+            };
+        crate::instrumentation::record_deterministic_work(1);
+        let frame = SurfaceSynthesisFrame::enter("low-word sum")?;
+        addends.push((constant, constant_on_left, frame));
+        low_word = rest;
+    }
+    if addends.is_empty() {
         return None;
-    };
-    let (constant, low_word, constant_on_left) =
-        match (left.word32_constant(), right.word32_constant()) {
-            (Some(constant), None) => (constant, right, true),
-            (None, Some(constant)) => (constant, left, false),
-            _ => return None,
-        };
+    }
     let (MachineCastSpelling::UInt32From64, MachineIntegerType::UInt64, _, word) =
         low_word.cast()?
     else {
         return None;
     };
-    let constant = program_operand(ProgramExpression::value(ProgramValue::uint64_literal(
-        u64::from(constant),
-    )));
-    let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
-    let (left, right) = if constant_on_left {
-        (constant, word)
-    } else {
-        (word, constant)
-    };
-    synthesize_int32_operand(SyntaxTerm::Add(Box::new(left), Box::new(right)))
+    // One narrowing of the whole chain would combine its constant
+    // offsets. Narrow the innermost sum and keep the remaining additions
+    // at their actual width.
+    let mut sum = raise_written_word(word, parameter_binding, state, bound_variables)?;
+    for (index, (constant, constant_on_left, _frame)) in addends.into_iter().rev().enumerate() {
+        let constant = program_operand(ProgramExpression::value(if index == 0 {
+            ProgramValue::uint64_literal(u64::from(constant))
+        } else {
+            int32(constant)
+        }));
+        let (left, right) = if constant_on_left {
+            (constant, sum)
+        } else {
+            (sum, constant)
+        };
+        sum = SyntaxTerm::Add(Box::new(left), Box::new(right));
+        if index == 0 {
+            sum = synthesize_int32_operand(sum)?;
+        }
+    }
+    Some(sum)
 }
 
 fn is_signed_variable_arithmetic32(term: MachineOperandView<'_>, expression: &SyntaxTerm) -> bool {
@@ -6533,6 +6557,13 @@ fn address_equality_operand_type(
         } => Some(shape.target_type),
         SyntaxTerm::ProgramExpression(ProgramExpression::Cast { target_type, .. }) => {
             Some(*target_type)
+        }
+        // A storage literal spells its byte view as an explicit cast.
+        // A character parameter on the other side must use that view too.
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value.program_type().is_character_pointer() =>
+        {
+            Some(value.program_type())
         }
         term => spelled_declared_type(term, parameter_binding, state),
     }
@@ -15527,6 +15558,17 @@ fn synthesize_pointer_equality_address(
 ) -> Option<SyntaxTerm> {
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    // Storage alone has the unsigned byte view. A full pointer pair
+    // also retains the view of each operand at the comparison.
+    if program_type.is_character_pointer()
+        && matches!(pointer.base, AddressBase::StringLiteral { .. })
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &expression
+        && let Some(literal) = held.value().pointer()
+    {
+        return Some(program_operand(ProgramExpression::value(
+            ProgramValue::Pointer(literal.clone().with_type(program_type)),
+        )));
+    }
     // A local array decays at its declared element type, just as a
     // parameter name retains its declared pointer type. Restore the byte
     // view of the comparison when spelling the name would lose it.

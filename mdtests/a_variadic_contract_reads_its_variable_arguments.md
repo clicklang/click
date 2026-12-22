@@ -23,11 +23,10 @@ function first_int(args: List<VarArg>) -> int32 {
     match args {
         List::Nil => 0,
         List::Cons(head, tail) => match head {
-            VarArg::Int(value) => value,
-            VarArg::UInt(value) => 0,
-            VarArg::Long(value) => 0,
-            VarArg::CharPtr(p) => 0,
-            VarArg::ULong(value) => 0,
+            VarArg::Arg(kind, payload) => match payload {
+                pack<int32>(value) => if kind == CArgType::Int { value } else { 0 },
+                _ => 0,
+            },
         },
     }
 }
@@ -36,11 +35,10 @@ function first_is_int(args: List<VarArg>) -> Bool {
     match args {
         List::Nil => false,
         List::Cons(head, tail) => match head {
-            VarArg::Int(value) => true,
-            VarArg::UInt(value) => false,
-            VarArg::Long(value) => false,
-            VarArg::CharPtr(p) => false,
-            VarArg::ULong(value) => false,
+            VarArg::Arg(kind, payload) => match payload {
+                pack<int32>(_) => kind == CArgType::Int,
+                _ => false,
+            },
         },
     }
 }
@@ -53,7 +51,7 @@ extern int32 first(int32 count, ...args) {
 int32 run(int32 a, uint32 b) {
     ensures result == a;
 } by {
-    have first_is_int(List::Cons(VarArg::Int(a), List::Cons(VarArg::UInt(b), List::Nil))) by {
+    have first_is_int(List::Cons(VarArg::Arg(CArgType::Int, pack(a)), List::Cons(VarArg::Arg(CArgType::UInt, pack(b)), List::Nil))) by {
         close();
     }
     step() by { close(); }

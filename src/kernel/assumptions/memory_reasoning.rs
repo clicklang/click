@@ -4959,6 +4959,18 @@ impl PureFactContext {
         byte_width: u32,
         range: &MemoryRange,
     ) -> bool {
+        self.pointer_access_in_wide_range_with_bound(pointer, byte_width, range, None)
+    }
+
+    /// Retain the first undecided or refuted bound for a store diagnostic.
+    /// A structural mismatch has no comparison to report.
+    pub(in crate::kernel) fn pointer_access_in_wide_range_with_bound(
+        &self,
+        pointer: &Address,
+        byte_width: u32,
+        range: &MemoryRange,
+        failed_bound: Option<&mut Option<StoredConditionTerm>>,
+    ) -> bool {
         // A range with holes holds only its other fields, by the field rules.
         if range.has_holes() {
             return false;
@@ -5045,16 +5057,32 @@ impl PureFactContext {
                 || holds(CompareRelation::LessEqual, index.operand_view(), whole)
                 || holds(CompareRelation::Equal, index.operand_view(), whole))
         };
-        (start.uint64_constant() == Some(0)
-            || holds(CompareRelation::LessEqual, start, index.operand_view()))
-            && (holds(CompareRelation::LessThan, index.operand_view(), end_view)
-                || below_equal_spelling()
-                || below_unwrapped_successor())
-            && holds(
-                CompareRelation::LessEqual,
-                end_view,
-                MachineOperandView::Shared(&uint64_literal_root(limit)),
-            )
+        let limit_root = uint64_literal_root(limit);
+        // Retain the operands only for a diagnostic. The comparison used
+        // for checking may already have reduced to a Boolean literal.
+        let refuse = |relation, operands| {
+            if let Some(bound) = failed_bound {
+                *bound = Some(StoredConditionTerm::written_machine_comparison(
+                    MachineIntegerType::UInt64,
+                    relation,
+                    operands,
+                ));
+            }
+            false
+        };
+        let index = index.operand_view();
+        if start.uint64_constant() != Some(0) && !holds(CompareRelation::LessEqual, start, index) {
+            return refuse(CompareRelation::LessEqual, [start, index]);
+        }
+        if !holds(CompareRelation::LessThan, index, end_view)
+            && !below_equal_spelling()
+            && !below_unwrapped_successor()
+        {
+            return refuse(CompareRelation::LessThan, [index, end_view]);
+        }
+        let limit = MachineOperandView::Shared(&limit_root);
+        holds(CompareRelation::LessEqual, end_view, limit)
+            || refuse(CompareRelation::LessEqual, [end_view, limit])
     }
 
     /// Check an access in the range's declared index domain.

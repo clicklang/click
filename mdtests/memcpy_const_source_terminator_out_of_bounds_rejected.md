@@ -20,5 +20,5 @@ void copy_prefix(char* dst, const char* src, uint64 n) {
 ```
 
 ```expect
-fail: missing resource fact
+fail: required uint64 bound `to_integer(n) < to_integer(32u64)`
 ```

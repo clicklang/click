@@ -28,5 +28,5 @@ int32 past(size_t n) {
 ```
 
 ```expect
-fail: missing resource fact `owns ((char *)p)[(n * 4)..((n + 1) * 4)]`
+fail: required uint64 bound `to_integer(n) < to_integer(n)`
 ```

@@ -409,38 +409,6 @@ fn conditional_forward_goto_uses_the_preorder_source_target_index() {
 }
 
 #[test]
-fn a_literal_format_snprintf_call_keeps_the_variadic_function() {
-    let source = "int snprintf(char *buf, unsigned long size, const char *fmt, ...); \
-        int f(char *buf, unsigned int n, const char *s) { return snprintf(buf, 8, \"%u%s\", n, s); }";
-    let unit =
-        syntax::parse_translation_unit_for_source(source, "f.c", &source::ExpandedLineMap::empty())
-            .unwrap();
-    assert!(unit.function_declarations.contains_key("snprintf"));
-    let kernel = unit.functions[0].to_kernel_function();
-    let body = format!("{:?}", kernel.body());
-    assert!(body.contains("snprintf"));
-}
-
-#[test]
-fn snprintf_calls_with_variable_and_unmodeled_formats_are_parsed() {
-    let prototype = "int snprintf(char *buf, unsigned long size, const char *fmt, ...);";
-    for call in ["snprintf(buf, 8, fmt, n)", "snprintf(buf, 8, \"%lu\", n)"] {
-        let source = format!(
-            "{prototype} int f(char *buf, const char *fmt, unsigned int n) {{ return {call}; }}"
-        );
-        let unit = syntax::parse_translation_unit_for_source(
-            &source,
-            "f.c",
-            &source::ExpandedLineMap::empty(),
-        )
-        .unwrap();
-        assert!(
-            format!("{:?}", unit.functions[0].to_kernel_function().body()).contains("snprintf")
-        );
-    }
-}
-
-#[test]
 fn a_goto_past_loops_targets_the_preorder_index_of_a_labeled_if() {
     let function = syntax::parse_function(
         "int32 f(int32 n) { int32 x; if (n == 0) goto out; while (n > 1) n--; out: if (n) x = 1; else x = 2; done: return x; }",
@@ -509,46 +477,6 @@ fn goto_slice_rejects_unknown_backward_duplicate_and_unsupported_targets() {
         let error = syntax::parse_function(source).expect_err(source);
         assert!(error.message().contains(expected), "{source}: {error}");
     }
-}
-
-#[test]
-fn imported_variadic_prototype_is_retained_and_refuses_an_unmodeled_variable_argument() {
-    let prototype = "# 1 \"include/linux/report.h\" 1\nvoid report(const char *format, ...);\n# 1 \"lib/tu.c\" 2\n";
-    let (source, map) = source_map::CSourceMap::decode(&format!(
-        "{prototype}void keep(void) {{ report(\"x\", \"y\"); }}\n"
-    ))
-    .expect("line markers should decode");
-    let unit = match syntax::parse_translation_unit_for_import(
-        &source,
-        "tu.c",
-        &map,
-        syntax::PromiseAttributes::Accept,
-    ) {
-        Ok(unit) => unit,
-        Err(error) => panic!("variadic prototype should import: {error}"),
-    };
-    assert!(unit.function_declarations.contains_key("report"));
-    assert_eq!(unit.functions.len(), 1);
-
-    let (source, map) = source_map::CSourceMap::decode(&format!(
-        "{prototype}void run(unsigned char *p) {{\n    report(\"x\", p);\n}}\n"
-    ))
-    .expect("line markers should decode");
-    let error = match syntax::parse_translation_unit_for_import(
-        &source,
-        "tu.c",
-        &map,
-        syntax::PromiseAttributes::Accept,
-    ) {
-        Ok(_) => panic!("unsigned char pointers are distinct from plain char pointers"),
-        Err(error) => error,
-    };
-    let rendered = error.to_string();
-    assert!(rendered.contains("lib/tu.c:2"), "{rendered}");
-    assert!(
-        rendered.contains("argument 2 of `report` has type"),
-        "{rendered}"
-    );
 }
 
 #[test]
@@ -5251,7 +5179,7 @@ fn c_syntax_parses_negative_literals_and_unary_minus() {
             expression,
             interface_type: crate::languages::interface::InterfaceType::Int32,
             ..
-        }, _) if matches!(expression.as_ref(), syntax::CExpression::Int64Literal(-2147483648))
+        }, _) if matches!(expression.as_ref(), syntax::CExpression::Int64Literal(-2147483648, _))
     ));
 
     let negation = syntax::parse_function(
@@ -5344,7 +5272,7 @@ fn c_syntax_parses_c_integer_literal_radices_and_suffixes() {
             expression,
             interface_type: crate::languages::interface::InterfaceType::Int32,
             ..
-        }, _) if matches!(expression.as_ref(), syntax::CExpression::Int64Literal(-0x8000_0000))
+        }, _) if matches!(expression.as_ref(), syntax::CExpression::Int64Literal(-0x8000_0000, _))
     ));
 
     let conditional = syntax::parse_function(
@@ -14653,7 +14581,7 @@ fn c_builtin_offsetof_uses_layout_and_refuses_unsupported_designators() {
         );
         let functions = syntax::parse_functions(&source).unwrap();
         assert!(
-            matches!(functions[0].body(), syntax::CStatement::Return(syntax::CExpression::UInt64Literal(value), _) if *value == expected)
+            matches!(functions[0].body(), syntax::CStatement::Return(syntax::CExpression::UInt64Literal(value, _), _) if *value == expected)
         );
     }
     for operands in [

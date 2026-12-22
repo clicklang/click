@@ -15,11 +15,13 @@ function item(args: List<VarArg>, i: int32) -> uint8* decreases i {
             item(tail, i - 1)
         } else {
             match head {
-                VarArg::CharPtr(p) => p,
-                VarArg::Int(i0) => 0,
-                VarArg::UInt(i0) => 0,
-                VarArg::Long(i0) => 0,
-                VarArg::ULong(i0) => 0,
+                VarArg::Arg(kind, payload) =>
+                    if kind == CArgType::CharPtr or kind == CArgType::ConstCharPtr {
+                        match payload {
+                            pack<uint8*>(p) => p,
+                            _ => 0,
+                        }
+                    } else { 0 },
             }
         },
     }
@@ -39,12 +41,12 @@ int run(const char *s) {
     ensures result == (s[0] as uint8) as int32;
 } by {
     have item(List::Cons(
-            VarArg::CharPtr(s as (const uint8 *)),
-            List::Cons(VarArg::CharPtr(s as (const uint8 *)), List::Nil)
+            VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+            List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List::Nil)
         ), 0) == s as (const uint8 *)
         and item(List::Cons(
-            VarArg::CharPtr(s as (const uint8 *)),
-            List::Cons(VarArg::CharPtr(s as (const uint8 *)), List::Nil)
+            VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))),
+            List::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List::Nil)
         ), 1) == s as (const uint8 *) by { close(); }
     have length(0) == 1u64 by { close(); }
     have length(1) == 1u64 by { close(); }

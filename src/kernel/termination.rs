@@ -117,6 +117,10 @@ fn substitute_program_expression_variables(
         },
         Negate(body) => Negate(unary(body)),
         FloatNegate(body) => FloatNegate(unary(body)),
+        Pack { observation, value } => Pack {
+            observation: observation.clone(),
+            value: unary(value),
+        },
         EnumConstruct {
             enum_type,
             variant,
@@ -2217,6 +2221,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
         Ternary { .. }
         | FloatNegate(_)
         | FloatClassification { .. }
+        | Pack { .. }
         | EnumConstruct { .. }
         | EnumField { .. }
         | EnumIs { .. }
@@ -2785,6 +2790,7 @@ fn ranking_measure_term_unfolded(
                 term: value.convert(machine_type),
             })
         }
+        Pack { .. } => Err("termination measures may not read a package".into()),
         EnumConstruct { .. } | EnumField { .. } | EnumIs { .. } => {
             Err("termination measures may not read Rust enum values".into())
         }

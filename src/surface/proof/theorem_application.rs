@@ -964,7 +964,8 @@ fn instantiate_generic_theorem_application_definition(
         definition
             .parameters()
             .iter()
-            .map(|parameter| parameter.click_type().clone()),
+            .map(|parameter| parameter.click_type()),
+        &application.arguments,
         argument_types,
     )?;
     if let Some((index, formats)) = pure_theorems::kernel_law_index_types(definition.name()) {
@@ -1018,6 +1019,23 @@ fn theorem_application_argument_type(
     context: &TheoremApplicationContext<'_>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Option<ClickType>, String> {
+    // Infer arithmetic from the written expression and the declared
+    // bindings, before evaluating the argument at the selected type.
+    if let Some(ty) = generics::syntactic_expression_type(
+        argument,
+        &|name| {
+            generics::concrete_variable_type(
+                name,
+                context.values,
+                context.algebraic_values,
+                context.integer_values,
+            )
+        },
+        Some(spec_definitions),
+    ) && (ty == ClickType::Integer || matches!(ty, ClickType::Program(ty) if ty.is_c_integer()))
+    {
+        return Ok(Some(ty));
+    }
     if let SyntaxTerm::Lambda {
         parameters, result, ..
     } = argument
@@ -1059,7 +1077,8 @@ fn theorem_application_argument_type(
                 function
                     .parameters()
                     .iter()
-                    .map(|parameter| parameter.click_type().clone()),
+                    .map(|parameter| parameter.click_type()),
+                arguments,
                 actual_types,
             )?;
             generics::instantiate_click_type(function.return_type(), &substitution)?
@@ -1627,7 +1646,7 @@ mod observed_integer_argument_tests {
         let predicates = PredicateEnvironment::new(&[]);
         let functions = ClickFunctionEnvironment::new(&[]);
         let definitions = SpecDefinitions::new(&predicates, &functions);
-        let expected = BTreeMap::from([
+        let expected: BTreeMap<String, ClickType> = BTreeMap::from([
             (
                 "word".into(),
                 ClickType::Program(InterfaceType::UInt64(LongRank::Long)),
@@ -1638,11 +1657,11 @@ mod observed_integer_argument_tests {
             ),
         ]);
         let exports = KernelTermExport::machine_export_count();
-        assert_eq!(
-            generics::concrete_variable_types(&values, &algebraic),
-            expected
-        );
         for (name, ty) in expected {
+            assert_eq!(
+                generics::concrete_variable_type(&name, &values, &algebraic, &integers).as_ref(),
+                Some(&ty)
+            );
             assert_eq!(
                 theorem_application_argument_type(
                     &SyntaxTerm::Binding(name),

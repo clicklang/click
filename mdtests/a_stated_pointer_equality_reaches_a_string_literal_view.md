@@ -32,13 +32,13 @@ int32 direct(char buf[], const char *s) {
     have direct.string_literal(0)[0] == 37 by { close(); }
     have direct.string_literal(0)[1] == 115 by { close(); }
     have stdio::buffer_fields(direct.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
-    have stdio::buffer_fields(direct.string_literal(0), 1u64, 1, List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
-    have stdio::buffer_fields(direct.string_literal(0), 0u64, 2, List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
+    have stdio::buffer_fields(direct.string_literal(0), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
+    have stdio::buffer_fields(direct.string_literal(0), 0u64, 2, List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
     have stdio::output_size(List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil)) == 2u64 by { close(); }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), 0) == s as (const uint8 *) by { close(); }
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == s as (const uint8 *) by { close(); }
     have stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0) == 2u64 by { close(); }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), 0) == direct.string_literal(0) as (const uint8 *) by { close(); }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == direct.string_literal(0) as (const uint8 *) by { close(); }
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
 }
 
 int32 chained(char buf[], const char *s, const char *t) {
@@ -51,13 +51,13 @@ int32 chained(char buf[], const char *s, const char *t) {
     have chained.string_literal(0)[0] == 37 by { close(); }
     have chained.string_literal(0)[1] == 115 by { close(); }
     have stdio::buffer_fields(chained.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
-    have stdio::buffer_fields(chained.string_literal(0), 1u64, 1, List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
-    have stdio::buffer_fields(chained.string_literal(0), 0u64, 2, List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
+    have stdio::buffer_fields(chained.string_literal(0), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, true, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
+    have stdio::buffer_fields(chained.string_literal(0), 0u64, 2, List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), List<uint64>::Cons(2u64, List<uint64>::Nil), 1, false, 0u64, 0u64) == List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
     have stdio::output_size(List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil)) == 2u64 by { close(); }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), 0) == s as (const uint8 *) by { close(); }
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == s as (const uint8 *) by { close(); }
     have stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0) == 2u64 by { close(); }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(s as (const uint8 *)), List<VarArg>::Nil), 0) == chained.string_literal(0) as (const uint8 *) by { close(); }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(s as (const uint8 *))), List<VarArg>::Nil), 0) == chained.string_literal(0) as (const uint8 *) by { close(); }
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(s as (const uint8 *), 2u64), List<PrintField>::Nil) });
 }
 ```
 

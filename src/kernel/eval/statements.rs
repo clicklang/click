@@ -998,13 +998,15 @@ fn write_program_lvalue_paths_for_initialization(
             // A value of an abstract type is written whole: its object.
             let abstract_object = matches!(value.program_type(),
                 ProgramType::Parameter(parameter) if parameter.has_abstract_size());
+            let mut failed_bound = None;
             let authorized_range = (is_external && !abstract_object)
                 .then(|| {
-                    state.resources().designated_memory_write_range(
+                    state.resources().designated_memory_write_range_with_bound(
                         &pointer,
                         lvalue_access_provenance,
                         value.byte_width(),
                         &effective_assumptions,
+                        Some(&mut failed_bound),
                     )
                 })
                 .flatten()
@@ -1050,8 +1052,15 @@ fn write_program_lvalue_paths_for_initialization(
                     &missing,
                     &effective_assumptions,
                 )
-                .unwrap_or_else(|| RuntimeError::MissingResource {
-                    resource: Box::new(ResourceFact::own_memory(missing)),
+                .unwrap_or_else(|| {
+                    let resource = Box::new(ResourceFact::own_memory(missing));
+                    match failed_bound {
+                        Some(bound) => RuntimeError::WriteBound {
+                            resource,
+                            bound: Box::new(bound),
+                        },
+                        None => RuntimeError::MissingResource { resource },
+                    }
                 });
                 return Ok(vec![StatementExecutionPath::new(
                     StatementOutcome::RuntimeError(error),

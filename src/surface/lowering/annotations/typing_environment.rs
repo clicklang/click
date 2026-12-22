@@ -433,6 +433,15 @@ impl<'a> TypingEnvironment<'a> {
         self.binders.insert(name.into(), declared);
     }
 
+    /// Type queries and the elaboration of a binder's body share the same
+    /// lexical index. A value of unknown type still shadows the outer name.
+    pub(super) fn with_local_type(&self, name: &SurfaceBinder, ty: Option<ClickType>) -> Self {
+        match ty {
+            Some(ty) => self.with_declared(name.clone(), ty),
+            None => self.with_bound_value(name.clone()),
+        }
+    }
+
     /// This environment with `name` bound at `declared`, as a binder's body
     /// sees it.
     pub(super) fn with_declared(
@@ -462,7 +471,9 @@ impl<'a> TypingEnvironment<'a> {
             value_binders: self.value_binders.clone(),
             call_result_point: self.call_result_point,
         };
-        inner.value_binders.insert(name.into(), ());
+        let name = name.into();
+        inner.binders.remove(&name);
+        inner.value_binders.insert(name, ());
         inner
     }
 
@@ -499,6 +510,7 @@ impl<'a> TypingEnvironment<'a> {
     ) -> Option<ClickType> {
         match self.binders.get(name) {
             Some(click_type) => Some(click_type.clone()),
+            None if self.value_binders.get(name).is_some() => None,
             None => self.outer.binding_click_type(&name),
         }
     }
@@ -512,6 +524,7 @@ impl<'a> TypingEnvironment<'a> {
         match self.binders.get(name) {
             Some(click_type @ ClickType::Algebraic(_)) => Some(click_type.clone()),
             Some(_) => None,
+            None if self.value_binders.get(name).is_some() => None,
             None => self.outer.algebraic_binding_click_type(&name),
         }
     }
@@ -524,6 +537,7 @@ impl<'a> TypingEnvironment<'a> {
     ) -> bool {
         match self.binders.get(name) {
             Some(click_type) => *click_type == ClickType::Integer,
+            None if self.value_binders.get(name).is_some() => false,
             None => self.outer.is_integer_binding(&name),
         }
     }
@@ -535,6 +549,7 @@ impl<'a> TypingEnvironment<'a> {
     ) -> bool {
         match self.binders.get(name) {
             Some(click_type) => matches!(click_type, ClickType::Algebraic(_)),
+            None if self.value_binders.get(name).is_some() => false,
             None => self.outer.binding_is_algebraic(&name),
         }
     }
@@ -734,6 +749,7 @@ impl<'a> TypingEnvironment<'a> {
         match self.binders.get(name) {
             Some(ClickType::Integer | ClickType::Algebraic(_)) => None,
             Some(click_type) => Some(click_type.clone()),
+            None if self.value_binders.get(name).is_some() => None,
             None => self.outer.program_binding_click_type(&name),
         }
     }

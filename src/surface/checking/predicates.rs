@@ -70,7 +70,8 @@ fn instantiate_lowered_predicate_definition(
         definition
             .parameters()
             .iter()
-            .map(|parameter| parameter.click_type().clone()),
+            .map(|parameter| parameter.click_type()),
+        &[],
         argument_types,
     )?;
     generics::instantiate_predicate(definition, &substitution)

@@ -64,47 +64,47 @@ int32 unit(char buf[]) {
 } by {
     have stdio::buffer_fields(unit.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
     have stdio::buffer_fields(unit.string_literal(0), 1u64, 1,
-        List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil),
+        List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil),
         List<uint64>::Cons(2u64, List<uint64>::Nil), 1, true, 0u64, 0u64) ==
         List<PrintField>::Cons(PrintField::String(unit.string_literal(1) as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
     have stdio::buffer_fields(unit.string_literal(0), 0u64, 2,
-        List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil),
+        List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil),
         List<uint64>::Cons(2u64, List<uint64>::Nil), 1, false, 0u64, 0u64) ==
         List<PrintField>::Cons(PrintField::String(unit.string_literal(1) as (const uint8 *), 2u64), List<PrintField>::Nil) by { close(); }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0) == unit.string_literal(1) as (const uint8 *) by { close(); }
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0) == unit.string_literal(1) as (const uint8 *) by { close(); }
     have stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0) == 2u64 by { close(); }
     have forall (k: uint64) { 0u64 <= k and k < stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0) implies
-        stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k] != 0u8 } by {
-        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0), unit.string_literal(1) as (const uint8 *));
+        stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k] != 0u8 } by {
+        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0), unit.string_literal(1) as (const uint8 *));
             rewrite(stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0), 2u64);
         enumerate();
     }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0)] == 0u8 by {
-        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0), unit.string_literal(1) as (const uint8 *));
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0)] == 0u8 by {
+        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0), unit.string_literal(1) as (const uint8 *));
         rewrite(stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0), 2u64);
         close();
     }
-    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[0u64]) by { close(); }
-    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[1u64]) by {
-        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0) + 1u64, unit.string_literal(1) as (const uint8 *) + 1u64);
+    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[0u64]) by { close(); }
+    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[1u64]) by {
+        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0) + 1u64, unit.string_literal(1) as (const uint8 *) + 1u64);
         close();
     }
-    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[2u64]) by {
-        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0) + 2u64, unit.string_literal(1) as (const uint8 *) + 2u64);
+    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[2u64]) by {
+        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0) + 2u64, unit.string_literal(1) as (const uint8 *) + 2u64);
         close();
     }
     have forall (k: uint64) { 0u64 <= k and k < 3u64 implies
-        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
+        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
     have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(stdio::string_size(List<uint64>::Cons(2u64, List<uint64>::Nil), 0) + 1u64) implies
-        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by {
+        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by {
         intro() { intro() {
             have k < 3u64 by { close(); }
             instantiate(forall (k: uint64) { 0u64 <= k and k < 3u64 implies
-                defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(unit.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) }, k);
+                defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(unit.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) }, k);
             close();
         } }
     }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(unit.string_literal(1) as (const uint8 *), 2u64), List<PrintField>::Nil) });
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(2u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(unit.string_literal(1) as (const uint8 *), 2u64), List<PrintField>::Nil) });
 }
 
 int32 separator(char buf[], int32 no_space) {
@@ -114,80 +114,80 @@ int32 separator(char buf[], int32 no_space) {
     if no_space != 0 {
         have stdio::buffer_fields(separator.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
         have stdio::buffer_fields(separator.string_literal(0), 1u64, 1,
-            List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil),
+            List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil),
             List<uint64>::Cons(0u64, List<uint64>::Nil), 1, true, 0u64, 0u64) ==
             List<PrintField>::Cons(PrintField::String(separator.string_literal(1) as (const uint8 *), 0u64), List<PrintField>::Nil) by { close(); }
         have stdio::buffer_fields(separator.string_literal(0), 0u64, 2,
-            List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil),
+            List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil),
             List<uint64>::Cons(0u64, List<uint64>::Nil), 1, false, 0u64, 0u64) ==
             List<PrintField>::Cons(PrintField::String(separator.string_literal(1) as (const uint8 *), 0u64), List<PrintField>::Nil) by { close(); }
-        have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0) == separator.string_literal(1) as (const uint8 *) by { close(); }
+        have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0) == separator.string_literal(1) as (const uint8 *) by { close(); }
         have stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) == 0u64 by { close(); }
         have forall (k: uint64) { 0u64 <= k and k < stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) implies
-            stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k] != 0u8 } by {
-            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0), separator.string_literal(1) as (const uint8 *));
+            stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k] != 0u8 } by {
+            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0), separator.string_literal(1) as (const uint8 *));
                 rewrite(stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0), 0u64);
             intro() { intro() { have false by { deduce(k < 0u64); } close(); } }
         }
-        have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by {
-            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0), separator.string_literal(1) as (const uint8 *));
+        have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by {
+            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0), separator.string_literal(1) as (const uint8 *));
             rewrite(stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0), 0u64);
             close();
         }
-        have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[0u64]) by { close(); }
+        have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[0u64]) by { close(); }
         have forall (k: uint64) { 0u64 <= k and k < 1u64 implies
-            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
+            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
         have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) + 1u64) implies
-            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by {
+            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by {
             intro() { intro() {
                 have k < 1u64 by { close(); }
                 instantiate(forall (k: uint64) { 0u64 <= k and k < 1u64 implies
-                    defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) }, k);
+                    defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) }, k);
                 close();
             } }
         }
-        step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(0u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(1) as (const uint8 *), 0u64), List<PrintField>::Nil) });
+        step(snprintf, { count: 1, lengths: List<uint64>::Cons(0u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(1) as (const uint8 *), 0u64), List<PrintField>::Nil) });
         step_until(function.exit); close();
     } else {
         have stdio::buffer_fields(separator.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
         have stdio::buffer_fields(separator.string_literal(0), 1u64, 1,
-            List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil),
+            List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil),
             List<uint64>::Cons(1u64, List<uint64>::Nil), 1, true, 0u64, 0u64) ==
             List<PrintField>::Cons(PrintField::String(separator.string_literal(2) as (const uint8 *), 1u64), List<PrintField>::Nil) by { close(); }
         have stdio::buffer_fields(separator.string_literal(0), 0u64, 2,
-            List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil),
+            List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil),
             List<uint64>::Cons(1u64, List<uint64>::Nil), 1, false, 0u64, 0u64) ==
             List<PrintField>::Cons(PrintField::String(separator.string_literal(2) as (const uint8 *), 1u64), List<PrintField>::Nil) by { close(); }
-        have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0) == separator.string_literal(2) as (const uint8 *) by { close(); }
+        have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0) == separator.string_literal(2) as (const uint8 *) by { close(); }
         have stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0) == 1u64 by { close(); }
         have forall (k: uint64) { 0u64 <= k and k < stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0) implies
-            stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0)[k] != 0u8 } by {
-            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0), separator.string_literal(2) as (const uint8 *));
+            stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0)[k] != 0u8 } by {
+            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0), separator.string_literal(2) as (const uint8 *));
                 rewrite(stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0), 1u64);
             enumerate();
         }
-        have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0)] == 0u8 by {
-            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0), separator.string_literal(2) as (const uint8 *));
+        have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0)] == 0u8 by {
+            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0), separator.string_literal(2) as (const uint8 *));
             rewrite(stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0), 1u64);
             close();
         }
-        have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0)[0u64]) by { close(); }
-        have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0)[1u64]) by {
-            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0) + 1u64, separator.string_literal(2) as (const uint8 *) + 1u64);
+        have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0)[0u64]) by { close(); }
+        have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0)[1u64]) by {
+            rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0) + 1u64, separator.string_literal(2) as (const uint8 *) + 1u64);
             close();
         }
         have forall (k: uint64) { 0u64 <= k and k < 2u64 implies
-            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
+            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
         have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0) + 1u64) implies
-            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by {
+            defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by {
             intro() { intro() {
                 have k < 2u64 by { close(); }
                 instantiate(forall (k: uint64) { 0u64 <= k and k < 2u64 implies
-                    defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(separator.string_literal(2) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) }, k);
+                    defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::CharPtr, pack(separator.string_literal(2) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) }, k);
                 close();
             } }
         }
-        step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(2) as (const uint8 *), 1u64), List<PrintField>::Nil) });
+        step(snprintf, { count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(separator.string_literal(2) as (const uint8 *), 1u64), List<PrintField>::Nil) });
         step_until(function.exit); close();
     }
 }
@@ -200,43 +200,43 @@ int32 prefix(char buf[], int32 i) {
     step_until(call(snprintf, 0).entry);
     have stdio::buffer_fields(prefix.string_literal(3), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
     have stdio::buffer_fields(prefix.string_literal(3), 1u64, 1,
-        List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil),
+        List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil),
         List<uint64>::Cons(1u64, List<uint64>::Nil), 1, true, 0u64, 0u64) ==
         List<PrintField>::Cons(PrintField::String(prefix.string_literal(1) as (const uint8 *), 1u64), List<PrintField>::Nil) by { close(); }
     have stdio::buffer_fields(prefix.string_literal(3), 0u64, 2,
-        List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil),
+        List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil),
         List<uint64>::Cons(1u64, List<uint64>::Nil), 1, false, 0u64, 0u64) ==
         List<PrintField>::Cons(PrintField::String(prefix.string_literal(1) as (const uint8 *), 1u64), List<PrintField>::Nil) by { close(); }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0) == prefix.string_literal(1) as (const uint8 *) by { close(); }
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0) == prefix.string_literal(1) as (const uint8 *) by { close(); }
     have stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0) == 1u64 by { close(); }
     have forall (k: uint64) { 0u64 <= k and k < stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0) implies
-        stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k] != 0u8 } by {
-        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0), prefix.string_literal(1) as (const uint8 *));
+        stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k] != 0u8 } by {
+        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0), prefix.string_literal(1) as (const uint8 *));
             rewrite(stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0), 1u64);
         enumerate();
     }
-    have stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0)] == 0u8 by {
-        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0), prefix.string_literal(1) as (const uint8 *));
+    have stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0)] == 0u8 by {
+        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0), prefix.string_literal(1) as (const uint8 *));
         rewrite(stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0), 1u64);
         close();
     }
-    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[0u64]) by { close(); }
-    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[1u64]) by {
-        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0) + 1u64, prefix.string_literal(1) as (const uint8 *) + 1u64);
+    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[0u64]) by { close(); }
+    have defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[1u64]) by {
+        rewrite(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0) + 1u64, prefix.string_literal(1) as (const uint8 *) + 1u64);
         close();
     }
     have forall (k: uint64) { 0u64 <= k and k < 2u64 implies
-        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
+        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by { enumerate(); }
     have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(stdio::string_size(List<uint64>::Cons(1u64, List<uint64>::Nil), 0) + 1u64) implies
-        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) } by {
+        defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) } by {
         intro() { intro() {
             have k < 2u64 by { close(); }
             instantiate(forall (k: uint64) { 0u64 <= k and k < 2u64 implies
-                defined(stdio::string_arg(List<VarArg>::Cons(VarArg::CharPtr(prefix.string_literal(1) as (const uint8 *)), List<VarArg>::Nil), 0)[k]) }, k);
+                defined(stdio::string_arg(List<VarArg>::Cons(VarArg::Arg(CArgType::ConstCharPtr, pack(prefix.string_literal(1) as (const uint8 *))), List<VarArg>::Nil), 0)[k]) }, k);
             close();
         } }
     }
-    step(snprintf, { n: 2u64, count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(prefix.string_literal(1) as (const uint8 *), 1u64), List<PrintField>::Nil) });
+    step(snprintf, { count: 1, lengths: List<uint64>::Cons(1u64, List<uint64>::Nil), fields: List<PrintField>::Cons(PrintField::String(prefix.string_literal(1) as (const uint8 *), 1u64), List<PrintField>::Nil) });
 }
 ```
 
