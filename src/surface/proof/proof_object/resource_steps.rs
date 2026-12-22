@@ -1842,23 +1842,24 @@ impl<'a> Proof<'a> {
             .iter()
             .map(|argument| self.substitute_fixed_state_locals_in_expression(argument))
             .collect::<Result<Vec<_>, _>>()?;
-        let variable_types = generics::concrete_variable_types(&values, &algebraic_values);
         let argument_type = |argument: &SyntaxTerm| {
-            generics::syntactic_expression_type(argument, &variable_types).or_else(|| {
-                let SyntaxTerm::Call { name, .. } = argument else {
-                    return None;
-                };
-                let called = spec_definitions.functions.get(name)?;
-                called
-                    .type_parameters()
-                    .is_empty()
-                    .then(|| called.return_type().clone())
-            })
+            generics::syntactic_expression_type(
+                argument,
+                &|name| {
+                    generics::concrete_variable_type(
+                        name,
+                        &values,
+                        &algebraic_values,
+                        integer_values,
+                    )
+                },
+                Some(spec_definitions),
+            )
         };
-        let definition = generics::instantiate_function_for_surface_call_with_variables(
+        let definition = generics::instantiate_function_for_surface_call(
             definition,
             &checked_arguments,
-            &variable_types,
+            &argument_type,
         )
         .map_err(|message| self.step_error(message))?;
         let Some(definition_body) = definition.body() else {

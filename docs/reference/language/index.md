@@ -1126,7 +1126,7 @@ position that expects an Integer
 ### Integer specification arithmetic
 
 Arithmetic on machine values takes its meaning from the type its result is
-used at. Where there is no expected type, you must write one. Where an
+used at. An untyped let requires a written type for machine arithmetic. Where an
 Integer is expected, `+`, `-`, `*` and negation are exact Integer operations
 and each machine operand is observed with `to_integer`, so `x + 1 > x` reads
 `to_integer(x) + 1 > to_integer(x)` and holds for every `int32` and `uint32`.
@@ -1185,6 +1185,18 @@ divisor.
 | a machine-typed parameter, constructor or resource field; `let s: int32 = ...`, whose unsuffixed literal value is an `int32` in the type's range; an index or memory range; a cast; the argument of `to_integer(...)` or `defined(...)`; an operand of `/ % << >> & \| ^`; a machine fold accumulator or body | that machine type |
 | a `decreases` measure, and each component of a lexicographic one | Integer |
 | an untyped `let s = ...` | none: arithmetic on a machine value in its value is refused; the binding has its value's type, so one whose value is an Integer is an Integer |
+
+For `type_of(e)`, `pack(e)` and an argument `e` that determines a generic
+parameter `T`, use the type of the expression on its own. An explicit
+`(e : Integer)` or `to_integer(e)` supplies `Integer`. Ordinary machine
+arithmetic uses its usual promotions, so for `x: uint32` and `a: uint8`,
+`x + 1` gives `uint32` and `a + a` gives `int32`. An enclosing comparison
+cannot change arithmetic inside a call. A bare unsuffixed numeral for `T`
+takes the integer type determined by another argument in either order,
+and must fit it. With no other evidence, `1` and `1 + 2` still give `int32`.
+A suffixed literal supplies its own type. See
+`mdtests/generic_arithmetic.md`, `mdtests/generic_arithmetic_literal_range.md`
+and `mdtests/generic_arithmetic_conflict.md`.
 
 <!-- verified-example: mdtests/a_typed_let_gives_machine_arithmetic_its_meaning.md -->
 ```click

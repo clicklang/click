@@ -34,19 +34,45 @@ impl Elaborator<'_> {
                             .map(ClickType::Program)
                     })
             })?;
-        Ok(self.observed_type(expression, typing)?.or(checked))
+        Ok(self
+            .infer_unconstrained_call_argument_type(expression, typing)?
+            .or(checked))
     }
 
     /// A static observation has no expected type. Use declared names,
     /// integer promotions and the usual call inference rules. In particular
     /// looking through an index or a typed read never evaluates the operand.
-    fn observed_type(
+    pub(super) fn infer_unconstrained_call_argument_type(
         &self,
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<ClickType>, String> {
-        use crate::surface::validation::arithmetic_result_type;
+        generics::arithmetic_type(operand, &|leaf| self.observed_leaf_type(leaf, typing))
+    }
+
+    fn observed_leaf_type(
+        &self,
+        operand: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<Option<ClickType>, String> {
         match operand {
+            // A binder introduces a new scope, not a result type. In
+            // particular, the body can promote a narrow bound variable.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => {
+                let declared = match click_type {
+                    Some(ty) => Some(ty.clone()),
+                    None => self.infer_unconstrained_call_argument_type(value, typing)?,
+                };
+                return self.infer_unconstrained_call_argument_type(
+                    body,
+                    &typing.with_local_type(name, declared),
+                );
+            }
             // A proof can name an expression call directly, including
             // one used as a variadic argument. Reuse the selector's
             // declared or recorded type. No proof fact or memory read is
@@ -79,82 +105,10 @@ impl Elaborator<'_> {
                     .map(InterfaceType::from)
                     .map(ClickType::Program));
             }
-            SyntaxTerm::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                let a = self.observed_type(then_branch, typing)?;
-                let b = self.observed_type(else_branch, typing)?;
-                return Ok(match (a, b) {
-                    (a, b) if a == b => a,
-                    (Some(ClickType::Integer), _)
-                        if super::integer_constant_spelling(else_branch).is_some() =>
-                    {
-                        Some(ClickType::Integer)
-                    }
-                    (_, Some(ClickType::Integer))
-                        if super::integer_constant_spelling(then_branch).is_some() =>
-                    {
-                        Some(ClickType::Integer)
-                    }
-                    (Some(ClickType::Program(a)), Some(ClickType::Program(b))) => {
-                        arithmetic_result_type(Some(a), Some(b)).map(ClickType::Program)
-                    }
-                    _ => None,
-                });
-            }
-            SyntaxTerm::Negate(inner) | SyntaxTerm::BitwiseNot(inner) => {
-                if let Some(ty) = generics::default_numeral_click_type(operand) {
-                    return Ok(Some(ty));
-                }
-                return Ok(match self.observed_type(inner, typing)? {
-                    Some(ClickType::Integer) => Some(ClickType::Integer),
-                    Some(ClickType::Program(ty)) => {
-                        arithmetic_result_type(Some(ty), Some(ty)).map(ClickType::Program)
-                    }
-                    _ => None,
-                });
-            }
-            SyntaxTerm::Add(left, right)
-            | SyntaxTerm::Subtract(left, right)
-            | SyntaxTerm::Multiply(left, right)
-            | SyntaxTerm::Divide(left, right)
-            | SyntaxTerm::Remainder(left, right)
-            | SyntaxTerm::BitwiseAnd(left, right)
-            | SyntaxTerm::BitwiseOr(left, right)
-            | SyntaxTerm::BitwiseXor(left, right) => {
-                let a = self.observed_type(left, typing)?;
-                let b = self.observed_type(right, typing)?;
-                return Ok(match (a, b) {
-                    (Some(ClickType::Integer), Some(ClickType::Integer)) => {
-                        Some(ClickType::Integer)
-                    }
-                    (Some(ClickType::Integer), _)
-                        if super::integer_constant_spelling(right).is_some() =>
-                    {
-                        Some(ClickType::Integer)
-                    }
-                    (_, Some(ClickType::Integer))
-                        if super::integer_constant_spelling(left).is_some() =>
-                    {
-                        Some(ClickType::Integer)
-                    }
-                    (Some(ClickType::Program(a)), Some(ClickType::Program(b)))
-                        if a.is_pointer() || b.is_pointer() =>
-                    {
-                        self.infer_unconstrained_call_argument_type(operand, typing)?
-                    }
-                    (Some(ClickType::Program(a)), Some(ClickType::Program(b))) => {
-                        arithmetic_result_type(Some(a), Some(b)).map(ClickType::Program)
-                    }
-                    _ => None,
-                });
-            }
             _ => {}
         }
         if let Some(ty) = self
-            .infer_unconstrained_call_argument_type(operand, typing)?
+            .infer_leaf_type(operand, typing)?
             .or_else(|| self.contract_expression_click_type(operand, typing))
         {
             return Ok(Some(ty));
@@ -192,7 +146,7 @@ impl Elaborator<'_> {
         let (algebraic_type, operation, field) = match form {
             PackageForm::Pack => {
                 let ty = self
-                    .observed_type(&operand, typing)?
+                    .infer_unconstrained_call_argument_type(&operand, typing)?
                     .ok_or_else(|| "cannot infer the payload type of `pack`".to_owned())?;
                 let option = observation(&ty)?;
                 let field = match &option.arguments()[0] {
@@ -211,7 +165,7 @@ impl Elaborator<'_> {
                 (AlgebraicType::any(), Op::Pack(option), field)
             }
             PackageForm::Tag | PackageForm::Project(_) => {
-                let actual = self.observed_type(&operand, typing)?;
+                let actual = self.infer_unconstrained_call_argument_type(&operand, typing)?;
                 if actual
                     != Some(ClickType::Algebraic(AlgebraicTypeApplication::concrete(
                         "any",

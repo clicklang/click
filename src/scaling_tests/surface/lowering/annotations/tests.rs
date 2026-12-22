@@ -446,3 +446,93 @@ fn lowering_prepared_calls_and_constructors_reuses_the_selected_declaration() {
     }
     crate::instrumentation::assert_constant_work(&samples);
 }
+
+#[test]
+fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declarations() {
+    use crate::instrumentation::measure_deterministic_work;
+    let state = ExecutionState::new();
+    let retained = RecordedStates::new();
+    let predicates = PredicateEnvironment::new(&[]);
+    let word = ClickType::Program(InterfaceType::UInt32);
+    let mut samples = Vec::new();
+    for width in [16, 64, 256] {
+        let mut source = String::from("function identity<T>(x: T) -> T { x }");
+        for i in 0..width {
+            source.push_str(&format!(" function unused{i}(x: uint32) -> uint32 {{ x }}"));
+        }
+        let file = parser::parse_file_items(&source).unwrap();
+        let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
+        let (lowerer, context) = fixed_state_elaboration(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            &state,
+            ProgramValueBindings::new(),
+            ProgramValueBindings::new(),
+            None,
+            &retained,
+            SpecDefinitions::new(&predicates, &functions),
+            BTreeSet::new(),
+        );
+        let elaborator = lowerer.elaborator();
+        let mut typing = TypingEnvironment::of(&context);
+        typing.declare("x", word.clone());
+        for i in 0..width {
+            typing.declare(format!("unused{i}"), ClickType::Integer);
+        }
+        let infer_sum = |size| {
+            let mut sum = SyntaxTerm::Binding("x".into());
+            for _ in 0..size {
+                sum = SyntaxTerm::Add(
+                    Box::new(sum),
+                    Box::new(SyntaxTerm::IntegerLiteral("1".into())),
+                );
+            }
+            let call = SyntaxTerm::Call {
+                name: "identity".into(),
+                arguments: vec![sum],
+            };
+            let (ty, work) = measure_deterministic_work(|| {
+                elaborator.infer_unconstrained_call_argument_type(&call, &typing)
+            });
+            assert_eq!(ty.unwrap().as_ref(), Some(&word));
+            work
+        };
+        let identity = functions.get("identity").unwrap();
+        let parameters = vec![identity.parameters()[0].clone(); width];
+        let mut arguments = vec![SyntaxTerm::IntegerLiteral("1".into()); width];
+        arguments[0] = SyntaxTerm::Binding("x".into());
+        arguments[width - 1] = SyntaxTerm::Binding("last".into());
+        let unify = |conflict: bool| {
+            let mut actual = vec![Some(ClickType::Program(InterfaceType::Int32)); width];
+            actual[0] = Some(word.clone());
+            if !conflict {
+                actual[width - 1] = Some(word.clone());
+            }
+            let (result, work) = measure_deterministic_work(|| {
+                generics::infer_type_substitution(
+                    "function",
+                    "test",
+                    identity.type_parameters(),
+                    parameters.iter().map(|p| p.click_type()),
+                    &arguments,
+                    actual,
+                )
+            });
+            assert_eq!(result.is_err(), conflict);
+            work
+        };
+        samples.push((infer_sum(4), infer_sum(width), unify(false), unify(true)));
+    }
+    for pair in samples.windows(2) {
+        let [(a, b, c, d), (w, x, y, z)] = pair else {
+            unreachable!()
+        };
+        assert_eq!(a, w);
+        for (&smaller, &larger) in [(b, x), (c, y), (d, z)] {
+            assert!(
+                smaller > 0 && smaller < larger && larger <= 5 * smaller,
+                "{samples:?}"
+            );
+        }
+    }
+}

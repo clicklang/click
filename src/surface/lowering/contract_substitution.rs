@@ -264,11 +264,7 @@ pub(in crate::surface) fn instantiate_click_predicate_definition(
     // recover the instance; parameter substitution can still eliminate every
     // generic binding from bodies such as `left == right`.
     let instantiated;
-    let definition = match generics::instantiate_predicate_for_surface_call(
-        definition,
-        arguments,
-        &BTreeMap::new(),
-    ) {
+    let definition = match generics::instantiate_predicate_for_surface_call(definition, arguments) {
         Ok(value) => {
             instantiated = value;
             &instantiated

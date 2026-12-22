@@ -906,3 +906,103 @@ fn a_theorem_callback_has_a_signature_local_to_its_scope() {
         &crate::kernel::KernelType::Program(ProgramType::UInt64)
     );
 }
+
+#[test]
+fn generic_addition_retains_the_observed_format_and_its_obligations() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelType, MachineIntegerType, PureFactContext,
+        SpecPureFunctionArgument, program_evaluate_retained_spec_expression,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let file = parser::parse_file_items("function identity<T>(x: T) -> T { x }").unwrap();
+    let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
+    let predicates = PredicateEnvironment::new(&[]);
+    let state = ExecutionState::new();
+    let retained = RecordedStates::new();
+    let sum = SyntaxTerm::Add(
+        Box::new(SyntaxTerm::Binding("x".into())),
+        Box::new(SyntaxTerm::Binding("y".into())),
+    );
+    let identity = SyntaxTerm::Call {
+        name: "identity".into(),
+        arguments: vec![sum.clone()],
+    };
+    for (operand, result, checked) in [
+        // A promoted byte add emits the int32 bounds, even though they follow from the input widths.
+        (ProgramType::UInt8, ProgramType::Int32, true),
+        (ProgramType::UInt32, ProgramType::UInt32, false),
+        (ProgramType::Int32, ProgramType::Int32, true),
+    ] {
+        let variable = |id| {
+            RetainedProgramValue::from(ExecutionValue::Shared(KernelTerm::variable(
+                KernelType::Program(operand),
+                Variable(id),
+            )))
+        };
+        let (mut lowerer, context) = fixed_state_elaboration(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            &state,
+            ProgramValueBindings::new(),
+            [
+                ("x".into(), variable(918401)),
+                ("y".into(), variable(918402)),
+            ]
+            .into_iter()
+            .collect(),
+            None,
+            &retained,
+            SpecDefinitions::new(&predicates, &functions),
+            BTreeSet::new(),
+        );
+        for expression in [&sum, &identity] {
+            assert_eq!(
+                lowerer
+                    .elaborator()
+                    .checked_query_type(expression, &TypingEnvironment::of(&context))
+                    .unwrap(),
+                Some(ClickType::Program(InterfaceType::from(result))),
+            );
+        }
+        let argument = lowerer.lower_written_native_term(&sum, &context).unwrap();
+        assert!(matches!(argument, SpecExpression::Add(..)));
+        let SpecExpression::PureFunctionApplication { call, .. } = lowerer
+            .lower_written_native_term(&identity, &context)
+            .unwrap()
+        else {
+            panic!("identity must retain its typed argument");
+        };
+        assert_eq!(call.function().result(), &KernelType::Program(result));
+        // Scalar parameters carry the ordinary call conversion *outside*
+        // the addition. A byte parameter here would change the sum itself.
+        let converted = SpecExpression::Cast(Box::new(argument.clone()), result);
+        assert_eq!(
+            call.arguments(),
+            &[SpecPureFunctionArgument::Value(converted.clone())]
+        );
+        let path = program_evaluate_retained_spec_expression(
+            &state,
+            &converted,
+            None,
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(path.value.ty(), &KernelType::Program(result));
+        assert_eq!(
+            !path.obligations.is_empty(),
+            checked,
+            "{operand:?}: {:?}",
+            path.obligations
+        );
+        if operand == ProgramType::UInt8 {
+            // A *declared* byte result instead selects the native byte operator.
+            let byte = ClickType::Program(InterfaceType::UInt8);
+            let native = typed_let_program_value(argument.clone(), Some(&byte));
+            assert_eq!(
+                native,
+                SpecExpression::NarrowArithmetic(Box::new(argument), MachineIntegerType::UInt8)
+            );
+        }
+    }
+}
