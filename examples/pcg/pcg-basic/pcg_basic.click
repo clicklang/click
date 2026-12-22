@@ -1,22 +1,22 @@
 // pcg_basic.c and pcg_basic.h are unchanged from pcg-c-basic at revision
 // bc39cd76ac3d541e618606bcc6e1e5ba5e5e6aa3 (see SOURCE.md).
 
-import click::integer;
-
 verifying "pcg_basic.c";
 
 uint32 pcg32_random_r(struct pcg_state_setseq_64* rng) {
     owns *rng;
-    ensures rng->state == old(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(rng->state, 6364136223846793005u64), rng->inc));
+    ensures rng->state == old((rng->state * 6364136223846793005u64 + rng->inc : uint64));
     ensures rng->inc == old(rng->inc);
     ensures result == old((((((rng->state >> 18u64) ^ rng->state) >> 27u64) as uint32) >> ((rng->state >> 59u64) as uint32))
         | (((((rng->state >> 18u64) ^ rng->state) >> 27u64) as uint32) << ((0u32 - (rng->state >> 59u64) as uint32) & 31u32)));
 }
 
+// The first step from zero leaves the state equal to inc. Seeding adds
+// initstate to that value before the second step.
 void pcg32_srandom_r(struct pcg_state_setseq_64* rng, uint64 initstate, uint64 initseq) {
     owns *rng;
     ensures rng->inc == ((initseq << 1u64) | 1u64);
-    ensures rng->state == integer::uint64_wrapping_add(integer::uint64_wrapping_mul(integer::uint64_wrapping_add(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(0u64, 6364136223846793005u64), ((initseq << 1u64) | 1u64)), initstate), 6364136223846793005u64), ((initseq << 1u64) | 1u64));
+    ensures rng->state == ((rng->inc + initstate) * 6364136223846793005u64 + rng->inc : uint64);
 }
 
 // The public wrappers pass the file's private `pcg32_global` to the helpers
@@ -24,12 +24,12 @@ void pcg32_srandom_r(struct pcg_state_setseq_64* rng, uint64 initstate, uint64 i
 void pcg32_srandom(uint64 seed, uint64 seq) {
     owns pcg32_global;
     ensures pcg32_global.inc == ((seq << 1u64) | 1u64);
-    ensures pcg32_global.state == integer::uint64_wrapping_add(integer::uint64_wrapping_mul(integer::uint64_wrapping_add(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(0u64, 6364136223846793005u64), ((seq << 1u64) | 1u64)), seed), 6364136223846793005u64), ((seq << 1u64) | 1u64));
+    ensures pcg32_global.state == ((pcg32_global.inc + seed) * 6364136223846793005u64 + pcg32_global.inc : uint64);
 }
 
 uint32 pcg32_random() {
     owns pcg32_global;
-    ensures pcg32_global.state == old(integer::uint64_wrapping_add(integer::uint64_wrapping_mul(pcg32_global.state, 6364136223846793005u64), pcg32_global.inc));
+    ensures pcg32_global.state == old((pcg32_global.state * 6364136223846793005u64 + pcg32_global.inc : uint64));
     ensures pcg32_global.inc == old(pcg32_global.inc);
     ensures result == old((((((pcg32_global.state >> 18u64) ^ pcg32_global.state) >> 27u64) as uint32) >> ((pcg32_global.state >> 59u64) as uint32))
         | (((((pcg32_global.state >> 18u64) ^ pcg32_global.state) >> 27u64) as uint32) << ((0u32 - (pcg32_global.state >> 59u64) as uint32) & 31u32)));

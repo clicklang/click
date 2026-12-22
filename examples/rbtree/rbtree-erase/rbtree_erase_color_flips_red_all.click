@@ -1666,18 +1666,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     }
                                                     have id->rb_right == node by { rewrite(id->rb_right, at(red_flip, id->rb_right)); close(); }
                                                     // State the C word addition first, then its exact value.
-                                                    have id->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, id->__rb_parent_color), 1u64) by {
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, id->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, id->__rb_parent_color), 1u64), ((at(red_flip, id->__rb_parent_color) as uint64) + 1u64) as uint64); close();
-                                                    }
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64) by {
+                                                    have id->__rb_parent_color == (at(red_flip, id->__rb_parent_color) + 1u64 : uint64) by close();
+                                                    have parent->__rb_parent_color == (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64) by {
                                                         rewrite(parent->__rb_parent_color, id->__rb_parent_color);
                                                         rewrite(at(red_flip, parent->__rb_parent_color), at(red_flip, id->__rb_parent_color)); close();
                                                     }
                                                     have parent->__rb_parent_color == address(above) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64), ((at(red_flip, parent->__rb_parent_color) as uint64) + 1u64) as uint64);
+                                                        rewrite(parent->__rb_parent_color, (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64));
                                                         rewrite(at(red_flip, parent->__rb_parent_color), address(above));
                                                         deduce(aligned(above, 8));
                                                     }
@@ -2782,14 +2777,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     }
                                                     have parent->rb_right == node by { rewrite(parent->rb_right, at(red_flip, parent->rb_right)); close(); }
                                                     // State the C word addition first, then its exact value.
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64) by {
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64), ((at(red_flip, parent->__rb_parent_color) as uint64) + 1u64) as uint64); close();
-                                                    }
+                                                    have parent->__rb_parent_color == (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64) by close();
                                                     have parent->__rb_parent_color == address(sid) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64), ((at(red_flip, parent->__rb_parent_color) as uint64) + 1u64) as uint64);
+                                                        rewrite(parent->__rb_parent_color, (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64));
                                                         rewrite(at(red_flip, parent->__rb_parent_color), address(sid));
                                                         deduce(aligned(sid, 8));
                                                     }
@@ -3583,18 +3573,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     }
                                                     have id->rb_left == node by { rewrite(id->rb_left, at(red_flip, id->rb_left)); close(); }
                                                     // State the C word addition first, then its exact value.
-                                                    have id->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, id->__rb_parent_color), 1u64) by {
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, id->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, id->__rb_parent_color), 1u64), ((at(red_flip, id->__rb_parent_color) as uint64) + 1u64) as uint64); close();
-                                                    }
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64) by {
+                                                    have id->__rb_parent_color == (at(red_flip, id->__rb_parent_color) + 1u64 : uint64) by close();
+                                                    have parent->__rb_parent_color == (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64) by {
                                                         rewrite(parent->__rb_parent_color, id->__rb_parent_color);
                                                         rewrite(at(red_flip, parent->__rb_parent_color), at(red_flip, id->__rb_parent_color)); close();
                                                     }
                                                     have parent->__rb_parent_color == address(above) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64), ((at(red_flip, parent->__rb_parent_color) as uint64) + 1u64) as uint64);
+                                                        rewrite(parent->__rb_parent_color, (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64));
                                                         rewrite(at(red_flip, parent->__rb_parent_color), address(above));
                                                         deduce(aligned(above, 8));
                                                     }
@@ -4680,14 +4665,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     }
                                                     have parent->rb_left == node by { rewrite(parent->rb_left, at(red_flip, parent->rb_left)); close(); }
                                                     // State the C word addition first, then its exact value.
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64) by {
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64), ((at(red_flip, parent->__rb_parent_color) as uint64) + 1u64) as uint64); close();
-                                                    }
+                                                    have parent->__rb_parent_color == (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64) by close();
                                                     have parent->__rb_parent_color == address(sid) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        reveal(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64), ((at(red_flip, parent->__rb_parent_color) as uint64) + 1u64) as uint64);
+                                                        rewrite(parent->__rb_parent_color, (at(red_flip, parent->__rb_parent_color) + 1u64 : uint64));
                                                         rewrite(at(red_flip, parent->__rb_parent_color), address(sid));
                                                         deduce(aligned(sid, 8));
                                                     }
