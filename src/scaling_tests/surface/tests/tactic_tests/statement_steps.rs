@@ -1259,6 +1259,58 @@ int32 caller(int32 a, int32 spare) {{
     }
 }
 
+/// A cell can change memory but carries no heap allocation authority.
+/// Its guarantees are checked once against the final call state.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.6s in the parallel gate"]
+fn cell_call_lowers_guarantees_once() {
+    use crate::instrumentation::VerificationEvent::OperationFinished;
+
+    let sources = [(
+        "run.c",
+        "int32 identity(int32 *p); int32 caller(int32 *a, int32 unused) { return identity(a); }",
+    )];
+    for (count, extra) in [(1, 0), (4, 0), (16, 0), (64, 0), (1, 4), (1, 16), (1, 64)] {
+        let ambient = (1..=count)
+            .map(|i| format!("    requires unused != -{i};\n"))
+            .collect::<String>();
+        let ensures = (1..=extra)
+            .map(|i| format!("    ensures result == {i} implies *p == {i};\n"))
+            .collect::<String>();
+        let proof = format!(
+            r#"verifying "run.c";
+extern int32 identity(int32* p) {{
+    owns *p;
+    ensures result == *p;
+    ensures *p == old(*p);
+{ensures}}}
+int32 caller(int32* a, int32 unused) {{
+    owns *a;
+{ambient}    ensures result == *a;
+}} by {{ step(); step(); close(); }}"#
+        );
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&proof, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        let operations = |label: &str| {
+            events
+                .iter()
+                .filter(|event| matches!(event, OperationFinished { name, .. } if name == label))
+                .count()
+        };
+        assert_eq!(
+            [
+                operations("verified call ensure lowering"),
+                operations("verified call provisional ensure lowering"),
+                operations("verified call heap allocation delta"),
+            ],
+            [1, 0, 0],
+            "{count} unrelated premises, {extra} extra guarantees"
+        );
+    }
+}
+
 /// The frontend packs variadic arguments into a list of constructors. The
 /// call needs a prerequisite proof, even though all its operands are values.
 #[test]

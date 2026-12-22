@@ -5197,17 +5197,15 @@ fn execute_verified_function_applications_with_suspension(
         // Postconditions are lowered against the caller's own states, so
         // their reads are the caller's reads.
         let canonical_entry_contract_state = entry_contract_state.clone();
-        // With no transferred input or output resources, there is no allocation
-        // to continue, retire, or publish. Lower the ensures only against the
-        // final state, where they will be filed as call facts.
+        // Only an owned allocation token can continue, retire, or publish
+        // an allocation. A folded composite can expose one when opened.
+        // Otherwise lower the ensures just once, against the final state.
+        let token_free = |resources: &ResourceContext| {
+            !resources.has_owned_allocation_tokens() && !resources.has_folded_composites()
+        };
         let allocation_delta =
-            if transfer.callee_resources.is_empty() && output_resources.is_empty() {
-                Ok(VerifiedAllocationDelta {
-                    memory: post_state.memory().clone(),
-                    effects: ExecutionFacts::new(),
-                    retired_allocations: Vec::new(),
-                    continued_tokens: Vec::new(),
-                })
+            if token_free(&transfer.callee_resources) && token_free(&output_resources) {
+                Ok(VerifiedAllocationDelta::unchanged(&post_state))
             } else {
                 let provisional_post_contract_state = with_bound_contract_interface_argument_views(
                     &post_state,
@@ -11120,7 +11118,6 @@ fn apply_verified_heap_allocation_delta(
     mutex_state: &ExecutionState,
     output_state: &ExecutionState,
 ) -> Result<VerifiedAllocationDelta, VerifiedAllocationDeltaError> {
-    let mut memory = output_state.memory().clone();
     // The output resources are expanded at the call's output point, so
     // whether they expose an allocation is asked there too.
     let output_point = output_state.program_point();
@@ -11159,6 +11156,13 @@ fn apply_verified_heap_allocation_delta(
                 "could not inspect output allocation effects at call".to_string(),
             ))
         })?;
+    // Expansion can fail even when neither side contains an allocation.
+    // Only after both inspections succeed can we skip deriving the facts
+    // used to compare allocation identities.
+    if !input.has_owned_allocation_tokens() && !output.has_owned_allocation_tokens() {
+        return Ok(VerifiedAllocationDelta::unchanged(output_state));
+    }
+    let mut memory = output_state.memory().clone();
     let allocation_assumptions = input
         .observable_facts_assuming_valid(assumptions)
         .into_iter()
@@ -11428,6 +11432,17 @@ struct VerifiedAllocationDelta {
     effects: ExecutionFacts,
     retired_allocations: Vec<MemoryRange>,
     continued_tokens: Vec<(ResourceFact, ResourceFact)>,
+}
+
+impl VerifiedAllocationDelta {
+    fn unchanged(state: &ExecutionState) -> Self {
+        Self {
+            memory: state.memory().clone(),
+            effects: ExecutionFacts::new(),
+            retired_allocations: Vec::new(),
+            continued_tokens: Vec::new(),
+        }
+    }
 }
 
 mod call_arguments;
