@@ -12,6 +12,7 @@ use super::c::syntax::{
 use super::c::target::{LongRank, PlainChar};
 use crate::kernel::{BindingName, ProgramType};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 /// A C++ call whose receiver may be a derived object.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,6 +21,36 @@ pub struct CppReceiverCall {
     pub dispatch: crate::kernel::CallDispatch,
     pub holder: Option<String>,
 }
+
+type LocalTypeMap = BTreeMap<BindingName, InterfaceType>;
+
+/// C provides its declarations during parsing. For an imported executable
+/// body the index is derived, and only a function whose locals are read
+/// needs it. Clones share both the first traversal and the resulting map.
+#[derive(Clone, Debug)]
+pub(super) enum LocalTypes {
+    Declared(Arc<LocalTypeMap>),
+    FromBody(Arc<OnceLock<Arc<LocalTypeMap>>>),
+}
+
+impl From<LocalTypeMap> for LocalTypes {
+    fn from(types: LocalTypeMap) -> Self {
+        Self::Declared(Arc::new(types))
+    }
+}
+
+impl PartialEq for LocalTypes {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Declared(left), Self::Declared(right)) => left == right,
+            // ImportedFunction compares the prelowered bodies themselves.
+            (Self::FromBody(_), Self::FromBody(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for LocalTypes {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
@@ -106,7 +137,7 @@ pub struct ImportedFunction {
     pub(super) static_aggregate_arrays: BTreeMap<crate::kernel::BindingName, CStaticAggregateArray>,
     /// The actual type of each automatic declaration, keyed by binding
     /// identity. Name lookup for sidecars preserves lexical scope.
-    pub(super) local_types: std::sync::Arc<BTreeMap<BindingName, InterfaceType>>,
+    pub(super) local_types: LocalTypes,
     /// The automatic locals of reference type, by the name the source gives
     /// each. Its carrying pointer has a typed reference-carrier binding.
     pub(super) local_references: BTreeSet<crate::kernel::BindingName>,
@@ -1015,6 +1046,10 @@ impl ImportedFunction {
         self.inline_body = false;
         self.receiver_calls.clear();
         self.opaque_exception_constructor = None;
+        if self.prelowered_kernel_function.is_some() {
+            // Preserve the original declarations before discarding their body.
+            self.local_types = LocalTypes::Declared(self.shared_local_types());
+        }
         if let Some(function) = self.prelowered_kernel_function.take() {
             self.prelowered_kernel_function =
                 Some(function.with_body(crate::kernel::api::program_skip()));
@@ -1078,7 +1113,7 @@ impl ImportedFunction {
             storage_types: std::sync::Arc::default(),
             static_aggregates: BTreeMap::new(),
             static_aggregate_arrays: BTreeMap::new(),
-            local_types: Default::default(),
+            local_types: LocalTypes::Declared(Arc::default()),
             local_references: BTreeSet::new(),
             file_literals: Default::default(),
             string_literals: Vec::new(),
@@ -1150,7 +1185,7 @@ impl ImportedFunction {
         mut self,
         function: crate::kernel::ProgramFunction,
     ) -> Self {
-        self.local_types = declared_local_types(function.body()).into();
+        self.local_types = LocalTypes::FromBody(Arc::default());
         self.prelowered_kernel_function = Some(function);
         self
     }
@@ -1260,19 +1295,31 @@ impl ImportedFunction {
         &self.global_aggregate_arrays
     }
 
+    fn local_type_index(&self) -> &Arc<LocalTypeMap> {
+        match &self.local_types {
+            LocalTypes::Declared(types) => types,
+            LocalTypes::FromBody(index) => index.get_or_init(|| {
+                let function = self
+                    .prelowered_kernel_function()
+                    .expect("a body-derived local index has a prelowered function");
+                declared_local_types(function.body()).into()
+            }),
+        }
+    }
+
     /// The declared type of each automatic local, by lexical binding.
     pub fn local_types(&self) -> &BTreeMap<BindingName, InterfaceType> {
-        &self.local_types
+        self.local_type_index()
     }
 
     pub fn local_struct_pointers(&self) -> impl Iterator<Item = (&BindingName, &'static str)> {
-        self.local_types
+        self.local_types()
             .iter()
             .filter_map(|(binding, ty)| Some((binding, ty.pointee()?.struct_name()?)))
     }
 
     pub fn local_struct_values(&self) -> impl Iterator<Item = (&BindingName, &'static str)> {
-        self.local_types
+        self.local_types()
             .iter()
             .filter_map(|(binding, ty)| Some((binding, ty.struct_name()?)))
     }
@@ -1314,7 +1361,7 @@ impl ImportedFunction {
     }
 
     pub fn shared_local_types(&self) -> std::sync::Arc<BTreeMap<BindingName, InterfaceType>> {
-        self.local_types.clone()
+        self.local_type_index().clone()
     }
 
     /// The declarations visible at the end of a C function's body; see the

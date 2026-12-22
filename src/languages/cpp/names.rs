@@ -18,9 +18,9 @@ impl std::borrow::Borrow<str> for DeclarationId {
 pub(super) struct ResolvedNames(BTreeMap<DeclarationId, String>);
 
 impl ResolvedNames {
-    pub(super) fn new<'a>(
+    pub(super) fn resolve<'a>(
         declarations: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, BTreeMap<String, String>), String> {
         let mut by_id = BTreeMap::new();
         let mut counts = BTreeMap::<&str, usize>::new();
         for (id, path) in declarations {
@@ -36,6 +36,7 @@ impl ResolvedNames {
             *counts.entry(path).or_default() += 1;
         }
         let mut resolved = BTreeMap::new();
+        let mut overload_paths = BTreeMap::new();
         for (id, path) in by_id {
             crate::instrumentation::record_deterministic_work(1);
             let name = if counts[path] == 1
@@ -44,11 +45,15 @@ impl ResolvedNames {
             {
                 path.to_owned()
             } else {
-                declaration_key(path, &id)
+                // The contract head selects an overload at its shared path.
+                // Keep that association while both names are in hand.
+                let key = declaration_key(path, &id);
+                overload_paths.insert(key.clone(), path.to_owned());
+                key
             };
             resolved.insert(id, name);
         }
-        Ok(Self(resolved))
+        Ok((Self(resolved), overload_paths))
     }
 
     pub(super) fn get(&self, id: &str) -> Option<&str> {
@@ -309,13 +314,17 @@ mod tests {
             ("d", "__click_cpp_decl_61"),
             ("e", "(anonymous namespace)_helper"),
         ];
-        let forward = ResolvedNames::new(declarations).unwrap();
-        let backward = ResolvedNames::new(declarations.into_iter().rev()).unwrap();
+        let (forward, paths) = ResolvedNames::resolve(declarations).unwrap();
+        let (backward, reversed_paths) =
+            ResolvedNames::resolve(declarations.into_iter().rev()).unwrap();
         assert_eq!(forward.0, backward.0);
+        assert_eq!(paths, reversed_paths);
+        assert!(!paths.contains_key("ordinary"));
         assert_eq!(forward.get("c"), Some("ordinary"));
         assert_eq!(forward.get("d"), Some("__click_cpp_decl_61"));
         for id in ["a", "b"] {
             let key = forward.require(id).unwrap();
+            assert_eq!(paths[key], path);
             assert_eq!(cpp_display_name(key).as_deref(), Some("C::same"));
             assert_eq!(crate::languages::source_display_name(key), None);
         }
@@ -328,7 +337,7 @@ mod tests {
             5
         );
         assert!(forward.require("unknown").is_err());
-        assert!(ResolvedNames::new([("a", "one"), ("a", "two")]).is_err());
+        assert!(ResolvedNames::resolve([("a", "one"), ("a", "two")]).is_err());
     }
 
     #[cfg(test)]
