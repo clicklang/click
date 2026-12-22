@@ -11,6 +11,11 @@ contract void* Allocate(uint64 size) {
     }
 }
 
+contract void Deallocate(void* p) {
+    consumes allocation(p, 3u64);
+    consumes uninitialized((p as (uint8 *))[0u64..3u64]);
+}
+
 cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     owns item->type;
     owns item->valuestring;
@@ -18,19 +23,27 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     views input_buffer->content;
     views input_buffer->length;
     views input_buffer->hooks.allocate;
+    views input_buffer->hooks.deallocate;
+    requires Deallocate(input_buffer->hooks.deallocate);
     requires Allocate(input_buffer->hooks.allocate);
     let content = input_buffer->content;
     requires input_buffer->offset == 0u64;
     requires input_buffer->length == 4u64;
     views content[0u64..4u64];
-    requires content[0] == 34 and content[1] == 92 and content[2] == 110 and content[3] == 34;
-    if result != 0 {
-        produces allocation(item->valuestring, 3u64);
-    }
-    ensures result == 0 or result == 1;
-    ensures result == 1 implies item->type == 16 and input_buffer->offset == 4u64;
-    ensures result == 0 implies input_buffer->offset == 1u64;
-    ensures result == 1 implies item->valuestring[0] == 10 and item->valuestring[1] == 0;
+    requires content[0] == 34 and content[1] == 92 and content[3] == 34;
+    requires content[2] != 98 and
+        content[2] != 102 and
+        content[2] != 110 and
+        content[2] != 114 and
+        content[2] != 116 and
+        content[2] != 34 and
+        content[2] != 92 and
+        content[2] != 47 and
+        content[2] != 117;
+    ensures result == 0;
+    ensures input_buffer->offset == 1u64;
+    ensures item->type == old(item->type);
+    ensures item->valuestring == old(item->valuestring);
 } by {
     have viewable(memory(input_buffer->content[0u64..4u64])) by { observe(input_buffer->content[0u64..4u64]); }
     apply(separation::viewable_offset_nonnull(input_buffer->content, 0u64, 4u64, 1u64));
