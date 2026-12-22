@@ -2152,6 +2152,11 @@ impl TermClasses {
         self.class_links.weight(id)
     }
 
+    fn register_constant_use(&mut self, root: u64, id: u64) {
+        let uses = self.constant_uses.get(&root).cloned().unwrap_or_default();
+        self.constant_uses.insert(root, uses.with_value(id));
+    }
+
     fn register_application(&mut self, id: u64, application: Application) {
         self.applications.insert(id, application);
         let class = self.root(id);
@@ -2192,8 +2197,7 @@ impl TermClasses {
             ) || self.is_word32_widening(application)
                 || self.is_integer_observation(application)
             {
-                let uses = self.constant_uses.get(&root).cloned().unwrap_or_default();
-                self.constant_uses.insert(root, uses.with_value(id));
+                self.register_constant_use(root, id);
             }
             let uses = self.uses.get(&root).cloned().unwrap_or_default();
             if !uses.contains(&id) {
@@ -2520,7 +2524,8 @@ impl TermClasses {
 
     fn reindex_application(&mut self, id: u64, pending: &mut PendingUnions) {
         crate::instrumentation::record_deterministic_work(1);
-        if let Some(old) = self.application_signatures.get(&id).copied()
+        let previous = self.application_signatures.get(&id).copied();
+        if let Some(old) = previous
             && self.signatures.get(&old) == Some(&id)
         {
             self.signatures.remove(&old);
@@ -2741,7 +2746,7 @@ impl TermClasses {
             self.signatures.insert(signature, id);
         }
         self.application_signatures.insert(id, signature);
-        self.relate_machine_application(id);
+        self.relate_machine_application(id, previous.is_none(), pending);
     }
 
     fn join(&mut self, rule: MergeRule, pair: (u64, u64)) -> bool {
@@ -2963,15 +2968,13 @@ impl TermClasses {
                 }
                 self.machine128_constants.remove(&moved);
             }
-            match (
-                self.narrow_constants.get(&kept).copied(),
-                self.narrow_constants.get(&moved).copied(),
-            ) {
-                (Some(left), Some(right)) if left != right => {
+            let narrow = [kept, moved].map(|id| self.narrow_constants.get(&id).copied());
+            match narrow {
+                [Some(left), Some(right)] if left != right => {
                     self.scalar_constant_conflict = true;
                     self.mark_scalar_conflict(kept);
                 }
-                (None, Some(value)) => {
+                [None, Some(value)] => {
                     self.narrow_constants.insert(kept, value);
                     let uses = self.constant_uses.get(&kept).cloned().unwrap_or_default();
                     for id in uses.iter() {
@@ -3003,6 +3006,12 @@ impl TermClasses {
                     self.constant_uses.get(&kept).cloned().unwrap_or_default();
                 for id in moved_literal_uses.iter() {
                     crate::instrumentation::record_deterministic_work(1);
+                    // Direct uses are reindexed below. The left operand of
+                    // a curried narrow operation only needs this notification
+                    // when it first acquires a literal.
+                    if matches!(narrow, [Some(_), None]) && !moved_uses.contains(id) {
+                        self.reindex_application(*id, &mut pending);
+                    }
                     kept_literal_uses = kept_literal_uses.with_value(*id);
                 }
                 self.constant_uses.insert(kept, kept_literal_uses);

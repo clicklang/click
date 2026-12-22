@@ -1,5 +1,4 @@
 //! Native 8- and 16-bit nodes: their constructors, widths and congruence.
-//! Nothing produces them yet; these pin their meaning before producers do.
 use super::*;
 use crate::kernel::test_terms::{machine_literal, machine_variable, read_root};
 use crate::kernel::{
@@ -47,6 +46,87 @@ fn are_typed_equal(
 ) -> bool {
     let [left, right] = terms.machine_classes(width, [V::Shared(left), V::Shared(right)]);
     terms.class_root(left) == terms.class_root(right)
+}
+
+#[test]
+fn observed_narrow_sums_compute_before_any_promotion_query() {
+    use crate::kernel::{IntegerTerm as I, test_terms::integer_observation};
+    let _session = crate::kernel::VerificationSession::enter();
+    for (format, width) in [
+        (Ty::UInt8, W::Bits8),
+        (Ty::UInt16, W::Bits16),
+        (Ty::Int8, W::Bits8),
+        (Ty::Int16, W::Bits16),
+    ] {
+        for (order, existing) in [
+            (None, false),
+            (Some(0), false),
+            (Some(1), false),
+            (Some(0), true),
+        ] {
+            let graph = EqualityGraph::default();
+            let mut state = graph.state.lock().expect("equality graph");
+            let terms = &mut state.terms;
+            let operands = [var(format, 1), var(format, 2)];
+            let [left, right] = operands.clone();
+            let sum = binary(format, Op::Add, left, right);
+            let one = I::constant_i64(1);
+            let result = I::add(integer_observation(format, sum).unwrap(), one.clone());
+            let admit = |terms: &mut terms::TermClasses, index: usize| {
+                let bits = [format.mask(), 1][index];
+                add_typed_equality(terms, width, &operands[index], &constant(format, bits));
+            };
+            if let Some(late) = order {
+                assert!(!terms.are_integer_equal(&result, &one));
+                admit(terms, 1 - late);
+                if existing {
+                    // Exercise the reverse union: the left operand moves
+                    // into a heavier class which already holds its literal.
+                    let literal = constant(format, format.mask());
+                    for alias in 3..7 {
+                        add_typed_equality(terms, width, &var(format, alias), &literal);
+                    }
+                }
+                assert!(!terms.are_integer_equal(&result, &one));
+                admit(terms, late);
+            } else {
+                admit(terms, 0);
+                admit(terms, 1);
+            }
+            assert!(
+                terms.are_integer_equal(&result, &one),
+                "{format:?} {order:?} existing={existing}"
+            );
+            assert!(!terms.are_integer_equal(&result, &I::constant_i64(257)));
+        }
+    }
+}
+
+#[test]
+fn narrow_complement_and_shift_use_their_own_width_and_a_promoted_count() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let graph = EqualityGraph::default();
+    let mut state = graph.state.lock().expect("equality graph");
+    let terms = &mut state.terms;
+    let value = var(Ty::UInt8, 1);
+    let count = var(Ty::Int32, 2);
+    let complement = KernelTerm::machine_unary_folded(
+        Ty::UInt8,
+        crate::kernel::MachineUnaryOp::BitwiseNot,
+        V::Shared(&value),
+    );
+    let shifted = binary(Ty::UInt8, Op::ShiftLeft, complement, count.clone());
+    let expected = constant(Ty::UInt8, 0xfc);
+    add_typed_equality(terms, W::Bits8, &value, &constant(Ty::UInt8, 1));
+    assert!(!are_typed_equal(terms, W::Bits8, &shifted, &expected));
+    add_typed_equality(terms, W::Bits32, &count, &constant(Ty::Int32, 1));
+    assert!(are_typed_equal(terms, W::Bits8, &shifted, &expected));
+    assert!(!are_typed_equal(
+        terms,
+        W::Bits8,
+        &shifted,
+        &constant(Ty::UInt8, 0xfe)
+    ));
 }
 
 #[test]
