@@ -1512,11 +1512,11 @@ pub(super) fn theorem_argument_bindings<'p>(
                 expected_element_type,
             ) {
                 return Err(format!(
-                    "theorem `{}` parameter `{}` expects {:?} array elements, got {:?}",
+                    "theorem `{}` parameter `{}` expects {} array elements, got {}",
                     theorem_name,
                     parameter.name(),
-                    expected_element_type,
-                    array_ref.element_type
+                    crate::kernel::program_type_spelling(expected_element_type),
+                    crate::kernel::program_type_spelling(array_ref.element_type)
                 ));
             }
             // An instantiated `T*` supplies a declared stride, not a nominal

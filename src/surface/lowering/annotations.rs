@@ -7847,8 +7847,8 @@ impl AnnotationLowerer<'_> {
                         // reads a quantified value from its lexical environment.
                         || matches!(expression.as_ref(), ProgramExpression::Variable(name)
                             if name.named_in(&environment.values).is_some())
-                        || self
-                            .program_expression_array_element_width(expression, environment)?
+                        || self.elaborator()
+                            .program_expression_pointer_element(expression, &TypingEnvironment::of(environment))
                             .is_some())
                 || target_type.is_thin_pointer() =>
             {

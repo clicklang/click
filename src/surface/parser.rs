@@ -14426,7 +14426,11 @@ impl Parser {
             state: ContractSegmentState::Current,
             base,
             start: crate::kernel::program_expression::int32_literal(0),
-            end: crate::kernel::program_expression::int32_literal(1),
+            // A zero-sized object owns the empty byte range. Its record
+            // type stays on the surface, but there is no element to step by.
+            end: crate::kernel::program_expression::int32_literal(u32::from(
+                layout.layout.size_bytes() != 0,
+            )),
             surface: ContractSegmentSurface::Object(layout),
         }
     }

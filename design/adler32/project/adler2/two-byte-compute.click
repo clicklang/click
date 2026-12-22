@@ -97,7 +97,7 @@ impl adler2::Adler32 {
      rewrite(at(before_sum_a, a_vec.0[3]), 0u32);
      close();
      }
-     let before_sum_b = region(489).exit;
+     let before_sum_b = statement(20).entry;
      have at(before_sum_b, b) == 0u32;
      have at(before_sum_b, b_vec.0[0]) == 0u32;
      have at(before_sum_b, b_vec.0[1]) == 65521u32;

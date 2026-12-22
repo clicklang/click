@@ -39,11 +39,11 @@ int32 overlap_restore(bool early, int32& value) {
     have separate(memory(outer), memory(value)) by close();
     have separate(memory(outer), memory(inner) * memory(value)) by close();
     have contains(
-        memory((inner as (int32 *))[0..2]) * memory((inner as (int32 *))[2..4]) * memory(value),
+        memory((inner as (uint64 *))[0..1]) * memory((inner as (uint64 *))[1..2]) * memory(value),
         call(4).footprint
     ) by close();
     have separate(memory(outer),
-        memory((inner as (int32 *))[0..2]) * memory((inner as (int32 *))[2..4]) * memory(value)
+        memory((inner as (uint64 *))[0..1]) * memory((inner as (uint64 *))[1..2]) * memory(value)
     ) by close();
     have separate(memory(outer.p), call(4).footprint) by close();
     have outer.p == at(before_inner, outer.p) by {

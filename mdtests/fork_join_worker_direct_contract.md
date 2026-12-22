@@ -55,6 +55,7 @@ void *fill_range(void *argument) {
     step();
     step();
     step();
+    have separate(memory(job->output[job->begin..job->end]), memory(job->output) * memory({job->begin, job->end, job->value})) by { close(); }
     loop fill {
         decreases to_integer(job->end) - to_integer(index);
         views job->output;

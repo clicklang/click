@@ -223,7 +223,10 @@ fn resource_object_provenance_does_not_scan_same_raw_block() {
             ),
         ));
         let state = ExecutionState::new()
-            .with_local("pointer", ProgramValue::pointer(target.clone()))
+            .with_local(
+                "pointer",
+                crate::kernel::test_terms::int32_pointer(target.clone()),
+            )
             .with_resource_context(resources);
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut budget = ExecutionBudget::for_program_expression(&expression);

@@ -1001,7 +1001,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
             (
                 "undeclared_aggregate_call_has_a_separate_copy.md",
                 include_str!("../../../mdtests/undeclared_aggregate_call_has_a_separate_copy.md"),
-                "old(statement(0).call(make_pair, 0).result[4]) == 4",
+                "old(*(int32 *)((char *)statement(0).call(make_pair, 0).result + 4)) == 4",
             ),
         ] {
             let lines = round_trips(name, text);

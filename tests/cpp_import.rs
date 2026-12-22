@@ -4873,7 +4873,7 @@ fn record_reference_member_loads_and_stores_verify_offline() {
     let lowered = lower_import(&import).expect("lower member operations through checked offsets");
     assert_eq!(
         lowered.kernel_function().parameters()[0].program_type(),
-        ProgramType::Int32.ptr()
+        ProgramType::struct_type("RestoreState").ptr()
     );
 
     let click_source = fs::read_to_string(&sidecar).unwrap();
@@ -5090,7 +5090,7 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     );
     assert_eq!(
         lowered.reachable_kernel_functions()[0].parameters()[0].program_type(),
-        ProgramType::Int32.ptr()
+        ProgramType::struct_type("RestoreState").ptr()
     );
     assert_eq!(
         lowered.reachable_kernel_functions()[0].parameters()[1].program_type(),
@@ -21995,7 +21995,7 @@ int32 probe(struct Sink& sink, int32 input) {
     assert!(!expanded.contains(".temporary("), "{expanded}");
     let explicit_materialization = source.replace(
         "    ensures sink.total == input;\n}\nint32 probe(",
-        "    ensures sink.total == input;\n} by {\n    step_until(call(0).entry);\n    have byte_offset(region(0).result, 0) == region(0).result;\n    step(); step();\n    have region(0).result == region(2).result;\n    have region(2).result.value == input;\n}\nint32 probe(",
+        "    ensures sink.total == input;\n} by {\n    step_until(call(0).entry);\n    have byte_offset(region(0).result, 0) == region(0).result;\n    step(); step();\n    have region(0).result == (region(2).result as (uint8 *));\n    have region(2).result.value == input;\n}\nint32 probe(",
     );
     assert_ne!(explicit_materialization, source);
     let explicit_project = parsed.with_entry_source(explicit_materialization);

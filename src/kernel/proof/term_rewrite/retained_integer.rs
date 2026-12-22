@@ -124,6 +124,18 @@ impl TermRewrite<'_> {
         if self.source_disabled || self.integer_shadowed {
             return None;
         }
+        // Rule W reads through the operands of an Integer operation, keeping
+        // its operator. A machine observation reads as another observation
+        // or a literal. Comparing their full identities would walk both the
+        // written and read-through DAGs before we visit the children.
+        if matches!(term.node(), KernelTermNode::IntegerOperation { .. })
+            && matches!(
+                source.root().node(),
+                KernelTermNode::MachineObservation { .. }
+            )
+        {
+            return None;
+        }
         let input = SharedIntegerTerm::from_operand(term)?;
         if &input != source && input.read_through_ref() != source.read_through_ref() {
             return None;

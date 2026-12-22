@@ -35,10 +35,10 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
  have prefix.as_ptr() == bytes.as_ptr() by close();
  have suffix.as_ptr() == bytes.as_ptr() + split by close();
  // Read the two uint16 fields of the active accumulator.
- have load<uint16>(state) == 1 by close();
- have load<uint16>(state + 2u64) == 0 by close();
- have to_integer((load<uint16>(state) as u32)) == 1 by { rewrite(load<uint16>(state), 1); close(); }
- have to_integer((load<uint16>(state + 2u64) as u32)) == 0 by { rewrite(load<uint16>(state + 2u64), 0); close(); }
+ have state.a == 1 by close();
+ have state.b == 0 by close();
+ have to_integer((state.a as u32)) == 1 by { rewrite(state.a, 1); close(); }
+ have to_integer((state.b as u32)) == 0 by { rewrite(state.b, 0); close(); }
  let initial_seed = statement(2).entry;
      have forall (k: uint64) { k < split implies prefix[k] == old(bytes[k]) } by {
       intro() {
@@ -117,35 +117,35 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
      }
  apply(adler_spec_extensional_u64(prefix.as_ptr(), old(bytes.as_ptr()), split, 1, 0));
  step_until(statement(3).entry);
- have to_integer(load<uint16>(state)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by { rewrite(1, at(initial_seed, to_integer((load<uint16>(state) as u32)))); close(); }
- have to_integer(load<uint16>(state + 2u64)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by { rewrite(1, at(initial_seed, to_integer((load<uint16>(state) as u32)))); rewrite(0, at(initial_seed, to_integer((load<uint16>(state + 2u64) as u32)))); close(); }
- apply(adler_u16_observation(load<uint16>(state)));
- apply(adler_u16_observation(load<uint16>(state + 2u64)));
- have to_integer((load<uint16>(state) as u32)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by deduce(to_integer((load<uint16>(state) as u32)) == to_integer(load<uint16>(state)), to_integer(load<uint16>(state)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)));
- have to_integer((load<uint16>(state + 2u64) as u32)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by deduce(to_integer((load<uint16>(state + 2u64) as u32)) == to_integer(load<uint16>(state + 2u64)), to_integer(load<uint16>(state + 2u64)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)));
- have to_integer((load<uint16>(state) as u32)) <= to_integer(65535u32) by deduce(to_integer((load<uint16>(state) as u32)) <= to_integer(65520u32));
- apply(integer::uint32_le_of_to_integer_le((load<uint16>(state) as u32), 65535u32));
- have to_integer((load<uint16>(state + 2u64) as u32)) <= to_integer(65535u32) by deduce(to_integer((load<uint16>(state + 2u64) as u32)) <= to_integer(65520u32));
- apply(integer::uint32_le_of_to_integer_le((load<uint16>(state + 2u64) as u32), 65535u32));
+ have to_integer(state.a) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by { rewrite(1, at(initial_seed, to_integer((state.a as u32)))); close(); }
+ have to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by { rewrite(1, at(initial_seed, to_integer((state.a as u32)))); rewrite(0, at(initial_seed, to_integer((state.b as u32)))); close(); }
+ apply(adler_u16_observation(state.a));
+ apply(adler_u16_observation(state.b));
+ have to_integer((state.a as u32)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by deduce(to_integer((state.a as u32)) == to_integer(state.a), to_integer(state.a) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)));
+ have to_integer((state.b as u32)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by deduce(to_integer((state.b as u32)) == to_integer(state.b), to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)));
+ have to_integer((state.a as u32)) <= to_integer(65535u32) by deduce(to_integer((state.a as u32)) <= to_integer(65520u32));
+ apply(integer::uint32_le_of_to_integer_le((state.a as u32), 65535u32));
+ have to_integer((state.b as u32)) <= to_integer(65535u32) by deduce(to_integer((state.b as u32)) <= to_integer(65520u32));
+ apply(integer::uint32_le_of_to_integer_le((state.b as u32), 65535u32));
  let saved_state = statement(3).entry;
- apply(integer::uint32_unpack_uint16_low((load<uint16>(state) as u32), (load<uint16>(state + 2u64) as u32)));
- apply(integer::uint32_unpack_uint16_high((load<uint16>(state) as u32), (load<uint16>(state + 2u64) as u32)));
+ apply(integer::uint32_unpack_uint16_low((state.a as u32), (state.b as u32)));
+ apply(integer::uint32_unpack_uint16_high((state.a as u32), (state.b as u32)));
  step_until(statement(5).entry);
- have saved == at(saved_state, ((load<uint16>(state + 2u64) as u32) << 16) | (load<uint16>(state) as u32)) by close();
- have (load<uint16>(state) as u32) == at(saved_state, (load<uint16>(state) as u32)) by {
-  rewrite((load<uint16>(state) as u32), (saved & 65535u32));
-  rewrite(saved, at(saved_state, ((load<uint16>(state + 2u64) as u32) << 16) | (load<uint16>(state) as u32)));
+ have saved == at(saved_state, ((state.b as u32) << 16) | (state.a as u32)) by close();
+ have (state.a as u32) == at(saved_state, (state.a as u32)) by {
+  rewrite((state.a as u32), (saved & 65535u32));
+  rewrite(saved, at(saved_state, ((state.b as u32) << 16) | (state.a as u32)));
   close();
  }
- have (load<uint16>(state + 2u64) as u32) == at(saved_state, (load<uint16>(state + 2u64) as u32)) by {
-  rewrite((load<uint16>(state + 2u64) as u32), ((saved >> 16) & 65535u32));
-  rewrite(saved, at(saved_state, ((load<uint16>(state + 2u64) as u32) << 16) | (load<uint16>(state) as u32)));
+ have (state.b as u32) == at(saved_state, (state.b as u32)) by {
+  rewrite((state.b as u32), ((saved >> 16) & 65535u32));
+  rewrite(saved, at(saved_state, ((state.b as u32) << 16) | (state.a as u32)));
   close();
  }
- have (load<uint16>(state) as u32) <= 65520u32 by { rewrite((load<uint16>(state) as u32), at(saved_state, (load<uint16>(state) as u32))); close(); }
- have (load<uint16>(state + 2u64) as u32) <= 65520u32 by { rewrite((load<uint16>(state + 2u64) as u32), at(saved_state, (load<uint16>(state + 2u64) as u32))); close(); }
- have to_integer((load<uint16>(state) as u32)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by { rewrite((load<uint16>(state) as u32), at(saved_state, (load<uint16>(state) as u32))); close(); }
- have to_integer((load<uint16>(state + 2u64) as u32)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by { rewrite((load<uint16>(state + 2u64) as u32), at(saved_state, (load<uint16>(state + 2u64) as u32))); close(); }
+ have (state.a as u32) <= 65520u32 by { rewrite((state.a as u32), at(saved_state, (state.a as u32))); close(); }
+ have (state.b as u32) <= 65520u32 by { rewrite((state.b as u32), at(saved_state, (state.b as u32))); close(); }
+ have to_integer((state.a as u32)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by { rewrite((state.a as u32), at(saved_state, (state.a as u32))); close(); }
+ have to_integer((state.b as u32)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by { rewrite((state.b as u32), at(saved_state, (state.b as u32))); close(); }
  let prefix_done = statement(5).entry;
  have forall (k: uint64) { k < bytes.len() - split implies suffix[k] == old((bytes.as_ptr() + split)[k]) } by {
   intro() {
@@ -255,41 +255,41 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
    }
   }
  }
- apply(adler_spec_extensional_u64(suffix.as_ptr(), old(bytes.as_ptr() + split), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32))));
+ apply(adler_spec_extensional_u64(suffix.as_ptr(), old(bytes.as_ptr() + split), bytes.len() - split, to_integer((state.a as u32)), to_integer((state.b as u32))));
  step_until(statement(6).call(0).entry);
- have to_integer(load<uint16>(state)) == at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)))) by close();
- have to_integer(load<uint16>(state + 2u64)) == at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))) by close();
- have at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)))) == old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))))) by close();
- have at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))) == old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))))) by close();
- have to_integer(load<uint16>(state)) == old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)))) by {
-  rewrite(old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), at(prefix_done, to_integer((load<uint16>(state) as u32))));
-  rewrite(old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))))), at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)))));
+ have to_integer(state.a) == at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((state.a as u32)))) by close();
+ have to_integer(state.b) == at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((state.a as u32)), to_integer((state.b as u32)))) by close();
+ have at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((state.a as u32)))) == old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((state.a as u32))))) by close();
+ have at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((state.a as u32)), to_integer((state.b as u32)))) == old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((state.a as u32))), at(prefix_done, to_integer((state.b as u32))))) by close();
+ have to_integer(state.a) == old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)))) by {
+  rewrite(old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), at(prefix_done, to_integer((state.a as u32))));
+  rewrite(old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((state.a as u32))))), at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((state.a as u32)))));
   close();
  }
- have to_integer(load<uint16>(state + 2u64)) == old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)))) by {
-  rewrite(old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), at(prefix_done, to_integer((load<uint16>(state) as u32))));
-  rewrite(old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))));
-  rewrite(old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))))), at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))));
+ have to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)))) by {
+  rewrite(old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), at(prefix_done, to_integer((state.a as u32))));
+  rewrite(old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)), at(prefix_done, to_integer((state.b as u32))));
+  rewrite(old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((state.a as u32))), at(prefix_done, to_integer((state.b as u32))))), at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((state.a as u32)), to_integer((state.b as u32)))));
   close();
  }
- have to_integer(load<uint16>(state)) == old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)) by {
+ have to_integer(state.a) == old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)) by {
   rewrite(old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)), old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)))));
   close();
  }
- have to_integer(load<uint16>(state + 2u64)) == old(adler_spec_b_u64(bytes.as_ptr(), bytes.len(), 1, 0)) by {
+ have to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr(), bytes.len(), 1, 0)) by {
   rewrite(old(adler_spec_b_u64(bytes.as_ptr(), bytes.len(), 1, 0)), old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)))));
   close();
  }
- have 65536 * to_integer(load<uint16>(state + 2u64)) + to_integer(load<uint16>(state)) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)) by {
+ have 65536 * to_integer(state.b) + to_integer(state.a) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)) by {
   reveal(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0));
-  rewrite(to_integer(load<uint16>(state)), old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)));
-  rewrite(to_integer(load<uint16>(state + 2u64)), old(adler_spec_b_u64(bytes.as_ptr(), bytes.len(), 1, 0)));
+  rewrite(to_integer(state.a), old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)));
+  rewrite(to_integer(state.b), old(adler_spec_b_u64(bytes.as_ptr(), bytes.len(), 1, 0)));
   close();
  }
  step();
- have to_integer(statement(6).call(0).result) == 65536 * to_integer(load<uint16>(state + 2u64)) + to_integer(load<uint16>(state)) by close();
+ have to_integer(statement(6).call(0).result) == 65536 * to_integer(state.b) + to_integer(state.a) by close();
  have to_integer(statement(6).call(0).result) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)) by {
-  rewrite(to_integer(statement(6).call(0).result), 65536 * to_integer(load<uint16>(state + 2u64)) + to_integer(load<uint16>(state)));
+  rewrite(to_integer(statement(6).call(0).result), 65536 * to_integer(state.b) + to_integer(state.a));
   close();
  }
  have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) } by {

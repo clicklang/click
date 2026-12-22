@@ -122,7 +122,7 @@ fn field_copy_and_array_loop_expand_without_fact_transport() {
         (
             "mdtests/a_struct_equality_compares_every_field.md",
             "    ensures *dst == *src;\n‸}",
-            "separate(memory((byte_offset(dst, 4) as (int32 *))[0..1]), memory((src as (int32 *))[0..2]))",
+            "separate(memory((byte_offset(dst, 4) as (int32 *))[0..1]), memory((src as (uint64 *))[0..1]))",
         ),
         (
             "mdtests/fill3_array_loop.md",

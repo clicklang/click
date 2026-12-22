@@ -366,6 +366,13 @@ fn first_memory_occurrence_on_a_sibling_uses_closed_equality_state() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn whole_cell_write_merges_and_queries_do_not_scan_other_payloads() {
+    for bytes in [4, C_POINTER_BYTE_WIDTH] {
+        check_whole_cell_writes(bytes);
+    }
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_whole_cell_writes(bytes: u32) {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let at = |id| {
@@ -374,8 +381,7 @@ fn whole_cell_write_merges_and_queries_do_not_scan_other_payloads() {
                 AddressOffset::variable(Variable(862_000 + id)),
             )
         };
-        let owner =
-            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(at(0), 0, 1));
+        let owner = ResourceFact::own_memory(int32_width_range(at(0), 0, 1, bytes));
         let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         for i in 0..size {
             // Large footprint payload at the alias, plus unrelated owners.
@@ -403,17 +409,15 @@ fn whole_cell_write_merges_and_queries_do_not_scan_other_payloads() {
             });
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                for bytes in [4, C_POINTER_BYTE_WIDTH] {
-                    let entries = resources
-                        .concrete_write_entries(&at(1), bytes, &facts)
-                        .unwrap();
-                    assert!(entries.exact());
-                    assert_eq!(entries.count(), 1);
-                    assert_eq!(
-                        resources.memory_write_range(&at(1), bytes, &facts),
-                        owner.memory_own_range()
-                    );
-                }
+                let entries = resources
+                    .concrete_write_entries(&at(1), bytes, &facts)
+                    .unwrap();
+                assert!(entries.exact());
+                assert_eq!(entries.count(), 1);
+                assert_eq!(
+                    resources.memory_write_range(&at(1), bytes, &facts),
+                    owner.memory_own_range()
+                );
             })
         });
         samples.push((size, merge_work, merge_map_work, work, map_work));

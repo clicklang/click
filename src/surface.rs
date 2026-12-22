@@ -7659,7 +7659,8 @@ impl ContractSegment {
             ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
             ContractSegmentSurface::Object(layout)
             | ContractSegmentSurface::ObjectPlace { layout, .. } => {
-                Some(layout.layout.size_bytes())
+                // The parser represents a zero-sized object as 0..0 in bytes.
+                Some(layout.layout.size_bytes().max(1))
             }
         }
     }

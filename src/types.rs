@@ -152,7 +152,7 @@ impl<T: Eq + Hash> TypeTable<T> {
     }
 }
 
-/// A declaration's canonical name in the importing program. The importer
+/// A declaration's identity in the importing program. The importer
 /// resolves typedefs, qualifies local and anonymous declarations, and checks
 /// compatibility across translation units. It need not have seen a definition
 /// to construct a pointer to a tag. Layouts are scoped to the program, never

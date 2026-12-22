@@ -65,6 +65,7 @@ int32 probe_contract(struct job *j) {
 } by {
     step();
     step();
+    have separate(memory(j->p[j->lo..j->hi]), memory(j->p) * memory({j->lo, j->hi, j->v})) by { close(); }
     loop fill {
         decreases to_integer(j->hi) - to_integer(i);
         invariant j->lo <= i and i <= j->hi;

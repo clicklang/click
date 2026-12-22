@@ -24,7 +24,7 @@ int caller(int& out, int scale) noexcept {
 ```click
 verifying "shapes.cpp";
 // Match the imported object's logical footprint, without hard-coding its size.
-resource Whole(p: uint8*) {
+resource Whole(p: Square*) {
     owns (p as (int32 *))[0..((sizeof(Square) as int32) / (sizeof(int32) as int32))];
 }
 class Shape {

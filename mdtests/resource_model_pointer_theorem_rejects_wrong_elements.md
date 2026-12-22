@@ -44,5 +44,5 @@ void keep(const uint32* p, int32 i) {
 ```
 
 ```expect
-fail: expects UInt8 array elements, got UInt32
+fail: expects uint8 array elements, got uint32
 ```
