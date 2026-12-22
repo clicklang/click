@@ -2816,7 +2816,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
             ensures result == old(value);
             ensures value == old(value);
         } by {
-            branch {
+            branch ensuring { fact value == old(value); } {
                 true => {
                     step();
                     step();
@@ -2824,6 +2824,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
                         returned => {
                             step(); // destructor
                             step(); // retire the guard's automatic storage
+                            have value == old(value) by { close(); }
                         }
                         threw => { step_until(function.exit); close(); }
                     }
@@ -23605,6 +23606,19 @@ fn cpp_record_reference_results_read_and_write_direct_fields() {
     assert!(
         verify_program_prepared_project(&read_click_project(&path, &read_only).unwrap(), &import)
             .is_err()
+    );
+
+    // The selected subobject is a Widget. A compatible address for the
+    // enclosing Outer cannot be substituted for the returned reference.
+    let outer = source.replace("call(0).result == &outer.child", "call(0).result == &outer");
+    fs::write(&path, &outer).unwrap();
+    let error =
+        verify_program_prepared_project(&read_click_project(&path, &outer).unwrap(), &import)
+            .expect_err("the containing object has a different type");
+    assert!(
+        error.report().contains("incompatible pointer comparison"),
+        "{}",
+        error.report()
     );
 
     let const_store = Project::with_fixture(

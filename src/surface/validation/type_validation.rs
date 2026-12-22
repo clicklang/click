@@ -4117,6 +4117,15 @@ fn validate_pointer_cast_operands(
         } => {
             if target_type.is_thin_pointer() {
                 let actual = infer_program_expression_type(operand, variables);
+                // Addressing an embedded record selects its nominal type
+                // with its declared bounds. The containing record is the
+                // base of that selection. A written cast uses Standard.
+                if *integer_mode == crate::kernel::IntegerCastMode::PointerCoercion
+                    && matches!(operand.as_ref(), ProgramExpression::Subobject { .. })
+                    && matches!(target_type.pointee(), Some(ProgramType::Struct(_)))
+                {
+                    return validate_pointer_cast_operands(operand, variables, context);
+                }
                 // Array data projections retain the bounds. A flat C
                 // subscript can cross multiple array layers, never a pointer.
                 if *integer_mode == crate::kernel::IntegerCastMode::PointerCoercion

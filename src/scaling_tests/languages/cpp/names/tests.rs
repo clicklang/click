@@ -11,9 +11,10 @@ fn collision_resolution_work_scales_with_declarations_and_identity_bytes() {
             .map(|i| format!("scope_{i:04}"))
             .collect::<Vec<_>>();
         let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
-            ResolvedNames::new(ids.iter().map(|id| (id.as_str(), "same")))
+            ResolvedNames::resolve(ids.iter().map(|id| (id.as_str(), "same")))
         });
-        let names = names.unwrap();
+        let (names, paths) = names.unwrap();
+        assert_eq!(paths.len(), size);
         assert_eq!(
             names
                 .0

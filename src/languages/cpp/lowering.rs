@@ -123,7 +123,8 @@ fn lower(
             ))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let names = ResolvedNames::new(paths.iter().map(|(id, name)| (*id, name.as_str())))?;
+    let (names, overload_paths) =
+        ResolvedNames::resolve(paths.iter().map(|(id, name)| (*id, name.as_str())))?;
     // Build immutable inventories once; every function borrows the same indexes.
     let layouts = super::interface::prepare_layouts(import)?;
     let records = super::schema::RecordIndex::new(
@@ -170,15 +171,6 @@ fn lower(
     }
     let (library_contracts, library_models) =
         super::standard_library::contracts(import.export(), &names)?;
-    // An overload's head at its shared path selects it by signature.
-    let mut overload_paths = BTreeMap::new();
-    for (id, path) in &paths {
-        crate::instrumentation::record_deterministic_work(1);
-        let name = names.require(id)?;
-        if name != path {
-            overload_paths.insert(name.to_string(), path.clone());
-        }
-    }
     let mut execution = super::interface::prepare(
         import,
         &names,

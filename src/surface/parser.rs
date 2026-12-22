@@ -14298,6 +14298,12 @@ impl Parser {
                     }),
                     op: CUnaryOp::AddressOf { member: None },
                 },
+                // Preserve the selected place, including a model accessor
+                // or a qualified root, when taking an element's address.
+                SyntaxTerm::Index(..) | SyntaxTerm::ArrayIndex { .. } => SyntaxTerm::CUnary {
+                    operand: Box::new(surface_base),
+                    op: CUnaryOp::AddressOf { member: None },
+                },
                 _ => SyntaxTerm::ProgramExpression(address),
             };
             return Ok(vec![ContractSegment {
@@ -16032,6 +16038,7 @@ impl Parser {
                         operand: Box::new(expression.clone()),
                         op: CUnaryOp::Subobject {
                             width: layout.size_bytes(),
+                            record: Some(ProgramType::struct_type(name)),
                         },
                     });
                 }

@@ -21,8 +21,25 @@ fn local_pointer_types_index_once_with_linear_work() {
                 ),
             );
         }
+        let function =
+            crate::kernel::program_function(ProgramType::Void, "locals", Vec::new(), body);
+        let interface = ImportedFunction::external(
+            InterfaceType::from(ProgramType::Void),
+            "locals".into(),
+            Vec::new(),
+        );
+        let (imported, setup) = crate::instrumentation::measure_deterministic_work(|| {
+            interface.with_prelowered_kernel_function(function)
+        });
+        assert_eq!(setup, 0, "an unused function should not index its body");
+        let copy = imported.clone();
         let (types, work) =
-            crate::instrumentation::measure_deterministic_work(|| declared_local_types(&body));
+            crate::instrumentation::measure_deterministic_work(|| imported.local_types());
+        let (shared, repeat) =
+            crate::instrumentation::measure_deterministic_work(|| copy.shared_local_types());
+        assert_eq!(repeat, 0, "a copy re-indexed the same body");
+        assert!(std::ptr::eq(types, shared.as_ref()));
+        assert!(work >= count);
         assert!(
             work <= 2 * count + 1,
             "{work} steps for {count} declarations"

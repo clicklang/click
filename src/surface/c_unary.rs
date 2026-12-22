@@ -50,6 +50,9 @@ pub enum CUnaryOp {
     PointerOffsetBytes(LayoutOffset),
     Subobject {
         width: u32,
+        /// An addressed record member has its own nominal pointer type.
+        /// A bare kernel bounds selection keeps its operand's type.
+        record: Option<ProgramType>,
     },
     AddressOf {
         member: Option<MemberSelection>,
@@ -156,9 +159,13 @@ impl CUnaryOp {
             ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
                 (Self::PointerOffsetBytes(*bytes), pointer)
             }
-            ProgramExpression::Subobject { pointer, width } => {
-                (Self::Subobject { width: *width }, pointer)
-            }
+            ProgramExpression::Subobject { pointer, width } => (
+                Self::Subobject {
+                    width: *width,
+                    record: None,
+                },
+                pointer,
+            ),
             ProgramExpression::AddressOf(operand) => {
                 let op = match operand.as_ref() {
                     ProgramExpression::TypedLoad { pointer, .. } => {
@@ -201,10 +208,20 @@ impl CUnaryOp {
                 pointer: operand,
                 bytes: *bytes,
             },
-            Self::Subobject { width } => ProgramExpression::Subobject {
-                pointer: operand,
-                width: *width,
-            },
+            Self::Subobject { width, record } => {
+                let address = ProgramExpression::Subobject {
+                    pointer: operand,
+                    width: *width,
+                };
+                match record {
+                    Some(ty) => Self::Cast(CastShape::new(
+                        ty.ptr(),
+                        crate::kernel::IntegerCastMode::PointerCoercion,
+                    ))
+                    .apply(address),
+                    None => address,
+                }
+            }
             Self::AddressOf { member } => {
                 let mut operand = operand;
                 // A member address selects the field's own bounds. An operand

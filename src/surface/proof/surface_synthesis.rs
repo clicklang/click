@@ -15438,6 +15438,36 @@ fn synthesize_member_address_in<Owners: IntoIterator<Item = StructOwner>>(
     program_type: ProgramType,
     owners: impl FnOnce() -> Owners,
 ) -> Option<SyntaxTerm> {
+    // A record member is itself an addressable place. Its scalar leaves
+    // can share the same offset and extent but have different types.
+    if let Some(record @ ProgramType::Struct(name)) = program_type.pointee() {
+        return owners().into_iter().find_map(|owner| {
+            let offset = pointer
+                .shared_element_index_from_base_with_width(&owner.pointer, 1)?
+                .operand_view()
+                .word32_constant()?;
+            let field = owner.layout.embedded_struct_field(offset, name.name())?;
+            if owner.layout.field(field)?.byte_width() != width {
+                return None;
+            }
+            let place = SyntaxTerm::Field {
+                base: Box::new(program_operand(owner.base.clone())),
+                field: field.to_owned(),
+                field_type: None,
+                lowered: crate::kernel::program_expression::pointer_offset_bytes(
+                    owner.base, offset,
+                ),
+                offset_bytes: offset.into(),
+            };
+            Some(SyntaxTerm::CUnary {
+                operand: Box::new(place),
+                op: CUnaryOp::Subobject {
+                    width,
+                    record: Some(record),
+                },
+            })
+        });
+    }
     let pointee = program_type.pointee_type();
     let void_view = program_type == ProgramType::Void.ptr();
     if !void_view && pointee.is_none_or(|ty| ty.byte_width() != width) {

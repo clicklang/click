@@ -3553,10 +3553,20 @@ impl Elaborator<'_> {
                     pointer,
                     bytes: *bytes,
                 },
-                CUnaryOp::Subobject { width } => SurfaceTerm::Subobject {
-                    pointer,
-                    width: *width,
-                },
+                CUnaryOp::Subobject { width, record } => {
+                    let address = SurfaceTerm::Subobject {
+                        pointer,
+                        width: *width,
+                    };
+                    match record {
+                        Some(ty) => SurfaceTerm::Cast {
+                            operand: Box::new(address),
+                            target_type: ty.ptr(),
+                            integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
+                        },
+                        None => address,
+                    }
+                }
                 _ => unreachable!("matched above"),
             };
         }
