@@ -4284,9 +4284,6 @@ fn source_backed_call_requirement_surface(
 ) -> Option<SourceBackedCallSurface> {
     let source = requirement.call_site.as_ref()?;
     let source_ordinal = source.source_requirement_ordinal;
-    if source_ordinal.is_none() && source.initialization_clause.is_none() {
-        return None;
-    }
     let site = source.site.as_ref();
 
     if crate::kernel::MemoryStateIdentity::of(execution.core.state.memory())
@@ -4426,7 +4423,7 @@ fn source_backed_call_requirement_surface(
     // Ordinary C calls use the file-scoped registry keyed by the carrier's
     // callee. Named callback and StepContract interfaces instead resolve by
     // their interface name. Both paths index directly by the checked source
-    // ordinal; resources, generated clauses, and out-of-range entries fail
+    // ordinal; resources and out-of-range entries fail
     // closed without consulting ambient/project facts.
     // The by-value aggregate parameters of an ordinary callee: the caller
     // copies each argument into a parameter object before the call, and its
@@ -4485,8 +4482,8 @@ fn source_backed_call_requirement_surface(
                     context,
                 );
                 initialized_byte_range_surface(segment, byte_result)
-            } else {
-                match ordinary_source?.get(source_ordinal?)? {
+            } else if let Some(ordinal) = source_ordinal {
+                match ordinary_source?.get(ordinal)? {
                     FunctionRequirementSource::Proposition(proposition) => proposition.clone(),
                     FunctionRequirementSource::LoadableSegment(segment) => {
                         SyntaxProposition::Loadable {
@@ -4494,6 +4491,10 @@ fn source_backed_call_requirement_surface(
                         }
                     }
                 }
+            } else {
+                ordinary_source?
+                    .definedness(source.requirement_ordinal)?
+                    .clone()
             };
             aggregate_parameters.extend(
                 function
