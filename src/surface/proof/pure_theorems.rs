@@ -415,7 +415,9 @@ impl PureTheoremContext {
                 },
             )
             .map_err(|reason| {
-                ClickError::new(format!("could not define contract `let {name}`: {reason}"))
+                let diagnostic =
+                    ClickError::new(format!("could not define contract `let {name}`: {reason}"));
+                theorem_statement_error(diagnostic, reason)
             })?;
             context.let_definitions.push(witness.define(fact));
         }
@@ -2781,7 +2783,9 @@ fn click_function_applications_with(
         applications: &mut Vec<ClickFunctionApplication>,
     ) {
         match term {
-            SyntaxTerm::IntegerContext(value) => expression(value, known_facts, applications),
+            SyntaxTerm::MachineContext(_, value) | SyntaxTerm::IntegerContext(value) => {
+                expression(value, known_facts, applications)
+            }
 
             SyntaxTerm::Proposition(proposition) => {
                 proposition_inner(proposition, known_facts, applications)

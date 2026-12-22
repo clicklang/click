@@ -25,6 +25,46 @@ fn assert_constant_step(name: &str, samples: &[usize]) {
     }
 }
 
+/// A late literal visits only the applications that use it. Alternate
+/// operand order to cover the left edge of the curried binary operator.
+#[test]
+fn narrow_arithmetic_follows_only_its_constant_uses() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = Ty::UInt16;
+    let width = W::Bits16;
+    let cost = |depth, unrelated| {
+        let graph = EqualityGraph::default();
+        let mut state = graph.state.lock().expect("equality graph");
+        let terms = &mut state.terms;
+        for i in 0..unrelated {
+            let word = var(format, 10_000 + i);
+            let other = binary(format, Op::Multiply, word, constant(format, 3));
+            add_typed_equality(terms, width, &other, &var(format, 20_000 + i));
+        }
+        let input = var(format, 1);
+        let mut value = input.clone();
+        for index in 0..depth {
+            let mut one = constant(format, 1);
+            if index % 2 == 0 {
+                std::mem::swap(&mut one, &mut value);
+            }
+            value = binary(format, Op::Add, one, value);
+        }
+        let zero = constant(format, 0);
+        assert!(!are_typed_equal(terms, width, &value, &zero));
+        let seed = constant(format, 65536 - u128::from(depth));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            add_typed_equality(terms, width, &input, &seed);
+            assert!(are_typed_equal(terms, width, &value, &zero));
+        });
+        work
+    };
+    let fixed = DEPTHS.map(|size| cost(8, size));
+    assert!(fixed.iter().all(|n| *n == fixed[0]), "{fixed:?}");
+    let growing = DEPTHS.map(|size| cost(size, 0));
+    assert_constant_step("narrow operations", &growing);
+}
+
 /// A 32-bit equation whose side is an 8- or 16-bit value is interned at
 /// the side's width, read from the sides' roots (`root_width`): the width
 /// reads per interned equation stay the same however deep its sides are,

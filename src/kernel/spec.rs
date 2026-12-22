@@ -9812,6 +9812,31 @@ pub(in crate::kernel) fn logical_spec_if_arm(condition: &StoredConditionTerm) ->
     )
 }
 
+/// Logical evaluation keeps both arms of a closed comparison only for
+/// these machine result types. The width of the guard is independent.
+fn retains_closed_machine_arms(format: MachineIntegerType) -> bool {
+    matches!(
+        format,
+        MachineIntegerType::Int32
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt64
+    )
+}
+
+/// A rewrite can close a guard after the result format is already known.
+/// Use the same branch-selection rule as `join_spec_if_paths_in`.
+pub(in crate::kernel) fn logical_machine_if_arm(
+    condition: &StoredConditionTerm,
+    result: MachineIntegerType,
+) -> Option<bool> {
+    if retains_closed_machine_arms(result) {
+        logical_spec_if_arm(condition)
+    } else {
+        constant_spec_condition_value(&Proposition::ConditionIs(condition.clone(), true))
+    }
+}
+
 fn join_spec_if_paths_in(
     condition_paths: Vec<SpecPropositionPath>,
     comparison_operand: bool,
@@ -9854,15 +9879,10 @@ fn join_spec_if_paths_in(
                 let condition = &condition_path.proposition;
                 let negated_condition = negated_lowered_condition(condition);
                 let scalar = |path: &SpecExpressionPath| {
-                    path.value.machine().is_some_and(|(format, _)| {
-                        matches!(
-                            format,
-                            MachineIntegerType::Int32
-                                | MachineIntegerType::UInt32
-                                | MachineIntegerType::Int64
-                                | MachineIntegerType::UInt64
-                        )
-                    }) || (!closed_word_equality && path.value.boolean().is_some())
+                    path.value
+                        .machine()
+                        .is_some_and(|(format, _)| retains_closed_machine_arms(format))
+                        || (!closed_word_equality && path.value.boolean().is_some())
                 };
                 let mut evaluate = |truth| evaluate_branch(truth, &branch_assumptions, budget);
                 let (then_paths, else_paths) = if retained_comparison

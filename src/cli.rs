@@ -758,24 +758,40 @@ where
     T: Sync,
     F: Fn(&T) -> Result<(), String> + Sync,
 {
+    run_parallel_with_worker(items, workers, thread::Builder::new, run)
+}
+
+/// Like [`run_parallel`], with a worker factory for pools that run
+/// verification on the workers themselves.
+pub fn run_parallel_with_worker<T, F>(
+    items: &[T],
+    workers: usize,
+    worker: impl Fn() -> thread::Builder,
+    run: F,
+) -> Vec<(usize, String)>
+where
+    T: Sync,
+    F: Fn(&T) -> Result<(), String> + Sync,
+{
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
+    let work = || loop {
+        let index = next.fetch_add(1, Ordering::Relaxed);
+        let Some(item) = items.get(index) else {
+            break;
+        };
+        if let Err(message) = run(item) {
+            failures
+                .lock()
+                .expect("a worker panicked while recording a failure")
+                .push((index, message));
+        }
+    };
     thread::scope(|scope| {
         for _ in 0..workers.max(1) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(index) else {
-                        break;
-                    };
-                    if let Err(message) = run(item) {
-                        failures
-                            .lock()
-                            .expect("a worker panicked while recording a failure")
-                            .push((index, message));
-                    }
-                }
-            });
+            worker()
+                .spawn_scoped(scope, work)
+                .expect("failed to start worker");
         }
     });
     let mut failures = failures

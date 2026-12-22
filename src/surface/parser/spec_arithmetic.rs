@@ -297,6 +297,36 @@ impl Parser {
         }
     }
 
+    pub(super) fn integer_type_context(
+        &self,
+        expression: SyntaxTerm,
+        ty: ClickType,
+    ) -> Result<SyntaxTerm, ClickError> {
+        match ty {
+            ClickType::Integer => {
+                let exact = if self.integer_arithmetic && !self.has_c_only_operand(&expression) {
+                    self.observe_machine_operands_in_scope(
+                        expression,
+                        &mut LocalOperands::new(),
+                        true,
+                    )
+                } else {
+                    expression
+                };
+                Ok(SyntaxTerm::IntegerContext(Box::new(exact)))
+            }
+            ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
+                machine_context::annotate(ty, expression).map_err(|error| {
+                    let (message, kind) = error.diagnostic(&self.machine_type_spelling(ty));
+                    self.error(message).with_kind(kind)
+                })
+            }
+            _ => Err(self
+                .error("an expression type context requires `Integer` or a machine integer type")
+                .with_kind(ClickErrorKind::Type)),
+        }
+    }
+
     /// Refuses an untyped `let name = value;` whose value does `+`, `-`, `*`
     /// or negation on a machine value: with no expected type the operation
     /// has no meaning, so the binding must name one.
@@ -325,62 +355,66 @@ impl Parser {
         )))
     }
 
-    /// Refuses `let name: T = value;` at an 8- or 16-bit `T` whose value
-    /// does arithmetic on an operand of another machine type. Arithmetic at
-    /// `T` is `T`'s own operator (decision G2), which needs operands of `T`;
-    /// a conversion that can change a value is written. Unsuffixed literals
-    /// take `T`, and an operand whose type its spelling does not show is
-    /// left to the type checker. One visit per spine node.
-    pub(super) fn refuse_mixed_narrow_arithmetic(
+    /// A typed binding and a local annotation share the calculation when
+    /// the operands have the declared format. Existing wide bindings may
+    /// also contain implicit C promotions (for instance a sum of two bytes
+    /// assigned to an int32). Leave unresolved calls and scoped results
+    /// for declaration expansion, which has signatures and field types.
+    pub(super) fn typed_binding_value(
         &self,
         name: &str,
-        interface_type: InterfaceType,
-        value: &SyntaxTerm,
-    ) -> Result<(), ClickError> {
-        if !matches!(
-            interface_type,
-            InterfaceType::Int8
-                | InterfaceType::UInt8
-                | InterfaceType::Int16
-                | InterfaceType::UInt16
-        ) || !is_narrow_arithmetic(value)
-        {
-            return Ok(());
+        ty: InterfaceType,
+        value: SyntaxTerm,
+    ) -> Result<SyntaxTerm, ClickError> {
+        if !integer_conversions::machine_integer_source_type(ty) {
+            return self.typed_let_literal(name, ty, value);
         }
-        let mut pending = vec![value];
-        while let Some(expression) = pending.pop() {
-            match expression {
-                SyntaxTerm::Add(left, right)
-                | SyntaxTerm::Subtract(left, right)
-                | SyntaxTerm::Multiply(left, right)
-                | SyntaxTerm::BitwiseAnd(left, right)
-                | SyntaxTerm::BitwiseOr(left, right)
-                | SyntaxTerm::BitwiseXor(left, right) => {
-                    pending.push(right);
-                    pending.push(left);
-                }
-                SyntaxTerm::BitwiseNot(operand) => pending.push(operand),
-                SyntaxTerm::IntegerLiteral(_) => {}
-                leaf => {
-                    if let Some(actual) = self.machine_operand_type(leaf)
-                        && actual != interface_type
-                    {
-                        return Err(self
-                            .error(mixed_narrow_arithmetic_message(
-                                &format!(
-                                    "`let {name}: {}`",
-                                    self.machine_type_spelling(interface_type)
-                                ),
-                                &self.machine_type_spelling(interface_type),
-                                &crate::surface::diagnostics::describe_contract_expression(leaf),
-                                &self.machine_type_spelling(actual),
-                            ))
-                            .with_kind(ClickErrorKind::Type));
-                    }
-                }
+        let narrow = machine_context::is_narrow(ty);
+        if !has_result_operation(&value, narrow) {
+            if matches!(ty, InterfaceType::Int128 | InterfaceType::UInt128)
+                && generics::is_bare_numeral(&value)
+            {
+                return self.integer_type_context(value, ClickType::Program(ty));
+            }
+            return self.typed_let_literal(name, ty, value);
+        }
+
+        let mut promoted = false;
+        for operand in machine_context::operands(ty, &value) {
+            if matches!(operand, SyntaxTerm::IntegerLiteral(_))
+                || (generics::is_bare_numeral(operand)
+                    && matches!(
+                        ty,
+                        InterfaceType::Int32 | InterfaceType::Int64(_) | InterfaceType::Int128
+                    ))
+            {
+                continue;
+            }
+            let actual = self.machine_operand_type(operand);
+            if actual.is_some_and(|actual| actual.to_kernel_type() == ty.to_kernel_type()) {
+                continue;
+            }
+            if !narrow {
+                promoted = true;
+                break;
+            }
+            if let Some(actual) = actual {
+                let spelling = self.machine_type_spelling(ty);
+                return Err(self
+                    .error(mixed_narrow_arithmetic_message(
+                        &format!("`let {name}: {spelling}`"),
+                        &spelling,
+                        &crate::surface::diagnostics::describe_contract_expression(operand),
+                        &self.machine_type_spelling(actual),
+                    ))
+                    .with_kind(ClickErrorKind::Type));
             }
         }
-        Ok(())
+        if promoted {
+            Ok(value)
+        } else {
+            self.integer_type_context(value, ClickType::Program(ty))
+        }
     }
 
     /// `interface_type` as the sidecar's language spells it.
@@ -438,6 +472,19 @@ impl Parser {
         self.integer_operand_in_scope(expression, &mut LocalOperands::new())
     }
 
+    fn let_arithmetic_operand(
+        &self,
+        declared: Option<&ClickType>,
+        value: &SyntaxTerm,
+        scope: &mut LocalOperands,
+    ) -> LocalOperand {
+        match declared {
+            Some(ClickType::Integer) => LocalOperand::Integer,
+            None if self.integer_operand_in_scope(value, scope) => LocalOperand::Integer,
+            _ => LocalOperand::Machine,
+        }
+    }
+
     fn integer_operand_in_scope(&self, expression: &SyntaxTerm, scope: &mut LocalOperands) -> bool {
         if let Some(id) = expression.generated_binder() {
             return self.local_operand(scope, &id) == Some(LocalOperand::Integer);
@@ -463,16 +510,7 @@ impl Parser {
                 value,
                 body,
             } => {
-                let integer = match click_type {
-                    Some(ClickType::Integer) => true,
-                    Some(_) => false,
-                    None => self.integer_operand_in_scope(value, scope),
-                };
-                let operand = if integer {
-                    LocalOperand::Integer
-                } else {
-                    LocalOperand::Machine
-                };
+                let operand = self.let_arithmetic_operand(click_type.as_ref(), value, scope);
                 with_locals(scope, vec![(name.clone(), operand)], |scope| {
                     self.integer_operand_in_scope(body, scope)
                 })
@@ -693,16 +731,17 @@ impl Parser {
     /// it produces. Unsuffixed literals take the Integer type from context,
     /// and Integer operands are left as they are.
     pub(super) fn observe_machine_operands(&self, expression: SyntaxTerm) -> SyntaxTerm {
-        self.observe_machine_operands_in_scope(expression, &mut LocalOperands::new())
+        self.observe_machine_operands_in_scope(expression, &mut LocalOperands::new(), false)
     }
 
     fn observe_machine_operands_in_scope(
         &self,
         expression: SyntaxTerm,
         scope: &mut LocalOperands,
+        explicit: bool,
     ) -> SyntaxTerm {
         let observe = |expression: Box<SyntaxTerm>, scope: &mut LocalOperands| {
-            Box::new(self.observe_machine_operands_in_scope(*expression, scope))
+            Box::new(self.observe_machine_operands_in_scope(*expression, scope, explicit))
         };
         match expression {
             SyntaxTerm::Add(left, right) => {
@@ -715,18 +754,38 @@ impl Parser {
                 SyntaxTerm::Multiply(observe(left, scope), observe(right, scope))
             }
             SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(observe(inner, scope)),
-            SyntaxTerm::Old(inner) if has_arithmetic_spine(&inner) => {
+            SyntaxTerm::Old(inner) if explicit || has_arithmetic_spine(&inner) => {
                 SyntaxTerm::Old(observe(inner, scope))
             }
             SyntaxTerm::At {
                 selector,
                 expression,
-            } if has_arithmetic_spine(&expression)
+            } if explicit
+                || has_arithmetic_spine(&expression)
                 || self.integer_operand_in_scope(&expression, scope) =>
             {
                 SyntaxTerm::At {
                     selector,
                     expression: observe(expression, scope),
+                }
+            }
+            // An explicit context selects the operations of the result,
+            // leaving the initializer at its own declared or inferred type.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } if explicit => {
+                let kind = self.let_arithmetic_operand(click_type.as_ref(), &value, scope);
+                let body = with_locals(scope, vec![(name.clone(), kind)], |scope| {
+                    observe(body, scope)
+                });
+                SyntaxTerm::Let {
+                    name,
+                    click_type,
+                    value,
+                    body,
                 }
             }
             // Each branch is in the position the conditional is in; the
@@ -754,7 +813,7 @@ impl Parser {
                             body,
                         } = arm;
                         let body = with_locals(scope, bound, |scope| {
-                            self.observe_machine_operands_in_scope(body, scope)
+                            self.observe_machine_operands_in_scope(body, scope, explicit)
                         });
                         AlgebraicMatchArm {
                             type_name,
@@ -770,7 +829,9 @@ impl Parser {
             | SyntaxTerm::ProgramBinding(ref name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(ref name),
-            )) if self.local_operand(scope, name) == Some(LocalOperand::Unknown) => expression,
+            )) if !explicit && self.local_operand(scope, name) == Some(LocalOperand::Unknown) => {
+                expression
+            }
             // An Integer operand, including one under `old` or `at`, is
             // already exact.
             leaf if self.integer_operand_in_scope(&leaf, scope) => leaf,
@@ -866,6 +927,9 @@ impl Parser {
             return self.let_operands.get(&id)?.ty;
         }
 
+        if let SyntaxTerm::MachineContext(ty, _) = operand {
+            return Some(*ty);
+        }
         match operand {
             SyntaxTerm::Old(inner)
             | SyntaxTerm::Exact(inner)
@@ -967,9 +1031,6 @@ pub(super) fn has_count_operand(expression: &SyntaxTerm) -> bool {
     }
 }
 
-/// Whether `expression` does `+`, `-`, `*` or negation at its top, looking
-/// through `old`, `at`, the arms of a match and the branches of a
-/// conditional, each of which is in the position the whole is in.
 /// Whether `expression` is `+`, `-`, `*` or negation applied to unsuffixed
 /// integer literals alone, with at least one operation.
 pub(in crate::surface) fn literal_arithmetic(expression: &SyntaxTerm) -> bool {
@@ -986,7 +1047,20 @@ pub(in crate::surface) fn literal_arithmetic(expression: &SyntaxTerm) -> bool {
     has_arithmetic_spine(expression) && literals_only(expression)
 }
 
+/// Whether `expression` does `+`, `-`, `*` or negation at its top, looking
+/// through `old`, `at`, the arms of a match and the branches of a
+/// conditional, each of which is in the position the whole is in.
 pub(in crate::surface) fn has_arithmetic_spine(expression: &SyntaxTerm) -> bool {
+    has_result_operation(expression, false)
+}
+
+/// Native byte and short operators also include bitwise operations. They
+/// need a result type to survive a round trip through specification syntax.
+pub(in crate::surface) fn has_narrow_arithmetic_spine(expression: &SyntaxTerm) -> bool {
+    has_result_operation(expression, true)
+}
+
+fn has_result_operation(expression: &SyntaxTerm, narrow: bool) -> bool {
     match expression {
         SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..) => true,
         // A negative literal, `-128`, is a constant, not arithmetic.
@@ -994,16 +1068,16 @@ pub(in crate::surface) fn has_arithmetic_spine(expression: &SyntaxTerm) -> bool 
         SyntaxTerm::Old(inner)
         | SyntaxTerm::At {
             expression: inner, ..
-        } => has_arithmetic_spine(inner),
+        } => has_result_operation(inner, narrow),
         SyntaxTerm::If {
             then_branch,
             else_branch,
             ..
-        } => has_arithmetic_spine(then_branch) || has_arithmetic_spine(else_branch),
-        SyntaxTerm::AlgebraicMatch { arms, .. } => {
-            arms.iter().any(|arm| has_arithmetic_spine(&arm.body))
-        }
-        _ => false,
+        } => has_result_operation(then_branch, narrow) || has_result_operation(else_branch, narrow),
+        SyntaxTerm::AlgebraicMatch { arms, .. } => arms
+            .iter()
+            .any(|arm| has_result_operation(&arm.body, narrow)),
+        _ => narrow && is_narrow_arithmetic(expression),
     }
 }
 
@@ -1112,6 +1186,92 @@ mod tests {
     fn integer_parameters(source: &str) -> Option<Vec<usize>> {
         let (tokens, _) = tokenizer::tokenize(source, None).expect("tokenize");
         written_integer_parameters(&tokens, 0)
+    }
+
+    #[test]
+    fn machine_context_prints_once_across_branches_and_state_selectors() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let expression = |source: &str| {
+            Parser::new(source)
+                .unwrap()
+                .parse_contract_expression()
+                .unwrap()
+        };
+        for source in [
+            "(x + y : uint8)",
+            "(x - (y + z) : uint8)",
+            "(if x == y { x + y } else { y } : uint8)",
+            "(old(x + y) : uint8)",
+            "(let a: uint8 = x; a + y : uint8)",
+            "(x + (if x == y { x + y } else { y }) : uint8)",
+            "(old(if x == y { x + y } else { y }) : uint8)",
+            "(let a: uint8 = x; if a == y { a + y } else { y } : uint8)",
+            "((if x == y { x + y } else { y }) ^ z : uint8)",
+        ] {
+            let written = expression(source);
+            let printed = diagnostics::describe_contract_expression(&written);
+            assert_eq!(
+                printed.matches(": uint8)").count(),
+                1,
+                "{source} -> {printed}"
+            );
+            assert_eq!(expression(&printed), written, "{source} -> {printed}");
+        }
+        let binding = "(let byte: uint8 = x + y; byte)";
+        assert_eq!(
+            diagnostics::describe_contract_expression(&expression(binding)),
+            binding
+        );
+        let add = "(x + y : uint8)";
+        assert_eq!(
+            diagnostics::describe_contract_expression(&expression(add)),
+            add
+        );
+    }
+
+    #[test]
+    fn typed_binding_and_inline_calculation_prepare_identical_operands() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (ty, calculation) in [
+            ("int8", "-128 + 1"),
+            ("uint16", "65535 * 2"),
+            ("int32", "2147483647 + 1 - 1"),
+            ("uint32", "2147483647 + 1"),
+            ("int64", "-9223372036854775808 + 1"),
+            ("uint64", "18446744073709551615 + 1"),
+        ] {
+            let binding = Parser::new(&format!("let s: {ty} = {calculation};"))
+                .unwrap()
+                .parse_contract_let_binding()
+                .unwrap();
+            let ContractLetBindingKind::Value(value) = binding.kind else {
+                unreachable!()
+            };
+            let inline = Parser::new(&format!("({calculation} : {ty})"))
+                .unwrap()
+                .parse_contract_expression()
+                .unwrap();
+            assert_eq!(value, inline, "{ty}");
+        }
+    }
+
+    #[test]
+    fn machine_context_rejects_invalid_types_and_literals_before_evaluation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (source, kind, message) in [
+            ("(1 : any)", ClickErrorKind::Type, "machine integer type"),
+            ("(-1 : uint32)", ClickErrorKind::Type, "`-1`"),
+            ("(-129 : int8)", ClickErrorKind::Type, "`-129`"),
+            ("(x + 65536 : uint16)", ClickErrorKind::Type, "`65536`"),
+            ("(x * y : int128)", ClickErrorKind::Unsupported, "int128"),
+        ] {
+            let error = Parser::new(source)
+                .unwrap()
+                .parse_contract_expression()
+                .unwrap_err();
+            assert_eq!(error.kind(), kind, "{source}: {error}");
+            assert!(error.message().contains(message), "{source}: {error}");
+        }
     }
 
     #[test]

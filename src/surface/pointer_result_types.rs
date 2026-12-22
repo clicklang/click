@@ -365,7 +365,7 @@ impl Analysis<'_> {
     ) -> Result<(), String> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            SyntaxTerm::IntegerContext(value) => {
+            SyntaxTerm::MachineContext(_, value) | SyntaxTerm::IntegerContext(value) => {
                 self.check_expression(value, bindings, definition)?;
             }
 

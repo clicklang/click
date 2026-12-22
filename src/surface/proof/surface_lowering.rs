@@ -16,6 +16,14 @@ pub(super) fn promote_integer_expression(
     surface_bindings: &PersistentBinderMap<SyntaxTerm>,
 ) -> SyntaxTerm {
     match expression {
+        SyntaxTerm::MachineContext(ty, value) => SyntaxTerm::MachineContext(
+            *ty,
+            Box::new(promote_integer_expression(
+                value,
+                integer_values,
+                surface_bindings,
+            )),
+        ),
         SyntaxTerm::IntegerContext(value) => SyntaxTerm::IntegerContext(Box::new(
             promote_integer_expression(value, integer_values, surface_bindings),
         )),

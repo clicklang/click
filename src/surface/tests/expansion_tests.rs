@@ -15,6 +15,26 @@ fn replay_expanded_theorem(
 }
 
 #[test]
+fn an_exact_increment_after_a_byte_sum_replays_without_search() {
+    for sum in [
+        "(a + b : uint8)",
+        "to_integer(let word: uint8 = a + b; word)",
+    ] {
+        let source = format!(
+            "theorem boundaries(a: uint8, b: uint8) {{
+                requires a == 255u8;
+                requires b == 1u8;
+                ensures {sum} + 1 == 1;
+            }}"
+        );
+        let claim = crate::surface::claim_labels::claim(&source, &[], "ensures");
+        let expanded = expand_c_claim_source_by_label(&source, &[], &claim).unwrap();
+        replay_expanded_theorem(&source, &expanded, &claim)
+            .unwrap_or_else(|error| panic!("{expanded}\n{error}"));
+    }
+}
+
+#[test]
 fn expanded_branch_exits_reach_the_loop_rule_independently() {
     let sources = [(
         "exit.c",

@@ -3402,6 +3402,7 @@ fn expand_let_value(
     let mut value = expand_declared_resource_expression(value, resource_definitions)?;
     if let Some(click_type) = click_type {
         constructors.push_expected(&mut value, click_type);
+        value = constructors.binding_calculation(value, click_type)?;
     }
     let bound = click_type
         .cloned()
@@ -3700,6 +3701,9 @@ fn expand_declared_resource_expression_children(
 
         SyntaxTerm::Package { form, operand } => form.apply(recurse(*operand)?),
         SyntaxTerm::TypeOf(value) => SyntaxTerm::TypeOf(Box::new(recurse(*value)?)),
+        SyntaxTerm::MachineContext(ty, value) => {
+            SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
+        }
         SyntaxTerm::IntegerContext(value) => SyntaxTerm::IntegerContext(Box::new(recurse(*value)?)),
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,

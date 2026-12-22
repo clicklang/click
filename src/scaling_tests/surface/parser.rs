@@ -317,3 +317,57 @@ fn qualified_function_address_uses_only_the_selected_definition() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn machine_context_checks_each_operand_once_even_on_a_late_mismatch() {
+    use crate::instrumentation::measure_deterministic_work;
+    let _session = crate::kernel::VerificationSession::enter();
+    let expected = ClickType::Program(InterfaceType::UInt8);
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let mut parser = Parser::new("").unwrap();
+        for index in 0..size {
+            parser.bind_let_operand(format!("other{index}"), Some(&expected), None);
+        }
+        let cost = |width, conflict| {
+            let mut expression = SyntaxTerm::Binding("x".into());
+            for _ in 1..width {
+                expression = SyntaxTerm::Add(
+                    Box::new(expression),
+                    Box::new(SyntaxTerm::IntegerLiteral("1".into())),
+                );
+            }
+            let (result, work) = measure_deterministic_work(|| {
+                let SyntaxTerm::MachineContext(ty, inner) = parser
+                    .integer_type_context(expression, expected.clone())
+                    .unwrap()
+                else {
+                    panic!("a machine context retained its format");
+                };
+                let mut visits = 0;
+                let checked = crate::surface::machine_context::check(ty, &inner, |_| {
+                    visits += 1;
+                    Ok(Some(if conflict && visits == width {
+                        ClickType::Program(InterfaceType::Int8)
+                    } else {
+                        expected.clone()
+                    }))
+                });
+                assert_eq!(visits, width);
+                checked
+            });
+            assert_eq!(result.is_err(), conflict);
+            work
+        };
+        samples.push((cost(4, false), cost(size, false), cost(size, true)));
+    }
+    for pair in samples.windows(2) {
+        let [(small, valid, invalid), (next, larger, later)] = pair else {
+            unreachable!()
+        };
+        assert_eq!(small, next);
+        for (&a, &b) in [(valid, larger), (invalid, later)] {
+            assert!(a > 0 && a < b && b <= 5 * a, "{samples:?}");
+        }
+    }
+}

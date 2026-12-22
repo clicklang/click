@@ -360,14 +360,67 @@ impl TermClasses {
         }
     }
 
+    /// Evaluate the low bits by the same rule as a literal operation. A
+    /// shift can have a promoted count. Signed definedness is a separate
+    /// obligation, just as for a 32-bit word.
+    fn narrow_result(
+        &self,
+        format: MachineIntegerType,
+        op: SignFree,
+        left: u64,
+        right: Option<u64>,
+    ) -> Option<u128> {
+        let a = u128::from(*self.narrow_constants.get(&left)?);
+        if op == SignFree::Not {
+            return Some(!a & format.mask());
+        }
+        let right = right?;
+        let b = match self.narrow_constants.get(&right) {
+            Some(bits) => *bits,
+            None if op == SignFree::ShiftLeft => *self.int32_constants.get(&right)? as u32,
+            None => return None,
+        };
+        op.binary()?.evaluate_narrow(format, a, u128::from(b))
+    }
+
     /// Indexes `id` if it is a machine operator or conversion, and fires the
     /// relations it meets. Called whenever the application is (re)indexed.
-    pub(super) fn relate_machine_application(&mut self, id: u64) {
+    pub(super) fn relate_machine_application(
+        &mut self,
+        id: u64,
+        first: bool,
+        pending: &mut PendingUnions,
+    ) {
         let Some(decoded) = self.decode_machine(id) else {
             return;
         };
         match decoded {
-            Decoded::Operator { format, op, .. } => {
+            Decoded::Operator {
+                format,
+                op,
+                left,
+                right,
+            } => {
+                if let OperatorFormat::Format(ty) = format
+                    && ty.bits() < 32
+                {
+                    // Apply(Apply(op, left), right) has no direct edge from
+                    // left to the result. Track it too, so either operand
+                    // learning a constant suffices, even without a prior
+                    // query for a promoted form of this expression.
+                    let left = self.root(left);
+                    let right = right.map(|id| self.root(id));
+                    if first {
+                        self.register_constant_use(left, id);
+                        if let Some(right) = right {
+                            self.register_constant_use(right, id);
+                        }
+                    }
+                    if let Some(bits) = self.narrow_result(ty, op, left, right) {
+                        let literal = self.intern_node(Node::literal(ty, bits));
+                        pending.push(MergeRule::WordIdentity, (id, literal));
+                    }
+                }
                 let class = self.root(id);
                 // Rule N on demand: a native narrow operator meets C's
                 // spelling of it through R-dist and R-comp already; its

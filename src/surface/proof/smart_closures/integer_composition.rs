@@ -2873,6 +2873,7 @@ pub(super) fn domain_has_compound_operand(domain: &SyntaxProposition) -> bool {
     loop {
         match root {
             SyntaxTerm::Old(inner)
+            | SyntaxTerm::MachineContext(_, inner)
             | SyntaxTerm::IntegerContext(inner)
             | SyntaxTerm::At {
                 expression: inner, ..

@@ -25,7 +25,9 @@ mod rust_trait_objects;
 mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
 pub(super) use spec_arithmetic::written_integer_parameters;
-pub(in crate::surface) use spec_arithmetic::{has_arithmetic_spine, literal_arithmetic};
+pub(in crate::surface) use spec_arithmetic::{
+    has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, literal_arithmetic,
+};
 pub(super) mod tokenizer;
 use cpp_model::rewrite_model_accessors;
 use name_table::{NameKind, NameScope, NameTable, ResourceTargets, ShadowRestore};
@@ -6365,17 +6367,16 @@ impl Parser {
             let value = match &click_type {
                 Some(ClickType::Integer) => self.at_integer_position(value),
                 Some(ClickType::Program(interface_type)) => {
-                    let value = self.typed_let_literal(&name, *interface_type, value)?;
-                    self.refuse_mixed_narrow_arithmetic(&name, *interface_type, &value)?;
-                    value
+                    self.typed_binding_value(&name, *interface_type, value)?
                 }
                 Some(_) => value,
                 None => {
                     self.refuse_untyped_machine_arithmetic(&name, &value)?;
-                    // An untyped `let` has its value's type, so one whose
-                    // value is an exact Integer is an Integer binding, as
-                    // is one of arithmetic on unsuffixed literals alone.
-                    if self.integer_operand(&value) || literal_arithmetic(&value) {
+                    // Keep an explicit context on the binding as well as
+                    // its value, so queries on the name see the same type.
+                    if let SyntaxTerm::MachineContext(ty, _) = &value {
+                        click_type = Some(ClickType::Program(*ty));
+                    } else if self.integer_operand(&value) || literal_arithmetic(&value) {
                         click_type = Some(ClickType::Integer);
                     }
                     value
@@ -17974,11 +17975,8 @@ impl Parser {
                 if self.peek() == Some(&Token::Colon) {
                     self.position += 1;
                     let (ty, _) = self.parse_click_type()?;
-                    if ty != ClickType::Integer {
-                        return Err(self.error("expression type context currently requires `Integer`"));
-                    }
                     self.expect(Token::RParen)?;
-                    return Ok(SyntaxTerm::IntegerContext(Box::new(self.at_integer_position(expression))));
+                    return self.integer_type_context(expression, ty);
                 }
                 self.expect(Token::RParen)?;
                 Ok(expression)

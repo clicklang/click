@@ -942,9 +942,12 @@ For example, `intro(x) { ... }` introduces the value for a universal goal.
 References use `x` within its scope. Expansion chooses names that avoid
 the surrounding source bindings.
 
-`(expression : Integer)` supplies mathematical integer context without a
-binding. It is also used by expansion when an integer result has lost the
-operand that originally supplied its type context.
+`(expression : T)` supplies a local [integer arithmetic context](index.md#integer-specification-arithmetic).
+The parentheses are required. Write `Integer` for an exact calculation or a
+concrete machine integer type such as `uint32` for operations at that type.
+An annotation checks the operands. To convert a value, use `as` or an
+explicit conversion function. Expansion can supply a context when a term
+has lost the operand or binding that originally selected its type.
 
 ## Proof syntax
 

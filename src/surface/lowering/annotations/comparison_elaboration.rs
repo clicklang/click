@@ -40,6 +40,7 @@ fn stated_program_type(term: &SurfaceTerm) -> Option<ProgramType> {
             ty: LeafType::Program(ty),
             ..
         } => Some(*ty),
+        SurfaceTerm::MachineContext { ty, .. } => Some(ty.to_kernel_type()),
         SurfaceTerm::RegionResult { ty, .. }
         | SurfaceTerm::RegionParameter { ty, .. }
         | SurfaceTerm::ProgramBinding { ty, .. }
@@ -996,6 +997,10 @@ impl AnnotationLowerer<'_> {
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
             SurfaceTerm::Unbound { name } => Err(format!("unbound variable `{name}`")),
+            SurfaceTerm::MachineContext { ty, operand } => {
+                let value = self.lower_surface_native(operand, environment)?;
+                Ok(value.at_machine_type(ty.to_kernel_type()))
+            }
             SurfaceTerm::Old { operand } => {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
@@ -1947,6 +1952,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
+            | SurfaceTerm::MachineContext { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
@@ -3346,6 +3352,25 @@ impl Elaborator<'_> {
         // lowering refuses it before reading the term.
         if let Err(message) = self.refuse_untyped_pointer_access(&term, typing) {
             return SurfaceTerm::Refused { message };
+        }
+        if let SyntaxTerm::MachineContext(ty, operand) = term {
+            if let Err(message) = machine_context::check(ty, &operand, |leaf| {
+                let actual = self
+                    .infer_unconstrained_call_argument_type(leaf, typing)?
+                    .ok_or_else(|| {
+                        format!(
+                            "cannot determine the operand type of `{}` in a machine type context",
+                            diagnostics::describe_contract_expression(leaf),
+                        )
+                    })?;
+                Ok(Some(actual))
+            }) {
+                return SurfaceTerm::Refused { message };
+            }
+            return SurfaceTerm::MachineContext {
+                ty,
+                operand: boxed_native(*operand),
+            };
         }
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);

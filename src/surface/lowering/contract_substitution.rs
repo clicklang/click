@@ -1111,6 +1111,10 @@ fn rewrite_contract_expression_exact(
         (left, right, left_changed || right_changed)
     };
     match expression {
+        SyntaxTerm::MachineContext(ty, value) => {
+            let (value, changed) = unary(value);
+            (SyntaxTerm::MachineContext(*ty, Box::new(value)), changed)
+        }
         SyntaxTerm::IntegerContext(value) => {
             let (value, changed) = unary(value);
             (SyntaxTerm::IntegerContext(Box::new(value)), changed)
@@ -3668,6 +3672,7 @@ fn substitute_contract_expression_node(
         return Ok(value.clone());
     }
     match expression {
+        SyntaxTerm::MachineContext(ty, value) => Ok(SyntaxTerm::MachineContext(*ty, boxed(value)?)),
         SyntaxTerm::IntegerContext(value) => Ok(SyntaxTerm::IntegerContext(boxed(value)?)),
 
         SyntaxTerm::Proposition(proposition) => Ok(SyntaxTerm::Proposition(Box::new(
@@ -4523,6 +4528,36 @@ enum ConversionMode<'a> {
     ResourceArgument,
 }
 
+/// The C fragment of an ascribed calculation uses the same per-operation
+/// narrow marker as specification evaluation. A C cast of just the result
+/// would leave the intermediate operations promoted.
+fn convert_machine_calculation(
+    expression: &SyntaxTerm,
+    ty: InterfaceType,
+    mode: ConversionMode<'_>,
+) -> Option<ProgramExpression> {
+    use ProgramExpression as P;
+    use SyntaxTerm as T;
+    if !machine_context::is_narrow(ty) {
+        return convert_program_expression(expression, mode);
+    }
+    let child = |term| convert_machine_calculation(term, ty, mode).map(Box::new);
+    let operation = match expression {
+        T::Add(a, b) => P::Add(child(a)?, child(b)?),
+        T::Subtract(a, b) => P::Subtract(child(a)?, child(b)?),
+        T::Multiply(a, b) => P::Multiply(child(a)?, child(b)?),
+        T::BitwiseAnd(a, b) => P::BitwiseAnd(child(a)?, child(b)?),
+        T::BitwiseOr(a, b) => P::BitwiseOr(child(a)?, child(b)?),
+        T::BitwiseXor(a, b) => P::BitwiseXor(child(a)?, child(b)?),
+        T::BitwiseNot(a) => P::BitwiseNot(child(a)?),
+        _ => return convert_program_expression(expression, mode),
+    };
+    Some(crate::kernel::program_expression::narrow_arithmetic(
+        operation,
+        ty.to_kernel_type(),
+    ))
+}
+
 fn convert_program_expression(
     expression: &SyntaxTerm,
     mode: ConversionMode<'_>,
@@ -4533,6 +4568,7 @@ fn convert_program_expression(
         | SyntaxTerm::TypeOf(_)
         | SyntaxTerm::TypeValue(_)
         | SyntaxTerm::IntegerContext(_) => None,
+        SyntaxTerm::MachineContext(ty, value) => convert_machine_calculation(value, *ty, mode),
 
         SyntaxTerm::Proposition(_) => None,
         SyntaxTerm::Resource(_) => None,

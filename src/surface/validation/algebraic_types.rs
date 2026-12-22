@@ -9,6 +9,7 @@ struct AlgebraicVariables {
     interface_types: ScopedBinders<InterfaceType>,
     nominal_types: ScopedBinders<ClickType>,
     checking_observation: bool,
+    explicit_integer_context: bool,
 }
 
 impl std::ops::Deref for AlgebraicVariables {
@@ -2140,7 +2141,27 @@ impl AlgebraicValidator<'_> {
             return self.expression(&reduced, variables);
         }
         match expression {
-            SyntaxTerm::IntegerContext(value) => self.expression(value, variables),
+            SyntaxTerm::MachineContext(ty, value) => {
+                machine_context::check(*ty, value, |leaf| {
+                    if let Some(algebraic) = self
+                        .expression(leaf, variables)
+                        .map_err(|error| error.message().to_owned())?
+                    {
+                        return Ok(Some(ClickType::Algebraic(algebraic)));
+                    }
+                    variables
+                        .argument_type(leaf, self.click_functions, context)
+                        .map_err(|error| error.message().to_owned())
+                })
+                .map_err(ClickError::new)?;
+                Ok(None)
+            }
+            SyntaxTerm::IntegerContext(value) => {
+                let previous = std::mem::replace(&mut variables.explicit_integer_context, true);
+                let result = self.expression(value, variables);
+                variables.explicit_integer_context = previous;
+                result
+            }
 
             SyntaxTerm::Proposition(proposition) => {
                 self.proposition(proposition, variables)?;
@@ -2185,8 +2206,26 @@ impl AlgebraicValidator<'_> {
             SyntaxTerm::CUnary {
                 op: CUnaryOp::Cast(_),
                 operand,
-            } if variables.checking_observation => {
-                if self.expression(operand, variables)?.is_some() {
+            } => {
+                // A pure Integer result has no C form. Leave the error
+                // on the cast itself to the scalar checker, as before, while
+                // still checking annotations in the call's arguments.
+                if !variables.checking_observation
+                    && let SyntaxTerm::Call { name, arguments } = operand.as_ref()
+                    && self
+                        .click_functions
+                        .get(name)
+                        .is_some_and(|function| function.return_type == ClickType::Integer)
+                {
+                    for argument in arguments {
+                        self.expression(argument, variables)?;
+                    }
+                    return Ok(None);
+                }
+                // A cast fixes only its result. Its operand can contain
+                // an independently annotated calculation, even outside a query.
+                if self.expression(operand, variables)?.is_some() && variables.checking_observation
+                {
                     return Err(ClickError::new(format!(
                         "cannot cast an algebraic value to a C type in {context}"
                     )));
@@ -2679,6 +2718,17 @@ impl AlgebraicValidator<'_> {
                     })
                 })
                 .collect::<Result<Vec<_>, ClickError>>()?;
+                // An explicit calculation must be well typed at the
+                // declaration. Its inserted observations cannot assume a
+                // rigid parameter will be a machine integer at a call.
+                if variables.explicit_integer_context
+                    && name == "to_integer"
+                    && let [Some(ClickType::Parameter(parameter))] = actual_types.as_slice()
+                {
+                    return Err(ClickError::new(format!(
+                        "Integer context cannot observe an operand of type parameter `{parameter}`"
+                    )));
+                }
                 let substitution = function
                     .filter(|function| !function.type_parameters.is_empty())
                     .map(|function| {
@@ -3269,9 +3319,20 @@ impl GenericValidator<'_> {
             return self.expression(&reduced, variables);
         }
         if let Some(cast_type) = generics::explicit_cast_click_type(expression) {
+            if let SyntaxTerm::CUnary { operand, .. } = expression {
+                self.expression(operand, variables)?;
+            }
             return Ok(Some(cast_type));
         }
         match expression {
+            SyntaxTerm::MachineContext(ty, value) => {
+                machine_context::check(*ty, value, |leaf| {
+                    self.expression(leaf, variables)
+                        .map_err(|error| error.message().to_owned())
+                })
+                .map_err(ClickError::new)?;
+                Ok(Some(ClickType::Program(*ty)))
+            }
             SyntaxTerm::IntegerContext(_) => Ok(Some(ClickType::Integer)),
 
             SyntaxTerm::Proposition(_) => {

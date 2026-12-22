@@ -175,7 +175,9 @@ fn fixed_measure_state(expression: &SyntaxTerm) -> Option<FixedMeasureState> {
         fixed_measure_state(left).or_else(|| fixed_measure_state(right))
     };
     match expression {
-        SyntaxTerm::IntegerContext(value) => fixed_measure_state(value),
+        SyntaxTerm::MachineContext(_, value) | SyntaxTerm::IntegerContext(value) => {
+            fixed_measure_state(value)
+        }
 
         SyntaxTerm::Proposition(_) => None,
         SyntaxTerm::Resource(_) => None,

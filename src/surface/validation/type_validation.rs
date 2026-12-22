@@ -1200,63 +1200,36 @@ pub(super) fn narrow_arithmetic_value_type(
     position: &str,
     infer: &mut dyn FnMut(&SyntaxTerm) -> Result<SpecValueType, ClickError>,
 ) -> Result<Option<SpecValueType>, ClickError> {
-    let ClickType::Program(
-        interface_type @ (InterfaceType::Int8
-        | InterfaceType::UInt8
-        | InterfaceType::Int16
-        | InterfaceType::UInt16),
-    ) = expected
-    else {
+    let ClickType::Program(ty) = expected else {
         return Ok(None);
     };
-    fn spine(
-        value: &SyntaxTerm,
-        interface_type: InterfaceType,
-        position: &str,
-        infer: &mut dyn FnMut(&SyntaxTerm) -> Result<SpecValueType, ClickError>,
-        root: bool,
-    ) -> Result<bool, ClickError> {
-        match value {
-            SyntaxTerm::Add(left, right)
-            | SyntaxTerm::Subtract(left, right)
-            | SyntaxTerm::Multiply(left, right)
-            | SyntaxTerm::BitwiseAnd(left, right)
-            | SyntaxTerm::BitwiseOr(left, right)
-            | SyntaxTerm::BitwiseXor(left, right) => {
-                Ok(spine(left, interface_type, position, infer, false)?
-                    && spine(right, interface_type, position, infer, false)?)
+    if !machine_context::is_narrow(*ty) || !parser::is_narrow_arithmetic(value) {
+        return Ok(None);
+    }
+    for leaf in machine_context::operands(*ty, value) {
+        if matches!(leaf, SyntaxTerm::IntegerLiteral(_)) {
+            continue;
+        }
+        match infer(leaf)? {
+            SpecValueType::Scalar(Some(actual)) if actual == *ty => {}
+            SpecValueType::Scalar(Some(actual))
+                if !actual.is_thin_pointer()
+                    && !matches!(
+                        actual,
+                        InterfaceType::Float32 | InterfaceType::Float64 | InterfaceType::Bool
+                    ) =>
+            {
+                return Err(ClickError::new(parser::mixed_narrow_arithmetic_message(
+                    position,
+                    &describe_interface_type(*ty),
+                    &diagnostics::describe_contract_expression(leaf),
+                    &describe_interface_type(actual),
+                )));
             }
-            SyntaxTerm::BitwiseNot(operand) => {
-                spine(operand, interface_type, position, infer, false)
-            }
-            _ if root => Ok(false),
-            SyntaxTerm::IntegerLiteral(_) => Ok(true),
-            leaf => match infer(leaf)? {
-                SpecValueType::Scalar(Some(actual)) if actual == interface_type => Ok(true),
-                // An operand of another machine type: a conversion that can
-                // change its value is written.
-                SpecValueType::Scalar(Some(actual))
-                    if !actual.is_thin_pointer()
-                        && !matches!(
-                            actual,
-                            InterfaceType::Float32 | InterfaceType::Float64 | InterfaceType::Bool
-                        ) =>
-                {
-                    Err(ClickError::new(
-                        crate::surface::parser::mixed_narrow_arithmetic_message(
-                            position,
-                            &describe_interface_type(interface_type),
-                            &crate::surface::diagnostics::describe_contract_expression(leaf),
-                            &describe_interface_type(actual),
-                        ),
-                    ))
-                }
-                _ => Ok(false),
-            },
+            _ => return Ok(None),
         }
     }
-    Ok(spine(value, *interface_type, position, infer, true)?
-        .then_some(SpecValueType::Scalar(Some(*interface_type))))
+    Ok(Some(SpecValueType::Scalar(Some(*ty))))
 }
 
 pub(super) fn describe_spec_value_type(value_type: &SpecValueType) -> String {
@@ -1443,6 +1416,25 @@ impl ScopedSpecTypes<'_> {
             return Ok(SpecValueType::Function(ty));
         }
         match expression {
+            SyntaxTerm::MachineContext(ty, value) => {
+                machine_context::check(*ty, value, |operand| {
+                    let actual = self
+                        .infer(operand, false)
+                        .map_err(|error| error.message().to_owned())?;
+                    Ok(match actual {
+                        SpecValueType::Scalar(ty) => ty.map(ClickType::Program),
+                        SpecValueType::Integer => Some(ClickType::Integer),
+                        other => {
+                            return Err(format!(
+                                "a machine type context requires a machine integer, got {}",
+                                describe_spec_value_type(&other)
+                            ));
+                        }
+                    })
+                })
+                .map_err(ClickError::new)?;
+                Ok(SpecValueType::Scalar(Some(*ty)))
+            }
             SyntaxTerm::IntegerContext(value) => {
                 let actual = self.infer(value, true)?;
                 if actual != SpecValueType::Integer {
@@ -2783,6 +2775,14 @@ fn infer_spec_value_type(
         return Ok(SpecValueType::Function(ty));
     }
     match expression {
+        SyntaxTerm::MachineContext(..) => infer_scoped_spec_value_type(
+            expression,
+            variables,
+            &BinderSet::new(),
+            click_functions,
+            context,
+            false,
+        ),
         SyntaxTerm::IntegerContext(value) => infer_scoped_spec_value_type(
             value,
             variables,
@@ -3699,6 +3699,17 @@ pub(super) fn infer_contract_expression_type(
         return Ok(Some(value_type));
     }
     match expression {
+        SyntaxTerm::MachineContext(ty, _) => {
+            infer_scoped_spec_value_type(
+                expression,
+                variables,
+                &BinderSet::new(),
+                click_functions,
+                context,
+                false,
+            )?;
+            Ok(Some(*ty))
+        }
         SyntaxTerm::IntegerContext(_) => Err(ClickError::new(
             "an Integer context is not a C scalar value",
         )),
@@ -4587,6 +4598,12 @@ pub(in crate::surface) fn binary_result_type(
             pointer_arithmetic_type(left, right).or_else(|| arithmetic_result_type(left, right))
         }
         SyntaxTerm::Subtract(..) => subtract_expression_type(left, right),
+        SyntaxTerm::ShiftLeft(..) | SyntaxTerm::ShiftRight(..) => {
+            contract_shift_result_type(left, right, false)
+        }
+        SyntaxTerm::RustShiftLeft(..) | SyntaxTerm::RustShiftRight(..) => {
+            contract_shift_result_type(left, right, true)
+        }
         _ => arithmetic_result_type(left, right),
     }
 }

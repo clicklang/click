@@ -2131,9 +2131,9 @@ impl<'a> ResourceReadCollector<'a> {
     ) -> Result<(), ClickError> {
         let resource_name = self.resource_name;
         match expression {
-            SyntaxTerm::Package { operand: value, .. } | SyntaxTerm::IntegerContext(value) => {
-                self.expression(value, reads)
-            }
+            SyntaxTerm::Package { operand: value, .. }
+            | SyntaxTerm::MachineContext(_, value)
+            | SyntaxTerm::IntegerContext(value) => self.expression(value, reads),
 
             SyntaxTerm::Proposition(proposition) => self.proposition(proposition, reads),
             SyntaxTerm::Resource(_) => Ok(()),

@@ -30,14 +30,17 @@ int32 mul_i32(int32 a, int32 b) {
 
 uint32 wrapping_add_u32(uint32 a, uint32 b) {
     ensures result == integer::uint32_wrapping_add(a, b);
+    ensures result == (a + b : uint32);
 }
 
 uint32 wrapping_sub_u32(uint32 a, uint32 b) {
     ensures result == integer::uint32_wrapping_sub(a, b);
+    ensures result == (a - b : uint32);
 }
 
 uint32 wrapping_mul_u32(uint32 a, uint32 b) {
     ensures result == integer::uint32_wrapping_mul(a, b);
+    ensures result == (a * b : uint32);
 }
 
 uint32 above_int32_max() {
@@ -116,6 +119,7 @@ int64 add_i64(int64 a, int64 b) {
 
 uint64 wrapping_add_u64(uint64 a, uint64 b) {
     ensures result == integer::uint64_wrapping_add(a, b);
+    ensures result == (a + b : uint64);
 }
 
 bool below_i32(int32 a, int32 b) {
