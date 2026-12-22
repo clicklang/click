@@ -27,7 +27,7 @@ fn authority_test_scope(
         selected_arms: Default::default(),
         unowned_resource_parameters: Default::default(),
         character_parameters: Default::default(),
-        constructors: ConstructorTypes::inactive(),
+        constructors: ConstructorTypes::new([], [], [], []),
     }
 }
 

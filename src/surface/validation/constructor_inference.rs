@@ -63,9 +63,9 @@ pub(super) struct ConstructorTypes {
     /// two library functions share is ambiguous and maps to `None`.
     methods: BTreeMap<(String, String, usize), Option<String>>,
     variables: std::cell::RefCell<ScopedBinders<Option<ClickType>>>,
-    /// Whether any datatype takes type arguments; without one there is
-    /// nothing to infer and every hook returns at once.
-    active: bool,
+    /// Skip constructor inference when no datatype takes arguments.
+    /// Machine calculations still need signatures and lexical bindings.
+    generic_datatypes: bool,
 }
 
 impl ConstructorTypes {
@@ -79,12 +79,9 @@ impl ConstructorTypes {
             .into_iter()
             .map(|definition| (definition.name().to_string(), definition.clone()))
             .collect::<BTreeMap<_, _>>();
-        let active = datatypes
+        let generic_datatypes = datatypes
             .values()
             .any(|definition| !definition.type_parameters().is_empty());
-        if !active {
-            return Self::inactive();
-        }
         let functions = functions
             .into_iter()
             .map(|definition| {
@@ -133,19 +130,7 @@ impl ConstructorTypes {
                 })
                 .collect(),
             variables: Default::default(),
-            active,
-        }
-    }
-
-    pub(super) fn inactive() -> Self {
-        Self {
-            datatypes: BTreeMap::new(),
-            functions: BTreeMap::new(),
-            predicates: BTreeMap::new(),
-            theorems: BTreeMap::new(),
-            methods: BTreeMap::new(),
-            variables: Default::default(),
-            active: false,
+            generic_datatypes,
         }
     }
 
@@ -154,9 +139,6 @@ impl ConstructorTypes {
         &self,
         parameters: impl IntoIterator<Item = (String, ClickType)>,
     ) {
-        if !self.active {
-            return;
-        }
         self.variables.borrow_mut().reset(
             parameters
                 .into_iter()
@@ -173,9 +155,7 @@ impl ConstructorTypes {
     ) -> Scope {
         let mut variables = self.variables.borrow_mut();
         let scope = variables.scope();
-        if self.active {
-            variables.bind(name, click_type);
-        }
+        variables.bind(name, click_type);
         scope
     }
 
@@ -325,7 +305,7 @@ impl ConstructorTypes {
     /// arguments, then push field types into arguments that are still
     /// unapplied. Called once per constructor, after its arguments.
     pub(super) fn resolve_constructor(&self, expression: &mut SyntaxTerm) {
-        if !self.active {
+        if !self.generic_datatypes {
             return;
         }
         let SyntaxTerm::AlgebraicConstructor {
@@ -407,7 +387,7 @@ impl ConstructorTypes {
     /// Give the unapplied constructors in `expression`'s own result
     /// positions the type `expected`.
     pub(super) fn push_expected(&self, expression: &mut SyntaxTerm, expected: &ClickType) {
-        if !self.active {
+        if !self.generic_datatypes {
             return;
         }
         let ClickType::Algebraic(expected_application) = expected else {
@@ -462,7 +442,7 @@ impl ConstructorTypes {
     /// Push each parameter type of `name`'s signature into the call
     /// arguments still unapplied, once the other arguments fix it.
     pub(super) fn resolve_call(&self, kind: CallKind, name: &str, arguments: &mut [SyntaxTerm]) {
-        if !self.active || !arguments.iter().any(|argument| self.pending(argument)) {
+        if !self.generic_datatypes || !arguments.iter().any(|argument| self.pending(argument)) {
             return;
         }
         let signature = match kind {
@@ -656,7 +636,7 @@ impl ConstructorTypes {
 
     /// An unapplied side of a comparison takes the other side's type.
     pub(super) fn resolve_comparison(&self, left: &mut SyntaxTerm, right: &mut SyntaxTerm) {
-        if !self.active {
+        if !self.generic_datatypes {
             return;
         }
         if self.pending(left) {
@@ -677,11 +657,7 @@ impl ConstructorTypes {
         scrutinee: &SyntaxTerm,
         arm: &AlgebraicMatchArm,
     ) -> Vec<Option<ClickType>> {
-        let scrutinee = if self.active {
-            self.known_type(scrutinee)
-        } else {
-            None
-        };
+        let scrutinee = self.known_type(scrutinee);
         self.variant_binding_types(scrutinee.as_ref(), &arm.variant, arm.bindings.len())
     }
 
@@ -696,9 +672,6 @@ impl ConstructorTypes {
 
     /// The type of the scrutinee of a proof `match`.
     pub(super) fn scrutinee_type(&self, scrutinee: &SyntaxTerm) -> Option<ClickType> {
-        if !self.active {
-            return None;
-        }
         self.known_type(scrutinee)
     }
 
@@ -748,11 +721,92 @@ impl ConstructorTypes {
         })
     }
 
+    /// Resolve a typed calculation the parser could not decide from
+    /// spelling alone. Use the same signatures and lexical scopes as
+    /// constructor inference. A promoted or still unknown operand keeps
+    /// its original C operations.
+    pub(super) fn binding_calculation(
+        &self,
+        value: SyntaxTerm,
+        expected: &ClickType,
+    ) -> Result<SyntaxTerm, ClickError> {
+        let ClickType::Program(ty) = expected else {
+            return Ok(value);
+        };
+        if !integer_conversions::machine_integer_source_type(*ty)
+            || !matches!(
+                value,
+                SyntaxTerm::Add(..)
+                    | SyntaxTerm::Subtract(..)
+                    | SyntaxTerm::Multiply(..)
+                    | SyntaxTerm::Negate(_)
+                    | SyntaxTerm::If { .. }
+                    | SyntaxTerm::AlgebraicMatch { .. }
+                    | SyntaxTerm::Let { .. }
+                    | SyntaxTerm::Old(_)
+                    | SyntaxTerm::At { .. }
+            )
+        {
+            return Ok(value);
+        }
+        let mut arithmetic = false;
+        if self.operands_at(&value, *ty, &mut arithmetic) && arithmetic {
+            return machine_context::annotate(*ty, value).map_err(|error| {
+                let (message, kind) = error.diagnostic(&describe_interface_type(*ty));
+                ClickError::new(message).with_kind(kind)
+            });
+        }
+        Ok(value)
+    }
+
+    fn operands_at(&self, value: &SyntaxTerm, ty: InterfaceType, arithmetic: &mut bool) -> bool {
+        use SyntaxTerm as T;
+        *arithmetic |= matches!(value, T::Add(..) | T::Subtract(..) | T::Multiply(..))
+            || (machine_context::is_narrow(ty) && parser::is_narrow_arithmetic(value));
+        machine_context::operands(ty, value).all(|operand| match operand {
+            T::IntegerLiteral(_) => true,
+            T::Negate(inner) if matches!(inner.as_ref(), T::IntegerLiteral(_)) => {
+                matches!(ty, InterfaceType::Int8 | InterfaceType::Int16 | InterfaceType::Int32
+                    | InterfaceType::Int64(_) | InterfaceType::Int128)
+            }
+            T::Negate(inner) => {
+                *arithmetic = true;
+                self.operands_at(inner, ty, arithmetic)
+            }
+            T::Old(inner) | T::At { expression: inner, .. } => self.operands_at(inner, ty, arithmetic),
+            T::If { then_branch, else_branch, .. } => {
+                self.operands_at(then_branch, ty, arithmetic)
+                    && self.operands_at(else_branch, ty, arithmetic)
+            }
+            T::Let { .. } => self.with_scope(|| {
+                let mut body = operand;
+                while let T::Let { name, click_type, value, body: next } = body {
+                    let bound = click_type.clone().or_else(|| self.binding_type(value));
+                    let _ = self.bind(name, bound);
+                    body = next;
+                }
+                self.operands_at(body, ty, arithmetic)
+            }),
+            T::AlgebraicMatch { scrutinee, arms } => {
+                let subject = self.known_type(scrutinee);
+                arms.iter().all(|arm| {
+                    let fields = self.variant_binding_types(subject.as_ref(), &arm.variant, arm.bindings.len());
+                    self.with_bindings(&arm.bindings, fields, || self.operands_at(&arm.body, ty, arithmetic))
+                })
+            }
+            _ => {
+                let actual = match operand {
+                    T::ProgramExpression(ProgramExpression::Value(value)) =>
+                        Some(generics::click_type_from_stored_value(value.retained())),
+                    _ => generics::explicit_cast_click_type(operand).or_else(|| self.known_type(operand)),
+                };
+                matches!(actual, Some(ClickType::Program(actual)) if actual.to_kernel_type() == ty.to_kernel_type())
+            }
+        })
+    }
+
     /// The type of `expression` for a `let` binding it initializes.
     pub(super) fn binding_type(&self, expression: &SyntaxTerm) -> Option<ClickType> {
-        if !self.active {
-            return None;
-        }
         self.known_type(expression)
     }
 }
@@ -914,4 +968,9 @@ fn slice_method(
         crate::surface::RUST_SUBSLICE,
         vec![receiver, start.unwrap_or(zero), end.unwrap_or(length)],
     ))
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/validation/constructor_inference.rs");
 }

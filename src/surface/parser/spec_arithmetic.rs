@@ -305,7 +305,11 @@ impl Parser {
         match ty {
             ClickType::Integer => {
                 let exact = if self.integer_arithmetic && !self.has_c_only_operand(&expression) {
-                    self.observe_machine_operands(expression)
+                    self.observe_machine_operands_in_scope(
+                        expression,
+                        &mut LocalOperands::new(),
+                        true,
+                    )
                 } else {
                     expression
                 };
@@ -313,15 +317,8 @@ impl Parser {
             }
             ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
                 machine_context::annotate(ty, expression).map_err(|error| {
-                    let target = self.machine_type_spelling(ty);
-                    match error {
-                        machine_context::Error::Literal(text) => self
-                            .error(format!("`{text}` is not a value of {target}"))
-                            .with_kind(ClickErrorKind::Type),
-                        machine_context::Error::Unsupported => self
-                            .error(format!("arithmetic at `{target}` is not supported"))
-                            .with_kind(ClickErrorKind::Unsupported),
-                    }
+                    let (message, kind) = error.diagnostic(&self.machine_type_spelling(ty));
+                    self.error(message).with_kind(kind)
                 })
             }
             _ => Err(self
@@ -361,8 +358,8 @@ impl Parser {
     /// A typed binding and a local annotation share the calculation when
     /// the operands have the declared format. Existing wide bindings may
     /// also contain implicit C promotions (for instance a sum of two bytes
-    /// assigned to an int32). Keep those operations, including when a
-    /// declaration alone cannot determine an operand's type.
+    /// assigned to an int32). Leave unresolved calls and scoped results
+    /// for declaration expansion, which has signatures and field types.
     pub(super) fn typed_binding_value(
         &self,
         name: &str,
@@ -475,6 +472,19 @@ impl Parser {
         self.integer_operand_in_scope(expression, &mut LocalOperands::new())
     }
 
+    fn let_arithmetic_operand(
+        &self,
+        declared: Option<&ClickType>,
+        value: &SyntaxTerm,
+        scope: &mut LocalOperands,
+    ) -> LocalOperand {
+        match declared {
+            Some(ClickType::Integer) => LocalOperand::Integer,
+            None if self.integer_operand_in_scope(value, scope) => LocalOperand::Integer,
+            _ => LocalOperand::Machine,
+        }
+    }
+
     fn integer_operand_in_scope(&self, expression: &SyntaxTerm, scope: &mut LocalOperands) -> bool {
         if let Some(id) = expression.generated_binder() {
             return self.local_operand(scope, &id) == Some(LocalOperand::Integer);
@@ -500,16 +510,7 @@ impl Parser {
                 value,
                 body,
             } => {
-                let integer = match click_type {
-                    Some(ClickType::Integer) => true,
-                    Some(_) => false,
-                    None => self.integer_operand_in_scope(value, scope),
-                };
-                let operand = if integer {
-                    LocalOperand::Integer
-                } else {
-                    LocalOperand::Machine
-                };
+                let operand = self.let_arithmetic_operand(click_type.as_ref(), value, scope);
                 with_locals(scope, vec![(name.clone(), operand)], |scope| {
                     self.integer_operand_in_scope(body, scope)
                 })
@@ -730,16 +731,17 @@ impl Parser {
     /// it produces. Unsuffixed literals take the Integer type from context,
     /// and Integer operands are left as they are.
     pub(super) fn observe_machine_operands(&self, expression: SyntaxTerm) -> SyntaxTerm {
-        self.observe_machine_operands_in_scope(expression, &mut LocalOperands::new())
+        self.observe_machine_operands_in_scope(expression, &mut LocalOperands::new(), false)
     }
 
     fn observe_machine_operands_in_scope(
         &self,
         expression: SyntaxTerm,
         scope: &mut LocalOperands,
+        explicit: bool,
     ) -> SyntaxTerm {
         let observe = |expression: Box<SyntaxTerm>, scope: &mut LocalOperands| {
-            Box::new(self.observe_machine_operands_in_scope(*expression, scope))
+            Box::new(self.observe_machine_operands_in_scope(*expression, scope, explicit))
         };
         match expression {
             SyntaxTerm::Add(left, right) => {
@@ -752,18 +754,38 @@ impl Parser {
                 SyntaxTerm::Multiply(observe(left, scope), observe(right, scope))
             }
             SyntaxTerm::Negate(inner) => SyntaxTerm::Negate(observe(inner, scope)),
-            SyntaxTerm::Old(inner) if has_arithmetic_spine(&inner) => {
+            SyntaxTerm::Old(inner) if explicit || has_arithmetic_spine(&inner) => {
                 SyntaxTerm::Old(observe(inner, scope))
             }
             SyntaxTerm::At {
                 selector,
                 expression,
-            } if has_arithmetic_spine(&expression)
+            } if explicit
+                || has_arithmetic_spine(&expression)
                 || self.integer_operand_in_scope(&expression, scope) =>
             {
                 SyntaxTerm::At {
                     selector,
                     expression: observe(expression, scope),
+                }
+            }
+            // An explicit context selects the operations of the result,
+            // leaving the initializer at its own declared or inferred type.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } if explicit => {
+                let kind = self.let_arithmetic_operand(click_type.as_ref(), &value, scope);
+                let body = with_locals(scope, vec![(name.clone(), kind)], |scope| {
+                    observe(body, scope)
+                });
+                SyntaxTerm::Let {
+                    name,
+                    click_type,
+                    value,
+                    body,
                 }
             }
             // Each branch is in the position the conditional is in; the
@@ -791,7 +813,7 @@ impl Parser {
                             body,
                         } = arm;
                         let body = with_locals(scope, bound, |scope| {
-                            self.observe_machine_operands_in_scope(body, scope)
+                            self.observe_machine_operands_in_scope(body, scope, explicit)
                         });
                         AlgebraicMatchArm {
                             type_name,
@@ -807,7 +829,9 @@ impl Parser {
             | SyntaxTerm::ProgramBinding(ref name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(ref name),
-            )) if self.local_operand(scope, name) == Some(LocalOperand::Unknown) => expression,
+            )) if !explicit && self.local_operand(scope, name) == Some(LocalOperand::Unknown) => {
+                expression
+            }
             // An Integer operand, including one under `old` or `at`, is
             // already exact.
             leaf if self.integer_operand_in_scope(&leaf, scope) => leaf,
@@ -1193,6 +1217,11 @@ mod tests {
             );
             assert_eq!(expression(&printed), written, "{source} -> {printed}");
         }
+        let binding = "(let byte: uint8 = x + y; byte)";
+        assert_eq!(
+            diagnostics::describe_contract_expression(&expression(binding)),
+            binding
+        );
         let add = "(x + y : uint8)";
         assert_eq!(
             diagnostics::describe_contract_expression(&expression(add)),

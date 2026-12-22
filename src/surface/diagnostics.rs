@@ -8968,7 +8968,7 @@ fn describe_expression_in_context(
                 ));
                 body = next;
             }
-            output.push_str(&describe_let_value(context_result(body, context), context));
+            output.push_str(&describe_let_value(body, context));
             output.push(')');
             output
         }
@@ -8982,15 +8982,15 @@ fn describe_expression_in_context(
         } => format!(
             "(let {name}: {} = {}; {})",
             describe_let_type(click_type),
-            describe_let_value(value, None),
-            describe_let_value(context_result(body, context), context)
+            describe_let_value(value, click_type.interface_type()),
+            describe_let_value(body, context)
         ),
         SyntaxTerm::Let {
             name, value, body, ..
         } => format!(
             "(let {name} = {}; {})",
             describe_let_value(value, None),
-            describe_let_value(context_result(body, context), context)
+            describe_let_value(body, context)
         ),
         SyntaxTerm::MethodCall {
             receiver,
@@ -9103,6 +9103,7 @@ fn describe_let_type(click_type: &ClickType) -> String {
 /// Keep long left-associated sums shallow without changing their grouping.
 /// Right operands retain parentheses: explicit rewrites target exact terms.
 fn describe_let_value(value: &SyntaxTerm, context: Option<InterfaceType>) -> String {
+    let value = context_result(value, context);
     if !matches!(value, SyntaxTerm::Add(_, _)) {
         return describe_expression_in_context(value, true, context);
     }

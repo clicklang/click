@@ -2207,6 +2207,21 @@ impl AlgebraicValidator<'_> {
                 op: CUnaryOp::Cast(_),
                 operand,
             } => {
+                // A pure Integer result has no C form. Leave the error
+                // on the cast itself to the scalar checker, as before, while
+                // still checking annotations in the call's arguments.
+                if !variables.checking_observation
+                    && let SyntaxTerm::Call { name, arguments } = operand.as_ref()
+                    && self
+                        .click_functions
+                        .get(name)
+                        .is_some_and(|function| function.return_type == ClickType::Integer)
+                {
+                    for argument in arguments {
+                        self.expression(argument, variables)?;
+                    }
+                    return Ok(None);
+                }
                 // A cast fixes only its result. Its operand can contain
                 // an independently annotated calculation, even outside a query.
                 if self.expression(operand, variables)?.is_some() && variables.checking_observation

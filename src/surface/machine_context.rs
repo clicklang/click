@@ -15,6 +15,21 @@ pub(super) enum Error {
     Unsupported,
 }
 
+impl Error {
+    pub(super) fn diagnostic(self, target: &str) -> (String, ClickErrorKind) {
+        match self {
+            Self::Literal(text) => (
+                format!("`{text}` is not a value of {target}"),
+                ClickErrorKind::Type,
+            ),
+            Self::Unsupported => (
+                format!("arithmetic at `{target}` is not supported"),
+                ClickErrorKind::Unsupported,
+            ),
+        }
+    }
+}
+
 /// An explicit annotation ends at calls, conversions and inner annotations.
 /// At a new scope the annotation belongs to its result. The guard, match
 /// scrutinee or binding initializer has its own type.

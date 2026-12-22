@@ -47,7 +47,6 @@ theorem conditional(x: uint8, y: uint8) {
         close();
     }
 }
-
 ```
 
 ```expect
