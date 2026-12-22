@@ -6,6 +6,41 @@ use super::*;
 use crate::kernel::test_terms as roots;
 
 #[test]
+fn machine_interner_hits_advance_one_entry_and_drain_dead_operands() {
+    let ty = MachineIntegerType::Int32;
+    let intern = |table: &mut MachineIntegerInterner, i| {
+        let term = roots::int32_literal(i);
+        let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, &term);
+        let key = MachineIntegerKey { ty, source };
+        let fingerprint = key.fingerprint();
+        table.intern(key, fingerprint, || MachineIntegerOperand::Shared {
+            root: TypedRoot::new(term, erased),
+            supplied_root: OnceLock::new(),
+            application: OnceLock::new(),
+        })
+    };
+    for count in [16, 64, 256] {
+        let mut table = MachineIntegerInterner::default();
+        let mut live = (0..count)
+            .map(|i| intern(&mut table, i))
+            .collect::<Vec<_>>();
+        let first = table.cleanup_queue[0];
+        let second = table.cleanup_queue[1];
+        assert_eq!(intern(&mut table, 0).id(), live[0].id());
+        assert_eq!(table.cleanup_queue[0], second);
+        assert_eq!(table.cleanup_queue.back(), Some(&first));
+        // The one live entry can end a sweep early once while the
+        // dropped operands drain in batches of up to eight.
+        live.truncate(1);
+        for _ in 0..=count / 8 {
+            assert_eq!(intern(&mut table, 0).id(), live[0].id());
+        }
+        assert_eq!(table.cleanup_queue.len(), 1);
+        assert_eq!(table.values.values().map(Vec::len).sum::<usize>(), 1);
+    }
+}
+
+#[test]
 fn preparing_a_selected_machine_slot_ignores_other_arguments() {
     let mut samples = Vec::new();
     for size in [8, 64, 512] {
