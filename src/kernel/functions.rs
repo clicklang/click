@@ -226,6 +226,7 @@ enum ReturnResourceComposition<'a> {
         consumed: &'a ConsumedCellReturns,
     },
     ValidateDescriptions,
+    ValidateEntry(&'a ResourceContext),
 }
 
 impl<'a> ReturnResourceComposition<'a> {
@@ -14333,7 +14334,7 @@ fn produced_word_equations(
 /// [`evaluate_contract_return_resource_context`].
 pub(super) fn evaluate_function_return_resource_context(
     function: &ProgramFunction,
-    entry_clauses: &[CheckedResourceFact],
+    (entry_clauses, partition): (&[CheckedResourceFact], &ResourceContext),
     entry_state: &ExecutionState,
     post_state: &ExecutionState,
     count: usize,
@@ -14349,7 +14350,7 @@ pub(super) fn evaluate_function_return_resource_context(
         post_state,
         count,
         &[],
-        ReturnResourceComposition::ValidateDescriptions,
+        ReturnResourceComposition::ValidateEntry(partition),
         assumptions,
         budget,
     )
@@ -18646,7 +18647,7 @@ pub(super) fn function_return_resources_definitionally_established(
     }
     let Ok(Ok(expected)) = evaluate_function_return_resource_context(
         function,
-        &[],
+        (&[], caller_state.resources()),
         &entry.resource_view,
         &post_state,
         function.resource_ensures().len(),
@@ -22994,19 +22995,19 @@ pub(crate) fn unreturned_allocation_at_function_exit(
     if function.return_type() != ProgramType::Void {
         set_function_result(&mut output_state, function, value.clone());
     }
-    let entry_clauses = match evaluate_function_resource_context_with_metadata(
+    let (partition, entry_clauses) = match evaluate_function_resource_context_with_metadata(
         &entry_state,
         function.resource_requires(),
         function.composite_resource_definitions(),
         &assumptions.clone().assume_entry_clause_spans(),
         budget,
     )? {
-        Ok((_, clauses)) => clauses,
+        Ok(checked) => checked,
         Err(error) => return Ok(Err(error)),
     };
     let returned_resources = match evaluate_function_return_resource_context(
         function,
-        &entry_clauses,
+        (&entry_clauses, &partition),
         &entry_state,
         &output_state,
         function.resource_ensures().len(),

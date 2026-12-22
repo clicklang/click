@@ -329,7 +329,7 @@ fn section_reference_lookup_does_not_duplicate_existing_owned_instances() {
     .with_resource_summary(vec![], specs.clone());
     let returned = evaluate_function_return_resource_context(
         &function,
-        &[],
+        (&[], state.resources()),
         &state,
         &state,
         specs.len(),

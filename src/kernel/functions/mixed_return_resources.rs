@@ -574,6 +574,20 @@ impl EvaluatedReturnResources {
         assumptions: &PureFactContext,
     ) -> Result<Self, RuntimeError> {
         let Some(body) = &mut self.body else {
+            // Description checks have no transfer plan. An exact entry owner
+            // is nevertheless a member of a single checked partition. Keep
+            // its occurrence, including when the preflight has no metadata.
+            if let ReturnResourceComposition::ValidateEntry(entry) = composition
+                && let Some(spec) = clause.and_then(|i| interface.resource_ensures().get(i))
+                && spec.role() == ResourceTransferRole::Borrow
+                && spec.state_source() == ResourceStateSource::Entry
+                && fact.memory_own_range().is_some()
+                && let Some(input) = entry.first_exact_occurrence(&fact)
+            {
+                return self
+                    .finish_admission(fact, origin, clause, Some(input), assumptions)
+                    .map_err(resource_context_runtime_error);
+            }
             if composition.frames_outputs() {
                 let (resources, mut inserted) =
                     self.resources.unchecked_with_facts_and_occurrences([fact]);
@@ -689,6 +703,17 @@ impl EvaluatedReturnResources {
                 _ => None,
             });
         let selected = transferred.map(|input| input.input).or(selected);
+        self.finish_admission(fact, origin, clause, selected, assumptions)
+    }
+
+    fn finish_admission(
+        mut self,
+        fact: ResourceFact,
+        origin: ReturnOwnershipOrigin,
+        clause: Option<usize>,
+        selected: Option<ResourceOccurrenceId>,
+        assumptions: &PureFactContext,
+    ) -> Result<Self, ResourceContextValidityError> {
         let (resources, mut inserted) = if let Some(input) = selected {
             if !self.selected_inputs.insert(input) {
                 return Err(ResourceContextValidityError::DuplicateOwnedResourceFact(
@@ -772,9 +797,11 @@ impl EvaluatedReturnResources {
                 source: entry.source,
                 clause: entry.clause,
                 origin: match (composition, entry.origin) {
-                    (ReturnResourceComposition::ValidateDescriptions, _) => {
-                        ReturnOwnershipOrigin::Description
-                    }
+                    (
+                        ReturnResourceComposition::ValidateDescriptions
+                        | ReturnResourceComposition::ValidateEntry(_),
+                        _,
+                    ) => ReturnOwnershipOrigin::Description,
                     _ => entry.origin,
                 },
             })

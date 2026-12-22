@@ -462,6 +462,24 @@ impl<'a> Proof<'a> {
                     "contract closing for `{label}` path {index}: {reason}"
                 ));
             }
+            Refusal::ReturnResource(key, error) => {
+                let source = match key {
+                    FunctionContractClaimKey::Ensure(i) => {
+                        context.function_block.ensures().get(i).map(|clause| {
+                            function_claim_label(
+                                context.function_block,
+                                &FunctionClaimRef::Ensure(i, clause),
+                            )
+                            .to_string()
+                        })
+                    }
+                    _ => None,
+                };
+                return self.step_error(format!(
+                    "`{label}` path {index} could not establish the returned resources through `{}`: {}",
+                    source.as_deref().unwrap_or("contract exit"), describe_runtime_error(&error, binding)
+                )).with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof);
+            }
             Refusal::Claim(FunctionContractClaimKey::Ensure(clause_index)) => {
                 let Some(clause) = context.function_block.ensures().get(clause_index) else {
                     return self

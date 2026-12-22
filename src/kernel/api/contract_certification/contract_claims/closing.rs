@@ -234,6 +234,7 @@ pub enum ContractClosingRefusal {
     InvalidContract(String),
     UndefinedBehavior(crate::kernel::UndefinedBehavior),
     Claim(FunctionContractClaimKey),
+    ReturnResource(FunctionContractClaimKey, RuntimeError),
     Runtime(RuntimeError),
     Write(Address),
     Range(MemoryRange),
@@ -756,7 +757,7 @@ impl ContractExitObligations {
                     &no_propositions,
                     None,
                     None,
-                ) {
+                )? {
                     return Err(ContractClosingRefusal::Claim(claim.key().clone()));
                 }
             }
