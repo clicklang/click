@@ -236,10 +236,9 @@ theorem adler_spec_b_canonical(bytes: uint8[], n: int32, a0: Integer, b0: Intege
  requires 0 <= b0;
  ensures 0 <= adler_spec_b(bytes, n, a0, b0) and adler_spec_b(bytes, n, a0, b0) <= 65520 by {
   apply(adler_weighted_nonnegative(bytes, n));
-  have n <= 2147483647 by { close(); }
-  have 0 <= to_integer(n) * a0 by {
-   deduce(0 <= to_integer(n), to_integer(n) <= 2147483647, 0 <= a0, a0 <= 65520);
-  }
+  have 0 <= to_integer(n) by close();
+  apply(integer::multiply_order_nonnegative(0, to_integer(n), a0));
+  have 0 <= to_integer(n) * a0 by close();
   have 0 <= b0 + to_integer(n) * a0 by { deduce(0 <= b0, 0 <= to_integer(n) * a0); }
   have 0 <= b0 + to_integer(n) * a0 + adler_weighted_sum(bytes, n, n) by { deduce(0 <= b0 + to_integer(n) * a0, 0 <= adler_weighted_sum(bytes, n, n)); }
   apply(integer::nonnegative_dividend_remainder(b0 + to_integer(n) * a0 + adler_weighted_sum(bytes, n, n), 65521));
@@ -807,7 +806,8 @@ theorem adler_spec_b_concat(bytes: uint8[], prefix: int32, suffix: int32, a0: In
   have suffix <= 2147483647 by { close(); }
   have 0 <= to_integer(prefix) by { deduce(to_integer(0) <= to_integer(prefix)); }
   have to_integer(prefix) <= 2147483647 by { deduce(to_integer(prefix) <= to_integer(2147483647)); }
-  have 0 <= to_integer(prefix) * a0 by { deduce(0 <= to_integer(prefix), to_integer(prefix) <= 2147483647, 0 <= a0, a0 <= 65520); }
+  apply(integer::multiply_order_nonnegative(0, to_integer(prefix), a0));
+  have 0 <= to_integer(prefix) * a0 by close();
   have 0 <= a0 + adler_byte_sum(bytes, prefix) by { deduce(0 <= a0, 0 <= adler_byte_sum(bytes, prefix)); }
   have 255 * to_integer(prefix) <= 547608329985 by { deduce(to_integer(prefix) <= 2147483647); }
   have adler_byte_sum(bytes, prefix) <= 547608329985 by { deduce(
