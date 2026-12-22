@@ -378,6 +378,12 @@ const AUDIT_JOB_BYTES: u64 = 3 << 30;
 /// checks on the main thread does not overflow only in the audit session.
 const SESSION_THREAD_STACK_BYTES: usize = 64 << 20;
 
+fn verification_worker(name: &str) -> thread::Builder {
+    thread::Builder::new()
+        .name(name.to_owned())
+        .stack_size(SESSION_THREAD_STACK_BYTES)
+}
+
 impl AuditSessionWorker {
     fn start(click_path: &Path, limit: PhaseLimit) -> Result<Self, String> {
         Self::start_with(click_path, limit, false)
@@ -391,9 +397,7 @@ impl AuditSessionWorker {
         let session_source = source.clone();
         let (request_sender, request_receiver) = mpsc::channel::<SessionRequest>();
         let (response_sender, response_receiver) = mpsc::channel();
-        let thread = thread::Builder::new()
-            .name("click-audit-session".to_string())
-            .stack_size(SESSION_THREAD_STACK_BYTES)
+        let thread = verification_worker("click-audit-session")
             .spawn(move || {
                 let (session, verified) =
                     match run_phase("verification-session initialization", limit, || {
@@ -1547,7 +1551,10 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
     } else {
         let shared = std::sync::Mutex::new((run, 0_usize));
         let indices = (0..files.len()).collect::<Vec<_>>();
-        let failures = cli::run_parallel(&indices, jobs, |&index| {
+        // A source worker cold-verifies the original proof itself. It
+        // needs the same verification setup as the rewritten proof.
+        let worker = || verification_worker("click-audit-source");
+        let failures = cli::run_parallel_with_worker(&indices, jobs, worker, |&index| {
             let file = files[index];
             if Instant::now() >= deadline {
                 shared
@@ -3100,9 +3107,7 @@ fn audit_claim_rewrite(
     let cold_source = worker.source.clone();
     let cold_limit = limits.verification.within(deadline)?;
     let (original_cost, replay) = thread::scope(|scope| {
-        let expanded_check = thread::Builder::new()
-            .name("click-audit-cold-rewritten".to_string())
-            .stack_size(SESSION_THREAD_STACK_BYTES)
+        let expanded_check = verification_worker("click-audit-cold-rewritten")
             .spawn_scoped(scope, || {
                 cold_verify_expansion(&expanded, &cold_source, &site.claim, cold_limit, true)
             })

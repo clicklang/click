@@ -317,6 +317,45 @@ fn verification_gaps_are_still_refused(language: Language) {
     }
 }
 
+// Two files select the parallel audit path. The cold check of the
+// original wrapping helper used to overflow the coordinator's stack.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: process regression for parallel expansion of two C proofs"]
+fn parallel_expansion_cold_checks_original_and_rewritten_wrapping_claims() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = r#"```c filename=add.c
+unsigned add(unsigned a, unsigned b) { return a + b; }
+```
+```click
+import click::integer;
+verifying "add.c";
+uint32 add(uint32 a, uint32 b) {
+    ensures result == integer::uint32_wrapping_add(a, b);
+    ensures result == (a + b : uint32);
+}
+```
+```expect
+pass
+```
+"#;
+    for file in ["one.md", "two.md"] {
+        fs::write(directory.path().join(file), input).unwrap();
+    }
+    let audit = std::process::Command::new(env!("CARGO_BIN_EXE_click"))
+        .env_remove("RUST_MIN_STACK")
+        .args(["audit", "expansion", "--keep-going", "--jobs", "2"])
+        .arg(directory.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&audit.stdout);
+    assert!(
+        audit.status.success() && stdout.contains("2 sites passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: each gap verifies its case (0.4 to 0.8s in the parallel gate, 2026-10-26)"]
