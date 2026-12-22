@@ -198,3 +198,51 @@ fn wide_separation_lookup_scales_with_its_related_alias_chain() {
         "wide separation query is superlinear in its aliases: {samples:?}"
     );
 }
+
+/// Several separations with one common side should traverse that side's
+/// containment graph once. Its last edge points back to the root. Extending
+/// the cycle with the missing edge must make the same query succeed.
+#[test]
+fn repeated_separation_sides_share_a_cyclic_containment_walk() {
+    let mut samples = Vec::new();
+    for size in [4u64, 16, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let range = |id, end| {
+            Resource::Memory(crate::kernel::test_terms::int32_width_range(
+                Address::symbolic(Variable(id)),
+                0,
+                end,
+                1,
+            ))
+        };
+        let owner = |i| range(8_010_000 + i, 1);
+        let contains = |parent, child| Proposition::ResourceContains {
+            parent: Box::new(parent),
+            child: Box::new(child),
+        };
+        let mut context = PureFactContext::new();
+        for i in 0..size {
+            context = context
+                .assume_proposition(contains(owner(i), owner((i + 1) % size)))
+                .assume_proposition(Proposition::ResourceSeparate {
+                    left: Box::new(owner(0)),
+                    right: Box::new(range(8_020_000, i as u32 + 1)),
+                });
+        }
+        let missing = range(8_010_000, 2);
+        let other = range(8_020_000, 1);
+        let (separate, work) = crate::instrumentation::measure_deterministic_work(|| {
+            context.proves_resource_separate(&missing, &other)
+        });
+        assert!(!separate);
+        let extended = context.assume_proposition(contains(owner(size - 1), missing.clone()));
+        assert!(extended.proves_resource_separate(&missing, &other));
+        samples.push((size, work));
+    }
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1].1 <= 5 * pair[0].1 + 32,
+            "repeated containment: {samples:?}"
+        );
+    }
+}

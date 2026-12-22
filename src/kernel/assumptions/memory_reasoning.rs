@@ -3540,16 +3540,15 @@ impl PureFactContext {
             return true;
         }
 
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![parent.clone()];
+        if self.resource_contains_facts.is_empty() {
+            return false;
+        }
+        // The root has already failed the direct check. Only its children
+        // can supply new containment evidence, even across a cycle.
+        let mut seen = BTreeSet::from([parent]);
+        let mut stack = vec![parent];
         while let Some(current) = stack.pop() {
-            if !seen.insert(current.clone()) {
-                continue;
-            }
-            if self.resource_contains_builtin(&current, child) {
-                return true;
-            }
-            for proposition in self.resource_contains_candidates(&current) {
+            for proposition in self.resource_contains_candidates(current) {
                 let Proposition::ResourceContains {
                     parent: fact_parent,
                     child: fact_child,
@@ -3557,8 +3556,14 @@ impl PureFactContext {
                 else {
                     continue;
                 };
-                if self.resource_contains_builtin(&current, fact_parent) {
-                    stack.push(*fact_child.clone());
+                if !seen.contains(fact_child.as_ref())
+                    && self.resource_contains_builtin(current, fact_parent)
+                {
+                    if self.resource_contains_builtin(fact_child, child) {
+                        return true;
+                    }
+                    seen.insert(fact_child.as_ref());
+                    stack.push(fact_child.as_ref());
                 }
             }
         }
@@ -3988,17 +3993,30 @@ impl PureFactContext {
             record_implicit_consulted_premises(self, &fact);
             return true;
         }
+        // Stated pairs, composition members and interval covers can ask
+        // about the same candidate ranges. Reuse answers only within this
+        // separation query, at exactly these assumptions.
+        let answers = std::cell::RefCell::new(BTreeMap::new());
+        let contains = |owner: &Resource, child: &Resource| {
+            let (Resource::Memory(parent), Resource::Memory(part)) = (owner, child) else {
+                return self.proves_resource_contains_inner(owner, child);
+            };
+            if crate::instrumentation::in_uncharged_debug_check() {
+                return self.proves_resource_contains_inner(owner, child);
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            *answers
+                .borrow_mut()
+                .entry((parent.clone(), part.clone()))
+                .or_insert_with(|| self.proves_resource_contains_inner(owner, child))
+        };
         if let (Resource::Memory(a), Resource::Memory(b)) = (left, right)
             && self
                 .borrow_partition_separated_members(
                     a.base(),
                     b.base(),
-                    |range| {
-                        self.proves_resource_contains_inner(&Resource::Memory(range.clone()), left)
-                    },
-                    |range| {
-                        self.proves_resource_contains_inner(&Resource::Memory(range.clone()), right)
-                    },
+                    |range| contains(&Resource::Memory(range.clone()), left),
+                    |range| contains(&Resource::Memory(range.clone()), right),
                 )
                 .is_some()
         {
@@ -4006,10 +4024,8 @@ impl PureFactContext {
         }
 
         let separation_fact_entails = |fact_left: &Resource, fact_right: &Resource| {
-            (self.proves_resource_contains_inner(fact_left, left)
-                && self.proves_resource_contains_inner(fact_right, right)
-                || self.proves_resource_contains_inner(fact_left, right)
-                    && self.proves_resource_contains_inner(fact_right, left))
+            (contains(fact_left, left) && contains(fact_right, right)
+                || contains(fact_left, right) && contains(fact_right, left))
                 && !self.resource_separation_conflicts_with_equalities(fact_left, fact_right)
         };
         // For a memory-memory query, memory-memory separation facts live in
@@ -4095,18 +4111,8 @@ impl PureFactContext {
                     self.composition_separated_members(
                         &left_range.start_pointer(),
                         &right_range.start_pointer(),
-                        |member| {
-                            self.proves_resource_contains_inner(
-                                &Resource::Memory(member.clone()),
-                                left,
-                            )
-                        },
-                        |member| {
-                            self.proves_resource_contains_inner(
-                                &Resource::Memory(member.clone()),
-                                right,
-                            )
-                        },
+                        |member| contains(&Resource::Memory(member.clone()), left),
+                        |member| contains(&Resource::Memory(member.clone()), right),
                         |member_left, member_right| {
                             !self.resource_separation_conflicts_with_equalities(
                                 &Resource::Memory(member_left.clone()),
@@ -4183,7 +4189,7 @@ impl PureFactContext {
 
         if let (Resource::Memory(left), Resource::Memory(right)) = (left, right) {
             let composition_covers = |target: &MemoryRange, other: &MemoryRange| {
-                if target.has_wide_bounds() {
+                if target.has_wide_bounds() || target.constant_byte_bounds().is_none() {
                     return false;
                 }
                 let covers = |resources: &ResourceContext| {
@@ -4199,12 +4205,9 @@ impl PureFactContext {
                             .collect();
                         range_intervals_cover_target(target, intervals)
                     };
-                    let indexed = cover(resources.owned_memory_ranges_separate_from(
-                        target,
-                        other,
-                        self,
-                        |owner, child| self.proves_resource_contains_inner(owner, child),
-                    ));
+                    let indexed = cover(
+                        resources.owned_memory_ranges_separate_from(target, other, self, contains),
+                    );
                     #[cfg(debug_assertions)]
                     if crate::instrumentation::separation_candidate_cross_checks_enabled()
                         && !crate::instrumentation::in_uncharged_debug_check()
@@ -4214,9 +4217,7 @@ impl PureFactContext {
                                 cover(resources.owned_memory_ranges_separate_from_full_scan(
                                     &target.base().base,
                                     &Resource::Memory(other.clone()),
-                                    |owner, child| {
-                                        self.proves_resource_contains_inner(owner, child)
-                                    },
+                                    contains,
                                 ));
                             assert_eq!(
                                 indexed, full,
@@ -4324,8 +4325,8 @@ impl PureFactContext {
                 "resource separation",
                 "resource separation: separate-range covers",
                 || {
-                    self.range_covered_by_resource_separate_ranges(left, right)
-                        || self.range_covered_by_resource_separate_ranges(right, left)
+                    self.range_covered_by_resource_separate_ranges(left, right, &contains)
+                        || self.range_covered_by_resource_separate_ranges(right, left, &contains)
                 },
             );
         }
@@ -4500,8 +4501,9 @@ impl PureFactContext {
         &self,
         target: &MemoryRange,
         other: &MemoryRange,
+        contains: &impl Fn(&Resource, &Resource) -> bool,
     ) -> bool {
-        if target.has_wide_bounds() {
+        if target.has_wide_bounds() || target.constant_byte_bounds().is_none() {
             return false;
         }
         let mut intervals = Vec::new();
@@ -4540,18 +4542,18 @@ impl PureFactContext {
                 continue;
             }
 
-            if self.proves_resource_contains(right, &Resource::Memory(other.clone()))
-                && let Resource::Memory(left) = &**left
+            if let Resource::Memory(left) = &**left
                 && !left.has_wide_bounds()
                 && let Some(interval) = self.fact_range_interval_on_target(target, left)
+                && contains(right, &Resource::Memory(other.clone()))
             {
                 intervals.push(interval);
             }
 
-            if self.proves_resource_contains(left, &Resource::Memory(other.clone()))
-                && let Resource::Memory(right) = &**right
+            if let Resource::Memory(right) = &**right
                 && !right.has_wide_bounds()
                 && let Some(interval) = self.fact_range_interval_on_target(target, right)
+                && contains(left, &Resource::Memory(other.clone()))
             {
                 intervals.push(interval);
             }

@@ -8887,6 +8887,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(right_read) = comparison_read(right) else {
             return Ok(None);
         };
+        // Direct transport checks the goal itself. Delay lowering it until
+        // the field and machine type fit this rule: the transport search
+        // considers the same target at each recorded source point.
+        if !allow_distinct_fields && !search_input.goal_lowers_from(equality)? {
+            return Ok(None);
+        }
         // Only the region that wrote the other side's cell can state the
         // other side as the read at its entry.
         let stored_address = comparison_read(stored_side).map(|read| read.address);
@@ -12979,10 +12985,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         crate::kernel::search::record_discovery("try_direct_selected_fact_transport");
         // A single named footprint whose exit is current can state the
         // equality directly. Older footprints use the ordinary chain below.
-        if search_input.goal_lowers_from(target)?
-            && let Some(separation) =
-                single_statement_preservation_premise(source, target, premises)
+        if let Some(separation) = single_statement_preservation_premise(source, target, premises)
             && let Some(execution) = search_input.execution()
+            && search_input.goal_lowers_from(target)?
             && let Some(Proposition::ResourceSeparate { left, .. }) = attempt::candidate_outcome(
                 search_input.lower_surface_proposition(&separation, "transport separation"),
             )?
