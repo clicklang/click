@@ -6033,22 +6033,7 @@ impl Elaborator<'_> {
         arms: &[crate::surface::AlgebraicMatchArm],
         typing: &TypingEnvironment<'_>,
     ) -> Option<Vec<Vec<AlgebraicValueType>>> {
-        // A program value that holds a Rust enum or tuple is matched as
-        // the algebraic value it holds, of that value's own type.
-        let kernel = match self.enum_program_value_type(scrutinee, typing) {
-            Some(enum_type) => enum_type.algebraic_type(),
-            None => {
-                let ClickType::Algebraic(application) =
-                    self.contract_expression_click_type(scrutinee, typing)?
-                else {
-                    return None;
-                };
-                if application.rigid {
-                    return None;
-                }
-                super::algebraic_kernel_type(self.definitions.functions, &application).ok()?
-            }
-        };
+        let kernel = self.match_scrutinee_type(scrutinee, typing)?;
         let mut seen = std::collections::BTreeSet::new();
         let field_types = arms
             .iter()

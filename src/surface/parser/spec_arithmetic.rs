@@ -297,6 +297,9 @@ impl Parser {
         }
     }
 
+    /// A typed `let` and an inline type context select the same calculation.
+    /// Prepare the result positions now. Check independent operands once
+    /// their signatures and lexical bindings are available.
     pub(super) fn integer_type_context(
         &self,
         expression: SyntaxTerm,
@@ -316,7 +319,11 @@ impl Parser {
                 Ok(SyntaxTerm::IntegerContext(Box::new(exact)))
             }
             ClickType::Program(ty) if integer_conversions::machine_integer_source_type(ty) => {
-                machine_context::annotate(ty, expression).map_err(|error| {
+                machine_context::annotate_in_scope(ty, expression, &|term| {
+                    self.machine_operand_type(term)
+                        .is_some_and(|ty| ty.is_thin_pointer())
+                })
+                .map_err(|error| {
                     let (message, kind) = error.diagnostic(&self.machine_type_spelling(ty));
                     self.error(message).with_kind(kind)
                 })
@@ -353,68 +360,6 @@ impl Parser {
              meaning from the type its result is used at, so write `let {name}: Integer = ...;` \
              for the exact value or `let {name}: {machine} = ...;` for the C operation"
         )))
-    }
-
-    /// A typed binding and a local annotation share the calculation when
-    /// the operands have the declared format. Existing wide bindings may
-    /// also contain implicit C promotions (for instance a sum of two bytes
-    /// assigned to an int32). Leave unresolved calls and scoped results
-    /// for declaration expansion, which has signatures and field types.
-    pub(super) fn typed_binding_value(
-        &self,
-        name: &str,
-        ty: InterfaceType,
-        value: SyntaxTerm,
-    ) -> Result<SyntaxTerm, ClickError> {
-        if !integer_conversions::machine_integer_source_type(ty) {
-            return self.typed_let_literal(name, ty, value);
-        }
-        let narrow = machine_context::is_narrow(ty);
-        if !has_result_operation(&value, narrow) {
-            if matches!(ty, InterfaceType::Int128 | InterfaceType::UInt128)
-                && generics::is_bare_numeral(&value)
-            {
-                return self.integer_type_context(value, ClickType::Program(ty));
-            }
-            return self.typed_let_literal(name, ty, value);
-        }
-
-        let mut promoted = false;
-        for operand in machine_context::operands(ty, &value) {
-            if matches!(operand, SyntaxTerm::IntegerLiteral(_))
-                || (generics::is_bare_numeral(operand)
-                    && matches!(
-                        ty,
-                        InterfaceType::Int32 | InterfaceType::Int64(_) | InterfaceType::Int128
-                    ))
-            {
-                continue;
-            }
-            let actual = self.machine_operand_type(operand);
-            if actual.is_some_and(|actual| actual.to_kernel_type() == ty.to_kernel_type()) {
-                continue;
-            }
-            if !narrow {
-                promoted = true;
-                break;
-            }
-            if let Some(actual) = actual {
-                let spelling = self.machine_type_spelling(ty);
-                return Err(self
-                    .error(mixed_narrow_arithmetic_message(
-                        &format!("`let {name}: {spelling}`"),
-                        &spelling,
-                        &crate::surface::diagnostics::describe_contract_expression(operand),
-                        &self.machine_type_spelling(actual),
-                    ))
-                    .with_kind(ClickErrorKind::Type));
-            }
-        }
-        if promoted {
-            Ok(value)
-        } else {
-            self.integer_type_context(value, ClickType::Program(ty))
-        }
     }
 
     /// `interface_type` as the sidecar's language spells it.
@@ -1217,11 +1162,15 @@ mod tests {
             );
             assert_eq!(expression(&printed), written, "{source} -> {printed}");
         }
-        let binding = "(let byte: uint8 = x + y; byte)";
-        assert_eq!(
-            diagnostics::describe_contract_expression(&expression(binding)),
-            binding
-        );
+        for binding in [
+            "(let byte: uint8 = x + y; byte)",
+            "(let n: Integer = 1 + 2; n)",
+        ] {
+            assert_eq!(
+                diagnostics::describe_contract_expression(&expression(binding)),
+                binding
+            );
+        }
         let add = "(x + y : uint8)";
         assert_eq!(
             diagnostics::describe_contract_expression(&expression(add)),
@@ -1233,10 +1182,18 @@ mod tests {
     fn typed_binding_and_inline_calculation_prepare_identical_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         for (ty, calculation) in [
+            ("Integer", "x + 1"),
+            ("Integer", "let y: uint32 = x; y + 1"),
+            ("int8", "-128"),
             ("int8", "-128 + 1"),
             ("uint16", "65535 * 2"),
             ("int32", "2147483647 + 1 - 1"),
             ("uint32", "2147483647 + 1"),
+            ("uint32", "pass(x) + 1"),
+            ("uint32", "let y: uint32 = x; y + 1"),
+            ("uint32", "if x == y { x + 1 } else { y }"),
+            ("uint64", "old(x + 1)"),
+            ("uint64", "(x + 1 : uint32) as uint64"),
             ("int64", "-9223372036854775808 + 1"),
             ("uint64", "18446744073709551615 + 1"),
         ] {
@@ -1251,8 +1208,41 @@ mod tests {
                 .unwrap()
                 .parse_contract_expression()
                 .unwrap();
-            assert_eq!(value, inline, "{ty}");
+            assert_eq!(value, inline, "{ty} = {calculation}");
+            let extracted = Parser::new(&format!("let s = ({calculation} : {ty});"))
+                .unwrap()
+                .parse_contract_let_binding()
+                .unwrap();
+            assert_eq!(
+                extracted.click_type, binding.click_type,
+                "{ty} = {calculation}"
+            );
+            let ContractLetBindingKind::Value(extracted) = extracted.kind else {
+                unreachable!()
+            };
+            assert_eq!(value, extracted, "{ty} = {calculation}");
         }
+    }
+
+    #[test]
+    fn a_pointer_distance_leaves_the_offset_alone_and_types_the_outer_sum() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parse = |input: &str| {
+            let mut parser = Parser::new(input).unwrap();
+            let pointer = ClickType::Program(InterfaceType::UInt8.ptr());
+            for name in ["p", "e"] {
+                parser.bind_let_operand(name, Some(&pointer), None);
+            }
+            parser.parse_contract_expression().unwrap()
+        };
+        let SyntaxTerm::MachineContext(_, value) = parse("((e + (i + 1)) - p + 1 : int64)") else {
+            unreachable!()
+        };
+        let SyntaxTerm::Add(distance, one) = *value else {
+            unreachable!()
+        };
+        assert_eq!(*distance, parse("(e + (i + 1)) - p"));
+        assert_eq!(*one, parse("1i64"));
     }
 
     #[test]
@@ -1275,7 +1265,7 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_let_literal_out_of_range_names_the_rust_type() {
+    fn a_typed_let_literal_out_of_range_names_the_source_type() {
         let source = "verifying \"a.rs\";\n\
                       theorem t() {\n\
                       let b: u8 = 256;\n\
@@ -1284,6 +1274,12 @@ mod tests {
         let error = parse(source).expect_err("256 is not a u8").to_string();
         assert!(
             error.contains("`let b: u8` cannot hold 256; a `u8` lies in 0..=255"),
+            "{error}"
+        );
+        let error = parse("theorem bytes() { let byte: char = 300; ensures byte == 0; }")
+            .expect_err("300 is outside either plain char range");
+        assert!(
+            error.message().contains("`let byte: char` cannot hold 300"),
             "{error}"
         );
     }
