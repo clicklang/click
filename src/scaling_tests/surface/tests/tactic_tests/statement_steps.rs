@@ -1103,6 +1103,61 @@ fn check_word_store_source_publication(
     );
 }
 
+/// Literal selection should not recheck a quantified prefix for every
+/// byte rejected by a comparison. Use a marker other than the C terminator.
+/// The second X satisfies the comparison but fails the prefix check.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 2.5s in the parallel gate"]
+fn literal_selection_filters_candidates_before_checking_prefixes() {
+    let first = "fact forall (k: uint64) { 0u64 <= k and k < n implies p[k] != 'X' };";
+    let marker = "fact p[n] == 'X';";
+    let work = |literal: &str, size: usize, a: &str, b: &str| {
+        let c = format!("uint64 measured(void) {{ return locate(\"{literal}\"); }}");
+        let source = format!(
+            r#"verifying "literal.c";
+resource marker(p: const uint8*, n: uint64) {{
+    owns p[0..n + 1u64];
+    fact n < 18446744073709551615u64;
+    {a}
+    {b}
+}}
+extern uint64 locate(const uint8* p) {{
+    let n: uint64;
+    views marker(p, n);
+    ensures result == n;
+}}
+uint64 measured() {{ ensures result == {size}u64; }}"#
+        );
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&source, &[("literal.c", &c)]));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        events
+            .iter()
+            .find_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    name, work, ..
+                } if name == "verification statement: call" => Some(*work),
+                _ => None,
+            })
+            .expect("one call")
+    };
+    for size in [2, 4, 8, 16] {
+        let padding = "a".repeat(size);
+        let literal = format!("{padding}XbX");
+        let prefix_first = work(&literal, size, first, marker);
+        let marker_first = work(&literal, size, marker, first);
+        assert!(
+            prefix_first <= marker_first + marker_first / 20,
+            "{size}: {prefix_first} versus {marker_first}"
+        );
+    }
+    // With a match at the very start, the prefix can reject subsequent
+    // candidates at the first byte, including the second X.
+    let early = "XaaaaaaaaaaaaaaaaX";
+    assert!(work(early, 0, first, marker) * 2 < work(early, 0, marker, first));
+}
+
 /// The frontend packs variadic arguments into a list of constructors. The
 /// call needs a prerequisite proof, even though all its operands are values.
 #[test]

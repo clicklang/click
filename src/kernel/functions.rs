@@ -11995,7 +11995,7 @@ fn candidate_composite_view_adapter(
         caller_state,
         assumptions,
         budget,
-        &mut gap,
+        CompositeFactCheck::Assembly(&mut gap),
     )?;
     // A backing below is owned authority the view would be assembled from.
     // Where one exists but a body fact does not hold, the refusal names that
@@ -12145,6 +12145,11 @@ struct UnestablishedCompositeFact {
     source: Option<Box<ResourceBodyFactSource>>,
 }
 
+enum CompositeFactCheck<'a> {
+    LiteralCandidate { found_match: bool },
+    Assembly(&'a mut Option<UnestablishedCompositeFact>),
+}
+
 /// Whether a composite definition's body facts already hold at the call.
 ///
 /// This mirrors what the surface `fold` requires of the facts it re-asserts:
@@ -12160,7 +12165,7 @@ fn composite_definition_facts_hold(
     caller_state: &ExecutionState,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    unestablished: &mut Option<UnestablishedCompositeFact>,
+    check: CompositeFactCheck<'_>,
 ) -> ExecutionResult<bool> {
     if definition.facts().is_empty() {
         return Ok(true);
@@ -12195,7 +12200,27 @@ fn composite_definition_facts_hold(
     {
         return Ok(false);
     }
-    for (index, fact) in definition.facts().iter().enumerate() {
+    // Every body fact is checked independently at this state. When
+    // selecting a value from literal bytes, let comparisons such as
+    // p[len] == 0 reject it before checking a quantified prefix. Once
+    // a value matches, a prefix may fail immediately at that position
+    // for all later values. Use declaration order for the remaining
+    // ambiguity checks and for reporting the first missing body fact.
+    let prefilter = matches!(
+        check,
+        CompositeFactCheck::LiteralCandidate { found_match: false }
+    );
+    let facts = definition.facts();
+    let comparison = |&i: &usize| {
+        crate::instrumentation::record_deterministic_work(1);
+        matches!(facts[i], SpecProposition::Comparison { .. })
+    };
+    let first = if prefilter { 0..facts.len() } else { 0..0 };
+    for index in first
+        .filter(comparison)
+        .chain((0..facts.len()).filter(|i| !prefilter || !comparison(i)))
+    {
+        let fact = &facts[index];
         let paths = lower_spec_proposition_at_state_with_loop_entry(
             &state,
             fact,
@@ -12217,6 +12242,9 @@ fn composite_definition_facts_hold(
             || composite_view_body_fact_is_established(&established, &path.proposition)
             || string_literal_fact_holds(&path.proposition, &mut Vec::new()))
         {
+            let CompositeFactCheck::Assembly(unestablished) = check else {
+                return Ok(false);
+            };
             let source = definition.fact_source_spelling(index).map(|spelling| {
                 Box::new(ResourceBodyFactSource {
                     spelling: spelling.to_owned(),
@@ -12356,7 +12384,9 @@ fn string_literal_instance_values(
             caller_state,
             assumptions,
             budget,
-            &mut None,
+            CompositeFactCheck::LiteralCandidate {
+                found_match: !values.is_empty(),
+            },
         )? {
             values.push(candidate.into());
         }
@@ -12463,7 +12493,7 @@ fn string_literal_composite_holds(
         state,
         assumptions,
         budget,
-        &mut None,
+        CompositeFactCheck::Assembly(&mut None),
     )
 }
 
@@ -12518,7 +12548,7 @@ fn local_storage_composite_pieces(
         state,
         assumptions,
         budget,
-        &mut unestablished,
+        CompositeFactCheck::Assembly(&mut unestablished),
     )? && unestablished.is_none()
     {
         return Ok(None);
