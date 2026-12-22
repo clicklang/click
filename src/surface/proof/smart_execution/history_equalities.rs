@@ -50,6 +50,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 SyntaxTerm::ProgramExpression(*base),
                 SyntaxTerm::ProgramExpression(*index),
             ),
+            // A field's byte offset still has the enclosing record's pointer
+            // type. Take the field's address to retain its own cell width.
+            Some(load @ ProgramExpression::TypedLoad { .. })
+                if matches!(current, SyntaxTerm::Field { .. }) =>
+            {
+                (
+                    SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(Box::new(load))),
+                    SyntaxTerm::IntegerLiteral("0".into()),
+                )
+            }
             Some(ProgramExpression::TypedLoad { pointer, .. }) => (
                 SyntaxTerm::ProgramExpression(*pointer),
                 SyntaxTerm::IntegerLiteral("0".into()),
