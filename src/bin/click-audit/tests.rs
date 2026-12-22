@@ -1896,8 +1896,10 @@ uint32 count_live(struct cell* node) {
     let expanded = expand_claim_with_source(&click_path, &original, &contract)
         .expect("the arm's implicit tail should expand");
     assert!(
-        expanded.contains("if at(region(6).entry, (node->word & 1))"),
-        "the undecided C guard should expand to an anchored proof `if`: {expanded}"
+        expanded.contains("branch {")
+            && expanded.contains("true => {")
+            && expanded.contains("false => {"),
+        "the undecided C guard should retain both execution arms: {expanded}"
     );
     let source = load_audit_source_from_text(&click_path, expanded.clone()).unwrap();
     let refs = source_refs(&source.c_sources);

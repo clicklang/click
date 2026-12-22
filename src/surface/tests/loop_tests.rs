@@ -2816,11 +2816,13 @@ fn pointer_cursor_invariant_expands_and_replays() {
     let expanded = &expansion.source;
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(expanded.matches("normalize()").count() <= 4, "{expanded}");
-    assert_eq!(
-        expanded
-            .matches("have cursor == (bytes + (4 * outer)) by {")
-            .count(),
-        2,
+    // The entry and the updated cursor must both retain the byte offset.
+    assert!(
+        expanded.contains("have at(statement(2).statement(0).entry, cursor) == (bytes + 4 * at(statement(2).statement(0).entry, outer)) by {"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("have cursor == (bytes + 4 * outer) by {"),
         "{expanded}"
     );
     assert!(expanded.contains("apply(click::integer::multiply_order_nonnegative("));

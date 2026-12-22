@@ -1137,7 +1137,13 @@ impl ProofStep {
             } if then_proof.execution_arm.is_some() && else_proof.execution_arm.is_some() => {
                 let arm = |body: &ProofCertificate| {
                     let mut tactics = body.to_proof_tactics();
-                    if body.execution_arm != Some(ExecutionArm::Bounded) {
+                    // A written finish is already in source order. Only an
+                    // implicit private continuation needs a synthesized one.
+                    if body.execution_arm != Some(ExecutionArm::Bounded)
+                        && !tactics
+                            .iter()
+                            .any(|tactic| matches!(tactic, ProofTactic::Finish))
+                    {
                         tactics.insert(0, ProofTactic::Finish);
                     }
                     tactics

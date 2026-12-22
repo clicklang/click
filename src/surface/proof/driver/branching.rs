@@ -516,6 +516,14 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, B, R> {
         }
     }
 
+    /// A checked contradiction in a selected arm retired the entire route.
+    /// Only restorations and the contract tail remain in the root frame.
+    pub(in crate::surface::proof) fn refuted_route(&self) -> bool {
+        self.frames
+            .first()
+            .is_some_and(|frame| frame.flow == Flow::Refuted)
+    }
+
     /// Dispatch the current joining arm's goal steps as the cursor reaches
     /// them. Yield the first operation belonging to the enclosing checker
     /// exactly once, including a finish or the interface check itself.

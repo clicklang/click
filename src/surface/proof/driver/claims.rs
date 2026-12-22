@@ -5577,11 +5577,8 @@ fn finish_ordered_proof<'a>(
             BTreeMap::<usize, Vec<(usize, Vec<ProofTactic>, (usize, usize))>>::new();
 
         let mut batch_implicit_closure = BTreeMap::new();
-        let mut batch_captures = proof_execution
-            .presentation
-            .expansion
-            .batch_deferred_captures
-            .clone();
+        let mut batch_captures = imbl::OrdMap::new();
+        let mut selected_capture = None;
 
         // Every theorem below carries this one execution until the finished
         // execution replaces it for all of them at once.
@@ -5593,37 +5590,32 @@ fn finish_ordered_proof<'a>(
             || -> Result<(), ClickError> {
                 'execution_path: for (path_index, path) in execution.paths().iter().enumerate() {
                     let loop_return = proof_execution.loop_return_proof(path_index);
-                    if let Some(returned) = loop_return {
-                        for (index, capture) in &returned.batch_captures {
-                            batch_captures.insert(*index, capture.clone());
-                        }
-                    }
-                    let path_batch_captures = loop_return.map_or(
-                        &proof_execution
-                            .presentation
-                            .expansion
-                            .batch_deferred_captures,
-                        |p| &p.batch_captures,
-                    );
-                    let path_capture = loop_return.and_then(|p| p.capture.as_ref()).or_else(|| {
-                        if loop_return.is_none() {
-                            proof_execution
-                                .presentation
-                                .expansion
-                                .deferred_tactic_capture
-                                .as_ref()
-                        } else {
-                            None
-                        }
-                    });
+                    // A departing arm owns its post-return script and its
+                    // selected source sites. The surviving arm can continue
+                    // with different sites at the same local tactic index.
+                    let departure = proof_execution.arm_departure(path_index);
+                    let (path_batch_captures, path_capture) = if let Some(arm) = departure {
+                        (
+                            &arm.expansion.batch_deferred_captures,
+                            arm.expansion.deferred_tactic_capture.as_ref(),
+                        )
+                    } else if let Some(returned) = loop_return {
+                        (&returned.batch_captures, returned.capture.as_ref())
+                    } else {
+                        let cursor = &proof_execution.presentation.expansion;
+                        (
+                            &cursor.batch_deferred_captures,
+                            cursor.deferred_tactic_capture.as_ref(),
+                        )
+                    };
                     let refuted_path =
                         matches!(path.outcome(), FunctionOutcome::VerificationDiverges)
                             && proof_execution.core.path_is_refuted(path_index);
                     let empty_post_tactics = PersistentSequence::default();
                     let post_execution_tactics = if refuted_path {
                         &empty_post_tactics
-                    } else if let Some(tactics) = proof_execution.departure_tactics(path_index) {
-                        tactics
+                    } else if let Some(arm) = departure {
+                        &arm.tactics
                     } else {
                         loop_return
                             .map_or(&proof_execution.presentation.post_execution_tactics, |p| {
@@ -5975,22 +5967,27 @@ fn finish_ordered_proof<'a>(
                     let mut post_return_facts = Vec::new();
                     let mut post_execution_count = 0;
                     let mut deferred_locals = DeferredOutcomeLocals::default();
+                    let mut refuted_tail = None;
                     while let Some((deferred, scope_action)) = {
                         // A checked closer belongs at its source occurrence,
                         // before the next post-return tactic. Include it in
                         // the prefix used to place any subsequent proof cases.
                         path_surface_post_tactics.append(&mut path_grouped_surface_closers);
-                        return_sequence.next_selected(
-                            &mut ReturnOperations {
-                                proof: &mut outcome_proof,
-                                locals: &mut deferred_locals,
-                                choices: &mut surface_post_choices,
-                                surface_tactics: &mut path_surface_post_tactics,
-                                path_index,
-                                routed_by_arm,
-                            },
-                            &mut continuations,
-                        )?
+                        if let Some(tail) = refuted_tail.take() {
+                            Some((tail, ReturnScopeAction::None))
+                        } else {
+                            return_sequence.next_selected(
+                                &mut ReturnOperations {
+                                    proof: &mut outcome_proof,
+                                    locals: &mut deferred_locals,
+                                    choices: &mut surface_post_choices,
+                                    surface_tactics: &mut path_surface_post_tactics,
+                                    path_index,
+                                    routed_by_arm,
+                                },
+                                &mut continuations,
+                            )?
+                        }
                     } {
                         let post_execution_index = post_execution_count;
                         post_execution_count += 1;
@@ -6007,7 +6004,8 @@ fn finish_ordered_proof<'a>(
                         }
                         let batch_capture = path_batch_captures.get(&deferred.source_index);
                         let path_capture = batch_capture.or(path_capture);
-                        if batch_capture.is_some() {
+                        if let Some(capture) = batch_capture {
+                            batch_captures.insert(deferred.source_index, capture.clone());
                             batch_previous_capture = Some(deferred.source_index);
                         }
                         let path_requirements = outcome_proof
@@ -6039,7 +6037,23 @@ fn finish_ordered_proof<'a>(
                         }
                         let tactic_index = &deferred.tactic_index;
                         let source_index = &deferred.source_index;
-                        let post_tactic = &deferred.tactic;
+                        // Refutation skips the written continuation. Discharge
+                        // its remaining contract goals with the checked closer,
+                        // one per goal. Never invoke search on a dead route.
+                        let post_tactic =
+                            if matches!(deferred.tactic, PostExecutionTactic::ImplicitSolve)
+                                && return_sequence.refuted_route()
+                                && let Some(root) = &outcome_proof
+                                && root.facts().holds_false()
+                            {
+                                if root.first_open_outcome_goal()?.is_none() {
+                                    continue;
+                                }
+                                refuted_tail = Some(deferred);
+                                &PostExecutionTactic::Leaf(ProofTactic::CloseByFact)
+                            } else {
+                                &deferred.tactic
+                            };
                         post_return_facts.push((*source_index, path_requirements.clone()));
                         if path_capture.is_some_and(|capture| {
                             capture.tactic_index == *tactic_index
@@ -7648,6 +7662,7 @@ fn finish_ordered_proof<'a>(
                             }),
                     );
                     if visits_selected_capture {
+                        selected_capture = path_capture.cloned();
                         deferred_capture_prefixes_by_path.push(path_deferred_capture_prefix);
                         implicit_closure_by_path.push(implicitly_closable);
                         deferred_capture_tactics_by_path.push(path_deferred_capture_tactics);
@@ -7687,13 +7702,11 @@ fn finish_ordered_proof<'a>(
         // Distinct owners already select different lexical arms. A generated
         // selector is needed only to distinguish outcomes of the same owner.
         let distinct_terminal_suffixes = !routed_by_arm
-            && post_paths.windows(2).all(|pair| {
+            && post_paths.windows(2).any(|pair| {
                 proof_execution.departure_id(pair[0].index)
                     == proof_execution.departure_id(pair[1].index)
-            })
-            && post_paths
-                .windows(2)
-                .any(|pair| !pair[0].same_suffix(&pair[1]));
+                    && !pair[0].same_suffix(&pair[1])
+            });
         if distinct_terminal_suffixes
             && let [a, b] = post_paths.as_mut_slice()
             && a.choices.is_empty()
@@ -7798,10 +7811,13 @@ fn finish_ordered_proof<'a>(
             let mut private = BTreeMap::<usize, Vec<_>>::new();
             let mut live = Vec::new();
             for path in &post_paths {
-                let alternative = path.alternative(claim)?;
+                let mut alternative = path.alternative(claim)?;
                 if let Some(id) = proof_execution.departure_id(path.index) {
                     private.entry(id).or_default().push(alternative);
                 } else {
+                    alternative.boolean_return =
+                        checked_boolean_return(execution.paths()[path.index].outcome());
+                    alternative.terminal_choices = path.terminal.as_ref();
                     live.push(alternative);
                 }
             }
@@ -7814,7 +7830,12 @@ fn finish_ordered_proof<'a>(
             if !suffixes.is_empty() {
                 return Err("finished arm lost its certificate".into());
             }
-            if live.len() == 1 {
+            // A single return step can produce several outcomes, for
+            // example through short-circuit evaluation. After routing
+            // the private exits, its cases share the same surface leaf.
+            if live.len() == 1
+                || (!live.is_empty() && matches!(surface_frontier, Some(ProofStep::Step)))
+            {
                 append_surface_steps_in_order(steps, render(live)?);
             } else if !live.is_empty() {
                 let paths = live
@@ -7903,16 +7924,7 @@ fn finish_ordered_proof<'a>(
             && expansion_capture
                 .as_ref()
                 .is_none_or(|capture| capture.batch.is_none())
-            && let Some(deferred) = proof_execution
-                .presentation
-                .expansion
-                .deferred_tactic_capture
-                .as_ref()
-                .or_else(|| {
-                    loop_return_closures
-                        .iter()
-                        .find_map(|(proof, _, _, _)| proof.capture.as_ref())
-                })
+            && let Some(deferred) = selected_capture.as_ref()
         {
             finish_deferred_expansion(
                 expansion_capture.as_deref_mut(),

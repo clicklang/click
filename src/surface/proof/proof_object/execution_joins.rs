@@ -1607,6 +1607,7 @@ impl<'a> Proof<'a> {
                     id,
                     cases: terminal.presentation.case_assumptions.clone(),
                     tactics: terminal.presentation.post_execution_tactics.clone(),
+                    expansion: terminal.presentation.expansion.clone(),
                 })
             });
             execution

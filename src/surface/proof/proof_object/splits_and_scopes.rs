@@ -653,7 +653,7 @@ impl<'a> Proof<'a> {
         })
     }
 
-    pub(in crate::surface::proof) fn retain_proposition_arm_finish(&self) -> Self {
+    pub(in crate::surface::proof) fn retain_arm_finish(&self) -> Self {
         Self {
             node: ProofNode::step_child(
                 &self.node,

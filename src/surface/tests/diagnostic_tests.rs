@@ -727,14 +727,11 @@ fn impossible_loop_entry_reports_the_invariant_refusal() {
     );
 }
 
-/// A step that proof search planned is Click's construction. When the
-/// checker refuses it, Click failed: report an internal error naming the
-/// planned step, not a tactic error in the written proof. Here the implicit
-/// tail's Integer algebra plans an `apply` whose operand raises a byte read
-/// as a raw load, which does not lower back with its definedness in scope.
+/// Integer algebra must preserve the byte index and its definedness when
+/// raising the operands of the distributivity proof it plans.
 #[test]
-#[ignore = "nightly: 0.7s in the gate; planned_steps unit tests cover the classification"]
-fn a_refused_planned_step_is_an_internal_error_naming_the_step() {
+#[ignore = "nightly: expands and cold-replays the byte sum proof"]
+fn a_planned_distributivity_step_preserves_the_byte_read() {
     let source = r#"
 import click::integer;
 
@@ -752,16 +749,22 @@ theorem planned(bytes: uint8[], n: int32, x: Integer) {
  }
 }
 "#;
-    let error = verify_click_theorems(source).expect_err("the planned step is refused");
-    assert_eq!(
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures");
+    let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+    let rewritten =
+        crate::surface::claim_labels::claim_after_expansion(source, &expanded, &[], &claim);
+    crate::surface::without_proof_search_for_claim(&rewritten, || {
+        verify_click_theorems(&expanded).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{expanded}\n{error}"));
+
+    let invalid = source.replace("== x * (byte_sum", "== 1 + x * (byte_sum");
+    assert_ne!(invalid, source);
+    let error = verify_click_theorems(&invalid).expect_err("the shifted equality is false");
+    assert_ne!(
         error.verification_diagnostic().outcome(),
-        VerificationOutcome::InternalError,
-        "{error:?}"
+        VerificationOutcome::InternalError
     );
-    let report = error.concise_report();
-    assert!(report.starts_with("internal error:"), "{report}");
-    assert!(report.contains("this is a Click defect"), "{report}");
-    assert!(report.contains("planned step: apply("), "{report}");
 }
 
 /// `defined(f(c) - 1)` bounds the `to_integer(f(c))` a goal spells, in

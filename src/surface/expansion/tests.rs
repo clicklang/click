@@ -4882,7 +4882,7 @@ int32 f(int32 x) {
     );
     let expanded = expand_c_tactic_source_at(click_source, &sources, 6, 1).unwrap();
     assert!(
-        expanded.contains("    step();\n    step();\n    if "),
+        expanded.contains("    step();\n    step();\n    branch {\n        true => {"),
         "{expanded}"
     );
     verify_c_sources(&expanded, &sources).expect("the expanded tail should verify");
