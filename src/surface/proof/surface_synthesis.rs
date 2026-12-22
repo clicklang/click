@@ -13753,7 +13753,27 @@ fn synthesize_proof_byte_pointer_displacement(
         })?;
         (name, width)
     };
-    let mut expression = name.reference();
+    synthesize_element_additions(
+        name.reference(),
+        pointer,
+        width,
+        parameter_binding,
+        state,
+        bound_variables,
+    )
+}
+
+/// An Add in the address displacement is a sequence of pointer steps.
+/// Only arithmetic inside a scaled operand belongs to an integer index.
+fn synthesize_element_additions(
+    mut expression: SyntaxTerm,
+    pointer: &Address,
+    width: u32,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let origin = pointer.with_offset(AddressOffset::constant(0));
     let mut offsets = vec![&pointer.offset];
     while let Some(offset) = offsets.pop() {
         crate::instrumentation::record_deterministic_work(1);
@@ -13763,8 +13783,9 @@ fn synthesize_proof_byte_pointer_displacement(
             _ => {
                 let address = origin.with_offset(offset.clone());
                 let index = synthesis_element_index(&address, &origin, width)?;
-                let index = pointer_indices::raise(
-                    index.operand_view(),
+                let index = raise_displacement_index(
+                    &index,
+                    offset,
                     parameter_binding,
                     state,
                     bound_variables,
@@ -13774,6 +13795,28 @@ fn synthesize_proof_byte_pointer_displacement(
         }
     }
     Some(expression)
+}
+
+fn raise_displacement_index(
+    index: &pointer_indices::SourceIndex,
+    displacement: &AddressOffset,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let operand = index.operand_view();
+    if matches!(
+        displacement.view(),
+        OffsetView::Int64Scaled { unsigned: true, .. }
+    ) && let Some(read) = pointer_indices::raise_unsigned_wide_read(
+        operand,
+        parameter_binding,
+        state,
+        bound_variables,
+    ) {
+        return Some(read);
+    }
+    pointer_indices::raise(operand, parameter_binding, state, bound_variables)
 }
 
 /// The parameter whose argument is a pointer, naming that pointer's
@@ -15993,23 +16036,15 @@ fn synthesize_surface_pointer_expression_routes(
             )),
         });
     }
-    // A pointer's wide displacement carries the index's signedness.
-    // Use the unsigned spelling of a read before it defaults to int64.
     let raise_pointer_index = |index: &pointer_indices::SourceIndex,
                                displacement: &AddressOffset| {
-        let operand = index.operand_view();
-        if matches!(
-            displacement.view(),
-            OffsetView::Int64Scaled { unsigned: true, .. }
-        ) && let Some(read) = pointer_indices::raise_unsigned_wide_read(
-            operand,
+        raise_displacement_index(
+            index,
+            displacement,
             parameter_binding,
             state,
             bound_variables,
-        ) {
-            return Some(read);
-        }
-        pointer_indices::raise(operand, parameter_binding, state, bound_variables)
+        )
     };
     if let Some(read) = pointer.as_loaded_value()
         && let Some((base, value_type)) = synthesize_copied_parameter_pointer(&read, state)
@@ -16017,11 +16052,15 @@ fn synthesize_surface_pointer_expression_routes(
         if matches!(read.displacement.view(), OffsetView::Constant(0)) {
             return Some(base);
         }
-        let origin = pointer.with_offset(AddressOffset::constant(0));
         let width = value_type.pointee_width()?;
-        let index = synthesis_element_index(pointer, &origin, width)?;
-        let index = raise_pointer_index(&index, &read.displacement)?;
-        return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
+        return synthesize_element_additions(
+            base,
+            pointer,
+            width,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
     }
     // Loads and pure calls both name a typed base. Prefer the declared
     // pointee width so a plain index does not introduce a byte-view cast.
@@ -16030,6 +16069,17 @@ fn synthesize_surface_pointer_expression_routes(
             return Some(base);
         }
         let origin = pointer.with_offset(AddressOffset::constant(0));
+        if matches!(pointer.offset.view(), OffsetView::Add(..)) {
+            let width = spelled_type.pointee_width()?;
+            return synthesize_element_additions(
+                base,
+                pointer,
+                width,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
         // Element arithmetic at the declaration's pointee width.
         if let Some(width) = spelled_type.pointee_width().filter(|width| *width != 0)
             && let Some(index) = synthesis_element_index(pointer, &origin, width)
