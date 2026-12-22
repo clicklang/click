@@ -2446,11 +2446,7 @@ pub(super) fn execute_program_function_call_paths(
     // the contract is the call boundary. Only a helper with no contract runs
     // its checked C body at the call site, on the caller's own resources,
     // including while the surrounding function is being contract-certified.
-    let executes_inline_body = function.has_inline_body()
-        && execution_context
-            .environment
-            .get_verified_function_rule(function.name())
-            .is_none();
+    let executes_inline_body = execution_context.environment.executes_inline_body(function);
     // A binder map selects a contract boundary, and an inline body run in
     // place has none: the body runs on the caller's resources, so the map
     // would bind nothing and silently mean something other than what the

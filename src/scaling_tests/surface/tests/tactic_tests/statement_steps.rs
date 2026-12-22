@@ -1158,6 +1158,65 @@ uint64 measured() {{ ensures result == {size}u64; }}"#
     assert!(work(early, 0, first, marker) * 2 < work(early, 0, marker, first));
 }
 
+/// An inline helper can have a contract just like an out-of-line call.
+/// Only a call without a rule needs to execute the helper body.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.9s in the parallel gate"]
+fn contracted_inline_helper_prepares_one_call() {
+    let sources = [
+        (
+            "helper.h",
+            "static inline int32 identity(int32 x) { return x; }",
+        ),
+        (
+            "run.c",
+            "#include \"helper.h\"\nint32 caller(int32 a, int32 spare) { return identity(a); }",
+        ),
+    ];
+    let template = r#"verifying "run.c";
+int32 identity(int32 x) {
+    requires x > 0;
+    ensures result == x;
+} by { step(); close(); }
+int32 caller(int32 a, int32 spare) {
+    requires a >= 1;
+    ensures result == a;
+} by { step(); step(); close(); }"#;
+    for count in [1, 4, 16, 64] {
+        let ambient = (1..=count)
+            .map(|i| format!("    requires spare != -{i};\n"))
+            .collect::<String>();
+        let proof = template.replace("    requires a", &format!("{ambient}    requires a"));
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&proof, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        let calls = events.iter().filter(|event| {
+            matches!(event, crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                if name == "verification statement: call")
+        }).count();
+        assert_eq!(calls, 1, "{count} unrelated premises");
+    }
+    let expanded = expand_function_proof_source(template, &sources, "caller").unwrap();
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "ensures result == a"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap();
+    let invalid = template.replace("requires a >= 1;", "");
+    verify_c_sources(&invalid, &sources).expect_err("the call still needs the contract premise");
+
+    // An already safe arithmetic argument needs only the bare step.
+    let arithmetic = sources[1].1.replace("identity(a)", "identity(a + 1)");
+    let sources = [sources[0], ("run.c", arithmetic.as_str())];
+    let proof = template
+        .replace("requires x > 0;", "")
+        .replace("a >= 1", "a == 2")
+        .replace("ensures result == a;", "ensures true;");
+    let expanded = expand_function_proof_source(&proof, &sources, "caller").unwrap();
+    assert_eq!(expanded.matches("step();").count(), 3, "{expanded}");
+}
+
 /// The frontend packs variadic arguments into a list of constructors. The
 /// call needs a prerequisite proof, even though all its operands are values.
 #[test]
