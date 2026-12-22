@@ -379,6 +379,9 @@ pub(in crate::surface) enum FunctionRequirementSource {
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub(in crate::surface) struct FunctionSourceRequirements {
     requirements: Vec<Option<FunctionRequirementSource>>,
+    // Lowering prepends these before written clauses. Their contract
+    // ordinals are independent of the outer source ordinals above.
+    definedness: Vec<SyntaxProposition>,
 }
 
 impl FunctionSourceRequirements {
@@ -396,7 +399,17 @@ impl FunctionSourceRequirements {
                 Requirement::Resource(_) => None,
             })
             .collect();
-        Self { requirements }
+        Self {
+            requirements,
+            definedness: requirement_definedness_surfaces(function.requires()),
+        }
+    }
+
+    pub(in crate::surface) fn definedness(
+        &self,
+        contract_ordinal: usize,
+    ) -> Option<&SyntaxProposition> {
+        self.definedness.get(contract_ordinal)
     }
 
     /// Returns the source form at the exact outer requirement ordinal.  A
