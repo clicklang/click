@@ -1674,8 +1674,7 @@ impl ScopedSpecTypes<'_> {
                 if matches!(&then_type, SpecValueType::Integer)
                     || matches!(&else_type, SpecValueType::Integer)
                 {
-                    if (then_type == SpecValueType::Integer
-                        || is_literal_expression(then_branch))
+                    if (then_type == SpecValueType::Integer || is_literal_expression(then_branch))
                         && (else_type == SpecValueType::Integer
                             || is_literal_expression(else_branch))
                     {
@@ -2292,8 +2291,7 @@ fn validate_comparison_expression_types_without_lambda(
     // substitution. The other operand can be a contextual numeral.
     if left_type == SpecValueType::Integer || right_type == SpecValueType::Integer {
         if (left_type != SpecValueType::Integer && !is_literal_expression(left))
-            || (right_type != SpecValueType::Integer
-                && !is_literal_expression(right))
+            || (right_type != SpecValueType::Integer && !is_literal_expression(right))
         {
             return Err(ClickError::new(format!(
                 "mathematical Integer expressions cannot be compared with C values in {context}"
@@ -2956,13 +2954,12 @@ fn infer_spec_value_type(
             // its surrounding spec expression supplies a context.  A typed
             // Integer let is one such context, including a theorem with no
             // Integer parameter at all.
-            let value_type = if matches!(click_type, Some(ClickType::Integer))
-                && is_literal_expression(value)
-            {
-                SpecValueType::Integer
-            } else {
-                infer_spec_value_type(value, variables, click_functions, context)?
-            };
+            let value_type =
+                if matches!(click_type, Some(ClickType::Integer)) && is_literal_expression(value) {
+                    SpecValueType::Integer
+                } else {
+                    infer_spec_value_type(value, variables, click_functions, context)?
+                };
             let substituted = checked_let_body(
                 name,
                 click_type.as_ref(),

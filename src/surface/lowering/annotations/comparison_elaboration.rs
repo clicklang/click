@@ -3355,14 +3355,12 @@ impl Elaborator<'_> {
         }
         if let SyntaxTerm::MachineContext(ty, operand) = term {
             if let Err(message) = machine_context::check(ty, &operand, |leaf| {
-                let actual = self
-                    .infer_value_type(leaf, typing)?
-                    .ok_or_else(|| {
-                        format!(
-                            "cannot determine the operand type of `{}` in a machine type context",
-                            diagnostics::describe_contract_expression(leaf),
-                        )
-                    })?;
+                let actual = self.infer_value_type(leaf, typing)?.ok_or_else(|| {
+                    format!(
+                        "cannot determine the operand type of `{}` in a machine type context",
+                        diagnostics::describe_contract_expression(leaf),
+                    )
+                })?;
                 Ok(Some(actual))
             }) {
                 return SurfaceTerm::Refused { message };

@@ -212,21 +212,19 @@ impl ConstructorTypes {
             SyntaxTerm::Add(..)
             | SyntaxTerm::Subtract(..)
             | SyntaxTerm::Multiply(..)
-            | SyntaxTerm::Negate(_) => {
-                integer_inference::infer::<std::convert::Infallible>(
-                    expression,
-                    integer_inference::Context::Constructor,
-                    &|leaf| {
-                        Ok(match leaf {
-                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-                                Some(generics::click_type_from_stored_value(value.retained()))
-                            }
-                            _ => self.known_type(leaf),
-                        })
-                    },
-                )
-                .unwrap()
-            }
+            | SyntaxTerm::Negate(_) => integer_inference::infer::<std::convert::Infallible>(
+                expression,
+                integer_inference::Context::Constructor,
+                &|leaf| {
+                    Ok(match leaf {
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                            Some(generics::click_type_from_stored_value(value.retained()))
+                        }
+                        _ => self.known_type(leaf),
+                    })
+                },
+            )
+            .unwrap(),
             SyntaxTerm::Call { name, .. }
                 if name == "to_integer" || integer_truncation::is_integer_truncation(name) =>
             {

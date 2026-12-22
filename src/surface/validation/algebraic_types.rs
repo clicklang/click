@@ -1556,9 +1556,7 @@ impl AlgebraicValidator<'_> {
                             Some(ClickType::Program(actual)) => {
                                 Some(describe_interface_type(actual))
                             }
-                            _ if is_bare_numeral(other) => {
-                                Some("an integer literal".to_string())
-                            }
+                            _ if is_bare_numeral(other) => Some("an integer literal".to_string()),
                             _ => None,
                         };
                     if let Some(described) = described {
@@ -2062,9 +2060,7 @@ impl AlgebraicValidator<'_> {
             }
             let arm_body = substitute_contract_expression(&arm.body, &algebraic_bindings)
                 .map_err(ClickError::new)?;
-            let arm_type = if variables.checking_observation
-                && !is_literal_expression(&arm_body)
-            {
+            let arm_type = if variables.checking_observation && !is_literal_expression(&arm_body) {
                 self.observed_operand(&arm_body, variables)?
             } else {
                 let algebraic_arm_type = self.expression(&arm_body, variables)?;
@@ -3411,9 +3407,7 @@ impl GenericValidator<'_> {
                 Ok(Some(ClickType::type_value()))
             }
             SyntaxTerm::TypeValue(_) => Ok(Some(ClickType::type_value())),
-            SyntaxTerm::Negate(_) if is_bare_numeral(expression) => {
-                Ok(numeral_default(expression))
-            }
+            SyntaxTerm::Negate(_) if is_bare_numeral(expression) => Ok(numeral_default(expression)),
             term @ SyntaxTerm::IntegerLiteral(_) => Ok(numeral_default(term)),
             SyntaxTerm::Negate(inner) => Ok(match self.expression(inner, variables)? {
                 Some(ClickType::Program(ty)) => {
