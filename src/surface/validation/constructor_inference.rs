@@ -227,6 +227,30 @@ impl ConstructorTypes {
             return self.variables.borrow().get(&id).cloned().flatten();
         }
         match expression {
+            // Preserve contextual constructor numerals. A calculation with
+            // a typed operand can supply a missing type argument.
+            SyntaxTerm::Add(..)
+            | SyntaxTerm::Subtract(..)
+            | SyntaxTerm::Multiply(..)
+            | SyntaxTerm::Negate(_)
+                if !is_untyped_integer_literal_expression(expression) =>
+            {
+                generics::arithmetic_type::<std::convert::Infallible>(expression, &|leaf| {
+                    Ok(match leaf {
+                        SyntaxTerm::IntegerLiteral(_) => generics::default_numeral_click_type(leaf),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                            Some(generics::click_type_from_stored_value(value.retained()))
+                        }
+                        _ => self.known_type(leaf),
+                    })
+                })
+                .unwrap()
+            }
+            SyntaxTerm::Call { name, .. }
+                if name == "to_integer" || integer_truncation::is_integer_truncation(name) =>
+            {
+                Some(ClickType::Integer)
+            }
             SyntaxTerm::Package { form, .. } => Some(ClickType::Algebraic(form.result())),
             SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Some(ClickType::type_value()),
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
@@ -598,6 +622,35 @@ impl ConstructorTypes {
                  cannot be resolved; a method applies to a value of a Click type, such as a slice"
             ),
         }))
+    }
+
+    /// Parsing cannot tell whether the return parameter of a generic call
+    /// is Integer. Complete the ordinary comparison rewrite once we have
+    /// the signature and the types of the lexical arguments.
+    pub(super) fn observe_generic_comparison(&self, left: &mut SyntaxTerm, right: &mut SyntaxTerm) {
+        let exact_call = |term: &SyntaxTerm| {
+            matches!(term, SyntaxTerm::Call { name, .. }
+                if self.functions.get(name).is_some_and(|signature|
+                    matches!(signature.result, Some(ClickType::Parameter(_)))))
+                && self.known_type(term) == Some(ClickType::Integer)
+        };
+        let machine = if exact_call(left) {
+            right
+        } else if exact_call(right) {
+            left
+        } else {
+            return;
+        };
+        if matches!(self.known_type(machine), Some(ClickType::Program(ty)) if ty.is_c_integer())
+            || matches!(machine, SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+                if crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_some())
+        {
+            let operand = std::mem::replace(machine, SyntaxTerm::ResourceWildcard);
+            *machine = SyntaxTerm::Call {
+                name: "to_integer".into(),
+                arguments: vec![operand],
+            };
+        }
     }
 
     /// An unapplied side of a comparison takes the other side's type.

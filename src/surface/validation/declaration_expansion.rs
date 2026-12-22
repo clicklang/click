@@ -3133,6 +3133,11 @@ fn expand_declared_resource_proposition_one(
             resource_definitions
                 .constructors
                 .resolve_comparison(&mut left, &mut right);
+            if operator != ComparisonOperator::In {
+                resource_definitions
+                    .constructors
+                    .observe_generic_comparison(&mut left, &mut right);
+            }
             Ok(SyntaxProposition::Comparison {
                 left,
                 operator,

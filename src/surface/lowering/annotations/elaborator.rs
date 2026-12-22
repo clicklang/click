@@ -159,23 +159,7 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ClickType> {
-        self.contract_expression_click_type_in_scope(expression, typing, &mut Vec::new())
-    }
-
-    pub(super) fn contract_expression_click_type_in_scope(
-        &self,
-        expression: &SyntaxTerm,
-        typing: &TypingEnvironment<'_>,
-        lexical_bindings: &mut Vec<(SurfaceBinder, Option<ClickType>)>,
-    ) -> Option<ClickType> {
         if let Some(id) = expression.generated_binder() {
-            if let Some((_, ty)) = lexical_bindings
-                .iter()
-                .rev()
-                .find(|(name, _)| name == &SurfaceBinder::Generated(id))
-            {
-                return ty.clone();
-            }
             return typing.binding_click_type(&id);
         }
         // A model field of the view a call's reference parameter binds has
@@ -223,22 +207,18 @@ impl Elaborator<'_> {
             SyntaxTerm::Lambda {
                 parameters, result, ..
             } => Some(lambdas::signature(parameters, result)),
-            SyntaxTerm::Apply { function, .. } => match self
-                .contract_expression_click_type_in_scope(function, typing, lexical_bindings)?
-            {
-                ClickType::Function { result, .. } => Some(*result),
-                _ => None,
-            },
+            SyntaxTerm::Apply { function, .. } => {
+                match self.contract_expression_click_type(function, typing)? {
+                    ClickType::Function { result, .. } => Some(*result),
+                    _ => None,
+                }
+            }
 
             SyntaxTerm::ResourceField(access) => access.click_type.clone(),
             // A subscript removes exactly one layer. In particular, naming
             // old(out[0]) for a T** preserves the inner pointer to T.
             SyntaxTerm::Index(base, _) => {
-                let element = match self.contract_expression_click_type_in_scope(
-                    base,
-                    typing,
-                    lexical_bindings,
-                ) {
+                let element = match self.contract_expression_click_type(base, typing) {
                     Some(ty) => ty.interface_type()?.subscript_type()?,
                     // Program objects may have a declaration without a Click
                     // binding. Use the same element type as the read itself.
@@ -252,17 +232,7 @@ impl Elaborator<'_> {
                 ..
             } => Some(ClickType::Program(*field_type)),
             SyntaxTerm::IntegerLiteral(_) => None,
-            SyntaxTerm::Binding(name) => {
-                if let Some((_, click_type)) = lexical_bindings
-                    .iter()
-                    .rev()
-                    .find(|(binding, _)| binding == name)
-                {
-                    click_type.clone()
-                } else {
-                    typing.binding_click_type(name)
-                }
-            }
+            SyntaxTerm::Binding(name) => typing.binding_click_type(name),
             SyntaxTerm::Package { form, .. } => Some(ClickType::Algebraic(form.result())),
             SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Some(ClickType::type_value()),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
@@ -274,14 +244,12 @@ impl Elaborator<'_> {
             | SyntaxTerm::Exact(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
-            } => self.contract_expression_click_type_in_scope(inner, typing, lexical_bindings),
+            } => self.contract_expression_click_type(inner, typing),
             SyntaxTerm::Add(left, right)
             | SyntaxTerm::Subtract(left, right)
             | SyntaxTerm::Multiply(left, right) => {
-                let left =
-                    self.contract_expression_click_type_in_scope(left, typing, lexical_bindings);
-                let right =
-                    self.contract_expression_click_type_in_scope(right, typing, lexical_bindings);
+                let left = self.contract_expression_click_type(left, typing);
+                let right = self.contract_expression_click_type(right, typing);
                 if left == Some(ClickType::Integer) || right == Some(ClickType::Integer) {
                     Some(ClickType::Integer)
                 } else {
@@ -302,28 +270,22 @@ impl Elaborator<'_> {
                 // `to_integer(...)` makes the accumulator mathematical.  A
                 // fold's result follows the accumulator/body type; the
                 // endpoint type only selects the item carrier in the body.
-                let start_type =
-                    self.contract_expression_click_type_in_scope(start, typing, lexical_bindings);
-                let end_type =
-                    self.contract_expression_click_type_in_scope(end, typing, lexical_bindings);
+                let start_type = self.contract_expression_click_type(start, typing);
+                let end_type = self.contract_expression_click_type(end, typing);
                 let integer_index =
                     start_type == Some(ClickType::Integer) || end_type == Some(ClickType::Integer);
-                let initial_type =
-                    self.contract_expression_click_type_in_scope(initial, typing, lexical_bindings);
-                let lexical_len = lexical_bindings.len();
-                let accumulator_type = initial_type.clone();
-                lexical_bindings.push((accumulator.clone(), accumulator_type));
-                lexical_bindings.push((
-                    item.clone(),
-                    if integer_index {
-                        Some(ClickType::Integer)
-                    } else {
-                        Some(ClickType::Program(InterfaceType::Int32))
-                    },
-                ));
-                let body_type =
-                    self.contract_expression_click_type_in_scope(body, typing, lexical_bindings);
-                lexical_bindings.truncate(lexical_len);
+                let initial_type = self.contract_expression_click_type(initial, typing);
+                let inner = typing
+                    .with_local_type(accumulator, initial_type.clone())
+                    .with_declared(
+                        item,
+                        if integer_index {
+                            ClickType::Integer
+                        } else {
+                            ClickType::Program(InterfaceType::Int32)
+                        },
+                    );
+                let body_type = self.contract_expression_click_type(body, &inner);
                 if initial_type == Some(ClickType::Integer) || body_type == Some(ClickType::Integer)
                 {
                     Some(ClickType::Integer)
@@ -333,17 +295,7 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => {
-                if let Some((_, click_type)) = lexical_bindings
-                    .iter()
-                    .rev()
-                    .find(|(binding, _)| binding == name)
-                {
-                    click_type.clone()
-                } else {
-                    typing.binding_click_type(name)
-                }
-            }
+            )) => typing.binding_click_type(name),
             // An integer C variable the front end resolved to its declaration
             // has the type that declaration recorded. (An aggregate's
             // binding records its storage carrier, not a value type.)
@@ -357,12 +309,7 @@ impl Elaborator<'_> {
                     .map(InterfaceType::from)
                     .map(ClickType::Program)
             }
-            SyntaxTerm::ProgramBinding(name) => lexical_bindings
-                .iter()
-                .rev()
-                .find_map(|(binding, click_type)| (binding == name).then(|| click_type.clone()))
-                .flatten()
-                .or_else(|| typing.program_binding_click_type(name)),
+            SyntaxTerm::ProgramBinding(name) => typing.program_binding_click_type(name),
             // A slice a Rust call returned is of its slice type
             // (`design/rust-slice-values.md`, step 3c-i), so `slice::len(R)`
             // and `slice::as_ptr(R)` infer their element.
@@ -387,18 +334,14 @@ impl Elaborator<'_> {
                 value,
                 body,
             } => {
-                let value_type = click_type.clone().or_else(|| {
-                    self.contract_expression_click_type_in_scope(value, typing, lexical_bindings)
-                });
-                lexical_bindings.push((name.clone(), value_type));
-                let body_type =
-                    self.contract_expression_click_type_in_scope(body, typing, lexical_bindings);
-                lexical_bindings.pop();
-                body_type
+                let value_type = click_type
+                    .clone()
+                    .or_else(|| self.contract_expression_click_type(value, typing));
+                self.contract_expression_click_type(body, &typing.with_local_type(name, value_type))
             }
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                let Some(ClickType::Algebraic(application)) = self
-                    .contract_expression_click_type_in_scope(scrutinee, typing, lexical_bindings)
+                let Some(ClickType::Algebraic(application)) =
+                    self.contract_expression_click_type(scrutinee, typing)
                 else {
                     return None;
                 };
@@ -421,19 +364,23 @@ impl Elaborator<'_> {
                     if arm.bindings.len() != variant.fields.len() {
                         return None;
                     }
-                    let lexical_len = lexical_bindings.len();
-                    for (binding, field) in arm.bindings.iter().zip(&variant.fields) {
-                        lexical_bindings.push((
-                            binding.clone(),
-                            Some(generics::click_type_from_algebraic_value_type(field)),
+                    let inner =
+                        typing.with_declared_all(arm.bindings.iter().zip(&variant.fields).map(
+                            |(binding, field)| {
+                                (
+                                    binding.clone(),
+                                    generics::click_type_from_algebraic_value_type(field),
+                                )
+                            },
                         ));
-                    }
-                    let arm_type = self.contract_expression_click_type_in_scope(
-                        &arm.body,
-                        typing,
-                        lexical_bindings,
-                    );
-                    lexical_bindings.truncate(lexical_len);
+                    // Preserve contextual numeral arms, but synthesize an
+                    // operation in the scope of its instantiated fields.
+                    let arm_type = if is_unsuffixed_integer_literal_expression(&arm.body) {
+                        None
+                    } else {
+                        self.infer_unconstrained_call_argument_type(&arm.body, &inner)
+                            .ok()?
+                    };
                     let Some(arm_type) = arm_type else {
                         if is_unsuffixed_integer_literal_expression(&arm.body) {
                             // A numeral arm stays untyped until another arm
@@ -473,16 +420,8 @@ impl Elaborator<'_> {
                 else_branch,
                 ..
             } => {
-                let then_type = self.contract_expression_click_type_in_scope(
-                    then_branch,
-                    typing,
-                    lexical_bindings,
-                );
-                let else_type = self.contract_expression_click_type_in_scope(
-                    else_branch,
-                    typing,
-                    lexical_bindings,
-                );
+                let then_type = self.contract_expression_click_type(then_branch, typing);
+                let else_type = self.contract_expression_click_type(else_branch, typing);
                 if matches!(then_type, Some(ClickType::Algebraic(_))) && then_type == else_type {
                     return then_type;
                 }
@@ -505,11 +444,14 @@ impl Elaborator<'_> {
                     crate::surface::AlgebraicTypeApplication::concrete("Nat"),
                 ))
             }
-            SyntaxTerm::Call { name, .. } => self
-                .definitions
-                .functions
-                .get(name)
-                .map(|function| function.return_type().clone()),
+            SyntaxTerm::Call { name, arguments } => {
+                let function = self.definitions.functions.get(name)?;
+                if matches!(function.return_type(), ClickType::Parameter(_)) {
+                    self.call_result_type(function, arguments, typing).ok()
+                } else {
+                    Some(function.return_type().clone())
+                }
+            }
             _ => None,
         }
     }
@@ -920,7 +862,7 @@ impl Elaborator<'_> {
                 // A value such as a pure call's pointer result steps by the
                 // pointee of the type it elaborates at.
                 .or_else(|| {
-                    self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    self.contract_expression_click_type(value, typing)
                         .as_ref()
                         .and_then(ClickType::interface_type)
                         .and_then(|ty| ty.to_kernel_type().pointee_type())
@@ -1204,14 +1146,14 @@ impl Elaborator<'_> {
         let SyntaxTerm::Call { name, arguments } = expression else {
             return false;
         };
-        let Some(definition) = self.definitions.functions.get(name).cloned() else {
+        let Some(definition) = self.definitions.functions.get(name) else {
             return false;
         };
         if !matches!(definition.return_type(), ClickType::Parameter(_)) {
             return false;
         }
-        self.instantiate_click_function_for_call(&definition, arguments, typing)
-            .is_ok_and(|instance| matches!(instance.return_type(), ClickType::Algebraic(_)))
+        self.call_result_type(definition, arguments, typing)
+            .is_ok_and(|ty| matches!(ty, ClickType::Algebraic(_)))
     }
 
     pub(super) fn instantiate_click_function_for_call(
@@ -1223,6 +1165,31 @@ impl Elaborator<'_> {
         if definition.type_parameters().is_empty() {
             return Ok(definition.clone());
         }
+        let substitution = self.function_substitution(definition, arguments, typing)?;
+        generics::instantiate_function(definition, &substitution)
+    }
+
+    /// A result T can be Integer. Compute the header only, without
+    /// copying or specializing the body for a static query.
+    fn call_result_type(
+        &self,
+        definition: &ClickFunctionDefinition,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<ClickType, String> {
+        if definition.type_parameters().is_empty() {
+            return Ok(definition.return_type().clone());
+        }
+        let substitution = self.function_substitution(definition, arguments, typing)?;
+        generics::instantiate_click_type(definition.return_type(), &substitution)
+    }
+
+    fn function_substitution(
+        &self,
+        definition: &ClickFunctionDefinition,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<generics::TypeSubstitution, String> {
         let substitution = self.infer_call_substitution(
             "function",
             definition.name(),
@@ -1233,7 +1200,7 @@ impl Elaborator<'_> {
         )?;
         self.definitions
             .check_packable_arguments(&definition.packable_parameters, &substitution)?;
-        generics::instantiate_function(definition, &substitution)
+        Ok(substitution)
     }
 
     /// `definition` instantiated for its arguments, as a generic function
@@ -1280,9 +1247,8 @@ impl Elaborator<'_> {
             kind,
             name,
             type_parameters,
-            parameters
-                .iter()
-                .map(|parameter| parameter.click_type().clone()),
+            parameters.iter().map(|parameter| parameter.click_type()),
+            arguments,
             argument_types,
         )
         .inspect_err(|message| self.record_type_inference_failure(message))
@@ -1297,7 +1263,7 @@ impl Elaborator<'_> {
         match expected {
             ClickType::Resource => Ok(Some(ClickType::Resource)),
             ClickType::Function { .. } => self
-                .contract_expression_click_type_in_scope(argument, typing, &mut Vec::new())
+                .contract_expression_click_type(argument, typing)
                 .map(Some)
                 .ok_or_else(|| "callback argument needs a concrete lambda".into()),
             ClickType::Proposition => Err("proposition parameters are not supported yet".into()),
@@ -1366,20 +1332,17 @@ impl Elaborator<'_> {
                 .map(Some)
                 .ok_or_else(|| format!("`{name}` is not an algebraic binding in this scope")),
             SyntaxTerm::Call { name, arguments } if name != "to_nat" => {
-                let Some(definition) = self.definitions.functions.get(name).cloned() else {
+                let Some(definition) = self.definitions.functions.get(name) else {
                     return Ok(None);
                 };
-                let definition =
-                    self.instantiate_click_function_for_call(&definition, arguments, typing)?;
-                Ok(Some(definition.return_type().clone()))
+                self.call_result_type(definition, arguments, typing)
+                    .map(Some)
             }
-            _ => {
-                Ok(self.contract_expression_click_type_in_scope(argument, typing, &mut Vec::new()))
-            }
+            _ => Ok(self.contract_expression_click_type(argument, typing)),
         }
     }
 
-    pub(super) fn infer_unconstrained_call_argument_type(
+    pub(super) fn infer_leaf_type(
         &self,
         argument: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
@@ -1555,32 +1518,9 @@ impl Elaborator<'_> {
                     .definitions
                     .functions
                     .get(name)
-                    .ok_or_else(|| format!("unknown function `{name}`"))?
-                    .clone();
-                let definition =
-                    self.instantiate_click_function_for_call(&definition, arguments, typing)?;
-                Ok(Some(definition.return_type().clone()))
-            }
-            // Pointer arithmetic keeps its pointer's type: `bytes + k` is a
-            // `*const u8` as `bytes` is.
-            SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) => {
-                let left = self.infer_unconstrained_call_argument_type(left, typing)?;
-                if left
-                    .as_ref()
-                    .is_some_and(|ty| ty.interface_type().is_some_and(|c| c.is_thin_pointer()))
-                {
-                    return Ok(left);
-                }
-                if matches!(argument, SyntaxTerm::Add(..)) {
-                    let right = self.infer_unconstrained_call_argument_type(right, typing)?;
-                    if right
-                        .as_ref()
-                        .is_some_and(|ty| ty.interface_type().is_some_and(|c| c.is_thin_pointer()))
-                    {
-                        return Ok(right);
-                    }
-                }
-                Ok(None)
+                    .ok_or_else(|| format!("unknown function `{name}`"))?;
+                self.call_result_type(definition, arguments, typing)
+                    .map(Some)
             }
             // An element's address, `&bytes[1]`, is a pointer to the element.
             SyntaxTerm::ProgramExpression(

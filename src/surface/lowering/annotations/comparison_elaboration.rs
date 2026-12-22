@@ -381,7 +381,7 @@ impl Elaborator<'_> {
             } => return self.elaborate_let_value(name, click_type.as_ref(), value, body, typing),
             _ => {}
         }
-        if self.contract_expression_click_type_in_scope(expression, typing, &mut Vec::new())
+        if self.contract_expression_click_type(expression, typing)
             != Some(ClickType::Program(InterfaceType::Bool))
         {
             return None;
@@ -474,8 +474,7 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<ContractLetKind> {
         if click_type == Some(&ClickType::Proposition)
-            || self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-                == Some(ClickType::Proposition)
+            || self.contract_expression_click_type(value, typing) == Some(ClickType::Proposition)
         {
             return Some(ContractLetKind::Proposition);
         }
@@ -495,13 +494,13 @@ impl Elaborator<'_> {
             let declared = match click_type {
                 Some(declared @ ClickType::Algebraic(_)) => declared.clone(),
                 _ => self
-                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    .contract_expression_click_type(value, typing)
                     .filter(|declared| matches!(declared, ClickType::Algebraic(_)))?,
             };
             return Some(ContractLetKind::Algebraic(declared));
         }
         Some(ContractLetKind::Native(click_type.cloned().or_else(|| {
-            self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+            self.contract_expression_click_type(value, typing)
         })))
     }
 
@@ -2922,7 +2921,7 @@ impl Elaborator<'_> {
                 let declared = match click_type {
                     Some(declared @ ClickType::Algebraic(_)) => Some(declared),
                     _ => self
-                        .contract_expression_click_type_in_scope(&value, typing, &mut Vec::new())
+                        .contract_expression_click_type(&value, typing)
                         .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
                 };
                 match declared {
@@ -2949,9 +2948,9 @@ impl Elaborator<'_> {
                 value,
                 body,
             } if !self.contract_expression_is_integer(&value, typing) => {
-                let declared = click_type.clone().or_else(|| {
-                    self.contract_expression_click_type_in_scope(&value, typing, &mut Vec::new())
-                });
+                let declared = click_type
+                    .clone()
+                    .or_else(|| self.contract_expression_click_type(&value, typing));
                 match (declared, self.native_operand(&value, typing)) {
                     (declared, Some(term)) => SurfaceTerm::IntegerLet {
                         body: Box::new(self.integer_surface_term(
@@ -4511,7 +4510,7 @@ impl Elaborator<'_> {
         let declared = click_type
             .cloned()
             .or_else(|| {
-                self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                self.contract_expression_click_type(value, typing)
                     .filter(|click_type| click_type.interface_type().is_some())
             })
             .or_else(|| native_literal_click_type(&term));
@@ -4546,7 +4545,7 @@ impl Elaborator<'_> {
                     .return_type()
                     .clone()
             }
-            _ => self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())?,
+            _ => self.contract_expression_click_type(value, typing)?,
         };
         matches!(inferred, ClickType::Algebraic(_)).then_some(inferred)
     }
@@ -5553,8 +5552,7 @@ impl Elaborator<'_> {
         let ResourceSubject::SavedMemory { base, .. } = subject else {
             return None;
         };
-        let ClickType::Program(base_type) =
-            self.contract_expression_click_type_in_scope(base, typing, &mut Vec::new())?
+        let ClickType::Program(base_type) = self.contract_expression_click_type(base, typing)?
         else {
             return None;
         };
@@ -6005,8 +6003,8 @@ impl Elaborator<'_> {
         let kernel = match self.enum_program_value_type(scrutinee, typing) {
             Some(enum_type) => enum_type.algebraic_type(),
             None => {
-                let ClickType::Algebraic(application) = self
-                    .contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
+                let ClickType::Algebraic(application) =
+                    self.contract_expression_click_type(scrutinee, typing)?
                 else {
                     return None;
                 };

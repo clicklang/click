@@ -147,7 +147,13 @@ impl AlgebraicVariables {
                     } else {
                         let actual_types = arguments
                             .iter()
-                            .map(|argument| self.argument_type(argument, functions, context))
+                            .map(|argument| {
+                                if generics::is_bare_numeral(argument) {
+                                    Ok(generics::default_numeral_click_type(argument))
+                                } else {
+                                    self.argument_type(argument, functions, context)
+                                }
+                            })
                             .collect::<Result<Vec<_>, _>>()?;
                         let substitution = generics::infer_type_substitution(
                             "function",
@@ -156,7 +162,8 @@ impl AlgebraicVariables {
                             function
                                 .parameters
                                 .iter()
-                                .map(|parameter| parameter.click_type().clone()),
+                                .map(|parameter| parameter.click_type()),
+                            arguments,
                             actual_types,
                         )
                         .map_err(ClickError::new)?;
@@ -214,16 +221,6 @@ impl AlgebraicVariables {
                 SpecValueType::Sequence(_) => None,
             },
         )
-    }
-}
-
-/// Whether `expression` is an integer literal, possibly negated, which
-/// takes the type its context gives it.
-fn is_integer_literal(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerLiteral(_) => true,
-        SyntaxTerm::Negate(inner) => matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)),
-        _ => false,
     }
 }
 
@@ -1435,6 +1432,7 @@ impl ArgumentOwner<'_> {
             }
             (ClickType::Parameter(_), _) => {}
             (ClickType::Integer, Some(ClickType::Integer)) => {}
+            (ClickType::Integer, _) if generics::is_bare_numeral(argument) => {}
             (ClickType::Integer, _) => {
                 return Err(ClickError::new(format!(
                     "{kind} `{name}` argument {index} expects Integer in {context}"
@@ -1549,13 +1547,13 @@ impl AlgebraicValidator<'_> {
                 if let Some((algebraic, other)) = other {
                     let described =
                         match variables.argument_type(other, self.click_functions, context)? {
-                            Some(ClickType::Integer) if !is_integer_literal(other) => {
+                            Some(ClickType::Integer) if !generics::is_bare_numeral(other) => {
                                 Some("Integer".to_string())
                             }
                             Some(ClickType::Program(actual)) => {
                                 Some(describe_interface_type(actual))
                             }
-                            _ if is_integer_literal(other) => {
+                            _ if generics::is_bare_numeral(other) => {
                                 Some("an integer literal".to_string())
                             }
                             _ => None,
@@ -1685,7 +1683,8 @@ impl AlgebraicValidator<'_> {
                             definition
                                 .parameters()
                                 .iter()
-                                .map(|parameter| parameter.click_type().clone()),
+                                .map(|parameter| parameter.click_type()),
+                            arguments,
                             actual_types.clone(),
                         )
                         .map_err(ClickError::new)?;
@@ -2366,7 +2365,7 @@ impl AlgebraicValidator<'_> {
                         (ClickType::Program(expected), None) => {
                             // A C field takes a C value, not a mathematical
                             // Integer.
-                            if !is_integer_literal(argument)
+                            if !generics::is_bare_numeral(argument)
                                 && variables.argument_type(
                                     argument,
                                     self.click_functions,
@@ -2630,7 +2629,7 @@ impl AlgebraicValidator<'_> {
                                 describe_click_type(&ClickType::Algebraic(actual))
                             )));
                         }
-                        if !is_integer_literal(argument)
+                        if !generics::is_bare_numeral(argument)
                             && let Some(ClickType::Program(actual)) =
                                 variables.argument_type(argument, self.click_functions, context)?
                         {
@@ -2640,6 +2639,12 @@ impl AlgebraicValidator<'_> {
                             )));
                         }
                         return Ok(Some(ClickType::Integer));
+                    }
+                    if function.and_then(|function| function.parameters.get(index))
+                        .is_some_and(|p| matches!(p.click_type(), ClickType::Parameter(_)))
+                        && generics::is_bare_numeral(argument)
+                    {
+                        return Ok(generics::default_numeral_click_type(argument));
                     }
                     // An argument is at its parameter's type: arithmetic
                     // over values of a narrow one is that type's operator (G2).
@@ -2684,7 +2689,8 @@ impl AlgebraicValidator<'_> {
                             function
                                 .parameters
                                 .iter()
-                                .map(|parameter| parameter.click_type().clone()),
+                                .map(|parameter| parameter.click_type()),
+                            arguments,
                             actual_types.clone(),
                         )
                         .map_err(ClickError::new)
@@ -3345,8 +3351,16 @@ impl GenericValidator<'_> {
                 Ok(Some(ClickType::type_value()))
             }
             SyntaxTerm::TypeValue(_) => Ok(Some(ClickType::type_value())),
-            SyntaxTerm::IntegerLiteral(_) => Ok(generics::default_numeral_click_type(expression)),
-            SyntaxTerm::Negate(inner) => self.expression(inner, variables),
+            SyntaxTerm::Negate(_) if generics::is_bare_numeral(expression) => {
+                Ok(generics::default_numeral_click_type(expression))
+            }
+            term @ SyntaxTerm::IntegerLiteral(_) => Ok(generics::default_numeral_click_type(term)),
+            SyntaxTerm::Negate(inner) => Ok(match self.expression(inner, variables)? {
+                Some(ClickType::Program(ty)) => {
+                    arithmetic_result_type(Some(ty), Some(ty)).map(ClickType::Program)
+                }
+                other => other,
+            }),
             SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. } => {
                 Ok(Some(ClickType::Algebraic(algebraic_type.clone())))
@@ -3526,7 +3540,8 @@ impl GenericValidator<'_> {
                             function
                                 .parameters
                                 .iter()
-                                .map(|parameter| parameter.click_type().clone()),
+                                .map(|parameter| parameter.click_type()),
+                            arguments,
                             actual_types,
                         )
                         .map_err(ClickError::new)?,
@@ -3701,7 +3716,8 @@ impl GenericValidator<'_> {
                         predicate
                             .parameters()
                             .iter()
-                            .map(|parameter| parameter.click_type().clone()),
+                            .map(|parameter| parameter.click_type()),
+                        arguments,
                         actual_types,
                     )
                     .map_err(ClickError::new)?;

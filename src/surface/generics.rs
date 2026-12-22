@@ -129,28 +129,75 @@ pub(super) fn validate_type_parameter_list(
     Ok(())
 }
 
-pub(super) fn infer_type_substitution(
+pub(super) fn is_bare_numeral(term: &SyntaxTerm) -> bool {
+    matches!(term, SyntaxTerm::IntegerLiteral(_))
+        || matches!(term, SyntaxTerm::Negate(inner) if matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)))
+}
+
+pub(super) fn infer_type_substitution<'a>(
     kind: &str,
     name: &str,
     type_parameters: &[String],
-    parameter_types: impl IntoIterator<Item = ClickType>,
+    parameters: impl Iterator<Item = &'a ClickType>,
+    arguments: &[SyntaxTerm],
     argument_types: impl IntoIterator<Item = Option<ClickType>>,
 ) -> Result<TypeSubstitution, String> {
     let allowed = type_parameters.iter().map(String::as_str).collect();
     let mut substitution = BTreeMap::new();
-    for (parameter, argument) in parameter_types.into_iter().zip(argument_types) {
-        // An `Integer` parameter names no type parameter, so it decides
-        // none, and its argument is checked as an `Integer` where the call
-        // is: an unsuffixed literal there is read as one, not as `int32`.
-        if parameter == ClickType::Integer {
+    let mut literals = Vec::new();
+    let error = |message| format!("cannot infer type arguments for {kind} `{name}`: {message}");
+    for (index, (parameter, actual)) in parameters.zip(argument_types).enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        if parameter == &ClickType::Integer {
             continue;
         }
-        if let Some(argument) = argument {
-            unify_click_type(&parameter, &argument, &allowed, &mut substitution).map_err(
-                |message| format!("cannot infer type arguments for {kind} `{name}`: {message}"),
-            )?;
+        // A bare numeral is checked after the other occurrences of T.
+        // A suffix, cast or type context supplies independent evidence.
+        // An already lowered call has no syntax and only concrete types.
+        if let ClickType::Parameter(binder) = parameter
+            && let Some(term) = arguments.get(index)
+            && is_bare_numeral(term)
+        {
+            literals.push((binder, term, actual));
+        } else if let Some(actual) = actual {
+            unify_click_type(parameter, &actual, &allowed, &mut substitution).map_err(error)?;
         }
     }
+    let mut defaults = TypeSubstitution::new();
+    for (binder, term, default) in literals {
+        match substitution.get(binder) {
+            Some(ClickType::Integer) => continue,
+            Some(ClickType::Program(ty))
+                if let Some(fits) = validation::literal_fits(term, *ty) =>
+            {
+                if !fits {
+                    return Err(error(format!(
+                        "`{}` is not a value of {}",
+                        diagnostics::describe_contract_expression(term),
+                        validation::describe_click_type(&ClickType::Program(*ty)),
+                    )));
+                }
+            }
+            Some(ty) => {
+                let Some(default) = default else {
+                    return Err(error(format!(
+                        "an integer literal cannot supply {}",
+                        validation::describe_click_type(ty)
+                    )));
+                };
+                bind_type_argument(binder, default, &mut substitution).map_err(error)?;
+            }
+            None => {
+                // Preserve the usual default when no argument gave T a
+                // type. Two defaults still have to agree, in either order.
+                let default = default.ok_or_else(|| {
+                    error("an arbitrary Integer literal requires Integer context".to_owned())
+                })?;
+                bind_type_argument(binder, default, &mut defaults).map_err(error)?;
+            }
+        }
+    }
+    substitution.extend(defaults);
     let missing = type_parameters
         .iter()
         .filter(|parameter| !substitution.contains_key(*parameter))
@@ -547,7 +594,7 @@ fn infer_surface_call(
     type_parameters: &[String],
     parameters: &[FunctionParameter],
     arguments: &[SyntaxTerm],
-    variables: &BTreeMap<String, ClickType>,
+    argument_type: &dyn Fn(&SyntaxTerm) -> Option<ClickType>,
 ) -> Result<TypeSubstitution, String> {
     let argument_types = parameters
         .iter()
@@ -556,23 +603,22 @@ fn infer_surface_call(
             ClickType::Program(ty) if ty.element_parameter().is_none() => {
                 Some(parameter.click_type().clone())
             }
-            _ => syntactic_expression_type(argument, variables),
+            _ => argument_type(argument),
         });
     infer_type_substitution(
         kind,
         name,
         type_parameters,
-        parameters
-            .iter()
-            .map(|parameter| parameter.click_type().clone()),
+        parameters.iter().map(|parameter| parameter.click_type()),
+        arguments,
         argument_types,
     )
 }
 
-pub(super) fn instantiate_function_for_surface_call_with_variables(
+pub(super) fn instantiate_function_for_surface_call(
     definition: &ClickFunctionDefinition,
     arguments: &[SyntaxTerm],
-    variables: &BTreeMap<String, ClickType>,
+    argument_type: &dyn Fn(&SyntaxTerm) -> Option<ClickType>,
 ) -> Result<ClickFunctionDefinition, String> {
     if definition.type_parameters().is_empty() {
         return Ok(definition.clone());
@@ -583,7 +629,7 @@ pub(super) fn instantiate_function_for_surface_call_with_variables(
         definition.type_parameters(),
         definition.parameters(),
         arguments,
-        variables,
+        argument_type,
     )?;
     instantiate_function(definition, &substitution)
 }
@@ -614,6 +660,14 @@ pub(super) fn click_type_from_stored_value(
 }
 
 pub(super) fn default_numeral_click_type(expression: &SyntaxTerm) -> Option<ClickType> {
+    // A negative numeral has the default width of its magnitude after
+    // the int32 minimum. Keep the same default as native lowering.
+    if let SyntaxTerm::Negate(inner) = expression
+        && let SyntaxTerm::IntegerLiteral(text) = inner.as_ref()
+        && text.parse::<u64>().is_ok_and(|n| n > i32::MAX as u64 + 1)
+    {
+        return default_numeral_click_type(inner);
+    }
     let ProgramExpression::Value(value) = contract_expression_as_program_expression(expression)?
     else {
         return None;
@@ -621,36 +675,127 @@ pub(super) fn default_numeral_click_type(expression: &SyntaxTerm) -> Option<Clic
     Some(click_type_from_stored_value(value.retained()))
 }
 
+/// Synthesize an argument with no expected type. The same calculation
+/// determines a generic instance, an observed type and a package key.
+/// Only the leaves depend on the surrounding scope. In particular a call's
+/// expected result never selects the operations of an argument.
+pub(super) fn arithmetic_type<E>(
+    expression: &SyntaxTerm,
+    leaf: &dyn Fn(&SyntaxTerm) -> Result<Option<ClickType>, E>,
+) -> Result<Option<ClickType>, E> {
+    use validation::arithmetic_result_type;
+    crate::instrumentation::record_deterministic_work(1);
+    let (left, right) = match expression {
+        SyntaxTerm::IntegerContext(_) => return Ok(Some(ClickType::Integer)),
+        SyntaxTerm::Call { name, .. }
+            if name == "to_integer" || integer_truncation::is_integer_truncation(name) =>
+        {
+            return Ok(Some(ClickType::Integer));
+        }
+        SyntaxTerm::Call { name, .. }
+            if let Some(ty) = integer_conversions::integer_conversion_target(name) =>
+        {
+            return Ok(Some(ClickType::Program(ty)));
+        }
+        SyntaxTerm::Negate(inner) | SyntaxTerm::BitwiseNot(inner) => {
+            // Keep the signed minimum together with its sign.
+            if matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_))
+                && let Some(ty) = default_numeral_click_type(expression)
+            {
+                return Ok(Some(ty));
+            }
+            return Ok(match arithmetic_type(inner, leaf)? {
+                Some(ClickType::Integer) => Some(ClickType::Integer),
+                Some(ClickType::Program(ty)) => {
+                    arithmetic_result_type(Some(ty), Some(ty)).map(ClickType::Program)
+                }
+                _ => None,
+            });
+        }
+        SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right)
+        | SyntaxTerm::Divide(left, right)
+        | SyntaxTerm::Remainder(left, right)
+        | SyntaxTerm::BitwiseAnd(left, right)
+        | SyntaxTerm::BitwiseOr(left, right)
+        | SyntaxTerm::BitwiseXor(left, right)
+        | SyntaxTerm::If {
+            then_branch: left,
+            else_branch: right,
+            ..
+        } => (left, right),
+        _ => return leaf(expression),
+    };
+    let a = arithmetic_type(left, leaf)?;
+    let b = arithmetic_type(right, leaf)?;
+    Ok(match (a, b) {
+        (a, b) if matches!(expression, SyntaxTerm::If { .. }) && a == b => a,
+        (Some(ClickType::Integer), Some(ClickType::Integer)) => Some(ClickType::Integer),
+        (Some(ClickType::Integer), _)
+            if validation::is_untyped_integer_literal_expression(right) =>
+        {
+            Some(ClickType::Integer)
+        }
+        (_, Some(ClickType::Integer))
+            if validation::is_untyped_integer_literal_expression(left) =>
+        {
+            Some(ClickType::Integer)
+        }
+        (Some(ClickType::Program(a)), Some(ClickType::Program(b))) => {
+            validation::binary_result_type(expression, Some(a), Some(b)).map(ClickType::Program)
+        }
+        _ => None,
+    })
+}
+
 pub(super) fn syntactic_expression_type(
     expression: &SyntaxTerm,
-    variables: &BTreeMap<String, ClickType>,
+    variable: &dyn Fn(&str) -> Option<ClickType>,
+    definitions: Option<SpecDefinitions<'_>>,
+) -> Option<ClickType> {
+    arithmetic_type::<std::convert::Infallible>(expression, &|leaf| {
+        Ok(syntactic_leaf_type(leaf, variable, definitions))
+    })
+    .unwrap()
+}
+
+fn syntactic_leaf_type(
+    expression: &SyntaxTerm,
+    variable: &dyn Fn(&str) -> Option<ClickType>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Option<ClickType> {
     if let Some(cast_type) = explicit_cast_click_type(expression) {
         return Some(cast_type);
     }
     match expression {
+        SyntaxTerm::Call { name, arguments } => {
+            let function = definitions?.functions.get(name)?;
+            if function.type_parameters().is_empty() {
+                return Some(function.return_type().clone());
+            }
+            let substitution = infer_surface_call(
+                "function",
+                name,
+                function.type_parameters(),
+                function.parameters(),
+                arguments,
+                &|argument| syntactic_expression_type(argument, variable, definitions),
+            )
+            .ok()?;
+            instantiate_click_type(function.return_type(), &substitution).ok()
+        }
         SyntaxTerm::Package { form, .. } => Some(ClickType::Algebraic(form.result())),
         SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) => Some(ClickType::type_value()),
-        SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
 
         SyntaxTerm::Lambda {
             parameters, result, ..
         } => Some(lambdas::signature(parameters, result)),
         SyntaxTerm::Apply { function, .. } => {
-            match syntactic_expression_type(function, variables)? {
+            match syntactic_expression_type(function, variable, definitions)? {
                 ClickType::Function { result, .. } => Some(*result),
                 _ => None,
             }
-        }
-
-        SyntaxTerm::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            let then_type = syntactic_expression_type(then_branch, variables)?;
-            (syntactic_expression_type(else_branch, variables).as_ref() == Some(&then_type))
-                .then_some(then_type)
         }
 
         SyntaxTerm::Resource(_) => Some(ClickType::Resource),
@@ -670,32 +815,42 @@ pub(super) fn syntactic_expression_type(
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
-        )) => variables.get(name).cloned(),
+        )) => variable(name),
         SyntaxTerm::Old(inner)
         | SyntaxTerm::Exact(inner)
         | SyntaxTerm::At {
             expression: inner, ..
-        } => syntactic_expression_type(inner, variables),
-        SyntaxTerm::Let { body, .. } => syntactic_expression_type(body, variables),
+        } => syntactic_expression_type(inner, variable, definitions),
+        // Use the static query's lexical index for nested bindings and
+        // instantiated match fields. Looking at a body in the outer scope
+        // alone can select a different generic instance for a reveal.
+        SyntaxTerm::Let { .. } | SyntaxTerm::AlgebraicMatch { .. } if definitions.is_some() => {
+            validation::validate_query(expression, definitions?, |name| variable(name.written()?))
+                .ok()
+                .flatten()
+        }
+        SyntaxTerm::Let { body, .. } => syntactic_expression_type(body, variable, definitions),
         _ => None,
     }
 }
 
-pub(super) fn concrete_variable_types(
+/// Resolve only the binding named in the argument. A reveal can be in
+/// a proof with many unrelated bindings.
+pub(super) fn concrete_variable_type(
+    name: &str,
     values: &ProgramValueBindings,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-) -> BTreeMap<String, ClickType> {
-    values
-        .iter_retained()
-        .map(|(name, value)| (name.clone(), click_type_from_stored_value(value)))
-        // The map is keyed by source spelling; a generated binder has none.
-        .chain(algebraic_values.iter().filter_map(|(name, value)| {
-            Some((
-                name.written()?.to_owned(),
-                click_type_from_algebraic_value_type(&value.algebraic_type.value_type()),
-            ))
-        }))
-        .collect()
+    integers: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+) -> Option<ClickType> {
+    if integers.get(name).is_some() {
+        return Some(ClickType::Integer);
+    }
+    if let Some(value) = algebraic_values.get(name) {
+        return Some(click_type_from_algebraic_value_type(
+            &value.algebraic_type.value_type(),
+        ));
+    }
+    values.get_retained(name).map(click_type_from_stored_value)
 }
 
 pub(super) fn instantiate_predicate(
@@ -723,7 +878,6 @@ pub(super) fn instantiate_predicate(
 pub(super) fn instantiate_predicate_for_surface_call(
     definition: &PredicateDefinition,
     arguments: &[SyntaxTerm],
-    variables: &BTreeMap<String, ClickType>,
 ) -> Result<PredicateDefinition, String> {
     if definition.type_parameters().is_empty() {
         return Ok(definition.clone());
@@ -734,7 +888,7 @@ pub(super) fn instantiate_predicate_for_surface_call(
         definition.type_parameters(),
         definition.parameters(),
         arguments,
-        variables,
+        &|argument| syntactic_expression_type(argument, &|_| None, None),
     )?;
     instantiate_predicate(definition, &substitution)
 }
@@ -1300,6 +1454,7 @@ fn instantiate_expression(
             };
             form.apply(recurse(operand)?)
         }
+        SyntaxTerm::IntegerContext(inner) => SyntaxTerm::IntegerContext(Box::new(recurse(inner)?)),
         SyntaxTerm::TypeOf(inner) => SyntaxTerm::TypeOf(Box::new(recurse(inner)?)),
         SyntaxTerm::Exact(inner) => SyntaxTerm::Exact(Box::new(recurse(inner)?)),
         SyntaxTerm::At {
