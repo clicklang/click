@@ -2,6 +2,29 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::test_terms as roots;
 
+/// A hit advances cleanup even when no more nodes are inserted, with a
+/// single visit to the queue regardless of the unrelated live population.
+#[test]
+fn interner_hits_advance_one_cleanup_entry() {
+    for count in [16, 64, 256] {
+        let mut interner = Interner::default();
+        let key = |i: usize| {
+            NodeKey::new(
+                KernelType::Integer,
+                KernelTermNode::IntegerLiteral(i.into()),
+            )
+        };
+        let live = (0..count)
+            .map(|i| interner.intern(key(i)))
+            .collect::<Vec<_>>();
+        let first = interner.cleanup[0];
+        let second = interner.cleanup[1];
+        assert_eq!(interner.intern(key(0)), live[0]);
+        assert_eq!(interner.cleanup[0], second);
+        assert_eq!(interner.cleanup.back(), Some(&first));
+    }
+}
+
 #[test]
 fn interner_cleanup_drains_replaced_terms() {
     let live_count = 768;

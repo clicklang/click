@@ -1409,35 +1409,54 @@ struct ErasedRootInterner {
     next_id: u64,
 }
 
+/// Look up one shallow identity and keep the weak table draining. A hit
+/// adds no entry, so stop at the first live one. Keep the full budget
+/// for insertions and for draining a run of dead entries.
+fn lookup_and_cleanup<T>(
+    entries: &mut crate::id_hash::U64Map<Vec<Weak<T>>>,
+    queue: &mut VecDeque<(u64, usize)>,
+    fingerprint: u64,
+    matches: impl Fn(&T) -> bool,
+) -> Option<Arc<T>> {
+    let existing = entries.get(&fingerprint).and_then(|bucket| {
+        bucket
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|item| matches(item))
+    });
+    for _ in 0..queue.len().min(8) {
+        let (fingerprint, pointer) = queue.pop_front().unwrap();
+        let Some(bucket) = entries.get_mut(&fingerprint) else {
+            continue;
+        };
+        let Some(index) = bucket
+            .iter()
+            .position(|entry| entry.as_ptr() as usize == pointer)
+        else {
+            continue;
+        };
+        if bucket[index].strong_count() > 0 {
+            queue.push_back((fingerprint, pointer));
+            if existing.is_some() {
+                break;
+            }
+            continue;
+        }
+        bucket.swap_remove(index);
+        if bucket.is_empty() {
+            entries.remove(&fingerprint);
+        }
+    }
+    existing
+}
+
 impl ErasedRootInterner {
     fn intern(&mut self, key: NodeKey) -> ErasedRoot {
-        // Bounded upkeep of dead weak entries, as the term interner does.
-        for _ in 0..self.cleanup.len().min(8) {
-            let (fingerprint, pointer) = self.cleanup.pop_front().unwrap();
-            let Some(bucket) = self.roots.get_mut(&fingerprint) else {
-                continue;
-            };
-            let Some(index) = bucket
-                .iter()
-                .position(|entry| entry.as_ptr() as usize == pointer)
-            else {
-                continue;
-            };
-            if bucket[index].strong_count() > 0 {
-                self.cleanup.push_back((fingerprint, pointer));
-                continue;
-            }
-            bucket.swap_remove(index);
-            if bucket.is_empty() {
-                self.roots.remove(&fingerprint);
-            }
-        }
         let fingerprint = key.0.fingerprint;
-        let bucket = self.roots.entry(fingerprint).or_default();
-        if let Some(existing) = bucket
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-            .find(|existing| existing.key == key)
+        if let Some(existing) =
+            lookup_and_cleanup(&mut self.roots, &mut self.cleanup, fingerprint, |item| {
+                item.key == key
+            })
         {
             return ErasedRoot(existing);
         }
@@ -1447,7 +1466,7 @@ impl ErasedRootInterner {
         let weak = Arc::downgrade(&value);
         self.cleanup
             .push_back((fingerprint, weak.as_ptr() as usize));
-        bucket.push(weak);
+        self.roots.entry(fingerprint).or_default().push(weak);
         ErasedRoot(value)
     }
 }
@@ -1465,33 +1484,11 @@ struct Interner {
 }
 impl Interner {
     fn intern(&mut self, key: NodeKey) -> KernelTerm {
-        // Bounded upkeep of dead weak entries; no whole interner scan.
-        for _ in 0..self.cleanup.len().min(8) {
-            let (fingerprint, pointer) = self.cleanup.pop_front().unwrap();
-            let Some(bucket) = self.terms.get_mut(&fingerprint) else {
-                continue;
-            };
-            let Some(index) = bucket
-                .iter()
-                .position(|entry| entry.as_ptr() as usize == pointer)
-            else {
-                continue;
-            };
-            if bucket[index].strong_count() > 0 {
-                self.cleanup.push_back((fingerprint, pointer));
-                continue;
-            }
-            bucket.swap_remove(index);
-            if bucket.is_empty() {
-                self.terms.remove(&fingerprint);
-            }
-        }
         let fingerprint = key.0.fingerprint;
-        let bucket = self.terms.entry(fingerprint).or_default();
-        if let Some(existing) = bucket
-            .iter()
-            .filter_map(Weak::upgrade)
-            .find(|existing| existing.key == key)
+        if let Some(existing) =
+            lookup_and_cleanup(&mut self.terms, &mut self.cleanup, fingerprint, |item| {
+                item.key == key
+            })
         {
             return KernelTerm(existing);
         }
@@ -1514,7 +1511,7 @@ impl Interner {
         let weak = Arc::downgrade(&value);
         self.cleanup
             .push_back((fingerprint, weak.as_ptr() as usize));
-        bucket.push(weak);
+        self.terms.entry(fingerprint).or_default().push(weak);
         KernelTerm(value)
     }
 }

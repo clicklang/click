@@ -2595,16 +2595,21 @@ impl MachineIntegerInterner {
         fingerprint: u64,
         operand: impl FnOnce() -> MachineIntegerOperand,
     ) -> SharedMachineIntegerTerm {
-        for _ in 0..8 {
-            let Some((fingerprint, pointer)) = self.cleanup_queue.pop_front() else {
-                break;
-            };
+        // On a hit, stop at the first live entry as the kernel term
+        // table does. Still drain a run of dead entries at full speed.
+        let existing = self.find(&key, fingerprint);
+        for _ in 0..self.cleanup_queue.len().min(8) {
+            let (fingerprint, pointer) = self.cleanup_queue.pop_front().unwrap();
             if let Some(bucket) = self.values.get_mut(&fingerprint) {
                 if bucket
                     .iter()
                     .any(|(_, node)| node.as_ptr() as usize == pointer && node.strong_count() != 0)
                 {
                     self.cleanup_queue.push_back((fingerprint, pointer));
+                    if existing.is_some() {
+                        break;
+                    }
+                    continue;
                 }
                 bucket.retain(|(_, node)| {
                     node.as_ptr() as usize != pointer || node.strong_count() != 0
@@ -2614,14 +2619,8 @@ impl MachineIntegerInterner {
                 }
             }
         }
-        if let Some(bucket) = self.values.get(&fingerprint) {
-            for (candidate, node) in bucket {
-                if candidate == &key
-                    && let Some(node) = node.upgrade()
-                {
-                    return SharedMachineIntegerTerm(node);
-                }
-            }
+        if let Some(existing) = existing {
+            return existing;
         }
         let id = self.next_id;
         self.next_id = self
