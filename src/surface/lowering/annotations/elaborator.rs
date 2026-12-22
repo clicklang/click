@@ -350,27 +350,12 @@ impl Elaborator<'_> {
                 self.contract_expression_click_type(body, &inner)
             }
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                let Some(ClickType::Algebraic(application)) =
-                    self.contract_expression_click_type(scrutinee, typing)
-                else {
-                    return None;
-                };
-                let Ok(algebraic_type) =
-                    algebraic_kernel_type(self.definitions.functions, &application)
-                else {
-                    return None;
-                };
-                let variants = algebraic_type
-                    .variants()
-                    .iter()
-                    .map(|variant| (variant.name.as_str(), variant))
-                    .collect::<BTreeMap<_, _>>();
-                crate::instrumentation::record_deterministic_work(algebraic_type.variants().len());
+                let algebraic_type = self.match_scrutinee_type(scrutinee, typing)?;
                 let mut result_type = None;
                 let mut has_contextual_literal = false;
                 for arm in arms {
                     crate::instrumentation::record_deterministic_work(1);
-                    let variant = variants.get(arm.variant.as_str())?;
+                    let variant = algebraic_type.variant(&arm.variant)?;
                     if arm.bindings.len() != variant.fields.len() {
                         return None;
                     }
@@ -464,6 +449,27 @@ impl Elaborator<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Infer a match and elaborate its arms against the same variant fields.
+    /// A Rust enum or tuple in program storage carries its algebraic type.
+    pub(super) fn match_scrutinee_type(
+        &self,
+        scrutinee: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<crate::kernel::AlgebraicType> {
+        if let Some(ty) = self.enum_program_value_type(scrutinee, typing) {
+            return Some(ty.algebraic_type());
+        }
+        let ClickType::Algebraic(application) =
+            self.contract_expression_click_type(scrutinee, typing)?
+        else {
+            return None;
+        };
+        if application.rigid {
+            return None;
+        }
+        algebraic_kernel_type(self.definitions.functions, &application).ok()
     }
 
     /// The Rust enum type of C name `name`, a parameter, local or `result`

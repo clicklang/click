@@ -536,3 +536,69 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         }
     }
 }
+
+#[test]
+fn machine_context_infers_a_match_on_a_program_enum_by_variant_name() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::TypeParameterName;
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let retained = RecordedStates::new();
+    let predicates = PredicateEnvironment::new(&[]);
+    let mut costs = Vec::new();
+    for width in [16, 64, 256] {
+        let name = format!("Shape{width}");
+        let variants = (0..width)
+            .map(|i| format!("V{i}(uint32)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let file = parser::parse_file_items(&format!("spec enum {name} {{ {variants} }}")).unwrap();
+        let functions = ClickFunctionEnvironment::with_algebraic_types(
+            file.click_function_definitions(),
+            file.algebraic_type_definitions(),
+        );
+        let application = AlgebraicTypeApplication::concrete(&name);
+        let shape = algebraic_kernel_type(&functions, &application).unwrap();
+        let (lowerer, context) = fixed_state_elaboration(
+            BTreeMap::from([(
+                "s".into(),
+                ProgramType::Parameter(TypeParameterName::of(&shape)),
+            )]),
+            BTreeMap::new(),
+            &state,
+            ProgramValueBindings::new(),
+            ProgramValueBindings::new(),
+            None,
+            &retained,
+            SpecDefinitions::new(&predicates, &functions),
+            BTreeSet::new(),
+        );
+        // Only the program declaration records s's enum type. The field
+        // has to be resolved in each arm, here in reverse declaration order.
+        let value = SyntaxTerm::AlgebraicMatch {
+            scrutinee: Box::new(SyntaxTerm::ProgramBinding("s".into())),
+            arms: (0..width)
+                .rev()
+                .map(|i| crate::surface::AlgebraicMatchArm {
+                    type_name: name.clone(),
+                    variant: format!("V{i}"),
+                    bindings: vec!["field".into()],
+                    body: SyntaxTerm::Binding("field".into()),
+                })
+                .collect(),
+        };
+        let (result, work) = measure_deterministic_work(|| {
+            lowerer
+                .elaborator()
+                .contract_expression_click_type(&value, &TypingEnvironment::of(&context))
+        });
+        assert_eq!(result, Some(ClickType::Program(InterfaceType::UInt32)));
+        costs.push(work);
+    }
+    for pair in costs.windows(2) {
+        assert!(
+            pair[0] > 0 && pair[0] < pair[1] && pair[1] <= 7 * pair[0],
+            "{costs:?}"
+        );
+    }
+}
