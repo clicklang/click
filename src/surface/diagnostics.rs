@@ -8962,6 +8962,10 @@ fn describe_expression_in_context(
                 body: next,
             } = body
             {
+                let value = match value.as_ref() {
+                    SyntaxTerm::IntegerContext(inner) => inner.as_ref(),
+                    value => value,
+                };
                 output.push_str(&format!(
                     "let {name}: Integer = {}; ",
                     describe_let_value(value, None)

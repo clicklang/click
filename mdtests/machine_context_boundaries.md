@@ -9,7 +9,7 @@ theorem boundaries(a: uint8, b: uint8, x: uint32) {
     requires b == 1u8;
     requires x == 4294967295u32;
     let negated: uint8 = -b;
-    let promoted: int32 = a + b;
+    let promoted: int32 = (a as int32) + (b as int32);
     let next: uint32 = x + 4294967295;
     ensures negated == (-b : uint8);
     ensures promoted == 256;

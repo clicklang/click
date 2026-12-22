@@ -371,3 +371,60 @@ fn machine_context_checks_each_operand_once_even_on_a_late_mismatch() {
         }
     }
 }
+
+#[test]
+fn machine_context_checks_a_pointer_difference_without_retyping_its_offsets() {
+    use crate::instrumentation::measure_deterministic_work;
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut costs = Vec::new();
+    for size in [16, 64, 256] {
+        let pointer = || SyntaxTerm::Binding("p".into());
+        let mut end = pointer();
+        for _ in 0..size {
+            end = SyntaxTerm::Add(Box::new(end), Box::new(SyntaxTerm::Binding("i".into())));
+        }
+        let distance = SyntaxTerm::Subtract(Box::new(end), Box::new(pointer()));
+        let mut parser = Parser::new("").unwrap();
+        let pointer_type = ClickType::Program(InterfaceType::UInt8.ptr());
+        parser.bind_let_operand("p", Some(&pointer_type), None);
+        let signed = InterfaceType::Int64(LongRank::Long);
+        let (prepared, preparation) = measure_deterministic_work(|| {
+            parser
+                .integer_type_context(distance, ClickType::Program(signed))
+                .unwrap()
+        });
+        let SyntaxTerm::MachineContext(_, distance) = prepared else {
+            unreachable!()
+        };
+        let check = |ty| {
+            let mut visits = 0;
+            let result = crate::surface::machine_context::check(ty, &distance, |operand| {
+                visits += 1;
+                let SyntaxTerm::Binding(name) = operand else {
+                    panic!("only independent operands need a lookup")
+                };
+                Ok(Some(ClickType::Program(if name == "p" {
+                    InterfaceType::UInt8.ptr()
+                } else {
+                    InterfaceType::Int32
+                })))
+            });
+            assert_eq!(visits, size + 2);
+            result
+        };
+        let (result, cost) = measure_deterministic_work(|| check(signed));
+        result.unwrap();
+        assert!(
+            check(InterfaceType::UInt64(LongRank::Long))
+                .unwrap_err()
+                .contains("has type `int64`")
+        );
+        costs.push(preparation + cost);
+    }
+    for pair in costs.windows(2) {
+        assert!(
+            pair[0] > 0 && pair[0] < pair[1] && pair[1] <= 5 * pair[0],
+            "{costs:?}"
+        );
+    }
+}

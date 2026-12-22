@@ -20,7 +20,7 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
         for index in 0..size {
             types.functions.insert(format!("other{index}"), signature());
         }
-        types.enter_declaration([("x".into(), byte.clone()), ("y".into(), word.clone())]);
+        types.enter_declaration([("x".into(), byte.clone())]);
         let cost = |width| {
             let mut sum = T::IntegerLiteral("4294967295".into());
             for _ in 0..width {
@@ -30,19 +30,26 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
                 };
                 sum = T::Add(Box::new(sum), Box::new(call));
             }
-            let value = T::Let {
-                name: "x".into(),
-                click_type: Some(word.clone()),
-                value: Box::new(T::Binding("y".into())),
-                body: Box::new(sum),
-            };
             let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
-                types.binding_calculation(value, &word)
+                let T::MachineContext(ty, value) =
+                    machine_context::annotate(InterfaceType::UInt32, sum).unwrap()
+                else {
+                    unreachable!()
+                };
+                types.with_bindings(&["x"], vec![Some(word.clone())], || {
+                    machine_context::check(ty, &value, |operand| {
+                        let actual = match operand {
+                            T::ProgramExpression(ProgramExpression::Value(value)) => {
+                                Some(generics::click_type_from_stored_value(value.retained()))
+                            }
+                            _ => types.known_type(operand),
+                        };
+                        assert_eq!(actual.as_ref(), Some(&word));
+                        Ok(actual)
+                    })
+                })
             });
-            assert!(matches!(
-                result,
-                Ok(T::MachineContext(InterfaceType::UInt32, _))
-            ));
+            result.unwrap();
             assert_eq!(
                 types.binding_type(&T::Binding("x".into())),
                 Some(byte.clone())

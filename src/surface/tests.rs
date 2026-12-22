@@ -223,15 +223,18 @@ fn pure_function_returns_keep_null_and_numeric_conversions() {
 
 #[test]
 fn pure_function_return_types_cannot_be_forged_by_local_annotations() {
-    for source in [
-        "function wrong(p: int32*) -> int32 { let saved: int32 = p; saved }",
-        "function wrong(p: int32*) -> Integer { let saved: Integer = p; saved }",
+    for (ty, diagnostic) in [
+        (
+            "int32",
+            "a machine type context requires an integer operand, but `p` has type `int32*`",
+        ),
+        ("Integer", "Integer context requires an Integer expression"),
     ] {
-        let error = parser::parse(source).unwrap_err();
-        assert!(
-            error.message().contains("let binding `saved` expects"),
-            "{error}"
-        );
+        for binding in [format!("saved: {ty} = p"), format!("saved = (p : {ty})")] {
+            let source = format!("function wrong(p: int32*) -> {ty} {{ let {binding}; saved }}");
+            let error = parser::parse(&source).unwrap_err();
+            assert!(error.message().contains(diagnostic), "{source}: {error}");
+        }
     }
 }
 

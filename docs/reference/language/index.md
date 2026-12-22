@@ -1177,17 +1177,24 @@ operands to match. Unsuffixed literals take the selected format and must
 fit, including the sign in `(-128 : int8)`. Use a written conversion for
 a different operand type.
 
-For two bytes, `let s: uint8 = a + b;` and `(a + b : uint8)` both use
-byte addition. Existing wider bindings can still use C promotions.
-For example, `let s: int32 = a + b;` promotes both bytes. To request
-that calculation inline, write `((a as int32) + (b as int32) : int32)`.
+For an integer type `T`, `let v: T = e;` checks the same calculation as
+`let v = (e : T);`. An untyped binding cannot take its domain from a later
+use. For two bytes, `let s: uint8 = a + b;` uses byte addition. To add at
+`int32`, write `let s: int32 = (a as int32) + (b as int32);`.
+For `x: uint32`, `let w: uint64 = x + 1;` is refused. Write
+`let w: uint64 = (x + 1 : uint32) as uint64;` to widen the wrapped sum or
+`let w: uint64 = (x as uint64) + 1;` to widen before adding.
 A cast of the sum `(a + b) as uint8` converts the promoted result.
+Pointer operations keep their own types. In `let d: int64 = e - p;` for
+two pointers, the annotation checks the element distance
+(`mdtests/arithmetic_on_a_pointer_difference_is_integer_arithmetic.md`).
 A binding such as `let w = (x + 1 : uint32);` retains the type in
 `type_of(w)`. A generic call or a field selected by a pattern can supply
 the operand type once its declaration is known. A type parameter alone
 does not justify an integer operation.
 See `mdtests/machine_context_boundaries.md`,
-`mdtests/machine_context_bindings.md`, `mdtests/machine_context_parameter.md`,
+`mdtests/machine_context_bindings.md`, `mdtests/machine_context_widening.md`,
+`mdtests/machine_context_scoped_binding.md`, `mdtests/machine_context_parameter.md`,
 `mdtests/machine_context_states.md` and `mdtests/machine_context_contracts.md`.
 
 `type_of((x + 1 : int32))` for `x: int32` checks the expression without
@@ -1271,10 +1278,13 @@ a theorem, a pure function body or a specification expression alike:
 meaning from the type its result is used at, so write `let s: Integer = ...;`
 for the exact value or `let s: int32 = ...;` for the C operation``, naming the
 operand's machine type where its source text shows it
-(`mdtests/an_untyped_let_of_machine_arithmetic_is_refused.md`). So a value
-never changes meaning when it is moved into a `let`. An untyped `let` has
-its value's type, and an earlier `let` in scope (a contract's or theorem's,
-or an enclosing `let ... ;`) is an operand of that type: after
+(`mdtests/an_untyped_let_of_machine_arithmetic_is_refused.md`).
+When extracting a calculation, write its original type on the new binding.
+Keep it at the same program point, in the same branch and evaluation mode.
+For example, extracting a subexpression from `type_of` into an evaluated
+binding can introduce a new overflow obligation.
+
+An earlier `let` in scope supplies its type to later calculations. After
 `let a = to_integer(x);`, `let b = a + 1;` is Integer arithmetic and needs no
 annotation (`mdtests/an_untyped_let_of_an_integer_has_the_integer_type.md`),
 while after `let t = a;`, `let u = t + 1;` is refused and names `t`'s type

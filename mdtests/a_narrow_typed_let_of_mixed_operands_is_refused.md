@@ -21,5 +21,5 @@ uint8 f(int32 x) {
 ```
 
 ```expect
-fail: `let s: uint8` does arithmetic at uint8, which is uint8's own operator and needs uint8 operands, but `x` is int32; write the conversion explicitly, as in `x as uint8`, or compute at a wider type and convert the result
+fail: `uint8` arithmetic needs `uint8` operands, but `x` has type `int32`. Write `(x as uint8)` to convert it or use `(expression : Integer)` for exact arithmetic
 ```

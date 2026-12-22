@@ -6365,9 +6365,15 @@ impl Parser {
             // The annotation is the value's expected type; without one,
             // arithmetic on a machine value has no meaning.
             let value = match &click_type {
-                Some(ClickType::Integer) => self.at_integer_position(value),
-                Some(ClickType::Program(interface_type)) => {
-                    self.typed_binding_value(&name, *interface_type, value)?
+                Some(ClickType::Integer) => self.integer_type_context(value, ClickType::Integer)?,
+                Some(ClickType::Program(ty)) => {
+                    // Retain the binding-specific literal diagnostic and plain char's byte type.
+                    let value = self.typed_let_literal(&name, *ty, value)?;
+                    if integer_conversions::machine_integer_source_type(*ty) {
+                        self.integer_type_context(value, ClickType::Program(*ty))?
+                    } else {
+                        value
+                    }
                 }
                 Some(_) => value,
                 None => {
