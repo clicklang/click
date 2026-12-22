@@ -11868,15 +11868,26 @@ fn synthesize_spelled_point_read(
                 None
             };
         }
-        // A typed word load through a loaded address can select an earlier
-        // version than the changed-cell lookup used by a rewrite. `exact`
-        // names this recorded point when the ordinary typed load would not.
+        // A typed word load can select another version than the changed-cell
+        // lookup used by a rewrite. `exact` names this recorded point when
+        // the ordinary typed load would not.
         if matches!(expression, SyntaxTerm::MemoryLoad { .. })
-            && matches!(pointer.base, AddressBase::Load(_))
             && MachineIntegerType::from_program_type(ty).is_some()
-            && version.is_cell_version()
+            && version.is_exact_read()
             && state.program_point().names_exact_read(version)
-            && !selects_at(state, ty)
+            && if matches!(pointer.base, AddressBase::Load(_)) {
+                version.is_cell_version() && !selects_at(state, ty)
+            } else {
+                // The memory can hold this cell's own value as it was read at
+                // another point; a plain load then returns that read.
+                MachineIntegerType::from_program_type(ty)
+                    .and_then(|format| {
+                        state
+                            .program_point()
+                            .materialized_word_read(pointer, format)
+                    })
+                    .is_some_and(|held| held != *version)
+            }
         {
             return Some((SyntaxTerm::Exact(Box::new(expression)), ty));
         }
@@ -15128,7 +15139,12 @@ fn synthesize_integer_pointer_cast(
     if read_at_cast.is_some() && mask_on_left.is_some() && mask.is_none() {
         return None;
     }
-    let cast = |mut read| {
+    let struct_target = matches!(target_type.pointee(), Some(ProgramType::Struct(_)));
+    let cast = |mut read: SyntaxTerm| {
+        // The parser refuses a struct pointer cast of a word read through
+        // another point's address, so that address is bound first.
+        let allow_saved_address = allow_saved_address
+            || struct_target && crate::surface::parser::cast_operand_reads_another_point(&read);
         let name = "saved_pointer";
         let mut place = &mut read;
         let mut saved_pointer = None;
@@ -15162,9 +15178,10 @@ fn synthesize_integer_pointer_cast(
         };
         // The node the parser builds for the written cast, so the raised
         // cast lowers as the written one does.
-        let cast = if matches!(target_type.pointee(), Some(ProgramType::Struct(_))) {
-            let operand =
-                crate::surface::lowering::contract_expression_as_program_expression(&word)?;
+        let cast = if struct_target
+            && let Some(operand) =
+                crate::surface::lowering::contract_expression_as_program_expression(&word)
+        {
             crate::surface::lowering::contract_c_unary(
                 word,
                 ProgramExpression::Cast {
@@ -15177,6 +15194,8 @@ fn synthesize_integer_pointer_cast(
                     explicit_qualification: false,
                 },
             )
+        } else if struct_target && crate::surface::parser::cast_operand_reads_another_point(&word) {
+            return None;
         } else {
             crate::surface::lowering::click_cast_term(word, target_type, false, false)
         };

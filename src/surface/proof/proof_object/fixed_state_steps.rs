@@ -1303,7 +1303,6 @@ impl<'a> Proof<'a> {
             view.fixed_state,
             &self.local_integer_values(),
             &algebraic_values,
-            view.surface_propositions,
             view.effect_facts,
             view.spec_definitions,
         )?;
@@ -1346,7 +1345,6 @@ impl<'a> Proof<'a> {
             ),
             &self.local_integer_values(),
             &algebraic_values,
-            &execution.presentation.surface_propositions,
             &execution.core.effect_facts,
             context.spec_definitions,
         )?;
@@ -2712,55 +2710,26 @@ impl<'a> Proof<'a> {
         let goal = Box::new(Proposition::clone(
             self.proposition_goal("`rewrite` requires a proposition goal")?,
         ));
-        let lookup = |map: &SurfacePropositionMap, surface: &SyntaxProposition| {
-            map.available_kernel_matching(surface, |kernel| {
-                self.facts().materialization_available(kernel)
+        let normalized = self.substitute_fixed_state_locals_in_proposition(surface_equality)?;
+        // The equality's direction is the order the tactic wrote it in.
+        let equality = Box::new(
+            crate::kernel::KernelTerm::with_written_address_order(|| {
+                lower_fixed_state_proposition_with_assumptions(
+                    &normalized,
+                    self.facts().assumptions(),
+                    view.parameter_binding,
+                    view.fixed_state,
+                    view.spec_definitions,
+                )
             })
-            .map(|kernel| Box::new(kernel.clone()))
-            .or_else(|| {
-                let reverse = reverse_surface_equality(surface)?;
-                let kernel = map.available_kernel_matching(&reverse, |kernel| {
-                    self.facts().materialization_available(kernel)
-                })?;
-                reverse_kernel_equality(kernel.clone()).map(Box::new)
-            })
-        };
-        // Authored spellings keep their existing precedence and remain the
-        // spelling used to present the rewritten goal. Normalize only the
-        // separate checked lookup key and the fresh-lowering fallback.
-        let equality = if let Some(recorded) = lookup(view.surface_propositions, surface_equality) {
-            recorded
-        } else {
-            let normalized = self.substitute_fixed_state_locals_in_proposition(surface_equality)?;
-            let recorded = (matches!(self.context.as_ref(), ProofContext::FixedState(_))
-                || self.focused_outcome_data().is_some())
-            .then(|| lookup(&self.state().locals().checked_lowerings, &normalized))
-            .flatten();
-            match recorded {
-                Some(equality) => equality,
-                // The equality's direction is the order the tactic wrote it in.
-                None => Box::new(
-                    crate::kernel::KernelTerm::with_written_address_order(|| {
-                        lower_fixed_state_proposition_with_assumptions(
-                            &normalized,
-                            self.facts().assumptions(),
-                            view.parameter_binding,
-                            view.fixed_state,
-                            view.spec_definitions,
-                        )
-                    })
-                    .map_err(|message| {
-                        let source =
-                            crate::surface::printing::source_click_proposition(surface_equality);
-                        let source: String = source.chars().take(1024).collect();
-                        self.step_error(format!(
-                            "could not lower `rewrite` equality: {message}\n  equality: {source}"
-                        ))
-                    })?,
-                ),
-            }
-        };
-        let equality = Box::new(Proposition::clone(&equality));
+            .map_err(|message| {
+                let source = crate::surface::printing::source_click_proposition(surface_equality);
+                let source: String = source.chars().take(1024).collect();
+                self.step_error(format!(
+                    "could not lower `rewrite` equality: {message}\n  equality: {source}"
+                ))
+            })?,
+        );
         self.finish_rewrite(goal, equality, surface_equality, || {
             let (mut parameters, mut arguments) =
                 crate::surface::diagnostics::local_naming_tables(view.fixed_state.state);

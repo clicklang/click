@@ -69,19 +69,7 @@ impl Proof<'_> {
                 self.step_error("reveal requires one defined function or predicate application")
             );
         };
-        let selected = if matches!(target, SyntaxProposition::At { .. })
-            && let Some(recorded) = self.execution().and_then(|execution| {
-                execution
-                    .presentation
-                    .surface_propositions
-                    .unique_kernel(target)
-            })
-            && self.facts().contains(recorded)
-        {
-            recorded.clone()
-        } else {
-            self.lower_surface_proposition(target, "reveal application")?
-        };
+        let selected = self.lower_surface_proposition(target, "reveal application")?;
         let body_surface = self
             .unfold_predicate_surface(definitions.predicates, target, std::slice::from_ref(name))
             .map_err(|message| self.step_error(message))?;

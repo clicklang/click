@@ -6447,10 +6447,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(Some(proof));
         }
         if let Some(instantiated) =
-            crate::surface::proof::ProofSearch::try_indexed_forall_instantiation_with_surfaces(
-                search_input,
-                introduced_surfaces,
-            )
+            crate::surface::proof::ProofSearch::try_indexed_forall_instantiation(search_input)
         {
             return Ok(Some(instantiated));
         }
@@ -13070,34 +13067,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// an instantiated premise. Candidate
     /// discovery is read-only; retain a specialization when the checked
     /// instantiation and subsequent closer prove the goal.
-    #[cfg(test)]
     pub(in crate::surface::proof) fn try_indexed_forall_instantiation(
         search_input: &Proof<'a>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_indexed_forall_instantiation");
-        crate::surface::proof::ProofSearch::try_indexed_forall_instantiation_with_surfaces(
-            search_input,
-            &[],
-        )
-    }
-
-    pub(in crate::surface::proof) fn try_indexed_forall_instantiation_with_surfaces(
-        search_input: &Proof<'a>,
-        introduced_surfaces: &[SyntaxProposition],
-    ) -> Option<Proof<'a>> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("try_indexed_forall_instantiation_with_surfaces");
         let goal = search_input.goal()?;
         let read_defined_goal = matches!(goal, Proposition::MemoryReadDefined { .. });
         let execution_view = matches!(search_input.context.as_ref(), ProofContext::Execution(_))
             .then(|| search_input.premise_fixed_state_view())
             .flatten();
-        let surface_facts = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => &context.theorem_context.surface_requirements,
-            ProofContext::FixedState(context) => context.surface_propositions,
-            ProofContext::Execution(_) => execution_view.as_ref()?.surface_propositions,
-        };
         let bound_variable_names = match search_input.proposition_obligation() {
             Some(goal) => goal
                 .surface_bindings
@@ -13116,21 +13095,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             _ => BTreeMap::new(),
         };
         let surface_form = |fact: &Proposition| {
-            if let Some(surface) = introduced_surfaces.iter().find(|surface| {
-                search_input
-                    .lower_surface_proposition(surface, "introduced forall premise")
-                    .is_ok_and(|lowered| {
-                        lowered == *fact
-                            || condition_polarity_equivalent(&lowered, fact)
-                            || quantified_equivalent_available_fact(
-                                fact,
-                                std::slice::from_ref(&lowered),
-                            )
-                            .is_some()
-                    })
-            }) {
-                return Some(surface.clone());
-            }
             let recorded = match search_input.context.as_ref() {
                 ProofContext::Pure(context) => context
                     .theorem_context
@@ -13170,29 +13134,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             recorded.or(synthesized)
         };
-        let introduced_candidates = introduced_surfaces
-            .iter()
-            .filter_map(|surface| {
-                let quantified = surface_facts.available_kernel_matching(surface, |kernel| {
-                    matches!(kernel, Proposition::ForAll { .. })
-                        && search_input.facts().quantified_fact_available(kernel)
-                })?;
-                Some((quantified.clone(), Some(surface.clone())))
-            })
-            .collect::<Vec<_>>();
-        let ordinary_candidates = crate::kernel::search::universal_candidates(search_input.facts())
-            .take_while(|_| !crate::instrumentation::deadline_exceeded_with_work(1))
-            .filter(|quantified| {
-                !introduced_candidates
-                    .iter()
-                    .any(|(candidate, _)| candidate == *quantified)
-            })
-            .map(|quantified| (quantified.clone(), None));
-        let quantified_candidates = introduced_candidates
-            .iter()
-            .cloned()
-            .chain(ordinary_candidates);
-        for (quantified, introduced_surface) in quantified_candidates {
+        let quantified_candidates =
+            crate::kernel::search::universal_candidates(search_input.facts())
+                .take_while(|_| !crate::instrumentation::deadline_exceeded_with_work(1));
+        for quantified in quantified_candidates {
             // Reject shape-incompatible universals before Surface lookup or
             // synthesis. Candidate extraction is structural and bounded by
             // this one indexed fact and the focused branch goal; the expensive
@@ -13229,7 +13174,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 ProofContext::FixedState(context) => context.spec_definitions.predicates,
                 ProofContext::Execution(context) => context.spec_definitions.predicates,
             };
-            let mut surfaces = introduced_surface.into_iter().collect::<Vec<_>>();
+            let mut surfaces = Vec::new();
             for recorded in recorded_surfaces {
                 let candidate = match recorded {
                     SyntaxProposition::PredicateCall {
@@ -13808,22 +13753,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             crate::instrumentation::replay_forbids_discovery("deduce");
             return None;
         }
-        // The listed spellings are lowered once; every strategy below cites
-        // the facts they name. A spelling that does not lower here cites
-        // nothing, and only a written theorem application can still read it.
-        let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
+        // The listed spellings are lowered once. A spelling that does not
+        // lower here cites nothing, and only a written theorem application
+        // can still read it.
+        let written = search_input.cite_premises(surfaces, "deduce premise").ok();
         // An explicitly cited goal needs no discovery. Check the entire
         // list even when the first citation already supplies the goal.
         let driver = search_input.driver();
-        if let Some(premises) = &cited
+        if let Some(premises) = &written
             && let Some(goal) = search_input.goal()
             && premises.iter().any(|premise| {
                 &premise.kernel == goal
-                    || (search_input.named_fact(&premise.spelling).is_some()
-                        && crate::kernel::proof::propositions_are_alpha_equal(
-                            &premise.kernel,
-                            goal,
-                        ))
+                    || crate::kernel::proof::propositions_are_alpha_equal(&premise.kernel, goal)
             })
             && premises.iter().all(|premise| {
                 search_input
@@ -13834,6 +13775,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
+        // Every strategy below cites those facts spelled from their kernel
+        // terms, so none depends on how the author wrote them.
+        let cited = written
+            .as_deref()
+            .map(|written| search_input.spelled_citations(written));
+        let spelled = cited.as_deref().map(CitedPremise::spellings);
+        let surfaces = spelled.as_deref().unwrap_or(surfaces);
         // The two bounds identify the predecessor theorem directly. Check
         // that application before trying more general order theorems.
         if let Some(premises) = &cited
@@ -13870,9 +13818,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(cited) = cited else {
             return Self::try_single_theorem_using(search_input, surfaces, None);
         };
+        // This step records the premises as written and spells them itself.
         search_input
             .driver()
-            .apply_cited_arithmetic(&cited)
+            .apply_cited_arithmetic(written.as_deref().unwrap_or(&cited))
             .ok()
             .filter(|closed| closed.is_complete() || closed.focused_discharged())
             .or_else(|| {

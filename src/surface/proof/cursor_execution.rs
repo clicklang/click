@@ -22,7 +22,7 @@ pub(super) fn check_concrete_branch_interface(
     proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &PureFactStore,
     result: Option<FixedStateResult<'_>>,
-) -> Result<PureFactStore, ClickError> {
+) -> Result<(PureFactStore, Vec<Proposition>), ClickError> {
     // Lower the resolved proof-local values, but retain their written names
     // for later certificates. Internal pointer values are not source syntax.
     assert_eq!(assertions.len(), written_assertions.len());
@@ -34,6 +34,7 @@ pub(super) fn check_concrete_branch_interface(
     let state: &ExecutionState = &execution.core.state;
 
     let mut concrete_facts = available_pure_facts.clone();
+    let mut added_facts = Vec::new();
     let mut established_interface_resources = Vec::new();
     for (assertion, written) in assertions.iter().zip(written_assertions) {
         match assertion {
@@ -75,6 +76,7 @@ pub(super) fn check_concrete_branch_interface(
                     ));
                 }
                 if !concrete_facts.contains_top_level(&fact) {
+                    added_facts.push(fact.clone());
                     concrete_facts = concrete_facts.with_kernel_checked_fact(fact);
                 }
             }
@@ -114,11 +116,13 @@ pub(super) fn check_concrete_branch_interface(
             }
         }
     }
-    Ok(concrete_facts)
+    Ok((concrete_facts, added_facts))
 }
 
 /// Checks a branch interface directly against the structural join's
 /// persistent proof facts, without cloning or re-indexing unrelated facts.
+/// Returns the interface's facts this arm did not already hold, as they lower
+/// in the arm's own state.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_branch_interface_with_proof_facts(
     interface_name: &str,
@@ -134,8 +138,8 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     // for equality, so they must count from one shared lower bound rather
     // than each from its own.
     join_next_kernel_variable: u64,
-) -> Result<(), ClickError> {
-    let concrete_facts = check_concrete_branch_interface(
+) -> Result<Vec<Proposition>, ClickError> {
+    let (concrete_facts, added_facts) = check_concrete_branch_interface(
         interface_name,
         assertions,
         written_assertions,
@@ -150,7 +154,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     let state: &mut ExecutionState = &mut execution.core.state;
     let Some(join_inputs) = join_inputs else {
         *available_pure_facts = concrete_facts;
-        return Ok(());
+        return Ok(added_facts);
     };
     let entry_state = execution.core.frontier.execution_start_state(state).clone();
     // `old(...)` in an interface fact means the function's entry, also
@@ -351,7 +355,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
             ))
         })?;
     *available_pure_facts = exported_pure_facts;
-    Ok(())
+    Ok(added_facts)
 }
 
 /// The path's case facts, then `delta`'s, then its effects, as a completing

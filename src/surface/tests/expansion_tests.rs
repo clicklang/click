@@ -3328,7 +3328,7 @@ theorem append_one(bytes: uint8[], n: int32, m: int32) {
     let selected_claim = crate::surface::claim_labels::claim(source, &[], claim);
     let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim).unwrap();
     assert!(expanded.contains("have (sum("), "{expanded}");
-    assert!(expanded.contains("rewrite(to_integer("), "{expanded}");
+    assert!(expanded.contains("rewrite(m, n)"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             source,
