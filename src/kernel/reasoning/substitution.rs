@@ -3515,7 +3515,7 @@ fn collect_field_bound_variables(
     }
 }
 
-fn collect_expression_value_bound_variables(
+pub(super) fn collect_expression_value_bound_variables(
     value: &ExecutionValue,
     variables: &mut BTreeSet<Variable>,
 ) {
@@ -3650,11 +3650,7 @@ pub(in crate::kernel) fn collect_execution_state_bound_variables(
     if let Some(destination) = &state.aggregate_destination {
         collect_pointer_bound_variables(&destination.pointer, variables);
     }
-    for binding in state.locals.bindings.values() {
-        if let LocalBinding::Object { value, .. } = binding {
-            collect_expression_value_bound_variables(value, variables);
-        }
-    }
+    super::variable_collection::collect_local_binders(state, variables);
     collect_memory_bound_variables(state.memory(), variables);
     for fact in state.resources.facts() {
         collect_resource_bound_variables(fact.resource(), variables);
@@ -4007,7 +4003,10 @@ fn collect_memory_bound_variables_entering(
     }
 }
 
-fn collect_resource_bound_variables(resource: &Resource, variables: &mut BTreeSet<Variable>) {
+pub(super) fn collect_resource_bound_variables(
+    resource: &Resource,
+    variables: &mut BTreeSet<Variable>,
+) {
     match resource {
         Resource::Star(pair) => {
             collect_resource_bound_variables(&pair.0, variables);

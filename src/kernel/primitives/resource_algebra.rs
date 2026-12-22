@@ -7443,6 +7443,17 @@ impl ResourceContext {
         Ok(self)
     }
 
+    pub(in crate::kernel) fn visit_unreserved_facts(
+        &self,
+        reserved: &mut canonical_fact_set::ReservedSubtrees,
+        visit: impl FnMut(&ResourceFact),
+    ) {
+        self.storage
+            .index
+            .canonical
+            .visit_unreserved(reserved, visit);
+    }
+
     /// The held facts' combined written-syntax ceiling, cached on the
     /// canonical fact set ([`canonical_fact_set::CanonicalFactSet::syntax_ceiling`]).
     pub(in crate::kernel) fn syntax_ceiling(

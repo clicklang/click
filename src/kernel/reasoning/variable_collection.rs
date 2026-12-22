@@ -601,6 +601,16 @@ thread_local! {
     static LOCAL_VARIABLE_BOUNDS: std::cell::RefCell<
         crate::persistent::PersistentMapMaxMemo<BindingName, LocalBinding, Variable>,
     > = std::cell::RefCell::new(crate::persistent::PersistentMapMaxMemo::new(local_binding_variable_bound));
+    static LOCAL_BINDER_BOUNDS: std::cell::RefCell<
+        crate::persistent::PersistentMapMaxMemo<BindingName, LocalBinding, Variable>,
+    > = std::cell::RefCell::new(crate::persistent::PersistentMapMaxMemo::new(|binding| {
+        let LocalBinding::Object { value, .. } = binding else {
+            return None;
+        };
+        conservative_execution_variable_bound(|variables| {
+            super::substitution::collect_expression_value_bound_variables(value, variables);
+        })
+    }));
     static RESOURCE_VARIABLE_BOUNDS: std::cell::RefCell<
         crate::persistent::PersistentMapMaxMemo<u64, ResourceFact, Variable>,
     > = std::cell::RefCell::new(crate::persistent::PersistentMapMaxMemo::new(resource_fact_variable_bound));
@@ -1938,6 +1948,33 @@ pub(in crate::kernel) fn collect_program_function_outcome_bitvector_variables(
     }
 }
 
+/// A loop rule's ceiling needs only the greatest execution variable in
+/// each retained local map. Keep the bound and free walks distinct and
+/// leave syntax-only and exact membership queries on their own walkers.
+fn collecting_whole_ceiling() -> bool {
+    EXECUTION_CEILING_ONLY.with(std::cell::Cell::get)
+        && DEFER_CONDITION_STATES.with(|flag| flag.get().is_none())
+}
+
+pub(super) fn collect_local_binders(state: &ExecutionState, variables: &mut BTreeSet<Variable>) {
+    if collecting_whole_ceiling()
+        && let Some(bound) = LOCAL_BINDER_BOUNDS.with(|bounds| {
+            bounds
+                .try_borrow_mut()
+                .ok()
+                .map(|mut memo| memo.maximum(&state.locals.bindings))
+        })
+    {
+        variables.extend(bound);
+        return;
+    }
+    for binding in state.locals.bindings.values() {
+        if let LocalBinding::Object { value, .. } = binding {
+            super::substitution::collect_expression_value_bound_variables(value, variables);
+        }
+    }
+}
+
 pub(in crate::kernel) fn collect_execution_state_bitvector_variables(
     state: &ExecutionState,
     variables: &mut BTreeSet<Variable>,
@@ -1945,15 +1982,20 @@ pub(in crate::kernel) fn collect_execution_state_bitvector_variables(
     if let Some(destination) = &state.aggregate_destination {
         collect_pointer_bitvector_variables(&destination.pointer, variables);
     }
-    for binding in state.locals.bindings.values() {
-        match binding {
-            LocalBinding::Object { value, .. } => {
-                collect_expression_value_bitvector_variables(value, variables)
+    if collecting_whole_ceiling()
+        && let Some(bound) = LOCAL_VARIABLE_BOUNDS.with(|bounds| {
+            bounds
+                .try_borrow_mut()
+                .ok()
+                .map(|mut memo| memo.maximum(&state.locals.bindings))
+        })
+    {
+        variables.extend(bound);
+    } else {
+        for binding in state.locals.bindings.values() {
+            if let LocalBinding::Object { value, .. } = binding {
+                collect_expression_value_bitvector_variables(value, variables);
             }
-            LocalBinding::UninitializedObject { .. } => {}
-            LocalBinding::GlobalObject { .. } => {}
-            LocalBinding::ArrayObject { .. } => {}
-            LocalBinding::AggregateObject { .. } => {}
         }
     }
     collect_memory_bitvector_variables(state.memory(), variables);
@@ -5589,6 +5631,7 @@ pub(in crate::kernel) fn clear_shared_memory_variables() {
     SHARED_MEMORY_VARIABLES.with(|table| table.borrow_mut().clear());
     HEAP_VARIABLES.with(|table| *table.borrow_mut() = None);
     LOCAL_VARIABLE_BOUNDS.with(|bounds| bounds.borrow_mut().clear());
+    LOCAL_BINDER_BOUNDS.with(|bounds| bounds.borrow_mut().clear());
     RESOURCE_VARIABLE_BOUNDS.with(|bounds| bounds.borrow_mut().clear());
 }
 
@@ -5711,6 +5754,7 @@ struct StateReservation {
 /// so the two are kept apart.
 #[derive(Clone, Default)]
 pub(in crate::kernel) struct ReservedStates {
+    compositions: crate::kernel::primitives::canonical_fact_set::ReservedSubtrees,
     variables: crate::persistent::PersistentSet<(u32, u32)>,
     bound: crate::persistent::PersistentSet<(u32, u32)>,
 }
@@ -5974,7 +6018,16 @@ pub(in crate::kernel) fn proposition_variables_reserving(
         })
     });
     let restore = Restore(previous);
-    let variables = crate::kernel::proposition_variables(proposition);
+    let variables = if let Proposition::ResourceComposition(resources) = proposition {
+        let mut variables = BTreeSet::new();
+        resources.visit_unreserved_facts(&mut reserved.compositions, |fact| {
+            collect_resource_fact_bitvector_variables(fact, &mut variables);
+            super::substitution::collect_resource_bound_variables(fact.resource(), &mut variables);
+        });
+        variables
+    } else {
+        crate::kernel::proposition_variables(proposition)
+    };
     if let Some(reservation) = STATE_RESERVATION.with(|cell| cell.borrow_mut().take()) {
         for retained_state in reservation.met {
             reserved.variables = reserved.variables.with_value(retained_state);
@@ -6644,6 +6697,14 @@ fn collect_written_pointer_bitvector_variables(
     for count in pointer.metadata_operands() {
         collect_machine_term_variables(count, false, variables);
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/reasoning/variable_collection/local_ceilings.rs");
+    include!(
+        "../../scaling_tests/kernel/reasoning/variable_collection/composition_reservations.rs"
+    );
 }
 
 #[cfg(test)]
