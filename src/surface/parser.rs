@@ -15758,6 +15758,16 @@ impl Parser {
             );
         }
         let Some(operand) = contract_expression_as_program_expression(&source_operand) else {
+            // A word with no C form, such as `exact(load<uint64>(p)) & ~3`,
+            // is cast here as it is to any other pointer type.
+            if !cast_operand_reads_another_point(&source_operand) {
+                return self.lower_qualified_click_cast(
+                    ProgramType::struct_type(&cast.struct_name).ptr(),
+                    cast.pointee_constant,
+                    false,
+                    source_operand,
+                );
+            }
             return Err(self.error(
                 "struct pointer cast expects a current C `void *` expression; put old(...) around the whole cast for an entry-state value",
             ));

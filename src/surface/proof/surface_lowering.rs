@@ -871,31 +871,6 @@ impl<'a> Proof<'a> {
         surface: &SyntaxProposition,
         description: &str,
     ) -> Result<Proposition, ClickError> {
-        // A pure proof has one immutable program state. Reuse a checked
-        // local citation in that state, rather than capturing its native
-        // expression again at every ordinary arithmetic step. Shadowed
-        // names and ambiguous mappings still take the fresh-lowering path.
-        // This is citation lookup, not fact-dependent term construction.
-        if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
-            let mut names = BinderSet::new();
-            collect_click_proposition_referenced_binders(surface, &mut names);
-            let goal_bindings = self
-                .proposition_obligation()
-                .map(|goal| &goal.surface_bindings);
-            let rebound = names.into_iter().any(|name| {
-                goal_bindings.is_some_and(|bindings| bindings.get(&name).is_some())
-                    || self.local_binding(&name).is_some()
-                    || self.local_integer_values().get(&name).is_some()
-                    || self.known_algebraic_value(&name).is_some()
-            });
-            crate::instrumentation::record_deterministic_work(1);
-            if !rebound
-                && let Some(retained) = self.local_surface_facts().unique_kernel(surface)
-                && self.facts().contains(retained)
-            {
-                return Ok(retained.clone());
-            }
-        }
         // The goal's `intro` binders are bound in lowering, as every proof
         // local is, not written into the citation first.
         self.lower_surface_proposition(surface, description)

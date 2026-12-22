@@ -145,6 +145,8 @@ pub(super) struct ExecutionSplitData<'a> {
     base_facts: [Option<PureFactStore>; 2],
     base_executions: [Option<Arc<ExecutionProofState>>; 2],
     path_facts: [Option<Vec<Proposition>>; 2],
+    /// Each arm's branch condition as a fact, from opening the split.
+    condition_facts: [Option<Proposition>; 2],
     parent_facts: PureFactStore,
     parent_execution: Arc<ExecutionProofState>,
     statement_index: usize,
@@ -401,6 +403,8 @@ struct PreparedExecutionArm {
     facts: PureFactStore,
     execution: ExecutionProofState,
     path_facts: Vec<Proposition>,
+    /// The branch condition this arm assumes, lowered at the `if`.
+    condition_fact: Proposition,
     condition_theorem: Theorem,
 }
 

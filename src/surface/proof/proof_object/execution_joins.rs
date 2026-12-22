@@ -404,6 +404,7 @@ impl<'a> Proof<'a> {
                 facts: transition.pure_facts,
                 execution: arm_execution,
                 path_facts: transition.path_facts,
+                condition_fact: kernel_path_fact,
                 condition_theorem: transition.theorem,
             });
         }
@@ -506,9 +507,8 @@ impl<'a> Proof<'a> {
         };
         let mut execution = arm.execution.clone();
         let mut facts = arm.facts.clone();
-        let facts_before_interface = facts.clone();
         let join_next_kernel_variable = execution.core.kernel_variable_mark();
-        apply_branch_interface_with_proof_facts(
+        let interface_facts = apply_branch_interface_with_proof_facts(
             "branch ensuring",
             &target,
             &assertions,
@@ -540,18 +540,9 @@ impl<'a> Proof<'a> {
         bind_interface_scope_names(&mut execution, &assertions);
 
         let mut added_facts = arm.introduced_facts.clone();
-        for assertion in &assertions {
-            let ProofAssertion::Fact(surface) = assertion else {
-                continue;
-            };
-            if let Some(fact) = execution
-                .presentation
-                .surface_propositions
-                .unique_kernel(surface)
-                && !facts_before_interface.contains_top_level(fact)
-                && !added_facts.contains(fact)
-            {
-                added_facts.push(fact.clone());
+        for fact in interface_facts {
+            if !added_facts.contains(&fact) {
+                added_facts.push(fact);
             }
         }
         let selected = arm.certificate.clone();
@@ -815,7 +806,7 @@ impl<'a> Proof<'a> {
             _ => None,
         };
         let assertions = self.resolve_interface_assertions(written, context)?;
-        let facts = super::super::cursor_execution::check_concrete_branch_interface(
+        let (facts, _) = super::super::cursor_execution::check_concrete_branch_interface(
             interface_name,
             &assertions,
             written,
@@ -3376,12 +3367,7 @@ impl<'a> Proof<'a> {
             };
             if record.sole_feasible_arm().is_none() {
                 let condition = decision.condition.clone();
-                let path_fact = if take_then {
-                    condition.clone()
-                } else {
-                    negate_click_proposition(&condition)
-                };
-                let Some(fact) = presentation.surface_propositions.unique_kernel(&path_fact) else {
+                let Some(fact) = &record.condition_facts[usize::from(!take_then)] else {
                     return false;
                 };
                 presentation.case_assumptions.push(CaseAssumption {
@@ -4022,6 +4008,7 @@ impl<'a> Proof<'a> {
         let mut base_facts: [Option<PureFactStore>; 2] = [None, None];
         let mut base_executions: [Option<Arc<ExecutionProofState>>; 2] = [None, None];
         let mut path_facts: [Option<Vec<Proposition>>; 2] = [None, None];
+        let mut condition_facts: [Option<Proposition>; 2] = [None, None];
         let mut arms = [None, None];
         // Each arm records the route it took as it opens, so a terminal join
         // adds no per-path decision and its paths share their publication.
@@ -4033,6 +4020,7 @@ impl<'a> Proof<'a> {
             condition_theorems[arm_index] = Some(prepared_arm.condition_theorem);
             base_facts[arm_index] = Some(prepared_arm.facts.clone());
             path_facts[arm_index] = Some(prepared_arm.path_facts);
+            condition_facts[arm_index] = Some(prepared_arm.condition_fact);
             let mut execution = prepared_arm.execution;
             execution
                 .presentation
@@ -4068,6 +4056,7 @@ impl<'a> Proof<'a> {
             base_facts,
             base_executions,
             path_facts,
+            condition_facts,
             parent_facts,
             parent_execution: parent_execution.clone(),
             statement_index: prepared.statement_index,
@@ -4234,6 +4223,7 @@ impl<'a> Proof<'a> {
             base_facts: [Some(returned_facts), Some(threw_facts)],
             base_executions: [Some(returned_execution), Some(threw_execution)],
             path_facts,
+            condition_facts: [None, None],
             parent_facts: root_facts,
             parent_execution: Arc::new(parent_execution),
             statement_index: prepared.statement_index,

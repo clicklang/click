@@ -934,12 +934,13 @@ impl<'a> Proof<'a> {
         })
     }
 
-    /// `premises` with each fact cited by name spelled from its kernel term.
-    /// Arithmetic routes read a premise's comparison from its spelling, and
-    /// a name has none: `deduce(h)` and `deduce(x + 1 <= 10)` cite one fact
-    /// and must take the same route. The raised spelling is checked to lower
-    /// to that fact here, so it also names a fact proved at an earlier
-    /// program point. A name that does not raise stays a name.
+    /// `premises` with each fact spelled from its kernel term. `deduce`'s
+    /// routes read a premise's comparison from its spelling, so the spelling
+    /// may depend only on the fact: `deduce(h)`, `deduce(x + 1 <= 10)` and
+    /// `deduce((x + 1) <= 10)` cite one fact and must take the same route.
+    /// The raised spelling is checked to lower to that fact here, so it also
+    /// names a fact proved at an earlier program point. A fact that does not
+    /// raise keeps its written form.
     pub(in crate::surface::proof) fn spelled_citations(
         &self,
         premises: &[CitedPremise],
@@ -949,8 +950,7 @@ impl<'a> Proof<'a> {
             .map(|premise| CitedPremise {
                 kernel: premise.kernel.clone(),
                 spelling: self
-                    .named_fact(&premise.spelling)
-                    .and_then(|_| self.structural_goal_spelling(&premise.kernel))
+                    .structural_goal_spelling(&premise.kernel)
                     .unwrap_or_else(|| premise.spelling.clone()),
             })
             .collect()

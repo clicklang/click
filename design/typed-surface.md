@@ -185,6 +185,11 @@ The old names `ClickProposition` and `ContractExpression`, aliases of
 
 ## Migration
 
+This migration is its own project. The rules that proofs and search follow
+([raise-lower principle](../docs/internals/raise-lower-principle.md)) hold
+without it; it replaces inference inside lowering and guessing inside raising
+with recorded types.
+
 Today's trees become Syntax. The typed Surface is designed fresh, small, and
 built up one construct at a time. Each stage is its own pull request and leaves
 every test passing.
@@ -710,8 +715,8 @@ abandoned: it moved the input to the decision
 before lowering, starting with function contracts, whose scope is fixed: the
 function's parameters, result and globals.
 
-Still to do in stage 2: elaboration runs where lowering reaches a comparison,
-not as a pass before lowering; the raiser still returns Syntax and keeps its
+Still to do in stage 2: a fixed-state proof built with no position elaborates
+its clauses inside lowering; the raiser still returns Syntax and keeps its
 guessing special cases; and arithmetic kind is still chosen by which lowering
 function the comparison's kind calls.
 

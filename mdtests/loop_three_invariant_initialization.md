@@ -95,7 +95,7 @@ int32 probe_fill(int32 p[], int32 lo, int32 hi, int32 v) {
     have i == hi by { deduce(i <= hi, hi <= i); }
     step();
     have forall (k: int32) { lo <= k and k < hi implies p[k] == v } by {
-        rewrite(hi, i);
+        rewrite(hi, result);
         close();
     }
     close();

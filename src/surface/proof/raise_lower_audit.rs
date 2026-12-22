@@ -5499,6 +5499,23 @@ void check(struct node* node) {
     }
 
     #[test]
+    fn an_exact_word_stored_back_into_its_own_cell_round_trips() {
+        // After `n->parent = n->parent`, the cell holds its own earlier read,
+        // which a plain load returns. Only `exact` names the read made now.
+        let records = round_trip_records(
+            "an_exact_masked_word_is_cast_to_a_struct_pointer.md",
+            include_str!("../../../mdtests/an_exact_masked_word_is_cast_to_a_struct_pointer.md"),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7].contains("((exact(n->parent) & ")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_rewritten_pointer_word_keeps_the_cast_provenance() {
         let records = round_trip_records(
             "a_word_pointer_fact_survives_a_store_through_an_alias.md",

@@ -24,7 +24,6 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
     fixed_state: FixedStateFrame<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-    surface_propositions: &SurfacePropositionMap,
     effect_facts: &(impl ExecutionFactSource + ?Sized),
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<CheckedFixedStateTheoremApplication, ClickError> {
@@ -51,35 +50,19 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
         crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(written) => {
             let mut resolved = Vec::with_capacity(written.len());
             for surface_premise in written {
-                let freshly_lowered = lower_fixed_state_proposition_with_integer_values(
+                let premise = lower_fixed_state_proposition_with_integer_values(
                     surface_premise,
                     &lowering_assumptions,
                     parameter_binding,
                     fixed_state,
                     integer_values,
                     spec_definitions,
-                );
-                // Prefer the current-state lowering when it is checkable. A retained
-                // surface form can also name an older raw load whose value the
-                // current memory evaluates through (for example after swapping struct
-                // fields); that historical kernel remains the fallback for premises
-                // that cannot be checked under the current form.
-                let recorded = || {
-                    surface_propositions
-                        .available_kernel_matching(surface_premise, |kernel| {
-                            available.contains(kernel)
-                        })
-                        .cloned()
-                };
-                let premise = match freshly_lowered {
-            Ok(fresh) if available.available_across_effects(&fresh, &[]) => fresh,
-            Ok(fresh) => recorded().unwrap_or(fresh),
-            Err(message) => recorded().ok_or_else(|| {
-                ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: could not lower the selected theorem premise: {message}"
-                ))
-            })?,
-        };
+                )
+                .map_err(|message| {
+                    ClickError::new(format!(
+                        "`{claim_label}` tactic {tactic_index}: could not lower the selected theorem premise: {message}"
+                    ))
+                })?;
                 resolved.push((premise, surface_premise));
             }
             resolved

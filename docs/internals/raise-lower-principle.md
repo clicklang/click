@@ -292,9 +292,9 @@ Review frontend and lowering changes against these checks.
   observation, the written comparison constructor), not because each step
   re-spells a written goal. Search chooses steps from kernel terms only. A
   Surface form grants no proof authority and is never an input to choosing a
-  step. A named goal remains an outstanding obligation. The code does not
-  follow this rule yet: see
-  [Retiring carried goal forms](#retiring-carried-goal-forms).
+  step. A named goal remains an outstanding obligation. A goal also keeps its
+  author's text for messages
+  ([The goal's written form](#the-goals-written-form)).
 
 A fact that exists only inside one kernel step, and never becomes a proof
 state's fact or goal, needs no Surface form.
@@ -1049,9 +1049,9 @@ and the footprint relates them. The nightly audit lists the mdtests where the
 load equality crosses such a footprint, and fails when one stops reporting. Two writes of one stored value
 are two versions, related by the read-over-write authority.
 
-## Retiring carried goal forms
+## The goal's written form
 
-Today a proposition goal carries a Surface copy beside its kernel term
+A proposition goal carries a Surface copy beside its kernel term
 (`PropositionPresentation::surface` in `src/surface/proof/proof_object.rs`).
 Messages read it only as text, through `Proof::written_goal`, whose
 `WrittenGoal` wrapper (`proof_object/written_goal.rs`) yields printed
@@ -1086,47 +1086,49 @@ it is matched by its kernel term. Where lowering recorded no head chain,
 kernel binder's sort. No proof decision reads the copy. The expanded `both` step labels each arm with its
 conjunct raised from the kernel goal. A diagnostic names a goal as its
 author wrote it when there is written text, and by its raised form
-otherwise. The copy is why expansion can print a
-goal the way the author wrote it while raising is incomplete. It also has
-these problems:
+otherwise.
 
-- The kernel goal and its copy are two sources of truth that can drift, so
-  expansion can write a goal other than the one that was proved.
-- Every goal transformation is written twice, once per form.
-- Search code reads the copy to decide what to try, which is Surface input to
-  proof decisions.
-- Raising gaps stay hidden behind the copy instead of being fixed.
+The copy stays, for messages only: a message names a goal as its author wrote
+it. Add no code that reads it to decide what a proof does, and none that
+writes it into an expansion, which raises the kernel goal instead.
 
-The migration removes the copy one producer at a time:
+## A decision reads the kernel term
 
-1. Add no new code that edits or reads a carried goal form.
-2. For a step that edits the copy: if the census
-   ([Measuring the gap](#measuring-the-gap)) shows the goal the step leaves
-   raises to a checked Surface form, delete the step's Surface edit and use
-   the raised goal. If it does not raise, fix raising at the value's
-   introduction ([When a fact has no Surface form](#when-a-fact-has-no-surface-form)),
-   then delete the edit. Do not keep the copy as a fallback.
-3. For search that reads the copy to choose a step, decide from the kernel
-   goal instead. Search may still produce Surface text for the steps it
-   expands to.
-4. When no producer writes the copy and no reader reads it, delete
-   `PropositionPresentation::surface`, keep only the author's text for
-   `WrittenGoal`, and delete this section.
+What a tactic does depends on the kernel terms of its goal and premises, never
+on how the author wrote them. In particular:
 
-A user-written claim is spelled by its author, not raised, and its written
-form stays with the claim. What is retired is the copy that steps carry
-forward as they refine a goal.
+- A written fact is lowered where it is stated and matched by its kernel term.
+  No tactic looks up the kernel term recorded earlier for the same text: the
+  text can mean something else after an assignment.
+- `deduce` spells every premise from its kernel term before any route reads
+  the premise's shape (`Proof::spelled_citations`). `deduce(h)`,
+  `deduce(x + 1 <= 10)` and `deduce((x + 1) <= 10)` take one route.
 
 The spelling-invariance test (`src/surface/tests/spelling_invariance_tests.rs`)
 writes one proof twice, changing only what the kernel does not see:
 names, binders, parentheses, a type ascription, or whether a fact is cited
 by its name, by its text, or at `function.entry`. Both versions must have
 the same outcome, and a second table requires each version's claim to
-expand to a proof that verifies. Arithmetic routes read a premise's
-comparison from its spelling, so `apply_cited_arithmetic` first spells each
-premise cited by name from its kernel term (`Proof::spelled_citations`):
-`deduce(h)` and `deduce(x + 1 <= 10)` take the same route. Add a case
+expand to a proof that verifies. Add a case
 whenever a decision is found to depend on how a kernel term was written.
+
+## What holds the layering in place
+
+The separation of Syntax, Surface and Kernel is finished as a design. These
+checks guard it; a failure is an ordinary bug to fix or file, not a reason to
+reopen the design:
+
+| Property | Check |
+| --- | --- |
+| The kernel does not depend on Surface or Syntax | The kernel is its own crate |
+| Facts do not change what a text lowers to | `scripts/audit.sh fact-stability`: no failing lines |
+| Every fact and goal raises to text that lowers back to it | `scripts/audit.sh raise-lower`: each failing line fixed or filed |
+| A decision does not depend on how a fact was written | `spelling_invariance_tests.rs` |
+| Every search has an explicit form | `scripts/audit.sh expansion` |
+
+The [typed Surface](https://github.com/clicklang/click/blob/master/design/typed-surface.md)
+migration is separate work. Until it lands, raising returns `SyntaxProposition`
+and `SyntaxTerm` trees, which elaborate before they lower as written text does.
 
 ## When a fact has no Surface form
 
