@@ -36,6 +36,7 @@ void mark_all(struct arena* arena) {
     step();
     step();
     have separate(memory(arena->data[0..arena->capacity]), memory(*arena)) by { close(); }
+    have separate(memory(arena->data[0..arena->capacity]), memory(arena->data) * memory(arena->capacity)) by { close(); }
     loop {
         decreases (arena->capacity - i);
         owns arena->data[0..arena->capacity];

@@ -1571,7 +1571,7 @@ struct Triple probe(const int32* left, const int32* right) {
     have separate(memory(((&result) as (uint8 *))[0..12]), memory(right[0..1])) by { close(); }
     step() {
         requires separate(
-            memory(((&result) as (uint8 *))[0..12]),
+            memory(((&result as Pointer) as (uint8 *))[0..12]),
             memory(left[0..1]) * memory(right[0..1])
         ) by { close(); }
     }
@@ -4025,8 +4025,8 @@ const UCHAR_SPAN: &str = "std::span<unsigned char>";
 // Pinned x86-64 dynamic spans have 16 bytes of result storage.
 const DYNAMIC_SPAN_SUBVIEW_PROOF: &str = r#"    step() {
         requires separate(
-            memory((&result as (uint8 *))[0..16]),
-            memory(std_span_data(s)) * memory(std_span_size(s))
+            memory(((&result as Pointer) as (uint8 *))[0..16]),
+            memory((&s as (uint64 *))[0..2])
         ) by { close(); }
     }
     step_until(function.exit);
@@ -4283,7 +4283,7 @@ fn axiomatic_span_element_references_read_and_write() {
     step() {{
         requires separate(
             memory(element[0]),
-            memory(std_span_data(s)) * memory(std_span_size(s))
+            memory((&s as (uint64 *))[0..2])
         ) by {{ close(); }}
     }}
     step_until(function.exit);
@@ -4573,8 +4573,8 @@ fn axiomatic_static_extent_span_subviews_verify() {
 }} by {{
     step() {{
         requires separate(
-            memory((&result as (uint8 *))[0..16]),
-            memory((&s as (int32 *))[0..2])
+            memory(((&result as Pointer) as (uint8 *))[0..16]),
+            memory((&s as (uint64 *))[0..1])
         ) by {{ close(); }}
     }}
     step_until(function.exit);
