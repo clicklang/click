@@ -94,11 +94,11 @@ int32 guarded2(int32& first_cell, int32& second_cell, bool should_throw) {
             have separate(memory(first), memory(second_cell)) by { close(); }
             have separate(memory(first), memory(second) * memory(second_cell)) by { close(); }
             have contains(
-                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell),
+                memory((second as (uint64 *))[0..1]) * memory((second as (uint64 *))[1..2]) * memory(second_cell),
                 call(5).footprint
             ) by { close(); }
             have separate(memory(first),
-                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell)
+                memory((second as (uint64 *))[0..1]) * memory((second as (uint64 *))[1..2]) * memory(second_cell)
             ) by { close(); }
             have separate(memory(first.pointer), call(5).footprint) by { close(); }
             have first.pointer == at(call(5).entry, first.pointer) by {
@@ -121,11 +121,11 @@ int32 guarded2(int32& first_cell, int32& second_cell, bool should_throw) {
             have separate(memory(first), memory(second_cell)) by { close(); }
             have separate(memory(first), memory(second) * memory(second_cell)) by { close(); }
             have contains(
-                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell),
+                memory((second as (uint64 *))[0..1]) * memory((second as (uint64 *))[1..2]) * memory(second_cell),
                 region(7).footprint
             ) by { close(); }
             have separate(memory(first),
-                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell)
+                memory((second as (uint64 *))[0..1]) * memory((second as (uint64 *))[1..2]) * memory(second_cell)
             ) by { close(); }
             have separate(memory(first.pointer), region(7).footprint) by { close(); }
             have first.pointer == at(region(7).entry, first.pointer) by {

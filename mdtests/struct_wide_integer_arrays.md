@@ -46,10 +46,10 @@ long update_signed(struct wide *p) {
     ensures result == -4294967296;
 }
 struct wide change(struct wide value) {
-    ensures result.signed_values[0] == value.signed_values[0];
+    ensures result.signed_values[0] == old(value.signed_values[0]);
     ensures result.words[1][1] == 4294967296u64;
-    ensures result.words[0][1] == value.words[0][1];
-    ensures to_integer(result.words[1][1] + result.words[0][1]) == to_integer(4294967296u64 + value.words[0][1]);
+    ensures result.words[0][1] == old(value.words[0][1]);
+    ensures to_integer(result.words[1][1] + result.words[0][1]) == to_integer(4294967296u64 + old(value.words[0][1]));
 }
 unsigned long local_copy() {
     ensures result == 4294967296u64;

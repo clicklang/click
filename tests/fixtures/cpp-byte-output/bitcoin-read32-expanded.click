@@ -202,7 +202,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(1).exit, call(1).result)[0]), memory(old(this->data)[0])) by {
-        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory(old(((this->data as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory(((this->data as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -217,7 +217,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(1).exit, call(1).result)[0]), memory(old(this->data)[1])) by {
-        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory(old((((this->data + 1) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory((((this->data + 1) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -251,7 +251,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(1).exit, call(1).result)[0]), memory(old(this->data)[2])) by {
-        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory(old((((this->data + 2) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory((((this->data + 2) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -266,7 +266,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(1).exit, call(1).result)[0]), memory(old(this->data)[3])) by {
-        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory(old((((this->data + 3) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(6).entry, separate(memory(at(region(4).exit, region(4).result)[0..1]), memory((((this->data + 3) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -322,7 +322,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(this->data)[0])) by {
-        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory(old(((this->data as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory(((this->data as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -337,7 +337,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(this->data)[1])) by {
-        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory(old((((this->data + 1) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory((((this->data + 1) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -352,7 +352,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(this->data)[2])) by {
-        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory(old((((this->data + 2) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory((((this->data + 2) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -402,7 +402,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(this->data)[3])) by {
-        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory(old((((this->data + 3) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(9).entry, separate(memory(at(region(7).exit, region(7).result)[0..1]), memory((((this->data + 3) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -458,7 +458,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(this->data)[0])) by {
-        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory(old(((this->data as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory(((this->data as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -473,7 +473,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(this->data)[1])) by {
-        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory(old((((this->data + 1) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory((((this->data + 1) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -488,7 +488,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(this->data)[2])) by {
-        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory(old((((this->data + 2) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory((((this->data + 2) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -503,7 +503,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
         close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(this->data)[3])) by {
-        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory(old((((this->data + 3) as Pointer) as (uint8 *)))[0..1]))) by {
+        have at(region(12).entry, separate(memory(at(region(10).exit, region(10).result)[0..1]), memory((((this->data + 3) as Pointer) as (uint8 *))[0..1]))) by {
             close();
         }
         close();
@@ -953,7 +953,7 @@ uint32 probe(struct FixtureReader& stream) {
         requires stream.data[3] == 18u8 by {
             close();
         }
-        requires separate(memory((&stream as (int32 *))[0..2]), memory(((stream.data as Pointer) as (uint8 *))[0..4])) by {
+        requires separate(memory((&stream as (uint64 *))[0..1]), memory(((stream.data as Pointer) as (uint8 *))[0..4])) by {
             close();
         }
         requires separate(memory((&stream as (uint64 *))[1..2]), memory(((stream.data as Pointer) as (uint8 *))[0..4])) by {
