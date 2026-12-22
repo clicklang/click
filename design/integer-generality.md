@@ -1,6 +1,9 @@
 # Integer arithmetic in specifications
 
-Proposal against `a0a9728116`. Examples marked as proposals include syntax Click does not yet accept.
+Inference cleanup proposed against `e85f9533c7`. The first round shipped
+arithmetic inference in generic calls and type observations, inline type
+contexts and the [PCG migration](../examples/pcg/pcg-basic/pcg_basic.click).
+The rules below distinguish that baseline from the proposed changes.
 The [language reference](../docs/reference/language/index.md#integer-specification-arithmetic)
 describes the current rules.
 
@@ -50,9 +53,7 @@ a modular equality would silently weaken the guarantee. Conversely,
 making every sum exact and converting only at the end would move overflow
 checks and change the values of intermediate machine operations.
 
-The most useful first change is **`(e : T)` for machine integers**.
-Click already parses [the Integer form](../src/surface/parser.rs).
-With this extension the following contract can stand on its own.
+Click already accepts the following local type context.
 
 ```text
 uint32 add(uint32 x, uint32 y) {
@@ -61,8 +62,8 @@ uint32 add(uint32 x, uint32 y) {
 ```
 
 It requires no library import or unfolding step. It also scales to a whole
-expression. Compare the [current generator step](../mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md)
-with its proposed postcondition.
+expression. Compare the [older generator step](../mdtests/wrapping_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md)
+with its inline postcondition.
 
 ```text
 ensures result == (state * 6364136223846793005u64 + inc : uint64);
@@ -83,31 +84,74 @@ also passes an `expected_integer` flag. [Generic inference](../src/surface/gener
 has a separate syntactic type query. A parser can recognize a sum before
 it knows the type of a field selected from a generic datatype.
 
-### Current behavior on master
+### Extracting a binding
 
-I ran each case separately with `click verify` at the revision above, in
-a theorem with `x, y: uint32` and the definition
-`function identity<T>(v: T) -> T { v }`. The type rows are verified
-equalities against `type(...)`.
+At a given occurrence, elaboration must determine both a type and a
+computation. Extracting that computation into a fresh binding at its
+resolved type preserves the value, intermediate operations, type identity
+and definedness obligations. Keep the same lexical scope, program point,
+evaluation mode and path conditions. Moving a division out of a guarded
+arm, evaluating the operand of a static type query, or moving a load across
+a store is outside this guarantee.
 
-| Current spelling | Observed result |
+For `x: uint32`, extracting `x + 1` from `ensures x + 1 > x;` gives
+`let next: Integer = x + 1;`. Extracting it from
+`ensures result == (x + 1 : uint32);` gives `let next: uint32 = x + 1;`.
+An untyped `let next = x + 1;` cannot choose between them. Never infer the
+initializer from later uses. An extraction tool can omit the annotation
+only when independent inference gives the same computation and the same
+use-site instantiation. This matters even for a bare literal whose type
+came from its argument position.
+
+The proposed invariant for integer calculations is that
+`let v: T = e;` and `let v = (e : T);` agree, including refusals. A
+conversion belongs in the expression. These examples use `x = 4294967295u32`.
+
+| Initializer | Baseline | Target |
+| --- | --- | --- |
+| `let w: uint64 = x + 1;` | Adds at 32 bits, then widens zero | Reject the mixed widths, as for `(x + 1 : uint64)`. |
+| `let w = (x + 1 : uint32) as uint64;` | 0 | 0 |
+| `let w = ((x as uint64) + 1 : uint64);` | 4294967296 | 4294967296 |
+
+Preserve the old operation in migrations. For example, a promoted sum of
+two bytes bound at `int32` needs both operands converted to `int32`.
+Choosing `uint8` for the sum and widening afterwards would change 256 to
+zero. For a calculation with several operators, retain each intermediate
+domain and any associated signed range checks.
+
+### Synthesize a type or check against a context
+
+A variable, suffixed literal, resolved call, cast or explicit context
+supplies an independent type. A flexible numeral, arithmetic expression
+or branch may need an expected type. Use a single procedure to distinguish
+these cases when checking a binding, inferring a generic argument, querying
+`type_of` or computing the key for `pack`. Keep context selection separate
+from the consumer's evaluation obligations. A typed expression has the
+same type even when the facts needed to evaluate it are absent.
+
+At the baseline, `identity(x + 1)`, `type_of(x + 1)` and `pack(x + 1)` all
+select `uint32`, while a plain binding requires an annotation. The following
+examples show how inference would change for `identity<T>(x: T)` and
+`first<T>(a: T, b: T)`.
+
+| Expression | Inference after the ambiguity migration |
 | --- | --- |
-| `ensures x + 1 > x;` | Verified for all inputs. |
-| `ensures x == 4294967295u32 implies to_integer(x + 1) == 0;` | Verified. The addition wraps. |
-| `let s = x + 1;` | Parser asks for a typed binding. |
-| `type_of(x + 1)`, `type_of(x + y)`, `tag(pack(x + 1))` | `uint32` |
-| `type_of(identity(x))` | `uint32` |
-| `type_of(identity(x + 1))`, `type_of(identity(x + y))` | Cannot infer `T` during lowering. |
-| `type_of((x + 1 : Integer))` | `Integer` |
-| `type_of(identity((x + 1 : Integer)))` | Still cannot infer `T`. |
-| `type_of(1)`, `type_of(1 + 2)`, `type_of(identity(1))`, `tag(pack(1))` | `int32` |
-| `(x + 1 : uint32)` | Parser accepts only `Integer` here. |
+| `identity(x)` | `uint32` |
+| `identity(x + 1)`, `type_of(x + 1)`, `pack(x + 1)` | Request the arithmetic domain. |
+| `identity((x + 1 : Integer))` | `Integer` |
+| `identity<uint32>(x + 1)` | Check the argument at `uint32`. |
+| `first(x, 1)`, `first(1, x)` | Check the literal at `uint32`. |
+| `first(x + 1, x)`, `first(x, x + 1)` | The independent occurrence of `x` fixes `T`. |
+| `first(x + 1, x + 2)` | Request a type. |
+| `first(1 + 2, a)` with `a: uint8` | Check the sum at `uint8`. Today the sum defaults early to `int32` and conflicts. |
 
-Even a written exact type gets lost at a generic boundary. Fix that case
-first. Preserve the ascription through inference so wrapping an expression
-in `identity` preserves its type. An untyped binding is a useful place to
-ask for a choice because the author might have extracted the sum from
-either of the first two rows.
+Separate sharing the inference procedure from changing these defaults.
+In particular, deferring a sum to another argument can change an existing
+successful call. Compare instantiations, values and obligations before
+switching policy. A default for an unconstrained numeral or literal-only
+sum eventually becomes `Integer` across bindings, generic calls, `type_of`
+and `pack`. Today `let n = 1 + 2;` gives `Integer` and
+`type_of(1 + 2)` gives `type(int32)`.
 
 ### One rule for checking a calculation
 
@@ -145,10 +189,10 @@ This last rule is a migration target. First ship the explicit spellings
 with existing defaults. Identify every previously inferred machine sum
 at an unconstrained site and offer its resolved type as an annotation.
 Pin existing observable literal defaults with typed bindings, for example
-`let n: int32 = 1;` followed by `pack(n)` for today's `pack(1)`. Changing a tag can select another
-match arm. Require an explicit language migration before changing defaults
-or rejecting previously accepted calls. If no migration is available,
-retain those defaults and document the exceptions.
+`let n: int32 = 1;` followed by `pack(n)` for today's `pack(1)`. Changing
+a tag can select another match arm. Require an explicit language migration
+before changing defaults or rejecting previously accepted calls. If no
+migration is available, retain those defaults and document the exceptions.
 
 Retain existing exact contexts for arithmetic in comparisons and measures.
 Comparing two plain machine values does not invent an arithmetic operation.
@@ -164,6 +208,8 @@ An explicit observation such as `to_integer(x + y)` requests a machine
 operand and preserves the existing machine conversion rules inside it.
 To observe before adding, write `to_integer(x) + to_integer(y)`.
 
+Consider requiring an independently typed cast operand in a separate
+compatibility review. Preserve the present promotion rule during this work.
 A cast converts a value. A type context selects operations inside it.
 For `a, b: uint8`, `(a + b : uint8)` uses byte addition.
 `(a + b) as uint8` keeps the promoted addition and the existing conversion
@@ -315,40 +361,38 @@ turning any old name into an alias. Do not generate a library at startup.
 The [width matrix](../src/surface/tests/width_uniformity.rs) remains the
 right place to test proof coverage across formats.
 
-## Delivery and acceptance
+## Inference cleanup and acceptance
 
-1. **Characterize the boundary.** Record the resolved type, emitted term
-   and definedness obligations for the same expression in a comparison,
-   typed and untyped binding, function result, field, argument, branch,
-   `type_of`, `pack`, `old` and `at`. Include suffixed and unsuffixed
-   literals, signed minima and a generic field. Compare current proofs
-   before changing any inference. A successful verification alone can
-   miss a change of meaning.
-2. **Extend ascription.** Preserve an explicit domain in the parsed tree.
-   Move arithmetic choices to one typed elaboration shared by validation,
-   queries, generic application and lowering. Keep existing programs on
-   their current operations during the move. Where rules genuinely
-   disagree, report the cases for migration. Require a typed binding and
-   its inline equivalent to lower identically, including failed overflow
-   checks. Print the smallest context that preserves each operation.
-3. **Allow explicit generic calls.** Test a user-defined identity, an
-   otherwise uninferable type parameter, nested applications, aliases,
-   both argument orders, conflicting binders and expansion of `reveal`
-   and `apply`. Check old comparison syntax and cached instantiations in
-   both orders. No numeric special cases in the call parser.
-4. **Pilot bounded arithmetic.** Use a single unsigned wrapping definition
-   and the generator example. Prove agreement with existing helpers at
-   32 and 64 bits, test 8 and 16 at zero, maximum and wrap, and explicitly
-   test the 128-bit decision. Extend to subtraction and multiplication
-   only after the pilot works. Defer signed bounds and format queries
-   until a concrete proof needs them.
-5. **Migrate deliberately.** Retain every old contract's accepted inputs
-   and obligations. Check the [exact refusal](../mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md)
-   next to its wrapping twin. Run the cross-language fixtures, width
-   matrix, all scaling tests, expansion replay, raise-lower and before
-   and after `scripts/audit.sh fact-stability` at each semantic change.
-   Track old diagnostic differences, refusals and path counts separately.
+1. **Unify typed bindings and inline contexts.** Use the same check for
+   integer initializers and inline calculations. Cover theorem, contract,
+   expression and proof bindings, including `old`, `at`, branches and calls.
+   Pin mixed-width refusals, same-width overflow and both explicit
+   widenings. Migrate affected examples and tests to their old operations.
+2. **Share inference.** Route bindings, generic arguments, `type_of` and
+   `pack` through a common type decision with explicit context and default
+   policy. Keep the current unconstrained defaults and refusals during
+   this refactoring. Test literals in both argument orders, conflicts,
+   scopes, generic fields, static queries and evaluated packages.
+3. **Allow explicit generic calls.** Test an otherwise uninferable type
+   parameter, nested applications, aliases, both argument orders, conflicting
+   binders and expansion of `reveal` and `apply`. Preserve comparison syntax
+   and test cached instantiations in both orders.
+4. **Require an arithmetic choice at ambiguous sites.** Inventory old
+   instances and insert explicit domains before changing inference. Defer
+   context-dependent arguments until independent arguments have fixed the
+   substitution. Refuse remaining ambiguous machine sums consistently.
+5. **Standardize literal defaults.** Default unconstrained literals and
+   literal-only sums to `Integer`. Migrate observable package tags and type
+   identities explicitly and test them before and after.
 
-The first two steps are useful even if no new generic bound ships.
-The decision to revisit after that is whether callers still need names
-for modular expressions once they can write the calculation directly.
+For each semantic change compare accepted inputs and obligations, including
+the [exact refusal](../mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md)
+and its wrapping twin. Check the cross-language fixtures, width matrix,
+scaling tests, expansion replay, raise-lower and before and after
+`scripts/audit.sh fact-stability`. Track diagnostic differences, refusals
+and path counts separately.
+
+Keep signed overflow policy, 128-bit operations and generic integer bounds
+separate. The generator and both red-black tree proofs now use concrete
+machine expressions. Revisit a bounded definition when an algorithm actually
+abstracts over widths.
