@@ -4956,6 +4956,11 @@ fn c_syntax_rejects_retyped_object_pointer_casts() {
 fn c_syntax_retyped_pointer_cast_diagnostics_name_source_types() {
     for (source, expected, actual) in [
         (
+            "struct packet { int32 tag; int32 pad; }; void f() { struct packet source; int32* p; p = (int32*)&source; }",
+            "int32 *",
+            "struct packet *",
+        ),
+        (
             "struct a { int32 x; }; struct b { int32 y; }; struct b **as_b(struct a **p) { return (struct b **)p; }",
             "struct b **",
             "struct a **",

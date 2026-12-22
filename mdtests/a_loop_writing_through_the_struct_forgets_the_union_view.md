@@ -1,16 +1,17 @@
 # A loop writing through the struct forgets the union view it reaches
 
 The loop writes the union member through a pointer to the whole struct,
-`p[2]` with `p = (int32*)&source`, so no spelling of the store names the
+`p[2]` with `p = (int32*)(void*)&source`, so no spelling of the store names the
 member. The loop head forgets every cached value nothing protects, and a
 typed union view is one of them: it used to survive, the load after the loop
 read the copied 3, and the false `ensures result == 3` verified, although
 `loop_writes_past_tag` returns 9.
 
-The pointer designates the struct, not its first member, so the store stays
-inside the object it points to; the companion
-`a_loop_writing_past_a_sibling_field_forgets_the_union_view.md` reaches the
-member through `&source.tag` and is refused at the store.
+Click rejects the direct retyping cast `(int32*)&source` when parsing C.
+The conversion through `void*` keeps the same address, alignment and
+whole-object bounds, so the store still reaches the union. The companion
+`a_loop_writing_past_a_sibling_field_forgets_the_union_view.md` takes the
+address of `source.tag` and is refused at the store.
 
 ```c filename=a_loop_writing_through_the_struct_forgets_the_union_view.c
 union payload {
@@ -31,7 +32,7 @@ int32 loop_writes_past_tag() {
     int32* p;
     int32 i;
     source = g;
-    p = (int32*)&source;
+    p = (int32*)(void*)&source;
     i = 0;
     while (i < 2) {
         p[2] = 9;

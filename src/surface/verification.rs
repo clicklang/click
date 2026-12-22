@@ -9040,6 +9040,13 @@ int32 f(struct s* p, int32 d[], int32 n) {{
     owns *p;
     owns d[0..n];
     ensures result == 0;
+}} by {{
+    have separate(memory(p[0..1]), memory(d[0..n])) by {{ close(); }}
+    step();
+    step();
+    step();
+    step();
+    close();
 }}
 "
         );
@@ -9064,6 +9071,7 @@ int32 f(struct s* p, int32 d[], int32 n) {{
     owns d[0..n];
     ensures result == 0;
 }} by {{
+    have separate(memory(p[0..1]), memory(d[0..n])) by {{ close(); }}
     step();
     unfold(box(p));
     step();
@@ -9092,6 +9100,7 @@ int32 f(struct s* p, int32 d[], int32 n) {{
     owns d[0..n];
     ensures result == 0;
 }} by {{
+    have separate(memory(p[0..1]), memory(d[0..n])) by {{ close(); }}
     step();
     unfold(box(p));
     fold(box(p));
