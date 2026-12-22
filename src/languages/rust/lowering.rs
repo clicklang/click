@@ -1903,6 +1903,25 @@ impl<'ctx> Context<'ctx> {
                     ty.is_str_ref() || ty.is_shared_slice(),
                 )
             }
+            E::EnumField {
+                name,
+                variant,
+                index,
+                ..
+            } => {
+                // A shared wide reference stored in an enum keeps its
+                // declared view, including the distinction between &str and &[u8].
+                let schema = EnumTypes::get(name)?.algebraic_type();
+                match schema
+                    .variant(variant)
+                    .and_then(|declared| declared.fields.get(*index))
+                {
+                    Some(AlgebraicValueType::Program(actual)) if actual.is_slice_pointer() => {
+                        (self.expr(e)?, *actual, true)
+                    }
+                    _ => return Err("expected a Rust slice value".into()),
+                }
+            }
             E::ChunkOptionSlice { option } => (
                 variable(&self.chunk_option(option)?.slice),
                 byte_slice(),

@@ -1,12 +1,11 @@
 # Return descriptor-backed elements to iterated ownership across a loop
 
-The occupied-cell store makes the guard true. indexed `fold` returns the corresponding
-owned suffix element through a fresh descriptor read. Keep the descriptor
-access and loop: a single-store control does not reproduce the recovery bug.
-The explicit field and separation facts support the later window fold.
-Select the whole descriptor view for partition separation, then restrict it
-to the fields; the individual field spellings need not be independent held
-resources. Preserve the untouched occupancy cells across the store and increment.
+The occupied-cell store makes the guard true. An indexed `fold` returns the
+corresponding owned suffix element through a fresh descriptor read. The loop
+needs separation from the fields it reads. Its descriptor view groups the
+two pointers together and keeps the capacity separate, leaving out trailing
+padding. The field facts preserve the untouched occupancy cells across the
+store and increment.
 
 ```c filename=probe.c
 struct arena { int32* data; int32* occupied; int32 capacity; };
@@ -94,27 +93,18 @@ void release_run(struct arena* arena, int32 start, int32 end) {
 } by {
     let { next: initial_next } = unfold(w);
     have 0 <= arena->capacity by { close(); }
-    have separate(memory(arena->occupied[0..arena->capacity]), memory(*arena)) by { close(); }
-    have contains(memory(arena->occupied[0..arena->capacity]), memory(arena->occupied[0..arena->capacity])) by { apply(click::separation::contains_refl(memory(arena->occupied[0..arena->capacity]))); }
-    have contains(memory(*arena), memory(arena->data)) by { close(); }
-    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data)) by {
-        apply(separation::separate_restrict(memory(arena->occupied[0..arena->capacity]), memory(*arena), memory(arena->occupied[0..arena->capacity]), memory(arena->data)));
-    }
-    have contains(memory(*arena), memory(arena->occupied)) by { close(); }
-    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->occupied)) by {
-        apply(separation::separate_restrict(memory(arena->occupied[0..arena->capacity]), memory(*arena), memory(arena->occupied[0..arena->capacity]), memory(arena->occupied)));
-    }
-    have contains(memory(*arena), memory(arena->capacity)) by { close(); }
-    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->capacity)) by {
-        apply(separation::separate_restrict(memory(arena->occupied[0..arena->capacity]), memory(*arena), memory(arena->occupied[0..arena->capacity]), memory(arena->capacity)));
-    }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data)) by { close(); }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->occupied)) by { close(); }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->capacity)) by { close(); }
     have 0 <= initial_next by { close(); }
     have contains(memory(arena->data[0..arena->capacity]), memory(arena->data[initial_next..end])) by {
         apply(separation::contains_subrange(arena->data, 0, arena->capacity, initial_next, end));
     }
-    have contains(memory(*arena), memory(*arena)) by { apply(click::separation::contains_refl(memory(*arena))); }
-    have separate(memory(arena->data[initial_next..end]), memory(*arena)) by {
-        apply(separation::separate_restrict(memory(arena->data[0..arena->capacity]), memory(*arena), memory(arena->data[initial_next..end]), memory(*arena)));
+    have separate(memory(arena->data[0..arena->capacity]), memory(arena->capacity) * memory({arena->data, arena->occupied})) by { close(); }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->capacity) * memory({arena->data, arena->occupied})) by { close(); }
+    have contains(memory(arena->capacity) * memory({arena->data, arena->occupied}), memory(arena->capacity) * memory({arena->data, arena->occupied})) by { apply(click::separation::contains_refl(memory(arena->capacity) * memory({arena->data, arena->occupied}))); }
+    have separate(memory(arena->data[initial_next..end]), memory(arena->capacity) * memory({arena->data, arena->occupied})) by {
+        apply(separation::separate_restrict(memory(arena->data[0..arena->capacity]), memory(arena->capacity) * memory({arena->data, arena->occupied}), memory(arena->data[initial_next..end]), memory(arena->capacity) * memory({arena->data, arena->occupied})));
     }
     let w = fold(arena_clear_window(arena->data, arena->occupied, arena->capacity, start, end), { next: initial_next });
     step(); step();
@@ -122,7 +112,6 @@ void release_run(struct arena* arena, int32 start, int32 end) {
         decreases to_integer(end) - to_integer(i);
         owns w: arena_clear_window(arena->data, arena->occupied, arena->capacity, start, end);
         invariant w.next == i;
-        invariant separate(memory(arena->occupied[0..arena->capacity]), memory(*arena));
         invariant separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data));
         invariant separate(memory(arena->occupied[0..arena->capacity]), memory(arena->occupied));
         invariant separate(memory(arena->occupied[0..arena->capacity]), memory(arena->capacity));
@@ -167,10 +156,6 @@ void release_run(struct arena* arena, int32 start, int32 end) {
             }
             have contains(memory(arena->occupied[0..arena->capacity]), memory(arena->occupied[i])) by {
                 apply(separation::contains_element(arena->occupied, 0, arena->capacity, i));
-            }
-            have contains(memory(*arena), memory(*arena)) by { close(); }
-            have separate(memory(arena->occupied[i]), memory(*arena)) by {
-                apply(separation::separate_restrict(memory(arena->occupied[0..arena->capacity]), memory(*arena), memory(arena->occupied[i]), memory(*arena)));
             }
             let opened = statement(2).statement(0).entry;
             step();

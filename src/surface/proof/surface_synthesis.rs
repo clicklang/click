@@ -9277,6 +9277,16 @@ fn synthesize_observation_operand(
                 format,
             )?))
         }
+        // A load through a historical address can still read in this
+        // point. Bind the raw pointer before casting it, preserving both
+        // the address's point and the load's decoding.
+        expression
+            if format.pointee().is_some()
+                && is_raw_pointer_load_spelling(&expression)
+                && crate::surface::parser::cast_operand_reads_another_point(&expression) =>
+        {
+            synthesize_raw_pointer_view(expression, format)?
+        }
         // An operand already converted to `format` reads at it; converting
         // again would only restate the cast.
         expression @ SyntaxTerm::CUnary {
@@ -14406,6 +14416,15 @@ fn synthesize_surface_pointer_in_frame(
                     && bytes % width == 0
                     && state.locals().declares_scalar_array(name)
                 {
+                    // The slot counts scalar cells, while a multidimensional
+                    // name steps by rows. Use the parser's flat cell view
+                    // before displacing it by a scalar index.
+                    let array_type = SYNTHESIS_STRUCT_OWNERS
+                        .with(|owners| owners.borrow().as_ref()?.storage_arrays.get(name).copied());
+                    let base = match array_type {
+                        Some(ty) => crate::surface::parser::flattened_array_base(base, ty),
+                        None => base,
+                    };
                     ProgramExpression::Add(
                         Box::new(base),
                         Box::new(ProgramExpression::value(int32(bytes / width))),
@@ -15607,12 +15626,10 @@ fn synthesize_pointer_equality_address(
             ProgramValue::Pointer(literal.clone().with_type(program_type)),
         )));
     }
-    // A local array decays at its declared element type, just as a
-    // parameter name retains its declared pointer type. Restore the byte
-    // view of the comparison when spelling the name would lose it.
-    if program_type.is_character_pointer()
-        && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
-    {
+    // An array decays at its declared element type, and a parameter
+    // retains its declared pointer type. A comparison through a different
+    // view needs the conversion even when the address is unchanged.
+    if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression {
         let declared = state
             .locals()
             .array_object_element_type(name)
@@ -15622,7 +15639,7 @@ fn synthesize_pointer_equality_address(
                 (crate::surface::surface_parameter_binding(parameter.binding_name()) == *name)
                     .then(|| parameter.interface_type().to_kernel_type())
             });
-        if declared.is_some_and(|ty| ty.is_character_pointer() && ty != program_type) {
+        if declared.is_some_and(|ty| ty.is_thin_pointer() && ty != program_type) {
             return synthesize_observation_operand(expression, program_type);
         }
     }

@@ -12093,7 +12093,13 @@ impl FunctionBlock {
             return None;
         }
         let target = derived.click_type.interface_type()?;
-        base.click_type.interface_type()?.pointee()?.struct_name()?;
+        let base_type = base.click_type.interface_type()?.pointee()?;
+        // A Rust trait's `&self` is opaque until the importer identifies its
+        // implementation. Only that receiver may acquire the implementing
+        // struct type. The interface still supplies the reference qualifiers.
+        if receiver != "self" || base_type != InterfaceType::Opaque {
+            base_type.struct_name()?;
+        }
         target.pointee()?.struct_name()?;
         let mut contract = self.external_contract_as(implementation.signature.name());
         contract.signature.parameters[0].click_type = ClickType::Program(target);
