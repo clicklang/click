@@ -93,3 +93,41 @@ fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
         "provisional ensure work should be independent of unrelated facts: {work_by_size:?}"
     );
 }
+
+#[test]
+fn each_postcondition_reads_only_its_new_call_facts() {
+    let state = ExecutionState::new();
+    let literal =
+        |x| SpecExpression::ProgramExpression(crate::kernel::program_expression::int32_literal(x));
+    for count in [8, 16, 32, 64] {
+        let ensures = (0..count)
+            .map(|i| SpecProposition::Comparison {
+                left: literal(i),
+                operator: ComparisonOperator::LessThan,
+                right: literal(i + 1),
+            })
+            .collect();
+        let function = program_function(
+            ProgramType::Int32,
+            "publish_facts",
+            vec![],
+            program_return(crate::kernel::program_expression::int32_literal(0)),
+        )
+        .with_contract(vec![], ensures, vec![], vec![], true);
+        let mut facts = ExecutionFacts::new();
+        crate::kernel::execution_facts::take_fact_reads();
+        add_verified_function_ensure_facts(
+            &mut facts,
+            &[],
+            &state,
+            &state,
+            &function,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        let reads = crate::kernel::execution_facts::take_fact_reads();
+        assert_eq!(facts.len(), count as usize);
+        assert_eq!(reads, facts.len() - 1, "{count} postconditions");
+    }
+}

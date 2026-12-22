@@ -1217,6 +1217,48 @@ int32 caller(int32 a, int32 spare) {
     assert_eq!(expanded.matches("step();").count(), 3, "{expanded}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.4s in the parallel gate"]
+fn simple_return_does_not_rebuild_postconditions_for_absent_resources() {
+    let sources = [(
+        "run.c",
+        "int32 caller(int32 a, int32 spare) { return identity(a); }",
+    )];
+    for unrelated in [1, 16] {
+        let ambient = (1..=unrelated)
+            .map(|i| format!("    requires spare != -{i};\n"))
+            .collect::<String>();
+        let mut samples = Vec::new();
+        for count in [1, 4, 16, 64] {
+            let ensures = (1..=count)
+                .map(|i| format!("    ensures result != -{i};\n"))
+                .collect::<String>();
+            let proof = format!(
+                r#"verifying "run.c";
+extern int32 identity(int32 x) {{
+{ensures}    ensures result == x;
+}}
+int32 caller(int32 a, int32 spare) {{
+{ambient}    ensures result == a;
+}} by {{ step(); step(); close(); }}"#
+            );
+            let before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
+            verify_c_sources(&proof, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
+            let entries = crate::kernel::reasoning::path_facts::context_rebuild_entries() - before;
+            samples.push((count, entries));
+        }
+        // Each extra guarantee can extend the context for the next one
+        // once. There is no returned borrow, instance or population here.
+        assert!(
+            samples
+                .windows(2)
+                .all(|pair| pair[1].1 <= pair[0].1 + pair[1].0 - pair[0].0),
+            "{unrelated} unrelated premises: {samples:?}"
+        );
+    }
+}
+
 /// The frontend packs variadic arguments into a list of constructors. The
 /// call needs a prerequisite proof, even though all its operands are values.
 #[test]

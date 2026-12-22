@@ -5405,7 +5405,7 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
-        {
+        if output_resources.has_folded_composites() {
             let body_assumptions =
                 assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
             let composite_outputs = ResourceContext::new_with_equalities(assumptions)
@@ -5450,7 +5450,7 @@ fn execute_verified_function_applications_with_suspension(
             budget,
         )?;
         drop(ensure_timing);
-        if !output_resources.is_empty() {
+        if !output_resources.storage.index.instances.is_empty() {
             let ensured_assumptions =
                 assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
             facts.extend(
@@ -5666,7 +5666,15 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         }
 
-        let return_assumptions = assumptions_with_path_context(&effective_assumptions, &facts, &[]);
+        // Only a produced borrow checks its coverage against postconditions.
+        // Population transfer can read them for owned non-memory resources
+        // (including allocation tokens) when the call tracks creation events.
+        let needs_postconditions = !transfer.produced_borrowing_pieces.is_empty()
+            || (entry_state.population_effects.creation.is_some()
+                && !output_resources.owned_non_memory_input_facts().is_empty());
+        let postconditions = needs_postconditions
+            .then(|| assumptions_with_path_context(&effective_assumptions, &facts, &[]));
+        let return_assumptions = postconditions.as_ref().unwrap_or(&effective_assumptions);
         let (
             return_resources,
             return_ledger,
@@ -5680,7 +5688,7 @@ fn execute_verified_function_applications_with_suspension(
             return_resources,
             escrow_boundary,
             &effective_assumptions,
-            &return_assumptions,
+            return_assumptions,
             &obligations,
         ) {
             Ok(recovered) => recovered,
@@ -5803,7 +5811,7 @@ fn execute_verified_function_applications_with_suspension(
                 &post_state,
                 output_resources.facts().iter(),
                 interface.composite_resource_definitions(),
-                &return_assumptions,
+                return_assumptions,
             ) {
                 Ok(state) => state,
                 Err(error) => {
@@ -10992,7 +11000,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
         // Only later ensures read this temporary context. The final delta
         // will be admitted by the checked call's actual consumers.
         if ensures.peek().is_some() {
-            let published = facts.iter().skip(published_before);
+            let published = facts.facts_from(published_before);
             crate::instrumentation::record_deterministic_work(published.len());
             for fact in published {
                 ensure_assumptions =
