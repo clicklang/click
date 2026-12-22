@@ -1622,6 +1622,13 @@ impl<'a> Proof<'a> {
                 .map_err(|reason| {
                     self.step_error(format!("cannot retain finished arm: {reason:?}"))
                 })?;
+            // This exit shares the checked candidate just retained. Count
+            // the one visit here as well as any later terminal joins.
+            #[cfg(test)]
+            TERMINAL_PUBLICATION_VISITS.with(|counts| {
+                let (shared, read) = counts.get();
+                counts.set((shared + 1, read + 1));
+            });
             execution
                 .presentation
                 .departures

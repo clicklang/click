@@ -9364,6 +9364,11 @@ impl ExecutionProofCore {
         // outcome: the reached state resolves the pending allocation from
         // the decided facts, the kernel rule execution applies right after
         // the condition.
+        let allocation_resolution = crate::instrumentation::OperationTiming::new(
+            function.name(),
+            "",
+            "branch allocation resolution",
+        );
         let mut reached = proved_state.clone();
         if reached.memory().has_pending_heap_allocation() {
             let no_assumptions = PureFactContext::new();
@@ -9393,6 +9398,7 @@ impl ExecutionProofCore {
             )?;
             reached.complete_staged_memory();
         }
+        drop(allocation_resolution);
         if let Some(pending) = &reached.pending_thread_create {
             let no_assumptions = PureFactContext::new();
             let entry_assumptions = self

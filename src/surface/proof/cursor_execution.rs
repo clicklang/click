@@ -724,11 +724,6 @@ pub(super) fn execute_branch_step_from_frontier_position(
         })?;
     *available_pure_facts = condition_transition.pure_facts;
     {
-        let _allocation_resolution = crate::instrumentation::OperationTiming::new(
-            function.name(),
-            claim_label.as_str(),
-            "branch allocation resolution",
-        );
         // Condition certification selects pending allocation and pthread-create
         // outcomes. Retain that exact checked successor: recomputing from the
         // old state can lose the selected resources or their mutation ancestry.
