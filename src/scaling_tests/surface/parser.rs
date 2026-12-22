@@ -19,6 +19,23 @@ fn assert_linear(samples: &[usize]) {
 }
 
 #[test]
+fn contract_primaries_do_not_retry_region_selectors() {
+    for count in [8, 16, 32, 64] {
+        for term in ["x", "1", "loop(1).iterations"] {
+            let source = vec![term; count].join(" + ");
+            let mut parser = Parser::new(&source).unwrap();
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                parser.parse_contract_expression().unwrap()
+            });
+            assert!(parser.peek().is_none(), "{source}");
+            // next() charges one unit per token. A literal or name is not
+            // a region, and a loop selector should be read only once.
+            assert!(work <= parser.tokens.len(), "{term} x {count}: {work}");
+        }
+    }
+}
+
+#[test]
 fn comparison_lookahead_stops_at_its_proposition() {
     // Each `x < y` once scanned to the end of the file for a `>` followed by
     // `::`, so a file of comparisons parsed in quadratic time. A conjunction

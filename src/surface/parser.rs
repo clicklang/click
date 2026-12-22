@@ -17195,39 +17195,39 @@ impl Parser {
             return Ok(binding);
         }
         let start = self.position;
-        if let Ok(region) = self.parse_code_region_ref()
+        // A region member starts with a label and a dot or an indexed
+        // selector. Do not build a rejected region diagnostic for every
+        // literal, or read a whole path again for each possible member.
+        if self.peek_ident().is_some()
+            && matches!(self.peek_next(), Some(Token::Dot | Token::LParen))
+            && let Ok(region) = self.parse_code_region_ref()
             && self.peek() == Some(&Token::Dot)
-            && matches!(self.peek_next(), Some(Token::Ident(name)) if name == "footprint")
+            && let Some(Token::Ident(member)) = self.peek_next()
         {
-            self.position += 2;
-            return Ok(SyntaxTerm::Resource(Box::new(ResourceSubject::Footprint(
-                region,
-            ))));
-        }
-        self.position = start;
-        // A loop's pass count past the loop, `loop(i).iterations`: a proof
-        // Integer the path's recorded exit of that loop binds.
-        if let Ok(CodeRegionRef::Loop(index)) = self.parse_code_region_ref()
-            && self.peek() == Some(&Token::Dot)
-            && matches!(self.peek_next(), Some(Token::Ident(name)) if name == "iter")
-        {
-            self.position += 2;
-            if let Some(expression) = self.take_rust_iterator_method("iter", Some(index))? {
-                return Ok(expression);
+            match (region, member.as_str()) {
+                (region, "footprint") => {
+                    self.position += 2;
+                    return Ok(SyntaxTerm::Resource(Box::new(ResourceSubject::Footprint(
+                        region,
+                    ))));
+                }
+                (CodeRegionRef::Loop(index), "iter") => {
+                    self.position += 2;
+                    if let Some(expression) = self.take_rust_iterator_method("iter", Some(index))? {
+                        return Ok(expression);
+                    }
+                    return Err(self.error(format!(
+                        "`loop({index}).iter` is read through one of Rust's accessors, such as `loop({index}).iter.len()`"
+                    )));
+                }
+                (CodeRegionRef::Loop(index), crate::surface::LOOP_ITERATIONS_NAME) => {
+                    self.position += 2;
+                    return Ok(SyntaxTerm::Binding(
+                        crate::surface::loop_iterations_spelling(index),
+                    ));
+                }
+                _ => {}
             }
-            return Err(self.error(format!(
-                "`loop({index}).iter` is read through one of Rust's accessors, such as `loop({index}).iter.len()`"
-            )));
-        }
-        self.position = start;
-        if let Ok(CodeRegionRef::Loop(index)) = self.parse_code_region_ref()
-            && self.peek() == Some(&Token::Dot)
-            && matches!(self.peek_next(), Some(Token::Ident(name)) if name == crate::surface::LOOP_ITERATIONS_NAME)
-        {
-            self.position += 2;
-            return Ok(SyntaxTerm::Binding(
-                crate::surface::loop_iterations_spelling(index),
-            ));
         }
         self.position = start;
         // A proof may need the previous binding of a name shadowed by an
