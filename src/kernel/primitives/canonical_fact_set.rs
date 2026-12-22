@@ -214,7 +214,43 @@ fn merge(left: Option<Arc<Node>>, right: Option<Arc<Node>>) -> Option<Arc<Node>>
     }
 }
 
+/// The last subtree seen at each fact hash by one proof store. A match
+/// on the key alone proves nothing: check node identity before skipping a
+/// subtree and the fact itself before skipping just its variables.
+#[derive(Clone, Default)]
+pub(in crate::kernel) struct ReservedSubtrees(crate::persistent::PersistentMap<u64, Arc<Node>>);
+
 impl CanonicalFactSet {
+    /// Visit only new facts along changed paths. A small intervening
+    /// composition (for example an unfolded field) need not displace the
+    /// reservations of its enclosing composition. A fork inherits just its
+    /// parent's reservations.
+    pub(in crate::kernel) fn visit_unreserved(
+        &self,
+        reserved: &mut ReservedSubtrees,
+        mut visit: impl FnMut(&ResourceFact),
+    ) {
+        fn walk(
+            node: &Option<Arc<Node>>,
+            reserved: &mut ReservedSubtrees,
+            visit: &mut impl FnMut(&ResourceFact),
+        ) {
+            let Some(node) = node else { return };
+            let previous = reserved.0.get(&node.priority);
+            if previous.is_some_and(|old| Arc::ptr_eq(old, node)) {
+                return;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            if previous.is_none_or(|old| old.fact != node.fact) {
+                visit(&node.fact);
+            }
+            walk(&node.left, reserved, visit);
+            walk(&node.right, reserved, visit);
+            reserved.0.insert(node.priority, node.clone());
+        }
+        walk(&self.root, reserved, &mut visit);
+    }
+
     /// Canonical root identity retained by explicit boundary certificates.
     /// The certificate holds a clone of this set, so its address cannot be reused.
     pub(in crate::kernel) fn identity(&self) -> usize {

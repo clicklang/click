@@ -4884,6 +4884,12 @@ fn decide_closed_conditions(proposition: &Proposition) -> Option<Proposition> {
 }
 
 fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
+    // Comparison reads never rewrite the held resources of a composition
+    // (TermRewrite::proposition preserves it intact). Collecting all their
+    // addresses at each statement cannot produce a comparison form.
+    if matches!(proposition, Proposition::ResourceComposition(_)) {
+        return None;
+    }
     if let Proposition::ConditionIs(stored, value) = proposition {
         let view = stored.producer_view();
         if let Some([left, right]) = view.equality() {

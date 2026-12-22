@@ -2314,6 +2314,29 @@ void check(struct link* node, struct sized* other) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: check the attempted frame proofs after a pointer overwrite"]
+    fn a_preserved_pointer_field_counts_cells_of_the_field_type() {
+        let records = round_trip_records(
+            "stored_pointer_identity_rejects_overwrite_after_call.md",
+            include_str!(
+                "../../../mdtests/stored_pointer_identity_rejects_overwrite_after_call.md"
+            ),
+        );
+        // The final equality is false. Even the unsuccessful search must
+        // spell the eight-byte field with its original width and carrier.
+        assert!(
+            records.iter().any(|row| {
+                row[2] == "ResourceSeparate"
+                    && row[5] == "smart"
+                    && row[6].contains("memory(r->next)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn pointer_slots_and_signed_pointer_distances_round_trip() {
         for (name, fixture) in [
             (

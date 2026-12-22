@@ -1008,25 +1008,31 @@ impl<'a> Proof<'a> {
                 .loop_return
                 .as_ref()
                 .and_then(|returned| returned.otherwise.as_ref());
+            let pending = execution.core.pending_loop_return_pure_facts(path_index);
+            // An arm that finished before the continuing path retained its
+            // own checked candidate and facts. No later frontier fact belongs
+            // to it. A summarized loop still uses its iteration premises.
+            let ambient = if guard.is_some() {
+                None
+            } else if execution.core.departure_at(path_index).is_some()
+                && outcome_evidence.loop_return.is_none()
+            {
+                Some(&[][..])
+            } else if pending.is_none() {
+                ambient_delta.as_deref()
+            } else {
+                None
+            };
             let retained_leaf = outcome_evidence
                 .checked_leaf_facts
                 .as_deref()
                 .filter(|(candidate, _, _)| candidate.shares_record_with(path))
                 .map(|(_, facts, holds_effects)| (facts, *holds_effects))
-                .filter(|_| {
-                    guard.is_none()
-                        && execution
-                            .core
-                            .pending_loop_return_pure_facts(path_index)
-                            .is_none()
-                })
-                .zip(ambient_delta.as_ref());
+                .zip(ambient);
             // A returned path of a summarized loop keeps the fact base it was
             // certified under, not the facts the continuing path established
             // after the loop.
-            let mut facts = execution
-                .core
-                .pending_loop_return_pure_facts(path_index)
+            let mut facts = pending
                 .or_else(|| guard.map(|guard| &guard.facts))
                 .cloned()
                 .unwrap_or_else(|| self.facts().clone());
