@@ -401,10 +401,10 @@ quantified ensures whose binders belong to the original obligation.
 
 ### Branching and shared continuations
 
-[The interpreter](../../src/surface/proof/driver/branching.rs) owns the
+[The interpreter](https://github.com/clicklang/click/blob/master/src/surface/proof/driver/branching.rs) owns the
 next source operation. A proof context supplies the checked effect of one
 operation, coverage, bindings, compatibility checks and certificates.
-[One branching interpreter](../../design/branching-interpreter.md)
+[One branching interpreter](https://github.com/clicklang/click/blob/master/design/branching-interpreter.md)
 lists the boundaries and tests for this division.
 
 Each sequence owns its remaining siblings. A split suspends that cursor
@@ -499,7 +499,7 @@ The certificate keeps the checked C condition for routing outcome proofs.
 A proof `if` always splits on its proposition. Even when the proposition
 names the current C condition and both arms start with `step()`, each step
 runs where written. The checker never inspects those steps to select a
-different split. The [shared continuation](../../mdtests/outcomes_in_branch_arm_continuation_goes_after_the_if.md)
+different split. The [shared continuation](https://github.com/clicklang/click/blob/master/mdtests/outcomes_in_branch_arm_continuation_goes_after_the_if.md)
 of a nested split still belongs to its enclosing arm.
 
 A resource scope borrows its enclosing arm's goal and finish permission.
@@ -514,7 +514,7 @@ records the lexical `with` and the route to each private return. Indexed
 scopes restore the original selected slot even if the C index changed.
 When expansion must print that fold before a private contract proof, it
 raises the captured value at the returned state. See
-[the indexed maintenance case](../../mdtests/with_indexed_iteration_finish.md).
+[the indexed maintenance case](https://github.com/clicklang/click/blob/master/mdtests/with_indexed_iteration_finish.md).
 The false loop guard records the cursor reached at `finish()` and resumes
 from it when the certified loop exit becomes available.
 
@@ -551,7 +551,7 @@ resource and only then prove `false`. If every participating arm proves
 `false`, the group's retained outcome records the checked refutation
 and has no successor. An arm that transferred to its own contract with
 `finish()` remains a separate proof. It still owes that contract.
-See the `refuted_return_arms` [replay tests](../../src/surface/tests/expansion_tests.rs).
+See the `refuted_return_arms` [replay tests](https://github.com/clicklang/click/blob/master/src/surface/tests/expansion_tests.rs).
 
 For each binary split the kernel partition already contains the facts
 for both arms. The outcome checker retains that partition by source

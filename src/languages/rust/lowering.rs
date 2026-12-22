@@ -1544,7 +1544,7 @@ impl<'ctx> Context<'ctx> {
                         _ => return Err("owned call operand has no supported value".into()),
                     },
                 ),
-                _ if ty.is_wide_reference() => self.slice_operand(argument, &ty)?,
+                _ if ty.is_wide_reference() => self.slice_operand(argument, ty)?,
                 _ => self.prepared_expr(argument)?,
             };
             pieces.push((prefix, value, ty));
@@ -1570,7 +1570,7 @@ impl<'ctx> Context<'ctx> {
                 if !reference && matches!(value, ProgramExpression::StepResult { .. }) {
                     (program_skip(), value)
                 } else if stable && !reference && direct_operand(&value) {
-                    let interface_type = scalar_type(&value_type)?.to_kernel_type();
+                    let interface_type = scalar_type(value_type)?.to_kernel_type();
                     (
                         program_skip(),
                         crate::kernel::program_expression::cast(value, interface_type),
@@ -1578,14 +1578,14 @@ impl<'ctx> Context<'ctx> {
                 } else if stable && reference && borrowed_local(&value) {
                     // A borrow of a local, or a reference a local holds, is
                     // read once, by the call, so its view is formed there.
-                    let interface_type = scalar_type(&value_type)?.to_kernel_type();
+                    let interface_type = scalar_type(value_type)?.to_kernel_type();
                     let constant = matches!(value_type, Type::Reference { mutable: false, .. });
                     (
                         program_skip(),
                         reference_view(value, interface_type, false, constant),
                     )
                 } else {
-                    self.capture_operand(value, &value_type)?
+                    self.capture_operand(value, value_type)?
                 };
             checks = program_seq(checks, capture);
             values.push(value);

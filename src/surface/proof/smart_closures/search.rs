@@ -13144,7 +13144,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // form work is reserved for a specialization that can
             // actually mention the goal's concrete argument.
             let candidate_values =
-                crate::kernel::forall_guided_instantiation_candidate_values(&quantified, goal);
+                crate::kernel::forall_guided_instantiation_candidate_values(quantified, goal);
             let Proposition::ForAll { var, body, .. } = &quantified else {
                 unreachable!("the universal candidate filter admits only universals")
             };
@@ -13155,17 +13155,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 ProofContext::Pure(context) => context
                     .theorem_context
                     .surface_requirements
-                    .surfaces(&quantified)
+                    .surfaces(quantified)
                     .cloned()
                     .collect::<Vec<_>>(),
                 ProofContext::FixedState(context) => context
                     .surface_propositions
-                    .surfaces(&quantified)
+                    .surfaces(quantified)
                     .cloned()
                     .collect::<Vec<_>>(),
                 ProofContext::Execution(_) => execution_view?
                     .surface_propositions
-                    .surfaces(&quantified)
+                    .surfaces(quantified)
                     .cloned()
                     .collect::<Vec<_>>(),
             };
@@ -13205,14 +13205,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 match search_input.context.as_ref() {
                     ProofContext::Pure(_) => None,
                     ProofContext::FixedState(context) => synthesize_surface_proposition(
-                        &quantified,
+                        quantified,
                         context.parameter_binding,
                         context.fixed_state.state,
                     ),
                     ProofContext::Execution(_) => {
                         let view = execution_view?;
                         synthesize_surface_proposition(
-                            &quantified,
+                            quantified,
                             view.parameter_binding,
                             view.fixed_state.state,
                         )
@@ -13386,7 +13386,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         if matches!(premise, Proposition::ForAll { .. })
                             && quantified_equivalent_available_fact(
                                 &premise,
-                                std::slice::from_ref(&quantified),
+                                std::slice::from_ref(quantified),
                             )
                             .is_some()
                         {

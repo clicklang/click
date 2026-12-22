@@ -1546,7 +1546,7 @@ pub(super) fn record_function_tables(
     tables
         .program_object_names
         .insert(function.name().to_string(), names);
-    let locals = parser::FunctionLocals::for_function(&function);
+    let locals = parser::FunctionLocals::for_function(function);
     let declarations = function.global_declarations();
     tables.object_declarations.insert(
         function.name().to_string(),
