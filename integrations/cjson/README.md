@@ -23,10 +23,17 @@ It also verifies the static `parse_string` for these cases.
   tag, advances past at least two bytes and returns the allocation with a
   byte count equal to the offset change. This contract leaves the contents
   of the returned string unspecified.
-- [Escaped newline](cjson-parse-string-newline.click) starts at offset zero
-  in the four-byte input `"\n"`. On success the parser advances to offset
-  four and returns a three-byte allocation with a newline and a terminating
-  zero in the first two bytes. On failure it advances to offset one.
+- [Simple escapes](cjson-parse-string-simple-escape.click) covers a single
+  quoted escape in a four-byte input starting at offset zero. For each of
+  `\b`, `\f`, `\n`, `\r`, `\t`, `\"`, `\\` and `\/`, success sets the string
+  tag, advances to offset four and returns a three-byte allocation with
+  the decoded byte followed by NUL. Failure advances to offset one and
+  preserves the item's type and string pointer.
+- [Unknown escape](cjson-parse-string-invalid-escape.click) covers the same
+  input shape with any selector other than a simple escape or `u`. The
+  parser returns zero at offset one and preserves both item fields. If
+  allocation succeeds, the deallocation callback consumes the allocation
+  and its three bytes, which may still be uninitialized.
 - [Allocation failure](cjson-parse-string-allocation-failure.click) covers
   a quoted string of any length with no interior quote or backslash.
   When the allocator returns null, the parser returns zero, advances the
