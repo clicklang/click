@@ -23608,6 +23608,19 @@ fn cpp_record_reference_results_read_and_write_direct_fields() {
             .is_err()
     );
 
+    // The selected subobject is a Widget. A compatible address for the
+    // enclosing Outer cannot be substituted for the returned reference.
+    let outer = source.replace("call(0).result == &outer.child", "call(0).result == &outer");
+    fs::write(&path, &outer).unwrap();
+    let error =
+        verify_program_prepared_project(&read_click_project(&path, &outer).unwrap(), &import)
+            .expect_err("the containing object has a different type");
+    assert!(
+        error.report().contains("incompatible pointer comparison"),
+        "{}",
+        error.report()
+    );
+
     let const_store = Project::with_fixture(
         "direct.cpp",
         "probe",
