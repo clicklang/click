@@ -5998,7 +5998,7 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
                 then_proof,
                 else_proof,
                 ..
-            }] if then_proof.steps().len() == 2 && else_proof.steps().len() == 2
+            }] if then_proof.steps() == execute_steps[0] && else_proof.steps() == execute_steps[1]
         ));
         execute_samples.push((
             size,
@@ -13864,14 +13864,12 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
         ));
         assert!(matches!(
             decided.certificate().steps(),
-            [ProofStep::If {
+            [ProofStep::Branch {
                 then_proof,
                 else_proof,
                 ..
-            }] if matches!(
-                then_proof.steps(),
-                [ProofStep::Step, ProofStep::Step]
-            ) && else_proof.steps().is_empty()
+            }] if matches!(then_proof.steps(), [ProofStep::Step])
+                && else_proof.is_pruned_execution_arm()
         ));
         assert_eq!(
             decided
@@ -13927,23 +13925,22 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
     assert!(
         matches!(
         certificate.steps(),
-        [ProofStep::If {
-            condition,
+        [ProofStep::Branch {
             then_proof,
             else_proof,
             ..
-        }] if then_proof.steps().is_empty()
+        }] if then_proof.is_pruned_execution_arm()
             && matches!(
                 else_proof.steps(),
-                [ProofStep::Step, ProofStep::Step]
+                [ProofStep::Step]
             )
         ),
         "{certificate:#?}"
     );
 
     // The in-`Proof` decided finish: a split under the selecting fact
-    // opens exactly one sibling goal; its steps splice under a logical
-    // `If` with an empty contradictory arm, and the parent obligation
+    // opens exactly one sibling goal; its steps splice under a C
+    // `branch` with a pruned contradictory arm, and the parent obligation
     // resumes under its original id. Two feasible siblings refuse the
     // decided finish.
     let root = make_root(vec![selecting_fact.clone()]);
@@ -13964,14 +13961,14 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
     assert_eq!(decided_ids, [parent_id]);
     assert!(matches!(
         decided.certificate().steps(),
-        [ProofStep::If {
+        [ProofStep::Branch {
             then_proof,
             else_proof,
             ..
         }] if matches!(
             then_proof.steps(),
-            [ProofStep::Step, ProofStep::Step]
-        ) && else_proof.steps().is_empty()
+            [ProofStep::Step]
+        ) && else_proof.is_pruned_execution_arm()
     ));
     assert_eq!(
         decided
@@ -14018,7 +14015,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
             else_proof,
         }] if retained.is_empty()
             && matches!(then_proof.steps(), [ProofStep::Step])
-            && else_proof.steps().is_empty()
+            && else_proof.is_pruned_execution_arm()
     ));
 
     let (undecided_proof, undecided_record) = make_root(Vec::new())
@@ -14131,17 +14128,11 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
         assert!(matches!(
             joined.certificate().steps(),
             [ProofStep::If {
-                condition,
                 then_proof,
                 else_proof,
                 ..
-            }] if matches!(
-                then_proof.steps(),
-                [ProofStep::Step, ProofStep::Step]
-            ) && matches!(
-                else_proof.steps(),
-                [ProofStep::Step, ProofStep::Step]
-            )
+            }] if matches!(then_proof.steps(), [ProofStep::Step])
+                && matches!(else_proof.steps(), [ProofStep::Step])
         ));
         assert!(root.certificate().steps().is_empty());
         let execution = joined
@@ -14365,16 +14356,15 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
         assert!(matches!(
             sibling_joined.certificate().steps(),
             [ProofStep::If {
-                condition,
                 then_proof,
                 else_proof,
                 ..
             }] if matches!(
                 then_proof.steps(),
-                [ProofStep::Step, ProofStep::Step]
+                [ProofStep::Step]
             ) && matches!(
                 else_proof.steps(),
-                [ProofStep::Step, ProofStep::Step]
+                [ProofStep::Step]
             )
         ));
         let sibling_execution = sibling_joined

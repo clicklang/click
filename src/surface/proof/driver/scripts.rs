@@ -1009,7 +1009,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             proof.focused_discharged(),
                         )?;
                     }
-                    proof = proof.at_site(&sites[index]).retain_proposition_arm_finish();
+                    proof = proof.at_site(&sites[index]).retain_arm_finish();
                     arm_end = None;
                     unfinished = None;
                     close_on_end = true;

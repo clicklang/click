@@ -486,6 +486,7 @@ fn finishing_wide_cases_replay_with_one_return_state_continuation() {
 fn nested_logical_finishes_replay_inside_a_c_branch() {
     let result = "ensures result == 0 or result == 1;";
     for (fixture, claim) in [
+        ("mdtests/branch_arm_finish.md", result),
         ("mdtests/finish_nested_c_branch.md", result),
         ("mdtests/finish_nested_c_dispatch.md", result),
         (
@@ -5726,7 +5727,7 @@ fn solve_in_a_refuted_match_arm_bridge_expands_and_reverifies() {
         let expanded = expand_function_proof_source(&source, &sources, "id").unwrap();
         assert!(!expanded.contains("contradiction("), "{expanded}");
         with_proof_trace("id", || {
-            without_implicit_solve_for_claim(
+            crate::surface::without_proof_search_for_claim(
                 &crate::surface::claim_labels::claim(&expanded, &sources, "Tag::A => {"),
                 || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
             )
@@ -8523,7 +8524,9 @@ fn cpp_templated_method_call_branch_expands_and_replays() {
     )
     .unwrap_or_else(|error| panic!("{}", error.report()))
     .source;
-    assert!(expanded.contains("call(1).result"), "{expanded}");
+    // A C branch consumes the tested call result at its original point.
+    assert!(expanded.contains("step();\n    branch {"), "{expanded}");
+    assert!(!expanded.contains(".temporary("), "{expanded}");
     let project = crate::surface::ClickProject::new(
         "proof.click",
         [crate::surface::ClickModuleSource::new(
@@ -12328,12 +12331,15 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
     let corrupted_result = { verify_c_sources(&corrupted, &[("compare_swap2.c", c_source)]) };
     corrupted_result.expect_err("a corrupted branched predicate expansion must be rejected");
 
-    let condition = "at(region(1).entry, p[1]) < at(region(1).entry, p[0])";
-    let wrong_condition = "at(region(1).entry, p[0]) < at(region(1).entry, p[1])";
+    // The C branch supplies the guard. Corrupt the consequence used to
+    // prove the sorted predicate on the swap path.
+    assert!(expanded.contains("branch {"), "{expanded}");
+    let condition = "have old(p[1]) <= old(p[0])";
+    let wrong_condition = "have old(p[0]) <= old(p[1])";
     let corrupted = expanded.replacen(condition, wrong_condition, 1);
     assert_ne!(
         corrupted, expanded,
-        "the expansion should expose its checked outcome condition"
+        "the expansion should expose the checked order on the swap path"
     );
     let corrupted_result = { verify_c_sources(&corrupted, &[("compare_swap2.c", c_source)]) };
     corrupted_result.expect_err("a corrupted outcome condition must be rejected");
@@ -30548,7 +30554,11 @@ fn refuted_match_arm_retains_its_bridge_proof_from_propagated_false() {
     let body = bridge.split_once('}').unwrap().0;
     assert!(body.contains("close();"), "{expanded}");
     assert!(!expanded.contains("contradiction("), "{expanded}");
-    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    crate::surface::without_proof_search_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "Tag::A => {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap();
     let reachable = expanded.replace("requires r.model != Tag::A;", "");
     assert!(without_implicit_solve(|| verify_c_sources(&reachable, &sources)).is_err());
 }

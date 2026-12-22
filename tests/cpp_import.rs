@@ -17902,7 +17902,7 @@ fn cpp_struct_reference_reads_print_as_fields_in_a_c_operation_offline() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.2s for C++ import, expansion, and cold replay"]
-fn cpp_expansion_names_the_capture_by_its_call_result() {
+fn cpp_expansion_branches_on_the_call_result_without_naming_a_temporary() {
     let project = Project::with_fixture(
         "capture.cpp",
         "pick",
@@ -17928,9 +17928,13 @@ int32 pick(int32 value) { requires value >= -100; ensures result >= 0; }
         claim,
     )
     .unwrap_or_else(|error| panic!("{}", error.report()));
-    assert!(expanded.contains("call(echo, 0).result"), "{expanded}");
+    assert!(expanded.contains("step();\n    branch {"), "{expanded}");
+    assert!(
+        expanded.contains("true => {") && expanded.contains("false => {"),
+        "{expanded}"
+    );
     assert!(!expanded.contains(".temporary("), "{expanded}");
-    click::surface::without_implicit_solve_for_claim(claim, || {
+    click::surface::without_proof_search_for_claim(claim, || {
         verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
             .map(|_| ())
             .map_err(|error| error.report())
@@ -17979,8 +17983,8 @@ fn cpp_expansion_writes_a_branch_over_a_reference_by_its_referent_offline() {
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
 
-/// `click expand` writes a branch condition over a field of a struct
-/// reference as the sidecar writes that field, and the expansion verifies.
+/// The C branch reads the field through the reference. Its expansion
+/// replays offline without spelling the reference carrier as a load.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
@@ -18016,12 +18020,17 @@ fn cpp_expansion_writes_a_branch_over_a_struct_reference_by_its_field_offline() 
     )
     .unwrap();
     assert!(
-        expanded.contains("if at(region(0).entry, c.second) > "),
+        expanded.contains("branch {")
+            && expanded.contains("true => {")
+            && expanded.contains("false => {"),
         "{expanded}"
     );
     assert!(!expanded.contains("load<int32>("), "{expanded}");
-    verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
-        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    click::surface::without_proof_search_for_claim(&first.claim_label, || {
+        verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
+            .map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
 #[test]

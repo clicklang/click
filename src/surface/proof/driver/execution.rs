@@ -912,12 +912,6 @@ fn finish_terminal_if_arm(proof: Proof<'_>) -> Driven<Proof<'_>> {
     apply_frontier_source_tactic(proof, &execute, None, None, 0, None)
 }
 
-#[derive(Clone, Copy)]
-enum FinishEvidence {
-    Written,
-    EnclosingScope,
-}
-
 /// The false-guard cursor already left the loop. Run the private suffix
 /// from that point using ordinary execution and deferred contract checking.
 pub(in crate::surface::proof) fn advance_finishing_loop_guard<'a>(
@@ -2533,7 +2527,7 @@ fn advance_focused_execution_arm<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
 ) -> Driven<Proof<'a>> {
-    let mut cursor = LiveArm::<EnclosingArm<'_, 'a>, FinishEvidence>::function(None, None);
+    let mut cursor = LiveArm::<EnclosingArm<'_, 'a>, ()>::function(None, None);
     let body = driven!(advance_execution_run(
         LiveBody::Plain(proof),
         tactics,
@@ -2555,17 +2549,17 @@ fn advance_execution_run<'a>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    cursor: &mut LiveArm<EnclosingArm<'_, 'a>, FinishEvidence>,
+    cursor: &mut LiveArm<EnclosingArm<'_, 'a>, ()>,
     function: Option<&crate::surface::ClaimId>,
 ) -> Driven<LiveBody<'a>> {
     let checked = cursor.interpret_steps((), body, tactics, |(), body, indexed, event| {
         let owner = match event {
-            LiveStep::Finish(owner, evidence) => {
-                let mut proof =
+            LiveStep::Finish(owner, ()) => {
+                let proof =
                     leave_bounded_arm(body.proof().at_source_tactic(indexed.source_index), owner)?;
-                if matches!(evidence, FinishEvidence::Written) {
-                    proof = proof.retain_proposition_arm_finish();
-                }
+                // The source position matters when only this arm departs.
+                // Its sibling continues in the enclosing frame.
+                let proof = proof.retain_arm_finish();
                 return Ok(ArmResult::continuing((), body.replace(proof)));
             }
             LiveStep::Run(owner) => owner,
@@ -2741,7 +2735,7 @@ fn advance_execution_match_arm<'a>(
         proof_site,
         owning_source_index,
         depth + 1,
-        Some(FinishEvidence::Written),
+        Some(()),
         scope_exit,
     ));
     certificates[index] = Some(proof.execution_match_arm_certificate(&marker)?);
@@ -2817,7 +2811,7 @@ fn advance_call_outcome_arms<'a, 'n>(
                 proof_site,
                 owning_source_index,
                 depth + 1,
-                Some(FinishEvidence::Written),
+                Some(()),
                 scope_exit,
             ));
             let next = next.leave_call_outcome_arm(owner);
@@ -2895,8 +2889,7 @@ struct PendingCase<'a> {
     join: CaseJoin<'a>,
 }
 
-type ExecutionFrame<'n, 'a> =
-    LiveFrame<'n, 'a, FinishEvidence, &'a crate::surface::ClaimId, ProofScope<'a>>;
+type ExecutionFrame<'n, 'a> = LiveFrame<'n, 'a, (), &'a crate::surface::ClaimId, ProofScope<'a>>;
 
 /// `depth` is the nesting depth of the region this cursor is in. Descending
 /// into an arm, a `then`/`else` case, or a call outcome opens a region one
@@ -2913,7 +2906,7 @@ fn interpret_execution_arm<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-    finish_evidence: Option<FinishEvidence>,
+    finish_evidence: Option<()>,
     inherited: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<Proof<'a>> {
     #[cfg(test)]
@@ -2947,7 +2940,7 @@ struct ArmExecution<'r, 'a> {
     depth: usize,
     enclosing_arm: Option<EnclosingArm<'r, 'a>>,
     inherited: Option<ScopeExit<'r, 'a>>,
-    finish_evidence: Option<FinishEvidence>,
+    finish_evidence: Option<()>,
 }
 
 /// A resource changes how a leaf is checked and how its result is
@@ -3346,7 +3339,7 @@ fn interpret_live_region<'a, 'n>(
         initial,
         frame,
         region,
-        FinishEvidence::Written,
+        (),
         advance,
         |first, pending| {
             first
@@ -3915,7 +3908,7 @@ fn advance_dispatch_arms<'a, 'n>(
                 proof_site,
                 owning_source_index,
                 depth + 1,
-                Some(FinishEvidence::Written),
+                Some(()),
                 scope_exit,
             ));
             certificates.push(advanced.execution_match_arm_certificate(&arm_marker)?);
@@ -3971,7 +3964,7 @@ fn advance_checked_branch_arms<'a>(
                 proof_site,
                 owning_source_index,
                 depth + 1,
-                Some(FinishEvidence::EnclosingScope),
+                Some(()),
                 scope_exit,
             ));
             Ok(Ok(Some(next)))

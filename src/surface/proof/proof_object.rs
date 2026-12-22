@@ -770,10 +770,7 @@ pub(super) trait ExecutionProofStateExt: Sized {
     );
     fn departure(&self, path_index: usize) -> Option<&OutcomeEvidence>;
     fn departure_id(&self, index: usize) -> Option<usize>;
-    fn departure_tactics(
-        &self,
-        path_index: usize,
-    ) -> Option<&PersistentSequence<DeferredPostExecutionTactic>>;
+    fn arm_departure(&self, path_index: usize) -> Option<&Departure>;
     fn evidence_for_outcome(&self, path_index: usize) -> OutcomeEvidence;
     fn view(&self) -> ExecutionView<'_>;
     fn at_entry(
@@ -888,15 +885,11 @@ impl ExecutionProofStateExt for ExecutionProofState {
         })
     }
 
-    fn departure_tactics(
-        &self,
-        path_index: usize,
-    ) -> Option<&PersistentSequence<DeferredPostExecutionTactic>> {
+    fn arm_departure(&self, path_index: usize) -> Option<&Departure> {
         self.departure(path_index)
             .or_else(|| self.presentation.outcome_evidence.get(path_index))?
             .departure_tactics
-            .as_ref()
-            .map(|departure| &departure.tactics)
+            .as_deref()
     }
 
     fn evidence_for_outcome(&self, path_index: usize) -> OutcomeEvidence {
@@ -1692,10 +1685,11 @@ struct TerminalStatementCase {
     point: ProgramPointRef,
 }
 
-struct Departure {
+pub(super) struct Departure {
     id: usize,
     cases: PersistentSequence<CaseAssumption>,
-    tactics: PersistentSequence<DeferredPostExecutionTactic>,
+    pub(super) tactics: PersistentSequence<DeferredPostExecutionTactic>,
+    pub(super) expansion: ExpansionCursor,
 }
 
 #[derive(Clone)]
