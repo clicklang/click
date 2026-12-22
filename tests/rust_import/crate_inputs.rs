@@ -517,12 +517,9 @@ fn rust_crate_scalar_constants_execute_checked_initializers() {
 }
 
 /// A method passes `self` on to another method as the reborrow `&mut *self`.
-/// Beside a slice (Adler's `write_slice` calling `compute`), the call stages
-/// both in regions of their own, and the caller's expansion states the
-/// callee's requirements on `self`'s fields as reads through the reborrow's
-/// `.result`: a field read through a pointer result lowers to the load it was
-/// raised from. Alone, the reborrow is `self` cast twice to the same pointer
-/// type, which is `self`, and the expansion states the requirement on `self`.
+/// The reborrow names the same receiver, both alone and beside a slice
+/// (Adler's `write_slice` calling `compute`). Each expanded call must spell
+/// both field requirements on `self` and replay without proof search.
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: live compiler extraction"]
@@ -570,8 +567,28 @@ fn charon_reborrowed_self_field_requirements_expand_and_verify() {
         ],
     );
     let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
-    assert!(expanded.contains("region(2).result.a == 1"), "{expanded}");
-    assert!(expanded.contains("requires self.a == 1 by"), "{expanded}");
+    let prepared = p.prepared().unwrap();
+    for method in ["caller", "alone"] {
+        let head = format!("fn {method}(");
+        let body = expanded
+            .split_once(&head)
+            .unwrap()
+            .1
+            .split("fn ")
+            .next()
+            .unwrap();
+        assert!(body.contains("requires self.a == 1 by"), "{body}");
+        assert!(body.contains("requires self.b == 2 by"), "{body}");
+        let (contract, _) = body
+            .split_once("} by")
+            .expect("expanded method has a grouped proof");
+        let claim =
+            claims::claim_prepared(&expanded, &prepared, &format!("{head}{contract}}} ‸by"));
+        click::surface::without_proof_search_for_claim(&claim, || {
+            verify_rust_function(&expanded, &prepared, method).map_err(|error| error.report())
+        })
+        .unwrap();
+    }
 }
 
 #[test]

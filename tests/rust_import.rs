@@ -5351,7 +5351,9 @@ fn charon_box_fields_take_and_assign_through_self() {
         (
             "    fn read(&mut self) -> u32 {\n        owns self.slot;\n",
             "    fn read(&mut self) -> u32 {\n",
-            "message: missing resource fact `views self.slot`",
+            // Holder contains only slot. Its full byte range is *self,
+            // and the operation still identifies the field being taken.
+            "message: missing resource fact `views *self`\n  C operation: value self.slot",
         ),
     ] {
         assert!(BOX_FIELD_SIDECAR.contains(before), "{before}");
