@@ -4982,7 +4982,7 @@ fn synthesize_surface_atomic_proposition(
             let expression = raise_written_word(term, parameter_binding, state, bound_variables)?;
             // A bare arithmetic spine is promoted when parsed. Preserve
             // the native width of a narrow operation after substitution.
-            if crate::surface::parser::has_arithmetic_spine(&expression) {
+            if crate::surface::parser::has_narrow_arithmetic_spine(&expression) {
                 Some(typed_narrow_operation(expression, format))
             } else {
                 Some(expression)
@@ -8162,8 +8162,11 @@ fn raise_kernel_term_dispatch(
                 }
             }
             // A narrow arithmetic expression reparses with C's integer
-            // promotions unless a typed binding supplies its result type.
-            let expression = if matches!(operand.node(), Node::MachineBinary { .. }) {
+            // promotions unless an annotation supplies its result type.
+            let expression = if matches!(
+                operand.node(),
+                Node::MachineBinary { .. } | Node::MachineUnary { .. }
+            ) {
                 typed_narrow_operation(expression, *format)
             } else {
                 expression
@@ -9235,12 +9238,8 @@ fn typed_narrow_operation(expression: SyntaxTerm, format: MachineIntegerType) ->
         MachineIntegerType::UInt16 => InterfaceType::UInt16,
         _ => return expression,
     };
-    SyntaxTerm::Let {
-        name: "word".into(),
-        click_type: Some(ClickType::Program(ty)),
-        value: Box::new(expression),
-        body: Box::new(SyntaxTerm::Binding("word".into())),
-    }
+    crate::surface::machine_context::annotate(ty, expression)
+        .expect("a retained narrow operation has representable operands")
 }
 
 /// Keep the observation's interpretation inside its program point selector.

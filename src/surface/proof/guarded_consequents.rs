@@ -201,7 +201,8 @@ fn collect_goal_field_accesses(
                 pending_expressions.push(left);
                 pending_expressions.push(right);
             }
-            SyntaxTerm::IntegerContext(inner)
+            SyntaxTerm::MachineContext(_, inner)
+            | SyntaxTerm::IntegerContext(inner)
             | SyntaxTerm::Negate(inner)
             | SyntaxTerm::Old(inner)
             | SyntaxTerm::At {

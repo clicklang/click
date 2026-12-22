@@ -7983,22 +7983,27 @@ pub(super) fn describe_pointee_place(base: &str) -> String {
 fn describe_program_point_expression(
     selector: Option<&ProgramPointSelector>,
     expression: &SyntaxTerm,
+    context: Option<InterfaceType>,
 ) -> String {
     let wrap = |text: String| match selector {
         None => format!("old({text})"),
         Some(selector) => format!("at({}, {text})", describe_program_point_selector(selector)),
     };
     if crate::surface::program_point_can_name_result(selector) {
-        return wrap(describe_contract_expression(expression));
+        return wrap(describe_expression_in_context(expression, true, context));
     }
-    describe_contract_state(expression, &wrap)
+    describe_contract_state(expression, &wrap, context)
 }
 
-fn describe_contract_state(expression: &SyntaxTerm, wrap: &dyn Fn(String) -> String) -> String {
+fn describe_contract_state(
+    expression: &SyntaxTerm,
+    wrap: &dyn Fn(String) -> String,
+    context: Option<InterfaceType>,
+) -> String {
     let mut names = BTreeSet::new();
     crate::surface::collect_current_contract_expression_variables(expression, &mut names);
     if !names.contains("result") {
-        return wrap(describe_contract_expression(expression));
+        return wrap(describe_expression_in_context(expression, true, context));
     }
     // A constant operand split off from `result` reads no state either.
     let operand = |operand: &SyntaxTerm| match operand {
@@ -8006,7 +8011,7 @@ fn describe_contract_state(expression: &SyntaxTerm, wrap: &dyn Fn(String) -> Str
         | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_)) => {
             describe_contract_expression(operand)
         }
-        operand => describe_contract_state(operand, wrap),
+        operand => describe_contract_state(operand, wrap, context),
     };
     let binary =
         |left, operator, right| format!("({} {operator} {})", operand(left), operand(right));
@@ -8028,7 +8033,7 @@ fn describe_contract_state(expression: &SyntaxTerm, wrap: &dyn Fn(String) -> Str
         SyntaxTerm::BitwiseXor(left, right) => binary(left, "^", right),
         // Any other shape keeps its state whole; the parser then names
         // the state that cannot hold `result`.
-        expression => wrap(describe_contract_expression(expression)),
+        expression => wrap(describe_expression_in_context(expression, true, context)),
     }
 }
 
@@ -8412,10 +8417,23 @@ pub(super) fn describe_contract_expression(expression: &SyntaxTerm) -> String {
     describe_contract_expression_grouping_casts(expression, true)
 }
 
+/// A written type context is propagated into the results of scopes during
+/// elaboration. Suppress that copy when the enclosing annotation supplies
+/// the same format. A nested annotation in another position still prints.
+fn context_result(value: &SyntaxTerm, context: Option<InterfaceType>) -> &SyntaxTerm {
+    if let SyntaxTerm::MachineContext(ty, inner) = value
+        && Some(*ty) == context
+    {
+        return inner;
+    }
+    value
+}
+
 /// Braces delimit a conditional branch and commas delimit match arms.
 /// Grouping a conditional again at each of these boundaries can push an
 /// expanded rewrite past the parser's parenthesis limit.
-fn describe_branch(expression: &SyntaxTerm) -> String {
+fn describe_branch(expression: &SyntaxTerm, context: Option<InterfaceType>) -> String {
+    let expression = context_result(expression, context);
     match expression {
         SyntaxTerm::If {
             condition,
@@ -8424,10 +8442,10 @@ fn describe_branch(expression: &SyntaxTerm) -> String {
         } => format!(
             "if {} {{ {} }} else {{ {} }}",
             printing::source_click_proposition(condition),
-            describe_branch(then_branch),
-            describe_branch(else_branch)
+            describe_branch(then_branch, context),
+            describe_branch(else_branch, context)
         ),
-        _ => describe_contract_expression(expression),
+        _ => describe_expression_in_context(expression, true, context),
     }
 }
 
@@ -8435,13 +8453,43 @@ fn describe_contract_expression_grouping_casts(
     expression: &SyntaxTerm,
     group_cast: bool,
 ) -> String {
+    describe_expression_in_context(expression, group_cast, None)
+}
+
+fn describe_expression_in_context(
+    expression: &SyntaxTerm,
+    group_cast: bool,
+    context: Option<InterfaceType>,
+) -> String {
     if matches!(
         expression,
         SyntaxTerm::Add(_, _) | SyntaxTerm::Subtract(_, _)
     ) {
-        return describe_additive_contract_expression(expression);
+        return describe_additive_contract_expression(expression, context);
     }
+    let bitwise_context = context.filter(|ty| machine_context::is_narrow(*ty));
     match expression {
+        SyntaxTerm::MachineContext(ty, value) => {
+            let operand = describe_expression_in_context(value, true, Some(*ty));
+            let name = describe_let_type(&ClickType::Program(*ty));
+            // The annotation supplies the parentheses for the outermost
+            // operation. Grouping inside it still fixes evaluation order.
+            let text = match value.as_ref() {
+                SyntaxTerm::Add(..)
+                | SyntaxTerm::Subtract(..)
+                | SyntaxTerm::Multiply(..)
+                | SyntaxTerm::If { .. }
+                | SyntaxTerm::BitwiseAnd(..)
+                | SyntaxTerm::BitwiseOr(..)
+                | SyntaxTerm::BitwiseXor(..)
+                | SyntaxTerm::Let { .. } => operand
+                    .strip_prefix('(')
+                    .and_then(|inner| inner.strip_suffix(')'))
+                    .expect("the outer operation is grouped"),
+                _ => &operand,
+            };
+            format!("({text} : {name})")
+        }
         SyntaxTerm::IntegerContext(value) => {
             format!("({} : Integer)", describe_contract_expression(value))
         }
@@ -8602,7 +8650,7 @@ fn describe_contract_expression_grouping_casts(
                             bindings.join(", ")
                         )
                     };
-                    format!("{pattern} => {}", describe_branch(&arm.body))
+                    format!("{pattern} => {}", describe_branch(&arm.body, context))
                 })
                 .collect::<Vec<_>>();
             format!("match {scrutinee} {{ {} }}", arms.join(", "))
@@ -8780,11 +8828,17 @@ fn describe_contract_expression_grouping_casts(
                 _ => format!("count({})", describe_resource_clause(resource)),
             }
         }
-        SyntaxTerm::Old(expression) => describe_program_point_expression(None, expression),
+        SyntaxTerm::Old(expression) => {
+            describe_program_point_expression(None, context_result(expression, context), context)
+        }
         SyntaxTerm::At {
             selector,
             expression,
-        } => describe_program_point_expression(Some(selector), expression),
+        } => describe_program_point_expression(
+            Some(selector),
+            context_result(expression, context),
+            context,
+        ),
         SyntaxTerm::Exact(place) => {
             format!("exact({})", describe_contract_expression(place))
         }
@@ -8794,7 +8848,7 @@ fn describe_contract_expression_grouping_casts(
         SyntaxTerm::Add(_, _) | SyntaxTerm::Subtract(_, _) => {
             unreachable!("addition and subtraction are rendered iteratively above")
         }
-        SyntaxTerm::Multiply(left, right) => describe_binary_contract_expression(left, "*", right),
+        SyntaxTerm::Multiply(left, right) => describe_binary_in_context(left, "*", right, context),
         SyntaxTerm::Divide(left, right) => describe_binary_contract_expression(left, "/", right),
         SyntaxTerm::Remainder(left, right) => describe_binary_contract_expression(left, "%", right),
         SyntaxTerm::ShiftLeft(left, right) => {
@@ -8810,14 +8864,19 @@ fn describe_contract_expression_grouping_casts(
             describe_binary_contract_expression(left, ">>", right)
         }
         SyntaxTerm::BitwiseAnd(left, right) => {
-            describe_binary_contract_expression(left, "&", right)
+            describe_binary_in_context(left, "&", right, bitwise_context)
         }
-        SyntaxTerm::BitwiseOr(left, right) => describe_binary_contract_expression(left, "|", right),
+        SyntaxTerm::BitwiseOr(left, right) => {
+            describe_binary_in_context(left, "|", right, bitwise_context)
+        }
         SyntaxTerm::BitwiseXor(left, right) => {
-            describe_binary_contract_expression(left, "^", right)
+            describe_binary_in_context(left, "^", right, bitwise_context)
         }
         SyntaxTerm::BitwiseNot(expression) => {
-            format!("~{}", describe_contract_expression(expression))
+            format!(
+                "~{}",
+                describe_expression_in_context(expression, true, bitwise_context)
+            )
         }
         // Qualified C array indices have already been flattened by the
         // parser. Offset the decayed pointer explicitly so reparsing does
@@ -8861,7 +8920,7 @@ fn describe_contract_expression_grouping_casts(
         ),
         // Outside a branch the term can sit on either side of a
         // comparison, so group the outermost conditional.
-        SyntaxTerm::If { .. } => format!("({})", describe_branch(expression)),
+        SyntaxTerm::If { .. } => format!("({})", describe_branch(expression, context)),
         SyntaxTerm::RangeFold {
             start,
             end,
@@ -8905,11 +8964,11 @@ fn describe_contract_expression_grouping_casts(
             {
                 output.push_str(&format!(
                     "let {name}: Integer = {}; ",
-                    describe_let_value(value)
+                    describe_let_value(value, None)
                 ));
                 body = next;
             }
-            output.push_str(&describe_let_value(body));
+            output.push_str(&describe_let_value(context_result(body, context), context));
             output.push(')');
             output
         }
@@ -8923,15 +8982,15 @@ fn describe_contract_expression_grouping_casts(
         } => format!(
             "(let {name}: {} = {}; {})",
             describe_let_type(click_type),
-            describe_let_value(value),
-            describe_let_value(body)
+            describe_let_value(value, None),
+            describe_let_value(context_result(body, context), context)
         ),
         SyntaxTerm::Let {
             name, value, body, ..
         } => format!(
             "(let {name} = {}; {})",
-            describe_let_value(value),
-            describe_let_value(body)
+            describe_let_value(value, None),
+            describe_let_value(context_result(body, context), context)
         ),
         SyntaxTerm::MethodCall {
             receiver,
@@ -8973,21 +9032,24 @@ fn describe_contract_expression_grouping_casts(
 /// Grouping each product again can exceed the parser's depth limit when
 /// expanding a decimal recurrence. Its operands still keep their own
 /// grouping, including casts to the left of a `*` and nested quotients.
-fn describe_additive_operand(expression: &SyntaxTerm) -> String {
-    let (left, op, right) = match expression {
-        SyntaxTerm::Multiply(left, right) => (left, "*", right),
-        SyntaxTerm::Divide(left, right) => (left, "/", right),
-        SyntaxTerm::Remainder(left, right) => (left, "%", right),
-        _ => return describe_contract_expression_grouping_casts(expression, false),
+fn describe_additive_operand(expression: &SyntaxTerm, context: Option<InterfaceType>) -> String {
+    let (left, op, right, context) = match expression {
+        SyntaxTerm::Multiply(left, right) => (left, "*", right, context),
+        SyntaxTerm::Divide(left, right) => (left, "/", right, None),
+        SyntaxTerm::Remainder(left, right) => (left, "%", right, None),
+        _ => return describe_expression_in_context(expression, false, context),
     };
     format!(
         "{} {op} {}",
-        describe_contract_expression(left),
-        describe_contract_expression(right)
+        describe_expression_in_context(left, true, context),
+        describe_expression_in_context(right, true, context)
     )
 }
 
-fn describe_additive_contract_expression(expression: &SyntaxTerm) -> String {
+fn describe_additive_contract_expression(
+    expression: &SyntaxTerm,
+    context: Option<InterfaceType>,
+) -> String {
     // The parser associates both operators to the left. Walk that spine and
     // keep each right operand grouped to preserve overflow and pointer arithmetic.
     let mut left = expression;
@@ -9001,10 +9063,10 @@ fn describe_additive_contract_expression(expression: &SyntaxTerm) -> String {
         operations.push((operator, right.as_ref()));
         left = first;
     }
-    let mut output = format!("({}", describe_additive_operand(left));
+    let mut output = format!("({}", describe_additive_operand(left, context));
     for (operator, right) in operations.into_iter().rev() {
         output.push_str(operator);
-        output.push_str(&describe_additive_operand(right));
+        output.push_str(&describe_additive_operand(right, context));
     }
     output.push(')');
     output
@@ -9040,9 +9102,9 @@ fn describe_let_type(click_type: &ClickType) -> String {
 
 /// Keep long left-associated sums shallow without changing their grouping.
 /// Right operands retain parentheses: explicit rewrites target exact terms.
-fn describe_let_value(value: &SyntaxTerm) -> String {
+fn describe_let_value(value: &SyntaxTerm, context: Option<InterfaceType>) -> String {
     if !matches!(value, SyntaxTerm::Add(_, _)) {
-        return describe_contract_expression(value);
+        return describe_expression_in_context(value, true, context);
     }
     let mut left = value;
     let mut rights = Vec::new();
@@ -9050,10 +9112,10 @@ fn describe_let_value(value: &SyntaxTerm) -> String {
         rights.push(second.as_ref());
         left = first;
     }
-    let mut output = describe_contract_expression(left);
+    let mut output = describe_expression_in_context(left, true, context);
     for right in rights.into_iter().rev() {
         output.push_str(" + ");
-        output.push_str(&describe_contract_expression(right));
+        output.push_str(&describe_expression_in_context(right, true, context));
     }
     output
 }
@@ -9063,10 +9125,19 @@ pub(super) fn describe_binary_contract_expression(
     operator: &str,
     right: &SyntaxTerm,
 ) -> String {
+    describe_binary_in_context(left, operator, right, None)
+}
+
+fn describe_binary_in_context(
+    left: &SyntaxTerm,
+    operator: &str,
+    right: &SyntaxTerm,
+    context: Option<InterfaceType>,
+) -> String {
     format!(
         "({} {operator} {})",
-        describe_contract_expression(left),
-        describe_contract_expression(right)
+        describe_expression_in_context(left, true, context),
+        describe_expression_in_context(right, true, context)
     )
 }
 

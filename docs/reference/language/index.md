@@ -1130,10 +1130,10 @@ used at. An untyped let requires a written type for machine arithmetic. Where an
 Integer is expected, `+`, `-`, `*` and negation are exact Integer operations
 and each machine operand is observed with `to_integer`, so `x + 1 > x` reads
 `to_integer(x) + 1 > to_integer(x)` and holds for every `int32` and `uint32`.
-Where a machine type is expected they are the C operation at that type:
-partial, with a definedness obligation, for signed types, and wrapping for
-unsigned ones. At an 8- or 16-bit type (`let s: uint8 = a + b;`, an
-argument for a `uint8` parameter, the body of a `-> uint8` function),
+At 32 and 64 bits unsigned arithmetic wraps and each signed operation
+owes its own definedness obligation. At an 8- or 16-bit type
+(`let s: uint8 = a + b;`, an argument for a `uint8` parameter, the
+body of a `-> uint8` function),
 `+ - * & | ^ ~` over operands of that type, or unsuffixed literals it holds,
 are that type's own operators, which wrap modulo 2^8 or 2^16 at either
 signedness and owe nothing
@@ -1155,6 +1155,43 @@ compared with a 64- or 128-bit value, a literal is converted to that
 value's format as C converts it, so `0 < v` on an `int128` reads
 `0 < to_integer(v)`
 (`mdtests/a_literal_compared_with_a_128_bit_value_takes_its_format.md`).
+
+Use a parenthesized type context to choose the operations in a
+subexpression. For `x: uint32` at its maximum, the machine addition
+wraps to zero. An enclosing comparison can still add to that result
+exactly.
+
+<!-- verified-example: mdtests/machine_context_arithmetic.md -->
+```click
+ensures (x + 1 : uint32) == 0;
+ensures (x + 1 : Integer) == 4294967296;
+ensures (x + 1 : uint32) + 1 == 1;
+```
+
+The annotation reaches `+`, `-`, `*` and unary minus, including intermediate
+operations. It reaches the result branches of `if` and `match`, the body
+of a `let`, and the expression selected by `old` or `at`. Conditions,
+scrutinees, initializers, call arguments, casts and nested annotations keep
+their own contexts. A machine annotation requires its independently typed
+operands to match. Unsuffixed literals take the selected format and must
+fit, including the sign in `(-128 : int8)`. Use a written conversion for
+a different operand type.
+
+For two bytes, `let s: uint8 = a + b;` and `(a + b : uint8)` both use
+byte addition. Existing wider bindings can still use C promotions.
+For example, `let s: int32 = a + b;` promotes both bytes. To request
+that calculation inline, write `((a as int32) + (b as int32) : int32)`.
+A cast of the sum `(a + b) as uint8` converts the promoted result.
+See `mdtests/machine_context_boundaries.md`,
+`mdtests/machine_context_states.md` and `mdtests/machine_context_contracts.md`.
+
+`type_of((x + 1 : int32))` for `x: int32` checks the expression without
+requiring that the sum fit. Evaluating the sum, including with `pack`,
+requires its range condition. Even if the result would fit,
+`((x + 1) - 1 : int32)` fails at the signed maximum
+(`mdtests/machine_context_signed.md`). A 128-bit annotation can name a
+value or literal. Click refuses the four arithmetic operations above at
+that width (`mdtests/machine_context_unsupported.md`).
 
 Specification `/` and `%`, which always have a machine type, are total. A
 zero divisor leaves the kernel's opaque quotient or remainder: a fixed value
@@ -1178,6 +1215,7 @@ divisor.
 
 | Position | Expected type |
 | --- | --- |
+| `(e : Integer)` or `(e : uint32)` | the indicated integer type within the parentheses |
 | an operand of a comparison that does `+`, `-`, `*` or negation, compares an Integer with a machine value, or has a `count(...)` operand | Integer |
 | an argument for an `Integer` parameter of a pure function or theorem, including a library theorem and `truncating_quotient` / `truncating_remainder` | Integer |
 | the value of `let s: Integer = ...`, an `Integer` constructor field, an `Integer` resource field's value in a `fold` map, the body of a `-> Integer` function | Integer |
@@ -1188,7 +1226,8 @@ divisor.
 
 For `type_of(e)`, `pack(e)` and an argument `e` that determines a generic
 parameter `T`, use the type of the expression on its own. An explicit
-`(e : Integer)` or `to_integer(e)` supplies `Integer`. Ordinary machine
+`(e : Integer)` or `to_integer(e)` supplies `Integer`. A machine annotation
+such as `(e : uint8)` supplies that machine type. Ordinary machine
 arithmetic uses its usual promotions, so for `x: uint32` and `a: uint8`,
 `x + 1` gives `uint32` and `a + a` gives `int32`. An enclosing comparison
 cannot change arithmetic inside a call. A bare unsuffixed numeral for `T`

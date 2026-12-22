@@ -5708,6 +5708,23 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn narrow_arithmetic_and_bitwise_operators_raise_at_their_native_type() {
+        let rows = round_trip_records(
+            "narrow_specification_arithmetic_is_the_operator_at_its_type.md",
+            include_str!(
+                "../../../mdtests/narrow_specification_arithmetic_is_the_operator_at_its_type.md"
+            ),
+        );
+        for ty in ["uint8", "int8", "uint16", "int16"] {
+            assert!(
+                rows.iter().any(|row| row[7].contains(&format!(" : {ty})"))),
+                "{ty}: {rows:#?}"
+            );
+        }
+        assert!(rows.iter().all(|row| row[0] == "same"), "{rows:#?}");
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.77s in the parallel gate"]
     fn a_narrow_call_with_a_compound_argument_round_trips() {

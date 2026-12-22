@@ -3700,6 +3700,9 @@ fn expand_declared_resource_expression_children(
 
         SyntaxTerm::Package { form, operand } => form.apply(recurse(*operand)?),
         SyntaxTerm::TypeOf(value) => SyntaxTerm::TypeOf(Box::new(recurse(*value)?)),
+        SyntaxTerm::MachineContext(ty, value) => {
+            SyntaxTerm::MachineContext(ty, Box::new(recurse(*value)?))
+        }
         SyntaxTerm::IntegerContext(value) => SyntaxTerm::IntegerContext(Box::new(recurse(*value)?)),
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,

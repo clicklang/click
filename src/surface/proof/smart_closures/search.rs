@@ -16288,7 +16288,9 @@ fn appended_range_fold_predecessors(goal: &SyntaxProposition, found: &mut Vec<Sy
                     });
                 }
             }
-            SyntaxTerm::IntegerContext(inner) | SyntaxTerm::Negate(inner) => term(inner, found),
+            SyntaxTerm::MachineContext(_, inner)
+            | SyntaxTerm::IntegerContext(inner)
+            | SyntaxTerm::Negate(inner) => term(inner, found),
             SyntaxTerm::Add(left, right)
             | SyntaxTerm::Subtract(left, right)
             | SyntaxTerm::Multiply(left, right) => {

@@ -686,6 +686,7 @@ pub(super) fn arithmetic_type<E>(
     use validation::arithmetic_result_type;
     crate::instrumentation::record_deterministic_work(1);
     let (left, right) = match expression {
+        SyntaxTerm::MachineContext(ty, _) => return Ok(Some(ClickType::Program(*ty))),
         SyntaxTerm::IntegerContext(_) => return Ok(Some(ClickType::Integer)),
         SyntaxTerm::Call { name, .. }
             if name == "to_integer" || integer_truncation::is_integer_truncation(name) =>
@@ -720,6 +721,10 @@ pub(super) fn arithmetic_type<E>(
         | SyntaxTerm::BitwiseAnd(left, right)
         | SyntaxTerm::BitwiseOr(left, right)
         | SyntaxTerm::BitwiseXor(left, right)
+        | SyntaxTerm::ShiftLeft(left, right)
+        | SyntaxTerm::ShiftRight(left, right)
+        | SyntaxTerm::RustShiftLeft(left, right)
+        | SyntaxTerm::RustShiftRight(left, right)
         | SyntaxTerm::If {
             then_branch: left,
             else_branch: right,
@@ -1453,6 +1458,9 @@ fn instantiate_expression(
                 _ => form.clone(),
             };
             form.apply(recurse(operand)?)
+        }
+        SyntaxTerm::MachineContext(ty, inner) => {
+            SyntaxTerm::MachineContext(*ty, Box::new(recurse(inner)?))
         }
         SyntaxTerm::IntegerContext(inner) => SyntaxTerm::IntegerContext(Box::new(recurse(inner)?)),
         SyntaxTerm::TypeOf(inner) => SyntaxTerm::TypeOf(Box::new(recurse(inner)?)),

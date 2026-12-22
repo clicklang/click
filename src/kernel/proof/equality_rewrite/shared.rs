@@ -1189,11 +1189,11 @@ pub(super) fn rewrite_at(
                 // does for the written conditional: rewriting `flag(x)` by
                 // `flag(x) == 1` in `if flag(x) == 1 { a } else { 0 }` gives
                 // `a`, not `if true { a } else { 0 }`. A guard lowering
-                // retains, such as a closed literal comparison, keeps both.
+                // retains for this result format keeps both arms.
                 let arm = (guard != arguments[0])
                     .then(|| StoredConditionTerm::from_root(guard.clone()))
                     .flatten()
-                    .and_then(|guard| crate::kernel::spec::logical_spec_if_arm(&guard));
+                    .and_then(|guard| crate::kernel::spec::logical_machine_if_arm(&guard, ty));
                 match arm {
                     Some(truth) => values[&arguments[if truth { 1 } else { 2 }].id()].clone(),
                     None => KernelTerm::machine_if_shared(
@@ -1948,6 +1948,30 @@ mod tests {
         };
         assert_eq!(arguments, &[guard, to, other]);
         assert!(!cast.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn rewriting_a_closed_guard_selects_the_arm_at_the_result_format() {
+        let _session = VerificationSession::enter();
+        let byte = T::UInt8;
+        let x = KernelTerm::variable(KernelType::Program(ProgramType::UInt8), Variable(1006259));
+        let max = KernelTerm::machine_word(byte, 255);
+        let guard = KernelTerm::boolean_comparison_raw(
+            byte,
+            CompareRelation::Equal,
+            [x.clone(), max.clone()],
+        );
+        for result in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+            let yes = KernelTerm::machine_word(result, 1);
+            let no = KernelTerm::machine_word(result, 2);
+            let choice =
+                KernelTerm::machine_if_shared(result, [guard.clone(), yes.clone(), no.clone()]);
+            assert_eq!(rewrite(&choice, &x, &max), Some(yes));
+            assert_eq!(
+                rewrite(&choice, &x, &KernelTerm::machine_word(byte, 0)),
+                Some(no)
+            );
+        }
     }
 
     #[test]

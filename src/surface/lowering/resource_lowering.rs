@@ -2595,6 +2595,8 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
                     ClickError::new("a state-dependent load is not a C resource argument")
                 })
         }
+        SyntaxTerm::MachineContext(..) => super::contract_substitution::contract_expression_to_program_expression(argument)
+            .ok_or_else(|| ClickError::new("this machine calculation has no C resource argument form")),
         SyntaxTerm::IntegerContext(_) => Err(ClickError::new(
             "an Integer context is not a C resource argument",
         )),

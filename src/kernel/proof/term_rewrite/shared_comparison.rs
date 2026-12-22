@@ -245,7 +245,9 @@ impl TermRewrite<'_> {
                 } else {
                     condition.operand_view().constant().or_else(|| {
                         (!unchanged)
-                            .then(|| crate::kernel::spec::logical_spec_if_arm(&condition))
+                            .then(|| {
+                                crate::kernel::spec::logical_machine_if_arm(&condition, format)
+                            })
                             .flatten()
                     })
                 };

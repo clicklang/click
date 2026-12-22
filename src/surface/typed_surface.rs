@@ -345,6 +345,12 @@ pub(crate) enum SurfaceTerm {
         left: Box<SurfaceTerm>,
         right: Box<SurfaceTerm>,
     },
+    /// The operand's arithmetic uses this machine format before any
+    /// surrounding observation or conversion.
+    MachineContext {
+        ty: super::InterfaceType,
+        operand: Box<SurfaceTerm>,
+    },
     /// `(value : Integer)`: an Integer operand in Integer context.
     IntegerContext { operand: Box<SurfaceTerm> },
     /// A typed read the front end built, of `value_type` through a native
@@ -1775,6 +1781,13 @@ fn refines_term<'a>(
                 operand: context_operand,
             },
         ) => pair(operand, context_operand),
+        (
+            T::MachineContext { ty, operand },
+            T::MachineContext {
+                ty: other,
+                operand: context_operand,
+            },
+        ) if ty == other => pair(operand, context_operand),
         (
             T::PointerStep {
                 pointer,

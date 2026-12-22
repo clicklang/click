@@ -931,8 +931,13 @@ fn generic_addition_retains_the_observed_format_and_its_obligations() {
     for (operand, result, checked) in [
         // A promoted byte add emits the int32 bounds, even though they follow from the input widths.
         (ProgramType::UInt8, ProgramType::Int32, true),
+        (ProgramType::Int8, ProgramType::Int32, true),
+        (ProgramType::UInt16, ProgramType::Int32, true),
+        (ProgramType::Int16, ProgramType::Int32, true),
         (ProgramType::UInt32, ProgramType::UInt32, false),
         (ProgramType::Int32, ProgramType::Int32, true),
+        (ProgramType::UInt64, ProgramType::UInt64, false),
+        (ProgramType::Int64, ProgramType::Int64, true),
     ] {
         let variable = |id| {
             RetainedProgramValue::from(ExecutionValue::Shared(KernelTerm::variable(
@@ -995,14 +1000,37 @@ fn generic_addition_retains_the_observed_format_and_its_obligations() {
             "{operand:?}: {:?}",
             path.obligations
         );
-        if operand == ProgramType::UInt8 {
-            // A *declared* byte result instead selects the native byte operator.
-            let byte = ClickType::Program(InterfaceType::UInt8);
-            let native = typed_let_program_value(argument.clone(), Some(&byte));
+        // A local annotation and a typed binding make the same choice
+        // before evaluation. In particular, byte addition no longer promotes.
+        let ty = InterfaceType::from(operand);
+        let inline = SyntaxTerm::MachineContext(ty, Box::new(sum.clone()));
+        let native = lowerer
+            .lower_written_native_term(&inline, &context)
+            .unwrap();
+        assert_eq!(
+            native,
+            typed_let_program_value(argument.clone(), Some(&ClickType::Program(ty))),
+        );
+        if operand != result {
+            let format = MachineIntegerType::from_program_type(operand).unwrap();
             assert_eq!(
                 native,
-                SpecExpression::NarrowArithmetic(Box::new(argument), MachineIntegerType::UInt8)
+                SpecExpression::NarrowArithmetic(Box::new(argument), format)
             );
         }
+        let path = program_evaluate_retained_spec_expression(
+            &state,
+            &native,
+            None,
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        assert_eq!(path.value.ty(), &KernelType::Program(operand));
+        assert_eq!(
+            !path.obligations.is_empty(),
+            matches!(operand, ProgramType::Int32 | ProgramType::Int64),
+            "{operand:?}: {:?}",
+            path.obligations
+        );
     }
 }

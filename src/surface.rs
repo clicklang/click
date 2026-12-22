@@ -79,6 +79,7 @@ mod integer_conversions;
 mod integer_truncation;
 mod lambdas;
 pub(crate) mod lowering;
+mod machine_context;
 mod modules;
 mod names;
 mod parser;
@@ -3370,6 +3371,8 @@ pub enum SyntaxTerm {
     /// same source spelling can denote a C literal or an exact Integer when
     /// its surrounding expression supplies that context.
     IntegerLiteral(String),
+    /// A calculation checked at a specific machine width and signedness.
+    MachineContext(InterfaceType, Box<SyntaxTerm>),
     /// Mathematical Integer type context, written `(value : Integer)`.
     IntegerContext(Box<SyntaxTerm>),
     /// A translation-unit-qualified C object. Retain its spelling for checked

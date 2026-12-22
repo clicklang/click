@@ -340,7 +340,8 @@ fn check_expression(
                 check(argument, bindings)?;
             }
         }
-        SyntaxTerm::IntegerContext(inner)
+        SyntaxTerm::MachineContext(_, inner)
+        | SyntaxTerm::IntegerContext(inner)
         | SyntaxTerm::Negate(inner)
         | SyntaxTerm::BitwiseNot(inner)
         | SyntaxTerm::Old(inner)

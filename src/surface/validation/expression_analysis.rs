@@ -126,7 +126,8 @@ impl<'a> AnalysisInput<'a> {
         use SyntaxTerm as T;
         let mut has = |child| visit(Self::Term(child));
         match term {
-            T::IntegerContext(inner)
+            T::MachineContext(_, inner)
+            | T::IntegerContext(inner)
             | T::Old(inner)
             | T::Package { operand: inner, .. }
             | T::TypeOf(inner)
