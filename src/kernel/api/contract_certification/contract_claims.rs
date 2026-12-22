@@ -1692,7 +1692,7 @@ fn function_claim_holds_on_prepared_path(
     checked_propositions: &CheckedPropositionIndex<'_>,
     completion_origin_state: Option<&ExecutionState>,
     checking_assumptions: Option<&PureFactContext>,
-) -> bool {
+) -> Result<bool, ContractClosingRefusal> {
     let CertifiedFunctionClaimPath {
         completion_path_origin,
         caller_state,
@@ -1712,12 +1712,12 @@ fn function_claim_holds_on_prepared_path(
     } = path;
     let assumptions = checking_assumptions.unwrap_or(assumptions);
     let mut budget = ExecutionBudget::beside_live_state();
-    match claim.target() {
+    Ok(match claim.target() {
         FunctionContractClaimTarget::BodySafety => true,
         FunctionContractClaimTarget::EnsureProposition(_index)
         | FunctionContractClaimTarget::ExceptionalEnsureProposition(_index) => {
             let (Some(post_state), Some(post_resources)) = (post_state, post_resources) else {
-                return true;
+                return Ok(true);
             };
             // The registered predicate identity is the unfolding lowered
             // from this clause; exceptional postconditions register none.
@@ -1735,12 +1735,12 @@ fn function_claim_holds_on_prepared_path(
                 ) => (function.exceptional_ensures().get(*index), None),
                 (FunctionContractClaimTarget::EnsureProposition(_), _)
                 | (FunctionContractClaimTarget::ExceptionalEnsureProposition(_), _) => {
-                    return true;
+                    return Ok(true);
                 }
                 _ => unreachable!("the enclosing match selects a proposition claim"),
             };
             let Some(ensure) = ensure else {
-                return false;
+                return Ok(false);
             };
             // A surface predicate ensure is stored operationally as its
             // expanded body, plus an exact registered opaque identity. If
@@ -1875,7 +1875,7 @@ fn function_claim_holds_on_prepared_path(
             // judgment; do not lower and prove its requirements a second time
             // in a reconstructed C execution context.
             if claim_completion_certifies() {
-                return true;
+                return Ok(true);
             }
             let registered_predicate_ensure_holds = registered_identity.is_some_and(|unfolding| {
                 let Some((predicate, predicate_obligations, _, _)) =
@@ -1902,7 +1902,7 @@ fn function_claim_holds_on_prepared_path(
                 }) && assumptions.proves_exact(&predicate)
             });
             if registered_predicate_ensure_holds {
-                return true;
+                return Ok(true);
             }
             // Lowering records the ensure's load obligations instead of
             // searching the whole path context for each one as it goes; they
@@ -1927,10 +1927,10 @@ fn function_claim_holds_on_prepared_path(
                 },
             );
             let Ok(paths) = lowered else {
-                return false;
+                return Ok(false);
             };
             let Some(path) = exactly_selected_spec_proposition_path(&paths, assumptions) else {
-                return false;
+                return Ok(false);
             };
             let obligations_hold = crate::instrumentation::measure_operation(
                 function.name(),
@@ -1954,7 +1954,7 @@ fn function_claim_holds_on_prepared_path(
                     if function.resource_ensures().get(*index).is_some_and(|resource|
                         resource.role() == ResourceTransferRole::Borrow))
             {
-                return true;
+                return Ok(true);
             }
             // The proof already checked this exact resource claim, including
             // its returned context and allocation-lifetime obligation. Reuse
@@ -1965,13 +1965,13 @@ fn function_claim_holds_on_prepared_path(
                     .iter()
                     .any(|key| key == &FunctionContractClaimKey::Ensure(*index))
             {
-                return true;
+                return Ok(true);
             }
             let (Some(exit_state), Some(post_state)) = (exit_state, post_state) else {
-                return true;
+                return Ok(true);
             };
             if *index >= function.resource_ensures().len() {
-                return false;
+                return Ok(false);
             }
             // Resource clauses describe one jointly returned context. Checking
             // each clause independently would let one resource unit certify two
@@ -1983,16 +1983,18 @@ fn function_claim_holds_on_prepared_path(
             let expected_result =
                 crate::kernel::functions::evaluate_function_return_resource_context(
                     function,
-                    checked_required_resources,
+                    (checked_required_resources, required_resources),
                     entry_state,
                     post_state,
                     *index + 1,
                     assumptions,
                     &mut budget,
                 );
-            let Ok(Ok(expected)) = expected_result else {
-                return false;
-            };
+            let expected = expected_result
+                .map_err(ContractClosingRefusal::from_stop)?
+                .map_err(|error| {
+                    ContractClosingRefusal::ReturnResource(claim.key().clone(), error)
+                })?;
             if !expected.facts().iter().all(|fact| {
                 resource_context_satisfies_definitional_fact(
                     exit_state.resources(),
@@ -2002,7 +2004,7 @@ fn function_claim_holds_on_prepared_path(
                     assumptions,
                 )
             }) {
-                return false;
+                return Ok(false);
             }
             // Definitional validation answers each clause from the whole exit
             // state. The prefix is one multiset: consume it jointly so one
@@ -2019,7 +2021,7 @@ fn function_claim_holds_on_prepared_path(
         FunctionContractClaimTarget::Effect => {
             check_effect_on_prepared_path(function, path, assumptions).is_ok()
         }
-    }
+    })
 }
 
 /// The writes the memory history records from the caller's point to the

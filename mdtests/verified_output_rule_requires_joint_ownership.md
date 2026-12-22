@@ -16,5 +16,5 @@ int32* identity(int32* p) {
 ```
 
 ```expect
-fail: must return `owns result[0..1]` to satisfy `4:5 (in identity)`
+fail: overlapping owned memory resource facts `owns p[0]` and `owns p[0]`
 ```

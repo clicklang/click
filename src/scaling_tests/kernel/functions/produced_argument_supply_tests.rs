@@ -23,7 +23,7 @@ fn check_returned_resource_construction(outputs: u32) {
             let (returned, work) = crate::instrumentation::measure_deterministic_work(|| {
                 evaluate_function_return_resource_context(
                     &function,
-                    &[],
+                    (&[], entry.resources()),
                     &entry,
                     &entry,
                     outputs as usize,

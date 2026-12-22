@@ -7,7 +7,7 @@ GCC in the project's C89 mode and the compiler's native header search path.
 - [Readable type field](cjson-is-number-tag.click) gives exactly the result
   of comparing the low eight bits of the tag with `cJSON_Number` (8).
 
-It also verifies the static `parse_string` on two paths.
+It also verifies the static `parse_string` for these cases.
 
 - [Empty string](cjson-parse-string-empty.click): when the input at `offset`
   is `""` and `parse_string` returns 1, `input_buffer->offset` has advanced by
@@ -15,8 +15,14 @@ It also verifies the static `parse_string` on two paths.
   carries `input_buffer->content` across the stores into the new string and
   the item, and relates the final `input_end - input_buffer->content` to the
   offset through the address laws. The allocator contract owns the returned
-  bytes as initialized under its null guard, since a guarded resource cannot
-  hold `uninitialized(...)`; the proof only writes them.
+  bytes as initialized under its null guard. The proof only writes them.
+- [Unescaped string](cjson-parse-string-unescaped.click) covers a quoted
+  string with no interior quote or backslash in a buffer shorter than
+  2,147,483,647 bytes. The allocator may fail or return uninitialized
+  storage. The parser returns zero or one. On success it sets the string
+  tag, advances past at least two bytes and returns the allocation with a
+  byte count equal to the offset change. This contract leaves the contents
+  of the returned string unspecified.
 - [Allocation failure](cjson-parse-string-allocation-failure.click) covers
   a quoted string of any length with no interior quote or backslash.
   When the allocator returns null, the parser returns zero, advances the
