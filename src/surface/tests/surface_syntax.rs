@@ -3732,6 +3732,27 @@ fn typed_loads_lower_and_raise_back_to_the_same_term() {
     }
 }
 
+#[test]
+fn a_saved_range_uses_the_pointer_type_of_the_let_body() {
+    let source = r#"
+        theorem saved_range(p: uint64*) {
+            ensures contains(memory(p[0..1]), memory((let q: Pointer = p; q as (uint8*))[0..8]));
+        }
+    "#;
+    verify_click_theorems(source).unwrap();
+
+    let too_long = source.replace("0..8", "0..9");
+    let error = verify_click_theorems(&too_long).unwrap_err().report();
+    assert!(error.contains("could not establish"), "{error}");
+
+    let untyped = source.replace("q as (uint8*)", "q");
+    let error = verify_click_theorems(&untyped).unwrap_err().report();
+    assert!(
+        error.contains("saved memory base must be a pointer with a known element width"),
+        "{error}"
+    );
+}
+
 /// `p as Pointer` lowers to a cast to Click's untyped pointer, and printing
 /// it writes `p as Pointer` back, which lowers to the same cast.
 #[test]

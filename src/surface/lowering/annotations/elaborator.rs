@@ -526,6 +526,13 @@ impl Elaborator<'_> {
     ) -> Option<ProgramType> {
         match expression {
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
+            // A saved range can bind a raw read before casting it. Its
+            // stride comes from the body typed in the binding's scope.
+            SyntaxTerm::Let { .. } => self
+                .contract_expression_click_type(expression, typing)?
+                .interface_type()?
+                .to_kernel_type()
+                .pointee_type(),
             SyntaxTerm::ResourceField(access) => access
                 .click_type
                 .as_ref()?
