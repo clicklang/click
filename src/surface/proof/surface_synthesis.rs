@@ -11904,10 +11904,10 @@ fn synthesize_spelled_point_read(
         // the ordinary typed load would not.
         if matches!(expression, SyntaxTerm::MemoryLoad { .. })
             && MachineIntegerType::from_program_type(ty).is_some()
-            && version.is_exact_read()
+            && version.is_cell_version()
             && state.program_point().names_exact_read(version)
             && if matches!(pointer.base, AddressBase::Load(_)) {
-                version.is_cell_version() && !selects_at(state, ty)
+                !selects_at(state, ty)
             } else {
                 // The memory can hold this cell's own value as it was read at
                 // another point; a plain load then returns that read.
@@ -11919,6 +11919,15 @@ fn synthesize_spelled_point_read(
                     })
                     .is_some_and(|held| held != *version)
             }
+        {
+            return Some((SyntaxTerm::Exact(Box::new(expression)), ty));
+        }
+        // A cell can hold its own earlier read, stored back unchanged. A plain
+        // load then returns that read, so a read written with `exact` keeps it.
+        if MachineIntegerType::from_program_type(ty).is_some()
+            && exact_names(state)
+            && !version.is_cell_version()
+            && !selects_at(state, ty)
         {
             return Some((SyntaxTerm::Exact(Box::new(expression)), ty));
         }

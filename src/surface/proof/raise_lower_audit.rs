@@ -5509,7 +5509,7 @@ void check(struct node* node) {
         assert!(
             records
                 .iter()
-                .any(|row| row[7].contains("((exact(load<uint64>(n)) & ")),
+                .any(|row| row[7].contains("((exact(n->parent) & ")),
             "{records:#?}"
         );
         assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
