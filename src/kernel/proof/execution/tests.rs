@@ -2399,7 +2399,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     else_arm.frontier.region = ExecutionRegionKind::BranchArm;
     else_arm.frontier.position = FrontierPosition::RegionBoundary;
 
-    let checked = CheckedExecutionBranch::check(
+    let (checked, _) = CheckedExecutionBranch::check(
         split.clone(),
         &root_facts,
         [&then_theorem, &else_theorem],
@@ -2423,7 +2423,18 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     exited.evidence_completed = true;
     let mut wrong_tail = then_arm.clone();
     wrong_tail.evidence_source = None;
-    for invalid in [&exited, &wrong_tail] {
+    let mut stale_handler = wrong_tail.clone();
+    stale_handler.evidence_try_stack.push(EvidenceTryFrame {
+        entry: ExceptionalEntry::Catch("caught".into()),
+        handler: Arc::new(ProgramStatement::Skip),
+        tail_after_try: Some(Arc::new(ProgramStatement::Skip)),
+    });
+    let mut extra_handler = stale_handler.clone();
+    extra_handler.evidence_try_stack.push(EvidenceTryFrame {
+        tail_after_try: then_arm.evidence_source.clone(),
+        ..stale_handler.evidence_try_stack[0].clone()
+    });
+    for invalid in [&exited, &wrong_tail, &stale_handler, &extra_handler] {
         assert!(
             CheckedExecutionBranch::check(
                 split.clone(),
@@ -2829,7 +2840,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
         .proposition;
     let successor_facts = root_facts.with_fact(checked_fact.clone());
 
-    let checked = CheckedExecutionBranch::construct_interface(
+    let (checked, _) = CheckedExecutionBranch::construct_interface(
         split.clone(),
         &root_facts,
         [&then_theorem, &else_theorem],
@@ -2902,7 +2913,7 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     let forged_state = state
         .clone()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(forged_resource));
-    let constructed = CheckedExecutionBranch::construct_interface(
+    let (constructed, _) = CheckedExecutionBranch::construct_interface(
         split,
         &root_facts,
         [&then_theorem, &else_theorem],

@@ -2816,7 +2816,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
             ensures result == old(value);
             ensures value == old(value);
         } by {
-            branch {
+            branch ensuring { fact value == old(value); } {
                 true => {
                     step();
                     step();
@@ -2824,6 +2824,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
                         returned => {
                             step(); // destructor
                             step(); // retire the guard's automatic storage
+                            have value == old(value) by { close(); }
                         }
                         threw => { step_until(function.exit); close(); }
                     }

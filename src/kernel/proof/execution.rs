@@ -4771,17 +4771,17 @@ fn branch_split_starts_at_parent(
 
 impl CheckedExecutionBranch {
     #[allow(clippy::too_many_arguments)]
-    fn check(
+    fn check<'p>(
         split: CheckedBranchSplit,
         root_facts: &PureFactStore,
         arm_theorems: [&Theorem; 2],
         arm_facts: [&PureFactStore; 2],
-        parent: &ExecutionProofCore,
+        parent: &'p ExecutionProofCore,
         arms: [&ExecutionProofCore; 2],
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
         arm_effect_facts: [&(impl ExecutionFactSource + ?Sized); 2],
-    ) -> Result<Self, &'static str> {
+    ) -> Result<(Self, JoinPosition<'p>), &'static str> {
         let condition = &split.condition;
         if !branch_split_starts_at_parent(parent, &split.state, function, arguments, root_facts) {
             return Err("the branch split does not start at the parent execution state");
@@ -4813,7 +4813,7 @@ impl CheckedExecutionBranch {
         ) {
             return Err("the branch arms do not exhaust the checked condition split");
         }
-        let [then_arm, else_arm] =
+        let (checked_arms, position) =
             parent.continuing_branch_arms(function, &split, arms, arm_theorems, arm_facts)?;
         // A structural join retains the same checked statement-effect records
         // as an interface join, including a call's complete-pointer refinements.
@@ -4826,26 +4826,29 @@ impl CheckedExecutionBranch {
             arms[1].reached_state(),
             split.state.path_link(),
         );
-        Ok(Self {
-            split,
-            arms: [then_arm, else_arm],
-            joined_state,
-            interface_successor_facts: None,
-            interface_execution_facts: Vec::new().into(),
-            interface_effect_facts,
-            interface_resource_definitions: None,
-            interface_lowerings: Arc::new(Vec::new()),
-            interface_next_kernel_variable: None,
-        })
+        Ok((
+            Self {
+                split,
+                arms: checked_arms,
+                joined_state,
+                interface_successor_facts: None,
+                interface_execution_facts: Vec::new().into(),
+                interface_effect_facts,
+                interface_resource_definitions: None,
+                interface_lowerings: Arc::new(Vec::new()),
+                interface_next_kernel_variable: None,
+            },
+            position,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn construct_interface(
+    fn construct_interface<'p>(
         split: CheckedBranchSplit,
         root_facts: &PureFactStore,
         arm_theorems: [&Theorem; 2],
         arm_facts: [&PureFactStore; 2],
-        parent: &ExecutionProofCore,
+        parent: &'p ExecutionProofCore,
         arms: [&ExecutionProofCore; 2],
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -4855,7 +4858,7 @@ impl CheckedExecutionBranch {
         joined_state: &ExecutionState,
         successor_facts: &PureFactStore,
         old_reference: Option<&ExecutionState>,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<(Self, JoinPosition<'p>), &'static str> {
         if !branch_split_starts_at_parent(parent, &split.state, function, arguments, root_facts) {
             return Err("the interface split does not start at the parent state");
         }
@@ -4899,7 +4902,7 @@ impl CheckedExecutionBranch {
             old_reference,
         )?;
         let joined_state = &constructed_state;
-        let [then_arm, else_arm] =
+        let (checked_arms, position) =
             parent.continuing_branch_arms(function, &split, arms, arm_theorems, arm_facts)?;
         let conditional_heap_frees = conditional_heap_frees(
             &split.state,
@@ -4919,22 +4922,25 @@ impl CheckedExecutionBranch {
             );
         }
         let interface_effect_facts = common_non_memory_effect_facts(arm_effect_facts);
-        Ok(Self {
-            split,
-            arms: [then_arm, else_arm],
-            joined_state: joined_state.clone(),
-            interface_successor_facts: Some(successor_facts.clone()),
-            interface_execution_facts: introduced
-                .into_iter()
-                .map(ExecutionPureFact::certified)
-                .collect(),
-            interface_effect_facts,
-            interface_resource_definitions: Some(
-                function.composite_resource_definitions().to_vec(),
-            ),
-            interface_lowerings: Arc::new(interface_lowerings),
-            interface_next_kernel_variable: Some(next_kernel_variable),
-        })
+        Ok((
+            Self {
+                split,
+                arms: checked_arms,
+                joined_state: joined_state.clone(),
+                interface_successor_facts: Some(successor_facts.clone()),
+                interface_execution_facts: introduced
+                    .into_iter()
+                    .map(ExecutionPureFact::certified)
+                    .collect(),
+                interface_effect_facts,
+                interface_resource_definitions: Some(
+                    function.composite_resource_definitions().to_vec(),
+                ),
+                interface_lowerings: Arc::new(interface_lowerings),
+                interface_next_kernel_variable: Some(next_kernel_variable),
+            },
+            position,
+        ))
     }
 
     /// The counter the joined execution continues from, when this join
@@ -8693,7 +8699,7 @@ impl ExecutionProofCore {
         arms: [&Self; 2],
         theorems: [&Theorem; 2],
         facts: [&PureFactStore; 2],
-    ) -> Result<[CheckedExecutionBranchArm; 2], &'static str> {
+    ) -> Result<([CheckedExecutionBranchArm; 2], JoinPosition<'_>), &'static str> {
         let Some((statement, tail)) = self.next_source_statement_and_tail(function) else {
             return Err("a branch join was recorded with no source statement remaining");
         };
@@ -8710,7 +8716,21 @@ impl ExecutionProofCore {
         };
         let retain = |index: usize| {
             let arm = arms[index];
-            if arm.evidence_state.is_none() || arm.join_position(function)? != expected {
+            let mut position = arm.join_position(function)?;
+            // At the boundary of a bounded arm there is no statement
+            // entry at which to resume a normally exhausted try. Its saved
+            // tail must be the parent split's exact successor, and the
+            // remaining handlers and loop control must match as well.
+            if position.source.is_none()
+                && matches!(arm.frontier.position, FrontierPosition::RegionBoundary)
+                && let Some((frame, outer)) = position.try_stack.split_last()
+                && outer.len() == expected.try_stack.len()
+                && frame.tail_after_try.is_some()
+            {
+                position.source = frame.tail_after_try.clone();
+                position.try_stack = outer;
+            }
+            if arm.evidence_state.is_none() || position != expected {
                 return Err("a branch arm does not reach the shared continuation");
             }
             let events = arm.execution_evidence[0]
@@ -8726,7 +8746,7 @@ impl ExecutionProofCore {
                 events: events.into(),
             })
         };
-        Ok([retain(0)?, retain(1)?])
+        Ok(([retain(0)?, retain(1)?], expected))
     }
 
     pub fn evidence_completed(&self) -> bool {
@@ -11742,7 +11762,7 @@ impl ExecutionProofCore {
             [trace] => trace,
             _ => return Err("the branch parent does not have one execution trace"),
         };
-        let branch = CheckedExecutionBranch::check(
+        let (branch, position) = CheckedExecutionBranch::check(
             split,
             root_facts,
             arm_theorems,
@@ -11755,7 +11775,6 @@ impl ExecutionProofCore {
         )?;
         let interface_effect_facts = branch.interface_effect_facts().clone();
         let joined_state = branch.joined_state().clone();
-        let position = arms[0].join_position(function)?;
         let mut trace = parent_trace.clone();
         trace.push(CheckedExecutionEvent::Branch(Box::new(branch)));
         self.execution_evidence = vec![trace].into();
@@ -11794,7 +11813,7 @@ impl ExecutionProofCore {
         {
             return Err("the interface point does not join the checked branch");
         }
-        let branch = CheckedExecutionBranch::construct_interface(
+        let (branch, position) = CheckedExecutionBranch::construct_interface(
             split,
             root_facts,
             arm_theorems,
@@ -11822,7 +11841,6 @@ impl ExecutionProofCore {
             .interface_next_kernel_variable()
             .ok_or("the checked interface join did not report its fresh-variable counter")?;
         self.advance_kernel_variable_mark(join_mark)?;
-        let position = arms[0].join_position(function)?;
         self.last_footprint = crate::kernel::RegionFootprint::shared_branch_write(
             format!("region({}).footprint", parent.frontier.next_statement_index),
             parent.reached_state(),
