@@ -40,11 +40,11 @@ int32 restore_twice(bool early, int32& value) {
     have separate(memory(first), memory(value)) by close();
     have separate(memory(first), memory(second) * memory(value)) by close();
     have contains(
-        memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(value),
+        memory((second as (uint64 *))[0..1]) * memory((second as (uint64 *))[1..2]) * memory(value),
         call(4).footprint
     ) by close();
     have separate(memory(first),
-        memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(value)
+        memory((second as (uint64 *))[0..1]) * memory((second as (uint64 *))[1..2]) * memory(value)
     ) by close();
     have separate(memory(first.p), call(4).footprint) by close();
     have first.p == at(before_second, first.p) by {
