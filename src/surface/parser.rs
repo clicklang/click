@@ -26,7 +26,7 @@ mod spec_arithmetic;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
 pub(super) use spec_arithmetic::written_integer_parameters;
 pub(in crate::surface) use spec_arithmetic::{
-    has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic, literal_arithmetic,
+    has_arithmetic_spine, has_narrow_arithmetic_spine, is_narrow_arithmetic,
 };
 pub(super) mod tokenizer;
 use cpp_model::rewrite_model_accessors;
@@ -6377,14 +6377,15 @@ impl Parser {
                 }
                 Some(_) => value,
                 None => {
-                    self.refuse_untyped_machine_arithmetic(&name, &value)?;
-                    // Keep an explicit context on the binding as well as
-                    // its value, so queries on the name see the same type.
-                    if let SyntaxTerm::MachineContext(ty, _) = &value {
-                        click_type = Some(ClickType::Program(*ty));
-                    } else if self.integer_operand(&value) || literal_arithmetic(&value) {
-                        click_type = Some(ClickType::Integer);
-                    }
+                    click_type = integer_inference::infer(
+                        &value,
+                        integer_inference::Context::Binding,
+                        &|term| {
+                            self.refuse_untyped_machine_arithmetic(&name, term)?;
+                            let exact = self.integer_operand(term);
+                            Ok::<_, ClickError>(exact.then_some(ClickType::Integer))
+                        },
+                    )?;
                     value
                 }
             };

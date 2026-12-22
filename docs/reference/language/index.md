@@ -1245,9 +1245,16 @@ arithmetic uses its usual promotions, so for `x: uint32` and `a: uint8`,
 cannot change arithmetic inside a call. A bare unsuffixed numeral for `T`
 takes the integer type determined by another argument in either order,
 and must fit it. With no other evidence, `1` and `1 + 2` still give `int32`.
-A suffixed literal supplies its own type. See
-`mdtests/generic_arithmetic.md`, `mdtests/generic_arithmetic_literal_range.md`
-and `mdtests/generic_arithmetic_conflict.md`.
+A suffixed literal supplies its own type. A sum of literals already
+supplies a type too. For `first<T>(x: T, y: T)` and `a: uint8`, both
+`first(1, a)` and `first(a, 1)` choose `uint8`. In `first(1 + 2, a)`,
+the sum supplies `int32` and conflicts with `uint8`. An untyped binding
+`let k = 1 + 2;` makes the sum exact, so `type_of(k)` gives `type(Integer)`.
+Write `let k: int32 = 1 + 2;` to preserve the type of the standalone sum.
+See `mdtests/generic_arithmetic.md`, `mdtests/generic_arithmetic_defaults.md`,
+`mdtests/generic_arithmetic_literal_range.md`,
+`mdtests/generic_arithmetic_conflict.md` and
+`mdtests/generic_arithmetic_sum_conflict.md`.
 
 <!-- verified-example: mdtests/a_typed_let_gives_machine_arithmetic_its_meaning.md -->
 ```click

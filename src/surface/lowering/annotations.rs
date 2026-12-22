@@ -115,25 +115,6 @@ fn exact_readable_type(value_type: ProgramType) -> bool {
     ) || value_type.is_thin_pointer()
 }
 
-fn is_unsuffixed_integer_literal_expression(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerLiteral(_) => true,
-        // A state of a literal is the literal.
-        SyntaxTerm::Negate(inner)
-        | SyntaxTerm::Old(inner)
-        | SyntaxTerm::At {
-            expression: inner, ..
-        } => is_unsuffixed_integer_literal_expression(inner),
-        SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right) => {
-            is_unsuffixed_integer_literal_expression(left)
-                && is_unsuffixed_integer_literal_expression(right)
-        }
-        _ => false,
-    }
-}
-
 /// One loop's declared measure as the loop head carries it: the lowered
 /// ranking components, or the resource binder a structural measure names.
 #[derive(Clone, Debug, Eq, PartialEq)]

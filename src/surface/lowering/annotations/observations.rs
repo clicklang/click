@@ -34,20 +34,20 @@ impl Elaborator<'_> {
                             .map(ClickType::Program)
                     })
             })?;
-        Ok(self
-            .infer_unconstrained_call_argument_type(expression, typing)?
-            .or(checked))
+        Ok(self.infer_value_type(expression, typing)?.or(checked))
     }
 
     /// A static observation has no expected type. Use declared names,
     /// integer promotions and the usual call inference rules. In particular
     /// looking through an index or a typed read never evaluates the operand.
-    pub(super) fn infer_unconstrained_call_argument_type(
+    pub(super) fn infer_value_type(
         &self,
         operand: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<ClickType>, String> {
-        generics::arithmetic_type(operand, &|leaf| self.observed_leaf_type(leaf, typing))
+        integer_inference::infer(operand, integer_inference::Context::Value, &|leaf| {
+            self.observed_leaf_type(leaf, typing)
+        })
     }
 
     fn observed_leaf_type(
@@ -66,12 +66,9 @@ impl Elaborator<'_> {
             } => {
                 let declared = match click_type {
                     Some(ty) => Some(ty.clone()),
-                    None => self.infer_unconstrained_call_argument_type(value, typing)?,
+                    None => self.infer_value_type(value, typing)?,
                 };
-                return self.infer_unconstrained_call_argument_type(
-                    body,
-                    &typing.with_local_type(name, declared),
-                );
+                return self.infer_value_type(body, &typing.with_local_type(name, declared));
             }
             // A proof can name an expression call directly, including
             // one used as a variadic argument. Reuse the selector's
@@ -146,7 +143,7 @@ impl Elaborator<'_> {
         let (algebraic_type, operation, field) = match form {
             PackageForm::Pack => {
                 let ty = self
-                    .infer_unconstrained_call_argument_type(&operand, typing)?
+                    .infer_value_type(&operand, typing)?
                     .ok_or_else(|| "cannot infer the payload type of `pack`".to_owned())?;
                 let option = observation(&ty)?;
                 let field = match &option.arguments()[0] {
@@ -165,7 +162,7 @@ impl Elaborator<'_> {
                 (AlgebraicType::any(), Op::Pack(option), field)
             }
             PackageForm::Tag | PackageForm::Project(_) => {
-                let actual = self.infer_unconstrained_call_argument_type(&operand, typing)?;
+                let actual = self.infer_value_type(&operand, typing)?;
                 if actual
                     != Some(ClickType::Algebraic(AlgebraicTypeApplication::concrete(
                         "any",

@@ -1,9 +1,11 @@
 # Integer arithmetic in specifications
 
-Inference cleanup proposed against `e85f9533c7`. The first round shipped
-arithmetic inference in generic calls and type observations, inline type
-contexts and the [PCG migration](../examples/pcg/pcg-basic/pcg_basic.click).
-The rules below distinguish that baseline from the proposed changes.
+The inference cleanup started at `e85f9533c7`, after arithmetic inference
+in generic calls and type observations, inline type contexts and the
+[PCG migration](../examples/pcg/pcg-basic/pcg_basic.click). Steps 1 and 2
+of the [cleanup](#inference-cleanup-and-acceptance) are implemented.
+Explicit generic calls and the changes to ambiguity and defaults remain
+proposals.
 The [language reference](../docs/reference/language/index.md#integer-specification-arithmetic)
 describes the current rules.
 
@@ -80,9 +82,17 @@ Surface still makes part of the decision while parsing.
 [The arithmetic rewrite](../src/surface/parser/spec_arithmetic.rs) looks
 through arithmetic and branches, classifies some operands as unknown,
 and inserts observations. [Scalar validation](../src/surface/validation/type_validation.rs)
-also passes an `expected_integer` flag. [Generic inference](../src/surface/generics.rs)
-has a separate syntactic type query. A parser can recognize a sum before
+also passes an `expected_integer` flag. A parser can recognize a sum before
 it knows the type of a field selected from a generic datatype.
+
+[Integer inference](../src/surface/integer_inference.rs) shares the
+decision across positions. An unannotated binding keeps an explicit
+calculation context and makes a literal-only calculation exact. A direct
+type parameter can defer a bare numeral. A constructor can leave a whole
+literal calculation for an expected field type. For a standalone value,
+infer the operations from their operands and resolve leaves in the
+surrounding scope. A static query and an evaluated package use that same
+decision. Only the package needs the value.
 
 ### Extracting a binding
 
@@ -103,11 +113,11 @@ only when independent inference gives the same computation and the same
 use-site instantiation. This matters even for a bare literal whose type
 came from its argument position.
 
-The proposed invariant for integer calculations is that
+The invariant for integer calculations is that
 `let v: T = e;` and `let v = (e : T);` agree, including refusals. A
 conversion belongs in the expression. These examples use `x = 4294967295u32`.
 
-| Initializer | Baseline | Target |
+| Initializer | Baseline | After step 1 |
 | --- | --- | --- |
 | `let w: uint64 = x + 1;` | Adds at 32 bits, then widens zero | Reject the mixed widths, as for `(x + 1 : uint64)`. |
 | `let w = (x + 1 : uint32) as uint64;` | 0 | 0 |

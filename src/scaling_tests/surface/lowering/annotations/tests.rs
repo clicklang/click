@@ -476,6 +476,8 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
         let elaborator = lowerer.elaborator();
         let mut typing = TypingEnvironment::of(&context);
         typing.declare("x", word.clone());
+        let signed = ClickType::Program(InterfaceType::Int32);
+        typing.declare("last", signed.clone());
         for i in 0..width {
             typing.declare(format!("unused{i}"), ClickType::Integer);
         }
@@ -491,44 +493,54 @@ fn arithmetic_inference_visits_operands_and_parameters_not_unrelated_declaration
                 name: "identity".into(),
                 arguments: vec![sum],
             };
-            let (ty, work) = measure_deterministic_work(|| {
-                elaborator.infer_unconstrained_call_argument_type(&call, &typing)
-            });
+            let (ty, work) =
+                measure_deterministic_work(|| elaborator.infer_value_type(&call, &typing));
             assert_eq!(ty.unwrap().as_ref(), Some(&word));
             work
         };
         let identity = functions.get("identity").unwrap();
         let parameters = vec![identity.parameters()[0].clone(); width];
-        let mut arguments = vec![SyntaxTerm::IntegerLiteral("1".into()); width];
-        arguments[0] = SyntaxTerm::Binding("x".into());
-        arguments[width - 1] = SyntaxTerm::Binding("last".into());
-        let unify = |conflict: bool| {
-            let mut actual = vec![Some(ClickType::Program(InterfaceType::Int32)); width];
-            actual[0] = Some(word.clone());
-            if !conflict {
-                actual[width - 1] = Some(word.clone());
-            }
-            let (result, work) = measure_deterministic_work(|| {
+        let unify = |arguments: &[SyntaxTerm]| {
+            measure_deterministic_work(|| {
+                let actual = parameters.iter().zip(arguments).map(|(parameter, term)| {
+                    elaborator
+                        .infer_call_argument_type(parameter.click_type(), term, &typing)
+                        .unwrap()
+                });
                 generics::infer_type_substitution(
                     "function",
                     "test",
                     identity.type_parameters(),
                     parameters.iter().map(|p| p.click_type()),
-                    &arguments,
+                    arguments,
                     actual,
                 )
-            });
-            assert_eq!(result.is_err(), conflict);
-            work
+            })
         };
-        samples.push((infer_sum(4), infer_sum(width), unify(false), unify(true)));
+        let mut arguments = vec![SyntaxTerm::IntegerLiteral("1".into()); width];
+        let (defaults, all_literals) = unify(&arguments);
+        assert_eq!(defaults.unwrap()["T"], signed);
+        arguments[width - 1] = SyntaxTerm::Binding("x".into());
+        let (resolved, last_binder) = unify(&arguments);
+        assert_eq!(resolved.unwrap()["T"], word);
+        arguments[0] = SyntaxTerm::Binding("x".into());
+        arguments[width - 1] = SyntaxTerm::Binding("last".into());
+        let (conflict, last_conflict) = unify(&arguments);
+        assert!(conflict.unwrap_err().contains("both uint32 and int32"));
+        samples.push((
+            infer_sum(4),
+            infer_sum(width),
+            all_literals,
+            last_binder,
+            last_conflict,
+        ));
     }
     for pair in samples.windows(2) {
-        let [(a, b, c, d), (w, x, y, z)] = pair else {
+        let [(a, b, c, d, e), (v, w, x, y, z)] = pair else {
             unreachable!()
         };
-        assert_eq!(a, w);
-        for (&smaller, &larger) in [(b, x), (c, y), (d, z)] {
+        assert_eq!(a, v);
+        for (&smaller, &larger) in [(b, w), (c, x), (d, y), (e, z)] {
             assert!(
                 smaller > 0 && smaller < larger && larger <= 5 * smaller,
                 "{samples:?}"

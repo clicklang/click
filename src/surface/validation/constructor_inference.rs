@@ -212,18 +212,19 @@ impl ConstructorTypes {
             SyntaxTerm::Add(..)
             | SyntaxTerm::Subtract(..)
             | SyntaxTerm::Multiply(..)
-            | SyntaxTerm::Negate(_)
-                if !is_untyped_integer_literal_expression(expression) =>
-            {
-                generics::arithmetic_type::<std::convert::Infallible>(expression, &|leaf| {
-                    Ok(match leaf {
-                        SyntaxTerm::IntegerLiteral(_) => generics::default_numeral_click_type(leaf),
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-                            Some(generics::click_type_from_stored_value(value.retained()))
-                        }
-                        _ => self.known_type(leaf),
-                    })
-                })
+            | SyntaxTerm::Negate(_) => {
+                integer_inference::infer::<std::convert::Infallible>(
+                    expression,
+                    integer_inference::Context::Constructor,
+                    &|leaf| {
+                        Ok(match leaf {
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                                Some(generics::click_type_from_stored_value(value.retained()))
+                            }
+                            _ => self.known_type(leaf),
+                        })
+                    },
+                )
                 .unwrap()
             }
             SyntaxTerm::Call { name, .. }

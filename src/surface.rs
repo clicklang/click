@@ -76,6 +76,7 @@ mod diagnostics;
 mod expansion;
 mod generics;
 mod integer_conversions;
+mod integer_inference;
 mod integer_truncation;
 mod lambdas;
 pub(crate) mod lowering;
