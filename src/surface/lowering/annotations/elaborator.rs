@@ -148,6 +148,17 @@ impl Elaborator<'_> {
             .is_some_and(|click_type| click_type == ClickType::Integer)
     }
 
+    fn let_body_typing<'env>(
+        &self,
+        name: &SurfaceBinder,
+        declared: Option<ClickType>,
+        value: &SyntaxTerm,
+        typing: &TypingEnvironment<'env>,
+    ) -> TypingEnvironment<'env> {
+        let ty = declared.or_else(|| self.contract_expression_click_type(value, typing));
+        typing.with_local_type(name, ty)
+    }
+
     /// Infer the result kind needed when choosing between the C and Integer
     /// lowering paths.  Surface validation already checks algebraic match
     /// arms against their datatype schema, but the fixed-state lowerer does
@@ -335,10 +346,8 @@ impl Elaborator<'_> {
                 value,
                 body,
             } => {
-                let value_type = click_type
-                    .clone()
-                    .or_else(|| self.contract_expression_click_type(value, typing));
-                self.contract_expression_click_type(body, &typing.with_local_type(name, value_type))
+                let inner = self.let_body_typing(name, click_type.clone(), value, typing);
+                self.contract_expression_click_type(body, &inner)
             }
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 let Some(ClickType::Algebraic(application)) =
@@ -526,13 +535,18 @@ impl Elaborator<'_> {
     ) -> Option<ProgramType> {
         match expression {
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
-            // A saved range can bind a raw read before casting it. Its
-            // stride comes from the body typed in the binding's scope.
-            SyntaxTerm::Let { .. } => self
-                .contract_expression_click_type(expression, typing)?
-                .interface_type()?
-                .to_kernel_type()
-                .pointee_type(),
+            // Use the body's pointer rules in the binding's scope. A cast
+            // supplies the stride of a saved raw read, and a generic call
+            // such as slice.as_ptr() needs the receiver's element type.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => {
+                let inner = self.let_body_typing(name, click_type.clone(), value, typing);
+                self.contract_pointer_element_type(body, &inner)
+            }
             SyntaxTerm::ResourceField(access) => access
                 .click_type
                 .as_ref()?
