@@ -368,25 +368,12 @@ impl Elaborator<'_> {
                                 )
                             },
                         ));
-                    // Preserve contextual numeral arms, but synthesize an
-                    // operation in the scope of its instantiated fields.
-                    let arm_type = if is_unsuffixed_integer_literal_expression(&arm.body) {
-                        None
-                    } else {
-                        self.infer_unconstrained_call_argument_type(&arm.body, &inner)
-                            .ok()?
-                    };
-                    let Some(arm_type) = arm_type else {
-                        if is_unsuffixed_integer_literal_expression(&arm.body) {
-                            // A numeral arm stays untyped until another arm
-                            // supplies the match result carrier.  In
-                            // particular, do not make an all-literal match
-                            // mathematical Integer by default.
-                            has_contextual_literal = true;
-                            continue;
-                        }
-                        return None;
-                    };
+                    // An all-literal match still needs a result type.
+                    if integer_inference::literal_across_states(&arm.body) {
+                        has_contextual_literal = true;
+                        continue;
+                    }
+                    let arm_type = self.infer_value_type(&arm.body, &inner).ok()??;
                     if let Some(previous) = &result_type
                         && previous != &arm_type
                     {
@@ -1308,11 +1295,13 @@ impl Elaborator<'_> {
             // A `T*` parameter binds `T` from the argument's pointer type,
             // as a `T` parameter binds it from the argument's type.
             ClickType::Program(ty) if ty.element_parameter().is_some() => {
-                self.infer_unconstrained_call_argument_type(argument, typing)
+                self.infer_value_type(argument, typing)
             }
-            ClickType::Parameter(_) => {
-                self.infer_unconstrained_call_argument_type(argument, typing)
-            }
+            ClickType::Parameter(_) => integer_inference::infer(
+                argument,
+                integer_inference::Context::Argument(expected),
+                &|term| self.infer_value_type(term, typing),
+            ),
             ClickType::Program(_) => Ok(Some(expected.clone())),
             ClickType::Integer => Ok(Some(ClickType::Integer)),
         }
@@ -1394,23 +1383,19 @@ impl Elaborator<'_> {
             return Ok(Some(click_type));
         }
         match argument {
-            SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {
-                Ok(generics::default_numeral_click_type(argument))
-            }
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
-                self.infer_unconstrained_call_argument_type(inner, typing)
+                self.infer_value_type(inner, typing)
             }
             SyntaxTerm::At {
                 selector,
                 expression: inner,
             } => {
                 if let Ok(Some(scope)) = typing.at_point(selector, &self.point_inputs())
-                    && let Some(found) =
-                        self.infer_unconstrained_call_argument_type(inner, &typing.over(&*scope))?
+                    && let Some(found) = self.infer_value_type(inner, &typing.over(&*scope))?
                 {
                     return Ok(Some(found));
                 }
-                self.infer_unconstrained_call_argument_type(inner, typing)
+                self.infer_value_type(inner, typing)
             }
             SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),
             SyntaxTerm::Field {
@@ -1533,7 +1518,7 @@ impl Elaborator<'_> {
                     return Ok(Some(ClickType::Program(InterfaceType::from(slice))));
                 }
                 match id.source_spelling() {
-                    Some(spelling) => self.infer_unconstrained_call_argument_type(
+                    Some(spelling) => self.infer_value_type(
                         &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                             crate::kernel::BindingName::Named(spelling.into()),
                         )),
@@ -1546,7 +1531,7 @@ impl Elaborator<'_> {
             SyntaxTerm::Call { name, arguments }
                 if name == crate::surface::WITH_ADDRESS && arguments.len() == 2 =>
             {
-                self.infer_unconstrained_call_argument_type(&arguments[0], typing)
+                self.infer_value_type(&arguments[0], typing)
             }
             SyntaxTerm::Call { name, arguments } => {
                 let definition = self
@@ -1623,7 +1608,7 @@ impl Elaborator<'_> {
             return Ok(None);
         }
         self.definitions.element_width_if_pointer(
-            self.infer_unconstrained_call_argument_type(expression, typing)?
+            self.infer_value_type(expression, typing)?
                 .and_then(|result| result.interface_type())
                 .and_then(InterfaceType::subscript_type)
                 .map(InterfaceType::to_kernel_type),

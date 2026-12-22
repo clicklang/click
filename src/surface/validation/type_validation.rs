@@ -1,4 +1,5 @@
 use super::*;
+use crate::surface::integer_inference::is_literal_expression;
 
 /// Visit right operands from the outside in, then the leftmost operand.
 /// Check the depth before parsing literals on the ordinary shallow path.
@@ -1673,10 +1674,9 @@ impl ScopedSpecTypes<'_> {
                 if matches!(&then_type, SpecValueType::Integer)
                     || matches!(&else_type, SpecValueType::Integer)
                 {
-                    if (then_type == SpecValueType::Integer
-                        || is_untyped_integer_literal_expression(then_branch))
+                    if (then_type == SpecValueType::Integer || is_literal_expression(then_branch))
                         && (else_type == SpecValueType::Integer
-                            || is_untyped_integer_literal_expression(else_branch))
+                            || is_literal_expression(else_branch))
                     {
                         Ok(SpecValueType::Integer)
                     } else {
@@ -1824,11 +1824,9 @@ impl ScopedSpecTypes<'_> {
                     function.parameters.iter().zip(arguments).enumerate()
                 {
                     let expected = parameter.click_type();
-                    if matches!(expected, ClickType::Parameter(_))
-                        && generics::is_bare_numeral(argument)
-                    {
+                    if integer_inference::deferred_numeral(expected, argument).is_some() {
                         if let Some(actuals) = &mut instance {
-                            actuals.push(generics::default_numeral_click_type(argument));
+                            actuals.push(None);
                         }
                         continue;
                     }
@@ -2292,9 +2290,8 @@ fn validate_comparison_expression_types_without_lambda(
     // A generic result may first become known as Integer after
     // substitution. The other operand can be a contextual numeral.
     if left_type == SpecValueType::Integer || right_type == SpecValueType::Integer {
-        if (left_type != SpecValueType::Integer && !is_untyped_integer_literal_expression(left))
-            || (right_type != SpecValueType::Integer
-                && !is_untyped_integer_literal_expression(right))
+        if (left_type != SpecValueType::Integer && !is_literal_expression(left))
+            || (right_type != SpecValueType::Integer && !is_literal_expression(right))
         {
             return Err(ClickError::new(format!(
                 "mathematical Integer expressions cannot be compared with C values in {context}"
@@ -2535,7 +2532,7 @@ fn refuse_bool_integer_comparison(
         SpecValueType::Scalar(Some(InterfaceType::Bool)) => false,
         SpecValueType::Scalar(Some(interface_type)) => interface_type.is_c_integer(),
         SpecValueType::Integer => true,
-        SpecValueType::Scalar(None) => is_untyped_integer_literal_expression(expression),
+        SpecValueType::Scalar(None) => is_literal_expression(expression),
         _ => false,
     };
     let describe = crate::surface::diagnostics::describe_contract_expression;
@@ -2957,13 +2954,12 @@ fn infer_spec_value_type(
             // its surrounding spec expression supplies a context.  A typed
             // Integer let is one such context, including a theorem with no
             // Integer parameter at all.
-            let value_type = if matches!(click_type, Some(ClickType::Integer))
-                && is_untyped_integer_literal_expression(value)
-            {
-                SpecValueType::Integer
-            } else {
-                infer_spec_value_type(value, variables, click_functions, context)?
-            };
+            let value_type =
+                if matches!(click_type, Some(ClickType::Integer)) && is_literal_expression(value) {
+                    SpecValueType::Integer
+                } else {
+                    infer_spec_value_type(value, variables, click_functions, context)?
+                };
             let substituted = checked_let_body(
                 name,
                 click_type.as_ref(),
@@ -3034,12 +3030,16 @@ fn infer_spec_value_type(
             } else {
                 let actual_types = arguments
                     .iter()
-                    .map(|argument| {
-                        if generics::is_bare_numeral(argument) {
-                            return Ok(generics::default_numeral_click_type(argument));
-                        }
-                        infer_spec_value_type(argument, variables, click_functions, context)
-                            .map(scalar_inference_argument)
+                    .zip(&function.parameters)
+                    .map(|(argument, parameter)| {
+                        integer_inference::infer(
+                            argument,
+                            integer_inference::Context::Argument(parameter.click_type()),
+                            &|term| {
+                                infer_spec_value_type(term, variables, click_functions, context)
+                                    .map(scalar_inference_argument)
+                            },
+                        )
                     })
                     .collect::<Result<Vec<_>, ClickError>>()?;
                 Some(
@@ -3072,20 +3072,6 @@ fn infer_spec_value_type(
             click_functions,
             context,
         )?)),
-    }
-}
-
-pub(in crate::surface) fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerLiteral(_) => true,
-        SyntaxTerm::Negate(inner) => is_untyped_integer_literal_expression(inner),
-        SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right) => {
-            is_untyped_integer_literal_expression(left)
-                && is_untyped_integer_literal_expression(right)
-        }
-        _ => false,
     }
 }
 

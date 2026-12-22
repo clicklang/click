@@ -572,9 +572,9 @@ impl Elaborator<'_> {
         if left_is_integer || right_is_integer {
             if left_is_integer != right_is_integer
                 && !(if left_is_integer {
-                    is_unsuffixed_integer_literal_expression(right)
+                    integer_inference::literal_across_states(right)
                 } else {
-                    is_unsuffixed_integer_literal_expression(left)
+                    integer_inference::literal_across_states(left)
                 })
             {
                 return Err(
@@ -3355,14 +3355,12 @@ impl Elaborator<'_> {
         }
         if let SyntaxTerm::MachineContext(ty, operand) = term {
             if let Err(message) = machine_context::check(ty, &operand, |leaf| {
-                let actual = self
-                    .infer_unconstrained_call_argument_type(leaf, typing)?
-                    .ok_or_else(|| {
-                        format!(
-                            "cannot determine the operand type of `{}` in a machine type context",
-                            diagnostics::describe_contract_expression(leaf),
-                        )
-                    })?;
+                let actual = self.infer_value_type(leaf, typing)?.ok_or_else(|| {
+                    format!(
+                        "cannot determine the operand type of `{}` in a machine type context",
+                        diagnostics::describe_contract_expression(leaf),
+                    )
+                })?;
                 Ok(Some(actual))
             }) {
                 return SurfaceTerm::Refused { message };
@@ -4432,7 +4430,7 @@ impl Elaborator<'_> {
             // known pointee is `None`.
             SyntaxTerm::Call { .. } => {
                 let element = self
-                    .infer_unconstrained_call_argument_type(base, typing)
+                    .infer_value_type(base, typing)
                     .ok()??
                     .interface_type()?
                     .subscript_type()?
@@ -4630,7 +4628,7 @@ impl Elaborator<'_> {
             && crate::kernel::MachineIntegerType::from_program_type(target.to_kernel_type())
                 .is_some()
             && let Some(actual) = self
-                .infer_unconstrained_call_argument_type(value, typing)
+                .infer_value_type(value, typing)
                 .ok()?
                 .and_then(|ty| ty.interface_type())
             && actual.to_kernel_type() != target.to_kernel_type()
@@ -5208,7 +5206,7 @@ impl Elaborator<'_> {
             // A pointer-valued pure call steps by its result's pointee.
             SyntaxTerm::Call { .. } => {
                 let element_type = match self
-                    .infer_unconstrained_call_argument_type(term, typing)
+                    .infer_value_type(term, typing)
                     .ok()?
                     .and_then(|result| result.interface_type())
                     .and_then(InterfaceType::subscript_type)
@@ -5972,7 +5970,7 @@ impl Elaborator<'_> {
         }
         let widens = machine.is_some()
             && self
-                .infer_unconstrained_call_argument_type(argument, typing)
+                .infer_value_type(argument, typing)
                 .ok()?
                 .and_then(|actual| actual.interface_type())
                 .is_some_and(|actual| actual.to_kernel_type() != interface_type);
