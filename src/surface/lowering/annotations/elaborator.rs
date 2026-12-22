@@ -1101,21 +1101,28 @@ impl Elaborator<'_> {
         expression: &ProgramExpression,
         typing: &TypingEnvironment<'_>,
     ) -> Result<Option<u32>, String> {
-        // A pointer to a struct steps by the struct's size; a struct with no
-        // known layout refuses rather than stepping by the carrier's width.
+        self.definitions
+            .element_width_if_pointer(self.program_expression_pointer_element(expression, typing))
+    }
+
+    /// Address conversions need the declared pointer type even for an
+    /// incomplete or abstract pointee. Only a step needs its physical size.
+    pub(super) fn program_expression_pointer_element(
+        &self,
+        expression: &ProgramExpression,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramType> {
         if let Some(ty) = self.direct_pointer_type(expression, typing) {
-            return self.definitions.element_width_if_pointer(ty.pointee_type());
+            return ty.pointee_type();
         }
         if let ProgramExpression::Subtract(_, right) = expression
             && self
                 .program_expression_array_element_type(right, typing)
                 .is_some()
         {
-            return Ok(None);
+            return None;
         }
-        self.definitions.element_width_if_pointer(
-            self.program_expression_array_element_type(expression, typing),
-        )
+        self.program_expression_array_element_type(expression, typing)
     }
 
     /// A literal pointer carries its type. A C name has the type of

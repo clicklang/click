@@ -1052,6 +1052,11 @@ fn a_struct_pointer_steps_by_its_layout_or_refuses() {
     };
     let context = SpecElaborationContext::default();
     declared.run_in_context(&context, |elaborator, typing| {
+        assert_eq!(
+            elaborator.program_expression_pointer_element(&pointer, typing),
+            Some(ProgramType::struct_type("rb_node")),
+            "an address conversion needs only the pointee type"
+        );
         assert!(
             elaborator
                 .program_expression_array_element_width(&pointer, typing)

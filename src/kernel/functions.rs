@@ -15675,23 +15675,32 @@ fn indexed_witness_origin_words(facts: &[SpecProposition]) -> BTreeMap<&str, &Sp
         let mut pending = vec![expression];
         while let Some(expression) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            match expression {
+            // An address can be a program cast or a cast whose operand
+            // was lowered in the specification's selected environment.
+            // Only a direct cast of the witness names its stored origin.
+            let operand = match expression {
                 SpecExpression::ProgramExpression(ProgramExpression::Cast {
                     expression,
                     target_type: ProgramType::UInt64 | ProgramType::Int64,
                     ..
-                }) => {
-                    if let ProgramExpression::Variable(name) = expression.as_ref()
-                        && let Some(name) = name.named()
-                    {
-                        words.entry(name).or_insert(word);
-                    }
+                }) => expression.as_ref(),
+                SpecExpression::Cast(value, ProgramType::UInt64 | ProgramType::Int64) => {
+                    let SpecExpression::ProgramExpression(operand) = value.as_ref() else {
+                        continue;
+                    };
+                    operand
                 }
                 SpecExpression::Add(left, right) => {
                     pending.push(right);
                     pending.push(left);
+                    continue;
                 }
-                _ => {}
+                _ => continue,
+            };
+            if let ProgramExpression::Variable(name) = operand
+                && let Some(name) = name.named()
+            {
+                words.entry(name).or_insert(word);
             }
         }
     }
