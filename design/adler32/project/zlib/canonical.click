@@ -146,7 +146,7 @@ apply(zlib_seed_bounds(adler));
  step();
  have to_integer(sum2) == to_integer(at(reduced_a, sum2 + adler)) by close();
  have to_integer(sum2) == to_integer(zlib_seed_b(old(adler))) + to_integer(adler) by { rewrite(to_integer(sum2), to_integer(at(reduced_a, sum2 + adler))); rewrite(at(reduced_a, to_integer(sum2 + adler)), at(reduced_a, to_integer(sum2)) + to_integer(adler)); rewrite(at(reduced_a, sum2), zlib_seed_b(old(adler))); close(); }
- have sum2 <= 131040u64 by deduce(to_integer(sum2) == to_integer(at(reduced_a, sum2 + adler)), at(reduced_a, sum2) <= 65520u64, adler <= 65520u64);
+ have sum2 <= 131040u64 by deduce(to_integer(sum2) == to_integer(at(reduced_a, sum2 + adler)), at(reduced_a, to_integer(sum2 + adler)) == at(reduced_a, to_integer(sum2)) + to_integer(adler), at(reduced_a, sum2) <= 65520u64, adler <= 65520u64);
  let raw_b = region(10).entry;
  if sum2 >= 65521u64 {
   have 65521u64 <= sum2 by { close(); }

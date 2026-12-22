@@ -276,7 +276,9 @@ theorem adler_prefix_b_step_four(bytes: uint8[], n: int32, a_seed: Integer, b_se
   apply(adler_weighted_append_four(bytes, n));
   have defined(n + 4) by deduce(0 <= n, n <= 2147483643);
   have to_integer(n + 4) == to_integer(n) + to_integer(4);
-  have 0 <= to_integer(n) * a_seed by { deduce(0 <= to_integer(n), to_integer(n) <= 2147483643, 0 <= a_seed, a_seed <= 65520); }
+  have 0 <= to_integer(n) by close();
+  apply(integer::multiply_order_nonnegative(0, to_integer(n), a_seed));
+  have 0 <= to_integer(n) * a_seed by close();
   have 0 <= (a_seed + adler_byte_sum(bytes, n)) by deduce(0 <= a_seed, 0 <= adler_byte_sum(bytes, n));
   have 0 <= b_seed + to_integer(n) * a_seed by deduce(0 <= b_seed, 0 <= to_integer(n) * a_seed);
   have 0 <= (b_seed + to_integer(n) * a_seed + adler_weighted_sum(bytes, n, n)) by deduce(0 <= b_seed + to_integer(n) * a_seed, 0 <= adler_weighted_sum(bytes, n, n));
@@ -361,7 +363,9 @@ theorem adler_prefix_b_step_one(bytes: uint8[], n: int32, a_seed: Integer, b_see
   apply(adler_weighted_append_one(bytes, n));
   have defined(n + 1) by deduce(0 <= n, n <= 2147483646);
   have to_integer(n + 1) == to_integer(n) + to_integer(1);
-  have 0 <= to_integer(n) * a_seed by { deduce(0 <= to_integer(n), to_integer(n) <= 2147483646, 0 <= a_seed, a_seed <= 65520); }
+  have 0 <= to_integer(n) by close();
+  apply(integer::multiply_order_nonnegative(0, to_integer(n), a_seed));
+  have 0 <= to_integer(n) * a_seed by close();
   have 0 <= (a_seed + adler_byte_sum(bytes, n)) by deduce(0 <= a_seed, 0 <= adler_byte_sum(bytes, n));
   have 0 <= b_seed + to_integer(n) * a_seed by deduce(0 <= b_seed, 0 <= to_integer(n) * a_seed);
   have 0 <= (b_seed + to_integer(n) * a_seed + adler_weighted_sum(bytes, n, n)) by deduce(0 <= b_seed + to_integer(n) * a_seed, 0 <= adler_weighted_sum(bytes, n, n));
