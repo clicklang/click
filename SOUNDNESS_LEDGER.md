@@ -37,6 +37,8 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | size not settled | lane 17 sizing |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | size not settled | lane 17 sizing |
 | 33 | 16 | a store to a local array or struct field ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16 trying a fix |
+| 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | size not settled | lane 6 |
+| 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
 
 ## Large findings
 
