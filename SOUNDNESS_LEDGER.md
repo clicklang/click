@@ -292,7 +292,7 @@ local libc++ copy, which is not included.
 | 186 | 26 | when two arms of a `branch` join, a heap block that one arm still owns can be dropped, so a function that never frees or returns it verifies (`kernel/proof/execution.rs` ~4337, `interface_join_resources`) | likely 20 to 50 lines | PR #7661 open |
 | 187 | 6 | two string literals are proved `separate`, though `c.md` says they may share storage; 1 with gcc and clang where 0 is proved (`primitives/resource_algebra.rs` ~2079 and ~5482, `memory_reasoning.rs` ~3826) | expected about 20 lines | PR #7665 open |
 | 188 | 24 | SEVERE: reading `*b` after a write through an unrelated pointer `q` can return `q`'s value, because a load that can't tell two blocks apart compares only offsets (`eval/memory_loads.rs`, `evaluate_retained_memory_load_case`); plain C with ordinary `extern` contracts proves 5 where 2 is returned and refuses 2; also Rust with `Box` | about 40 lines | lane 24, tested; also closes a read of unwritten `malloc` memory with the same cause; PR now |
-| 189 | 21 | C++: `#pragma redefine_extname` or a file-scope `asm` binds a call to another function and Click ignores both; clang and g++ return 2 where 1 is proved (`tools/cpp-exporter/main.cpp`) | small | lane 21, written; also refuses `noreturn` anywhere and other calling conventions (`ms_abi`: 1 returned where 5 is proved), by comparing the type Clang built; PR when #7644 merges |
+| 189 | 21 | C++: `#pragma redefine_extname` or a file-scope `asm` binds a call to another function and Click ignores both; clang and g++ return 2 where 1 is proved (`tools/cpp-exporter/main.cpp`) | small | PR #7672 open |
 | 190 | 10 | SEVERE: a theorem applied at `old(p)` reads `q[0]` in the old memory but `*q` in the current one, so a true theorem has a false instance; proves `0 == 1` with nothing assumed, and a stale value survives a write (`surface/lowering/annotations.rs` ~2288 and ~8084) | about 160 lines; all mdtests pass; 103 not covered | PR #7658 open; Rust Adler proofs to be run by name |
 | 191 | 21 | C floats: `a * b + c` in one expression is proved with two roundings, but clang fuses it by default (`-ffp-contract=on`), even at plain -O1 on x86-64; 0 at run time where 1 is proved; gcc needs an FMA target | two sentences; a C capture already refuses clang and every flag that would allow it | needs user decision: say that float proofs need `-ffp-contract=off` (recommended; written by lane 21, no PR), or leave such expressions unproved |
 | 192 | 16 | SEVERE: a mutex's protected resource can own one that holds a borrow, so a function can store a borrow behind the lock without saying so; the lender frees the memory and a later lock reads it (use after free under AddressSanitizer), no threads needed (`mutexes/invariant_interface.rs`, `check_definition`) | about 8 lines on 182's rule; recounted with the check firing: 0 of 6,139 mdtests and no example change (before a rebase; rerunning) | PR #7655 open |
@@ -816,6 +816,11 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- C++ (lane 21), not holes: internal error "could not raise the generated
+  statement safety obligation" at a signed division by
+  `static_cast<unsigned>(b <= c)`; and slow search on `c - c / b` with mixed
+  signedness (over 60 s once on a loaded machine). 3,857 generated programs and
+  about 80 hand attacks: no false claim accepted.
 - Diagnostic, not a hole: `authority(tk(o))` for a member with fields inside a
   control resource a function `owns` ends in "internal error: control import
   refused, the resource is not a member of a population" (lane 26).
