@@ -6779,8 +6779,9 @@ fn live_addresses_differ_fact(left: &Address, right: &Address) -> ExecutionPureF
 /// Whether the object `pointer` was formed in is shown to be live: a function,
 /// static storage, a local or allocation that has not ended, or an object with
 /// a byte at `pointer` the held resources let the function read. A block known
-/// only by a pointer value is never live by its name. Each question is one
-/// keyed lookup, the last the one a load asks.
+/// only by a pointer value is never live by its name, nor is a temporary, which
+/// ends with its full expression. Each question is one keyed lookup, the last
+/// the one a load asks.
 fn object_is_live(
     state: &ExecutionState,
     pointer: &Address,
@@ -6791,7 +6792,6 @@ fn object_is_live(
         AddressBase::StaticObject { .. }
         | AddressBase::Concrete(_)
         | AddressBase::AutomaticLocal { .. }
-        | AddressBase::Temporary(_)
         | AddressBase::Heap(_) => {
             state
                 .memory()

@@ -1,7 +1,9 @@
 # Which addresses may be equal: measured options
 
-Prototype for the soundness hunt's findings 8, 34, 74 and 86. Not for merging.
-The environment variable `CLICK_ADDR` selects the option in this build:
+Measurements for the soundness hunt's findings 8, 34, 74 and 86. The branch now
+holds option D as it would ship. This directory records how the options
+compared and is not for merging. Commit `6a004f85` has all five options, chosen
+by the environment variable `CLICK_ADDR`:
 
 - **M**: `master`. Distinct blocks always have distinct addresses.
 - **A**: block identity no longer decides integer (`uintptr_t`) comparisons.
@@ -30,9 +32,25 @@ still proves.
 | True only because of what callers pass, of 3 | 3 | 3 | 0 | 3 | 0 |
 | True, moving a freed pointer without using it, of 4 | 4 | 4 | 4 | 2 | 4 |
 
-`cases.py` and `routes.py` hold every case; `run.py` repeats the table.
+`cases.py` and `routes.py` hold every case; `run.py` repeats the table with that commit's
+binary.
 
-D's prototype is not the design to merge: it consults pointer-equality facts
-while lowering `==`, which lowering must not do. The real change would always
-lower to the undecided address equality and add "not equal" as a side fact when
-both objects are live.
+## Option D as written
+
+A program's `==` always lowers to the undecided address equality. When the two
+blocks are distinct and both objects are live, the comparison also adds the fact
+that the addresses differ. No fact changes the condition. An object is live when
+it is a function, a global, or a local or allocation that has not ended, or when
+the held resources allow reading a byte at the pointer. That last question is
+the indexed one a load asks. Integer addresses must also be known to lie inside
+their objects.
+
+It gives the same verdict as the prototype's D on every case in the table.
+`ship_cases.py` holds the later cases. Still accepted there, by other rules:
+
+- 35: pointer offsets are exact in some rules and modulo 2^64 in others, and a
+  pointer with any offset into an object is taken to be non-null.
+- 51: `defined(q - p)` does not bound the distance.
+- 130: a pointer to an ended local is taken to be non-null.
+- 136: GCC answers `p == q` and `(uintptr_t)p == (uintptr_t)q` differently for
+  one past the end of an adjacent object. Undecided is as far as D goes.
