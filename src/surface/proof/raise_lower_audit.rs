@@ -5505,6 +5505,85 @@ void check(struct node* node) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: force frame search on a refused pointer comparison"]
+    fn a_pointer_read_of_an_integer_cell_keeps_its_type_and_rewritten_domain() {
+        // Ask for the opposite comparison to force the frame search to
+        // spell its goals, including the one rewritten through child.
+        let fixture =
+            include_str!("../../../mdtests/a_packed_pointer_cast_keeps_its_complete_word_point.md")
+                .replace(
+                    "have load<uint64 *>(node) ==",
+                    "have load<uint64 *>(node) !=",
+                );
+        let records = round_trip_records("packed.md", &fixture);
+        let goals: Vec<_> = records
+            .iter()
+            .filter(|row| row[7].starts_with("load<uint64*>(node) != "))
+            .collect();
+        assert!(
+            goals
+                .iter()
+                .any(|row| row[7].contains("old(load<uint64*>(node))")),
+            "{records:#?}"
+        );
+        assert!(
+            goals
+                .iter()
+                .any(|row| row[7].contains("with_address(child,")),
+            "{records:#?}"
+        );
+        assert!(goals.iter().all(|row| row[0] == "same"), "{goals:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audit the complete loop and call fixtures"]
+    fn saved_words_and_loop_refusals_round_trip() {
+        for (name, text, needle) in [
+            (
+                "loop.md",
+                include_str!(
+                    "../../../mdtests/a_cast_contract_a_loop_preserves_an_explicit_relationship.md"
+                ),
+                "at(loop(0).head, word) &",
+            ),
+            (
+                "call.md",
+                include_str!(
+                    "../../../mdtests/a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md"
+                ),
+                "call(copy_word, 0).result &",
+            ),
+            (
+                "model.md",
+                include_str!(
+                    "../../../mdtests/a_model_field_pointer_to_another_struct_fails_the_loop_join.md"
+                ),
+                "as (struct model_node *)) == q",
+            ),
+            (
+                "range.md",
+                include_str!(
+                    "../../../mdtests/loop_invariant_viewable_range_false_at_entry_is_refused_at_entry.md"
+                ),
+                "false == true",
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            let selected: Vec<_> = lines
+                .iter()
+                .filter(|(_, fact)| fact.contains(needle))
+                .collect();
+            assert!(!selected.is_empty(), "{name}: {lines:#?}");
+            assert!(
+                selected.iter().all(|(outcome, _)| outcome == "same"),
+                "{name}: {selected:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
             "a_packed_pointer_cast_keeps_its_complete_word_point.md",

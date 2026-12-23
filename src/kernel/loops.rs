@@ -7967,9 +7967,14 @@ pub(super) fn push_false_loop_effect_obligation(
 }
 
 pub(super) fn false_equals_true_proposition() -> Proposition {
-    Proposition::Equal(
-        Term::Condition(crate::kernel::StoredConditionTerm::constant(false)),
-        Term::Condition(crate::kernel::StoredConditionTerm::constant(true)),
+    // Use the same Boolean equality as the written goal `false == true`.
+    use crate::kernel::StoredConditionTerm;
+    Proposition::condition_is(
+        StoredConditionTerm::boolean_equal_raw(
+            StoredConditionTerm::constant(false),
+            StoredConditionTerm::constant(true),
+        ),
+        true,
     )
 }
 

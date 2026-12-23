@@ -8361,7 +8361,15 @@ fn raise_kernel_term_dispatch(
                     }
                     expression => expression,
                 };
-                raise_array_argument_pointer(expression, term.ty().array_reference_element()?)
+                // A containing record can share its first member's
+                // address. The array argument needs the member's type.
+                let element = term.ty().array_reference_element()?;
+                if spelled_declared_type(&expression, parameter_binding, selected)
+                    .is_some_and(|ty| ty.is_thin_pointer() && ty != element.ptr())
+                {
+                    return synthesize_observation_operand(expression, element.ptr());
+                }
+                raise_array_argument_pointer(expression, element)
             };
             match point {
                 Some(point) => {
@@ -8782,6 +8790,13 @@ fn raise_kernel_term_dispatch(
                     || unsigned_pointer_difference(MachineOperandView::Shared(operand)))
             {
                 expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
+            }
+            // Widen the retained narrow operation, not its C promotion.
+            if matches!(
+                operand.node(),
+                Node::MachineBinary { .. } | Node::MachineUnary { .. }
+            ) {
+                expression = typed_narrow_operation(expression, *source);
             }
             if *encoding == MachineCastSpelling::Generic
                 && crate::kernel::is_narrow_widening32(*source, *destination)
@@ -11488,9 +11503,7 @@ fn declared_pointee_of_named_pointer(
                 })
                 .map(|parameter| parameter.interface_type().to_kernel_type())
         })?;
-    declared
-        .pointee_type()
-        .filter(|pointee| crate::kernel::PointerLoadCategory::of_type(*pointee).is_some())
+    declared.pointee_type()
 }
 
 /// The place that spells the cell at `pointer` read at `value_type` in
@@ -11625,6 +11638,18 @@ fn synthesize_cell_place(
         };
         return Some((synthesize_memory_load(address, value_type), value_type));
     }
+    // A byte slice already supplies the required stride. Its producer
+    // may be a saved call result, which cannot be put inside a C cast.
+    if value_type == ProgramType::UInt8
+        && let Some((address, 1)) = slices::slice_data_pointer_with_width(
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        return Some((synthesize_memory_load(address, value_type), value_type));
+    }
     let address = displaced_struct_parameter_byte_view(pointer, parameter_binding, state)
         .map(program_operand)
         .or_else(|| {
@@ -11666,15 +11691,18 @@ fn synthesize_cell_place(
                 raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?;
             synthesize_byte_offset(cast, bytes)
         })?;
-    // A pointer load no place names spells at Click's untyped `Pointer`,
-    // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
-    let load_type = if untyped {
-        declared_pointee_of_named_pointer(&address, parameter_binding, state)
-            .unwrap_or(ProgramType::Opaque.ptr())
-    } else if crate::kernel::PointerLoadCategory::of_type(value_type).is_some() {
-        declared_pointee_of_named_pointer(&address, parameter_binding, state)
-            .filter(|declared| *declared == value_type)
-            .unwrap_or(ProgramType::Opaque.ptr())
+    // Preserve the pointer decoding of a declared integer word. A raw
+    // address can use a pointer declaration or the untyped load spelling.
+    let load_type = if crate::kernel::PointerLoadCategory::of_type(value_type).is_some() {
+        match declared_pointee_of_named_pointer(&address, parameter_binding, state) {
+            Some(ty) if untyped && crate::kernel::PointerLoadCategory::of_type(ty).is_some() => ty,
+            Some(ty)
+                if ty == value_type || matches!(ty, ProgramType::UInt64 | ProgramType::Int64) =>
+            {
+                value_type
+            }
+            _ => ProgramType::Opaque.ptr(),
+        }
     } else {
         value_type
     };
@@ -14860,7 +14888,15 @@ fn synthesize_pointer_equality_operand(
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
         Some(BinderAddressed::Own(binder)) => {
-            return with_root_bounds(SyntaxTerm::ProgramExpression(binder));
+            // The binder can name a different record type. Keep the
+            // void view that made the two pointer operands compatible.
+            let name = SyntaxTerm::ProgramExpression(binder);
+            let name = if value.program_type() == ProgramType::Void.ptr() {
+                synthesize_observation_operand(name, value.program_type())?
+            } else {
+                name
+            };
+            return with_root_bounds(name);
         }
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
@@ -15038,6 +15074,21 @@ fn synthesize_pointer_equality_operand(
             } else {
                 None
             };
+            // A scalar can carry a complete pointer word too. Keep the
+            // literal mask at the scalar's point, just as for a cell read.
+            let mask_on_left = mask_on_left.or_else(|| match bits.binary()? {
+                (MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, [left, _])
+                    if left.written_literal_bits().is_some() =>
+                {
+                    Some(true)
+                }
+                (MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, [_, right])
+                    if right.written_literal_bits().is_some() =>
+                {
+                    Some(false)
+                }
+                _ => None,
+            });
             synthesize_integer_pointer_cast(
                 word,
                 target_type,
@@ -15273,14 +15324,43 @@ fn synthesize_pointer_equality_operand(
         ) {
             return Some(member);
         }
-        return synthesize_point_read(
+        let loaded = synthesize_point_read(
             &read.point,
             &read.defining_address,
             value.program_type(),
             parameter_binding,
             state,
             bound_variables,
-        );
+        )?;
+        // A rewrite can preserve a parameter's provenance while replacing
+        // its address with a loaded word. Name both parts of that pointer.
+        if let AddressBase::ExternalObject(variable) = value.provenance().base
+            && !value.bounds_are_known()
+            && value.shared().node().array.owner() == Some(value.provenance().shared())
+            && value.shared().node().qualifiers.is_none()
+        {
+            let parameter = parameter_binding
+                .naming?
+                .pointer_with_coordinate(variable)?;
+            let source = synthesize_pointer_equality_address(
+                parameter,
+                value.program_type(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
+            let word = crate::surface::lowering::click_cast_term(
+                loaded,
+                ProgramType::UInt64,
+                false,
+                false,
+            );
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![source, word].into(),
+            });
+        }
+        return Some(loaded);
     }
     // The address routes would name the binder, whose name lowers to the
     // binder's own pointer.
@@ -15379,6 +15459,22 @@ fn synthesize_integer_pointer_cast(
     read_at_cast: Option<SyntaxTerm>,
     allow_saved_address: bool,
 ) -> Option<SyntaxTerm> {
+    // A call result carries its pointer domain. Cast that result
+    // directly and supply the masked numeric address separately.
+    if let (SyntaxTerm::BitwiseAnd(left, right), Some(on_left)) = (&word, mask_on_left)
+        && read_at_cast.is_none()
+        && let source @ SyntaxTerm::RegionResult(_) = if on_left {
+            right.as_ref()
+        } else {
+            left.as_ref()
+        }
+    {
+        let pointer = synthesize_observation_operand(source.clone(), target_type)?;
+        return Some(SyntaxTerm::Call {
+            name: crate::surface::WITH_ADDRESS.into(),
+            arguments: vec![pointer, word].into(),
+        });
+    }
     let (read, mask) = match (word, mask_on_left) {
         (SyntaxTerm::BitwiseAnd(left, right), Some(true)) => (*right, Some((left, true))),
         (SyntaxTerm::BitwiseAnd(left, right), Some(false)) => (*left, Some((right, false))),
@@ -15840,7 +15936,16 @@ fn synthesize_pointer_equality_address(
         }),
         _ => None,
     };
-    if declared.is_some_and(|ty| ty.is_thin_pointer() && ty != program_type) {
+    // A byte displacement keeps the base's type, even when it
+    // names a field whose address was taken at a different type.
+    if matches!(
+        inner,
+        SyntaxTerm::CUnary {
+            op: CUnaryOp::PointerOffsetBytes(_),
+            ..
+        } | SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes { .. })
+    ) || declared.is_some_and(|ty| ty.is_thin_pointer() && ty != program_type)
+    {
         return synthesize_observation_operand(expression, program_type);
     }
     if matches!(

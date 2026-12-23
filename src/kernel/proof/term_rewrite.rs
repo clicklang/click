@@ -7206,7 +7206,22 @@ impl<'a> TermRewrite<'a> {
         byte_width: i64,
         wide: Option<bool>,
     ) -> AddressOffset {
-        let value = self.index_bits(value);
+        let rewritten = self.index_bits(value);
+        // A newly literal index denotes the same byte displacement as
+        // the written subscript. Preserve unchanged and renamed offsets.
+        if !self.resolve_registered_loads
+            && !renaming()
+            && rewritten.operand_view().written_literal_bits().is_some()
+            && value.operand_view().written_literal_bits().is_none()
+            && let Some(offset) = AddressOffset::fold_retained_literal_index(
+                rewritten.operand_view(),
+                byte_width,
+                wide,
+            )
+        {
+            return offset;
+        }
+        let value = rewritten;
         let bounded = wide == Some(true)
             && (self.machine_citations.is_some() || self.logical_conditions.is_some())
             && self
