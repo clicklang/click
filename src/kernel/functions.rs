@@ -24780,8 +24780,10 @@ fn reread_locals_an_inline_body_wrote(
                 );
             }
         }
-        // The history does not say what the body wrote: any local may have
-        // changed.
+        // The history does not say what the body wrote, so any local may have
+        // changed. No program is known to reach this: an inline body's path
+        // starts at its caller's, and a loop in it that cannot be bounded is
+        // refused at the call.
         None => slots.extend(locals.automatic_slots().cloned()),
     }
     for slot in slots {
@@ -25078,6 +25080,9 @@ mod retained_aggregate_resource_values_tests;
 
 #[cfg(test)]
 mod resource_reference_tests;
+
+#[cfg(test)]
+mod inline_body_written_locals_tests;
 
 #[cfg(test)]
 mod inline_loop_boundary_tests;
