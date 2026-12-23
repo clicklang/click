@@ -5355,13 +5355,7 @@ impl Elaborator<'_> {
         // Elaborate the body at the call so reads through its data pointer
         // acquire their array read points here. A deferred value-only
         // predicate would reveal those reads in an empty frame.
-        if definition.parameters().iter().any(|parameter| {
-            matches!(parameter.click_type(), ClickType::Algebraic(_))
-                || parameter
-                    .click_type()
-                    .interface_type()
-                    .is_some_and(InterfaceType::is_slice_pointer)
-        }) {
+        if crate::surface::predicate_is_inlined(&definition) {
             return self.inlined_predicate(definition, arguments, typing);
         }
         let arguments = definition

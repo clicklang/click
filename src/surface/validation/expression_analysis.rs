@@ -241,6 +241,7 @@ pub(in crate::surface) fn proposition_contains_liveness_claim(
         SyntaxProposition::Value(expression) => {
             let mut calls = MemoryCalls {
                 mode: MemoryScan::Conservative,
+                skip_predicates: false,
                 names: Vec::new(),
             };
             contract_expression_reads_memory(expression, &mut calls)
@@ -525,7 +526,10 @@ fn collect_input_calls(input: AnalysisInput<'_>, calls: &mut BTreeSet<String>) {
 
 /// Every predicate a proposition applies, wherever it is written: under a
 /// connective or a binder, in a lambda, or in a resource subject's arguments.
-fn collect_applied_predicates<'a>(input: AnalysisInput<'a>, names: &mut BTreeSet<&'a str>) {
+pub(super) fn collect_applied_predicates<'a>(
+    input: AnalysisInput<'a>,
+    names: &mut BTreeSet<&'a str>,
+) {
     crate::instrumentation::record_deterministic_work(1);
     match input {
         AnalysisInput::Proposition(SyntaxProposition::PredicateCall { name, .. }) => {

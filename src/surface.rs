@@ -10530,6 +10530,9 @@ enum MemoryScan {
 
 struct MemoryCalls {
     mode: MemoryScan,
+    /// Leave an applied predicate to the caller instead of taking its
+    /// application for a read.
+    skip_predicates: bool,
     names: Vec<String>,
 }
 
@@ -10566,6 +10569,7 @@ fn memory_independent_click_functions(
         }
         let mut callees = MemoryCalls {
             mode,
+            skip_predicates: false,
             names: Vec::new(),
         };
         let reads = contract_expression_reads_memory(body, &mut callees);
@@ -10685,7 +10689,11 @@ fn click_proposition_reads_memory(
     callees: &mut MemoryCalls,
 ) -> bool {
     match proposition {
-        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => true,
+        SyntaxProposition::PredicateCall { name, .. }
+            if name != "ieee_eq" && !callees.skip_predicates =>
+        {
+            true
+        }
         // Resource separation, containment, loadability, states, and
         // predicates all observe the C state.
         SyntaxProposition::Separate { .. }
@@ -10703,6 +10711,19 @@ fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut Memory
         AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),
         AnalysisInput::Proposition(prop) => click_proposition_reads_memory(prop, callees),
         AnalysisInput::Resource(_) => false,
+    })
+}
+
+/// Whether applications of this predicate are inlined where they are written.
+/// Its body then reads at the caller's state, so no application term can
+/// outlive a store.
+fn predicate_is_inlined(definition: &PredicateDefinition) -> bool {
+    definition.parameters().iter().any(|parameter| {
+        matches!(parameter.click_type(), ClickType::Algebraic(_))
+            || parameter
+                .click_type()
+                .interface_type()
+                .is_some_and(InterfaceType::is_slice_pointer)
     })
 }
 

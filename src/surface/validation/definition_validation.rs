@@ -311,6 +311,7 @@ pub(in crate::surface) fn validate_module_definitions(
     // just their address and provenance, even when a match extracts them.
     let independent =
         memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
+    reject_stateless_predicate_reads(&predicate_definitions, &independent)?;
     let mut function_calls = BTreeMap::new();
     for definition in function_bodies.clone() {
         crate::surface::enter_ambient_declaration(definition.name());
@@ -1430,6 +1431,101 @@ fn validate_resource_definition<'a>(
         click_function_definitions,
         spec_definitions,
     )
+}
+
+/// A predicate application names a memory state only through its array
+/// parameters. A body that observes memory without one would give the same
+/// application two meanings, before and after a store.
+fn reject_stateless_predicate_reads(
+    predicates: &[PredicateDefinition],
+    independent_functions: &BTreeSet<String>,
+) -> Result<(), ClickError> {
+    let mut callers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut pending = Vec::new();
+    for definition in predicates {
+        if predicate_body_observes_memory(definition.body(), independent_functions) {
+            pending.push(definition.name());
+        }
+        let mut called = BTreeSet::new();
+        collect_applied_predicates(AnalysisInput::Proposition(definition.body()), &mut called);
+        for name in called {
+            callers.entry(name).or_default().push(definition.name());
+        }
+    }
+    let mut observers = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if observers.insert(name) {
+            pending.extend(callers.get(name).into_iter().flatten());
+        }
+    }
+    for definition in predicates {
+        if observers.contains(definition.name())
+            && !crate::surface::predicate_is_inlined(definition)
+            && !definition
+                .parameters()
+                .iter()
+                .any(parameter_is_click_array_ref)
+        {
+            crate::surface::enter_ambient_declaration(definition.name());
+            return Err(ClickError::new(format!(
+                "predicate `{}` reads memory without a typed pointer or array parameter, so its applications before and after a store would be the same fact; take the pointer as a typed parameter such as `int32*`",
+                definition.name()
+            ))
+            .with_kind(ClickErrorKind::Type));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a predicate body reads C memory or its liveness itself, leaving
+/// out what the predicates it applies do.
+fn predicate_body_observes_memory(
+    proposition: &SyntaxProposition,
+    independent_functions: &BTreeSet<String>,
+) -> bool {
+    let term_reads = |term: &SyntaxTerm| {
+        let mut calls = MemoryCalls {
+            mode: MemoryScan::Reads,
+            skip_predicates: true,
+            names: Vec::new(),
+        };
+        contract_expression_reads_memory(term, &mut calls)
+            || calls
+                .names
+                .iter()
+                .any(|name| !independent_functions.contains(generic_instance_source_name(name)))
+    };
+    match proposition {
+        SyntaxProposition::ResourceViewable { .. }
+        | SyntaxProposition::Loadable { .. }
+        | SyntaxProposition::At { .. } => true,
+        // These relate address ranges; only computing a range can read.
+        SyntaxProposition::Separate { left, right }
+        | SyntaxProposition::Contains {
+            parent: left,
+            child: right,
+        } => [left, right].into_iter().any(|subject| {
+            try_for_each_resource_input(subject, &mut |input| {
+                let reads = match input {
+                    ResourceInput::Expression(term) => term_reads(term),
+                    ResourceInput::Segment(segment) => {
+                        [&segment.base, &segment.start, &segment.end]
+                            .into_iter()
+                            .any(|part| !program_expression_reads_no_memory(part))
+                    }
+                };
+                if reads { Err(()) } else { Ok(()) }
+            })
+            .is_err()
+        }),
+        _ => AnalysisInput::Proposition(proposition).any_child(|child| match child {
+            AnalysisInput::Term(term) => term_reads(term),
+            AnalysisInput::Proposition(body) => {
+                predicate_body_observes_memory(body, independent_functions)
+            }
+            AnalysisInput::Resource(_) => true,
+        }),
+    }
 }
 
 /// Checks every iterated guarded-ownership clause of one body: the kernel can

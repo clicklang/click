@@ -8798,10 +8798,10 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
 
 /// The array version a predicate argument selects when evaluated at `source`.
 pub fn predicate_array_read_point(source: ProgramPoint, pointer: Option<&Pointer>) -> ProgramPoint {
-    // With no earlier indexed version, the array is read at the source itself.
-    pointer
-        .and_then(|pointer| indexed_array_version(&source, &pointer.address().base))
-        .unwrap_or_else(|| source.for_exact_read())
+    // The body may read blocks other than the argument's own, so the version
+    // of that block alone would not change with every cell the body reads.
+    let _ = pointer;
+    source.for_exact_read()
 }
 
 fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<ProgramPoint> {
