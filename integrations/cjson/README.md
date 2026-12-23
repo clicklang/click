@@ -9,6 +9,16 @@ GCC in the project's C89 mode and the compiler's native header search path.
 
 It also verifies the static `parse_string` for these cases.
 
+- [Missing opening quote](cjson-parse-string-nonquote.click) covers any
+  in-bounds starting byte other than a double quote, including the last
+  byte in the buffer. The next offset must fit in `ptrdiff_t`.
+- [Unterminated string](cjson-parse-string-unterminated.click) covers an
+  opening quote followed by any number of bytes containing neither a quote
+  nor a backslash. The buffer length must fit in `ptrdiff_t`. Even a lone
+  opening quote is covered. The scan stops one past the buffer.
+  In both failure cases, the parser returns zero, sets the error offset to
+  the starting offset plus one and preserves `item->type` and
+  `item->valuestring`. Neither proof needs allocator hooks.
 - [Empty string](cjson-parse-string-empty.click): when the input at `offset`
   is `""` and `parse_string` returns 1, `input_buffer->offset` has advanced by
   exactly 2. The proof runs the allocator callback through a named contract,

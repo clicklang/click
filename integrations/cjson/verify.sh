@@ -68,6 +68,7 @@ cp "$integration_dir"/cjson-*.click "$work_dir/source/"
 # hide the others.
 failed=()
 for sidecar in is-number-null is-number-tag parse-string-empty parse-string-unescaped \
+    parse-string-nonquote parse-string-unterminated \
     parse-string-simple-escape parse-string-unicode \
     parse-string-unicode-{one-byte,two-byte,three-byte,pair,lone-surrogate,invalid-pair} \
     parse-string-invalid-escape parse-string-allocation-failure \
