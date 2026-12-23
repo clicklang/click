@@ -3386,24 +3386,16 @@ fn pointer_reads_one_version(
         || right_version.is_some_and(|version| same_version(&version, &left.point))
 }
 
-/// Storage identity is numeric: two complete reads of the same bytes carry
-/// the same pointer value even when their access pointers have distinct bounds.
+/// Two complete reads see one cell when they go through one pointer. Equal
+/// integer addresses do not show that: a freed block's address can be a later
+/// block's, and frames keep the two blocks' cells apart.
 /// This query is confined to actual read origins, never access authority.
 fn pointer_read_addresses_equal(
     left: &Address,
     right: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    if crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-        left,
-        right,
-        assumptions,
-    ) {
-        return true;
-    }
-    assumptions
-        .equality_graph
-        .numeric_pointer_words_equal(left, right)
+    left == right || assumptions.pointers_known_equal(left, right)
 }
 
 /// Equal complete read applications across a frame denote equal numeric
