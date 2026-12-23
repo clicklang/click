@@ -277,7 +277,7 @@ local libc++ copy, which is not included.
 | 171 | 12 | SEVERE: a write in a loop's last pass is missing from `loop(0).footprint`, so a proof can keep the old value; 7 at run time where 1 is proved (`surface/proof/execution_planning/loop_planning.rs` ~1655); the form that writes a global the function doesn't own was closed by #7601 | small, about 10 lines | lane 12, written; one PR with 125 and 153 |
 | 172 | 29 | C++: two linked sources may define the same class with different virtual methods, and nothing notices, so 1 is proved where clang gives 2; breaks C++'s one-definition rule, though Click already refuses differing fields and inline bodies | expected small | lane 22, one PR with 67; projects with one source need no new capture |
 | 173 | 11 | SEVERE: a theorem can prove itself by applying a user tactic that applies the theorem, so a plain terminating C program proves `0 == 1` with no assumptions listed (`surface/modules.rs`, `reject_theorem_justification_cycles`; `surface/verification.rs`, `collect_applied_theorems`) | expected small | lane 11, first after #7623 |
-| 174 | 26 | SEVERE: a local stays alive after its loop body or `if` arm when that scope ends in a `switch` with a `break` arm, so a dangling read verifies; gcc -O2 returns 0 where 7 is proved; not fixed by the patch for 57 | cause being traced | lane 26 |
+| 174 | 26 | SEVERE: a local stays alive after its loop body or `if` arm when that scope ends in a `switch` with a `break` arm, so a dangling read verifies; gcc -O2 returns 0 where 7 is proved; not fixed by the patch for 57 | cause being traced | PR #7640 |
 | 175 | 8 | SEVERE: memory a call creates is named as if it had existed before the call, so two such blocks at one address are taken to hold the same value and a true case is closed as contradictory; 1 at run time where 0 is proved, also with option D; may share a cause with the Rust and `box` forms of 159 | cause read, not confirmed | lane 8, written (about 80 lines), 0 proofs break; moving it to master alone, then PR |
 | 176 | 2 | a signed value compared with an unsuffixed literal above the int64 maximum is compared as unsigned, so `result < -9223372036854775808` is accepted for a result of 5; the reference says the literal takes the value's format (`surface/parser/spec_arithmetic.rs`, `specification_comparison`) | expected small | lane 2, written (about 50 lines), testing; next PR |
 | 177 | 6, 24 | SEVERE: a store through a pointer returned inside a struct, or read from a block a call created, is ignored when reading the local it points to; `struct h h = mk(&x); *h.p = 2; return x;` proves 1; also ordinary Rust, a `&mut` in a `Box` (`eval`, `loaded_pointer_read_predates_block`) | likely a few lines; probably one cause with 175 | probably closed by lane 8's fix for 175; lane 8 checking, any remainder lane 6 |
@@ -771,6 +771,10 @@ written and timed.
 
 ## Other notes
 
+- #7613 left a process-wide C++ name table: running all mdtests in one process
+  gives wrong class names in messages and 3 failures; CI's shards hide it.
+  Lane 22 fixing (found by lane 14).
+- Negated-claim sweep over the whole corpus finished with no finding (lane 26).
 - Crash, not a hole (lane 6, assigned to lane 23): calling a declared-only C
   function that returns a struct by value panics, `languages/c/syntax.rs:3462`.
 - C++ `fee_rounding_pattern` slowdown is not a regression (lane 19): #7578 lets
