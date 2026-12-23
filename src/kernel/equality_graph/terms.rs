@@ -843,12 +843,9 @@ impl TermClasses {
         self.retain_pointer_value_witness(self.root(value), block);
     }
 
-    /// The operand of a read: the numeric address of `address`, not the
-    /// pointer. SymbolicMemory is addressed, so two reads of one state at equal
-    /// addresses read the same bytes even when the pointers are not equal
-    /// (a C pointer comparison states only an address equality). Equal
-    /// pointers have equal addresses, so pointer congruence still reaches
-    /// every read through this application.
+    /// The integer address of a pointer, as `address(p)` and C pointer
+    /// comparisons observe it. Equal pointers have equal integer addresses.
+    /// Never the operand of a read: see `cell_address`.
     pub(super) fn read_address(&mut self, address: u64) -> u64 {
         let numeric = self.intern_application(Application::UInt64Address(address));
         // The numeric address of a displaced pointer is the base's plus the

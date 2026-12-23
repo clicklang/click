@@ -248,7 +248,17 @@ type.
 
 C pointer comparisons state only integer address equality. Equal addresses do
 not make equal pointer values or transfer bounds: one object's one-past address
-can coincide with another object's first element. Comparison with null is exact;
+can coincide with another object's first element. Nor do equal addresses give
+equal contents: after `if (p == q)`, facts about `*p` say nothing about `*q`.
+Where a proof needs that, and the two addresses are equal only when `p` and `q`
+are one pointer, say so in the contract. The C comparison then gives `p == q`:
+
+<!-- verified-example: mdtests/equal_pointers_give_equal_contents.md -->
+```click
+requires p == q or address(p) != address(q);
+```
+
+Comparison with null is exact;
 null converts to integer zero, and a 64-bit word proven zero converts to the
 canonical null pointer, including after clearing tag bits.
 

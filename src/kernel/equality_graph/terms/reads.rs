@@ -47,6 +47,10 @@ impl TermClasses {
         id
     }
 
+    /// The operand of a read: the pointer, not its integer address. A freed
+    /// block's address can be a later block's, and frames keep the two
+    /// blocks' cells apart, so equal integer addresses read equal bytes only
+    /// when the pointers are equal.
     pub(super) fn cell_address(&mut self, cell: &Address) -> u64 {
         self.address(cell.base.clone(), cell.offset.clone()).0
     }
