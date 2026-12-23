@@ -269,7 +269,7 @@ local libc++ copy, which is not included.
 | 163 | 27 | SEVERE: `viewable(memory(p[a..b]))` holds for any pointer when the range's byte count wraps to 0, so every pointer is provably non-null and `p == 0` proves `0 == 1` (`kernel/separation_laws.rs:384`, `resource_viewable`); a second way in: applying any theorem to a 64-bit range owed no span (`contracts.rs` ~3994) | expected small | FIXED, PR #7634 merged |
 | 164 | 14 | in a contract, a struct member that is itself a struct (`s->t`) means its address, so `ensures s->t == old(s->t)` holds however it changes; true comparisons are refused (`surface/parser.rs` ~16781); not documented | small: 35 lines, breaks nothing checked in, and matches `docs/reference/language/c.md` | FIXED, PR #7637 merged |
 | 165 | 14 | SEVERE: a function given an EMPTY range is told its end is within the address limit, though nobody proved it; a whole program with no requirements proves any result (`kernel/functions.rs` ~7485); also through fold and `branch ensuring` | being sized | FIXED, PR #7631 merged |
-| 166 | 7 | a contract that reads one past the end of a global (`a[1]` with `&a[1] == &b[0]`) treats it as equal to the neighbour by address, but unchanged by a store to the neighbour; 1 proved, gcc -O0 and clang return 5 | LARGE; block separation is asked in about 60 places | NOT closed by option D (lane 6); needs its own fix, lane 6 looking |
+| 166 | 7, 6 | SEVERE: two rules disagree about what a contract's `p[0]` reads: equal addresses give equal values, but a store to another object leaves it unchanged; carried across calls they contradict, so a branch where a freed pointer equals a fresh `malloc` counts as impossible: 0 proved, 5 returned by gcc at -O0 and -O2, no written proof (`166/heap`, reproduced on a0f4ce70); the same with two neighbouring globals and `address(a + 1) == address(b)` | being sized: take a value by address only when both sides are readable at that point | NOT closed by option D, and D without it does not close 86; lane 6 |
 | 167 | 5 | SEVERE: unwritten locals and `malloc` memory may be read through any pointer a function returned (`int *q = id(&a); *q`), with no special contract; clang returns 0 where 1 is proved | being sized, one fix with 93 | written by lane 5, one fix for 93, 167 and 180; needs user decision: A (recommended) accept about 11 work units per read for each unwritten range at a symbolic index of the same pointer; B look at a fixed number and refuse beyond; wall time being measured |
 | 168 | 26 | low: a pointer may cross from one row of a two-dimensional array to the next, undefined by C11 6.5.6p8; gcc and clang still give the proved value | gap in `design/pointer-subobject-bounds.md`, which doesn't mention rows | needs user decision: refuse, or say in the docs that rows aren't checked |
 | 169 | 5 | SEVERE: a callee's write to `calloc` memory is ignored when the pointer came back from another function, so the old zero is still provable; defined C, returns 5 where 0 is proved (`primitives/memory_state.rs` ~5500, `forget_zeroed_allocations_written_by`) | expected small | FIXED, PR #7660 merged |
@@ -866,7 +866,9 @@ generated in resource bodies. Speed not measured.
   fix lands), measured 14:13 UTC on 42385e10: +220 source lines, 10,783 library tests and
   all examples pass, 2 gate mdtests need one `views` line; 52 of 57 saved false cases
   refused, the other 5 belong to 35, 51, 130, 136; four true forms need a
-  `views`/`owns`/`have`. Needs the user's yes.
+  `views`/`owns`/`have`. Needs the user's yes. CORRECTION 14:41 UTC: 86 needs 166's fix
+  as well; hold D's merge until the two are tested together. Branch
+  claude/soundness-06-address-reuse, f3502081.
 - `bound_class_object_call_obligations_expand_and_cold_replay` takes 29.7 to 30.8 s
   on master on lane 22's machine, against the 30 s limit; may fail at random.
 - PR #7709 (lane 26) repairs #7680's nightly damage: three shared-heap proofs were a
