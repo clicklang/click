@@ -24338,6 +24338,6 @@ fn linked_cpp_sources_refuse_recursion_through_an_override() {
             square,
             &sidecar(interface, claim),
         );
-        assert!(!verified, "{claim}: {stderr}");
+        assert!(!verified && stderr.contains("recurs"), "{claim}: {stderr}");
     }
 }
