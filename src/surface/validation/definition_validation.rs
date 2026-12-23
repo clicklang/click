@@ -1829,6 +1829,18 @@ fn validate_resource_fact_memory_read_authority(
                 .map(|witness| witness.name().into()),
         )
         .collect::<Vec<crate::kernel::BindingName>>();
+    let abstract_objects = definition
+        .parameters()
+        .iter()
+        .filter_map(|parameter| {
+            let ProgramType::Pointer(target) = parameter.interface_type().to_kernel_type() else {
+                return None;
+            };
+            let extent = crate::kernel::AccessExtent::of_type(target.get());
+            matches!(extent, crate::kernel::AccessExtent::Object(_))
+                .then(|| (parameter.binding_name(), extent))
+        })
+        .collect::<BTreeMap<crate::kernel::BindingName, _>>();
     // Keep type checking, read collection and authorization in source order.
     // An empty body needs no symbolic state.
     let checks = facts.iter().map(|fact| {
@@ -1857,6 +1869,16 @@ fn validate_resource_fact_memory_read_authority(
         );
         for clause in clauses {
             collector.clause(clause, &pointers, &mut reads)?;
+        }
+        // A clause's plain `*p` of a type parameter reads the whole object,
+        // `sizeof(T)` bytes, which may be none.
+        for read in &mut reads {
+            if let ProgramExpression::Variable(name) = &read.base
+                && read.extent.is_none()
+                && let Some(extent) = abstract_objects.get(name)
+            {
+                read.extent = Some(*extent);
+            }
         }
         Ok::<_, ClickError>((None, reads))
     })
@@ -3648,6 +3670,34 @@ mod read_authority_tests {
             base,
             start,
             end,
+        }
+    }
+
+    /// `Box<T>` owns `*self` and `T(*self)`. The argument reads the whole object
+    /// the box owns, which is empty for a zero-sized `T`: nothing proves
+    /// `0 < sizeof(T)`. It covers no other object and no later element.
+    #[test]
+    fn an_owned_object_of_a_type_parameter_covers_a_clauses_read_of_it() {
+        let check = |declarations: &str| {
+            let file = parser::parse(&format!("verifying \"boxes.rs\"; {declarations}"))
+                .unwrap_or_else(|error| panic!("{declarations}: {error:?}"));
+            validate_click_definitions(&file).map_err(|error| error.to_string())
+        };
+        check("fn keep<T>(b: Box<T>) -> Box<T> { consumes Box<T>(b); produces Box<T>(result); }")
+            .expect("the library's own resource is valid");
+        let held = |clause: &str| {
+            check(&format!(
+                "resource held<T>(p: *mut T, q: *mut T) {{ owns *p; {clause} }} \
+                 fn keep<T>(p: *mut T, q: *mut T) {{ owns held<T>(p, q); }}"
+            ))
+        };
+        held("owns T(*p);").expect("`*p` is owned whole");
+        for (clause, read) in [("owns T(*q);", "*q"), ("owns T(p[1]);", "p[1]")] {
+            let error = held(clause).expect_err(clause);
+            assert!(
+                error.contains(&format!("argument reads `{read}` without a covering")),
+                "{clause}: {error}"
+            );
         }
     }
 
