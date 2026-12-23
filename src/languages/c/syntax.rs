@@ -12407,7 +12407,8 @@ impl Parser {
                 "cannot copy `struct {source_struct}` into `struct {target_struct}`"
             )));
         }
-        if is_step_result || !layout.aggregate_unions.is_empty() {
+        let _ = is_step_result;
+        if true {
             return Ok(CStatement::AggregateCopy {
                 target: target_pointer,
                 source: source_pointer,

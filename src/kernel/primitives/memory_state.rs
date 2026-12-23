@@ -6947,6 +6947,28 @@ impl SymbolicMemory {
         self
     }
 
+    /// Makes a typed copy's padding bytes indeterminate (C11 6.2.6.1p6).
+    pub(in crate::kernel) fn forget_padding(
+        mut self,
+        destination: &Address,
+        bytes: u32,
+        context: &PureFactContext,
+    ) -> Self {
+        let base = intern_derivation_base(&mut self);
+        if let Some((mut prepared, lost_knowledge)) =
+            self.prepare_store_cache(destination, bytes, context, None)
+        {
+            if lost_knowledge {
+                prepared.mark_forgotten_from(&base);
+            }
+            self = prepared;
+        }
+        let initialized = &mut Arc::make_mut(&mut self.heap).initialized;
+        initialized.forget(destination, bytes);
+        initialized.forget_symbolic_offsets(&destination.base);
+        self
+    }
+
     /// Copy the named fields of a local bit-field record from one snapshot.
     /// Assignment carries the source members, including unwritten fields.
     /// It does not guarantee that a source padding bit is copied.

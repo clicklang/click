@@ -1824,6 +1824,27 @@ fn execute_program_aggregate_copy_paths(
                 ));
                 continue;
             }
+            // C11 6.5.16.1p3: the two objects are the same or do not overlap.
+            if matches!(destination, AggregateCopyDestination::Assignment)
+                && source_pointer.address() != target_pointer.address()
+                && !source_pointer
+                    .address()
+                    .blocks_proven_distinct(target_pointer.address())
+            {
+                let range = |pointer: &Pointer| {
+                    Box::new(Resource::Memory(MemoryRange::object(
+                        pointer.address().clone(),
+                        layout.size(),
+                    )))
+                };
+                obligations.push(
+                    ProofObligation::verification_condition(Proposition::ResourceSeparate {
+                        left: range(target_pointer),
+                        right: range(source_pointer),
+                    })
+                    .with_context("struct assignment between partially overlapping objects"),
+                );
+            }
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
                 &state,
