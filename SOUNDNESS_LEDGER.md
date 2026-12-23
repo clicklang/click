@@ -772,6 +772,12 @@ written and timed.
 
 ## Other notes
 
+- Reviewer, 09:00 UTC: no bypass in #7627, #7628, #7631, #7634, #7635 (356
+  false claims; master accepts many, the PRs none). #7634's changed unit test
+  did assert the bug.
+- True claims newly refused: #7627, `r[i] = 1; q[j] = 2; return r[i];` with
+  `*pp == q` and `i != j`; #7628, `owns authority(slot(pool + 0))` with
+  `count(slot(pool))`.
 - Negated each of 859 `ensures` clauses in the Rust fixtures, one at a time:
   every negation refused (lane 24).
 - 177 in Rust: with `impl Drop` writing through the reference in a `Box`,
