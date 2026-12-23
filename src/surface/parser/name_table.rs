@@ -257,7 +257,12 @@ pub(super) enum ShadowRestore {
         name: String,
         was_bound: bool,
     },
-    /// The bare resource field a quantified variable of its name hid.
+    /// The outer datatype parameter a nearer binder of its name hid.
+    AlgebraicParameter {
+        name: String,
+        parameter: (AlgebraicTypeApplication, usize),
+    },
+    /// The bare resource field a nearer binder of its name hid.
     ResourceField {
         name: String,
         field: ResourceFieldAccess,
@@ -586,8 +591,12 @@ impl NameTable {
             .push(ShadowRestore::HiddenChildField { key, previous });
     }
 
-    /// Hides the bare resource field `name` until the open scope ends.
-    pub(super) fn hide_resource_field(&mut self, name: &(impl binders::BinderKey + ?Sized)) {
+    /// Hides what a specification binder of `name` shadows until the open
+    /// scope ends: the enclosing resource's bare field, and the enclosing
+    /// declaration's datatype or reference parameter. A bare name reads those
+    /// from their own maps, so a binder that left them there would not bind
+    /// its uses.
+    pub(super) fn shadow_outer_value(&mut self, name: &(impl binders::BinderKey + ?Sized)) {
         let Some(binders::BinderKeyRef::Written(name)) = name.binder_key() else {
             return;
         };
@@ -596,6 +605,15 @@ impl NameTable {
                 name: name.to_string(),
                 field,
             });
+        }
+        if let Some(parameter) = self.algebraic_params.remove(name) {
+            self.undo.push(ShadowRestore::AlgebraicParameter {
+                name: name.to_string(),
+                parameter,
+            });
+        }
+        if self.contains(NameKind::ReferenceParameter, name) {
+            self.set_scoped(NameKind::ReferenceParameter, name, false);
         }
     }
 
@@ -647,6 +665,9 @@ impl NameTable {
                     } else {
                         self.remove(kind, &name);
                     }
+                }
+                ShadowRestore::AlgebraicParameter { name, parameter } => {
+                    self.algebraic_params.insert(name, parameter);
                 }
                 ShadowRestore::ResourceField { name, field } => {
                     self.resource_fields.insert(name, field);
@@ -734,6 +755,7 @@ impl NameTable {
         name: &(impl binders::BinderKey + ?Sized),
         resource: bool,
     ) {
+        self.shadow_outer_value(name);
         let Some(binders::BinderKeyRef::Written(name)) = name.binder_key() else {
             return;
         };
