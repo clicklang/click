@@ -4,7 +4,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 
 | # | Lane | Finding | Size | Status |
 | --- | --- | --- | --- | --- |
-| 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | PR #7576, auto-merge requested |
+| 1 | 17 | shrinking `realloc` of a `calloc` block reads a truncated cell as zero (`eval/statements.rs`, `zeroed_prefix`) | small | FIXED, PR #7576 merged |
 | 2 | 15 | iterated ownership with stride > 1 wraps at int32; `fold` mints ownership (`primitives/iterated.rs`) | small | lane 15, fix written, one PR with 40 and 69 |
 | 3 | 2 | difference graph ignores the offset on a nonnegative conversion link (`difference_graph.rs`, `link_fits`) | small | lane 2 fixing |
 | 4 | 3 | constant folder skips integer promotion (`languages/c/syntax.rs`) | small | lane 3, PR A |
@@ -15,14 +15,14 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | PR #7579, auto-merge requested; also covers changed `static` functions and constant function tables |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | PR #7581 |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
-| 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 3, PR A |
+| 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 19, PR #7580 |
 | 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | small | lane 3, PR B |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | lane 10 fixing |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | lane 12 fixing |
 | 16 | 12 | a local written in a loop through an integer-held address, or a pointer equal to it only by a fact, is not havocked (`kernel/loops.rs`, `address_escaped_locals`) | size not settled | lane 12 trying one fix for 16 and 45 |
-| 17 | 19 | a program's own function named `iszero` is replaced by the builtin (`languages/c/syntax.rs`) | small | PR #7580 |
+| 17 | 19 | a program's own function named `iszero` is replaced by the builtin (`languages/c/syntax.rs`) | small | lane 19 fixing next |
 | 18 | 19 | NaN results are given one exact bit pattern, documented in `c.md` but false on x86-64 (`canonical_float_nan`) | LARGE | needs user decision |
-| 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | lane 13 fixing |
+| 19 | 13 | automatic contract refinement never checks resources the contract promises back (`functions/contract_refinement.rs`) | small | PR #7582 |
 | 20 | 13 | contract refinement ignores `uninitialized(...)`, so an uninitialized read verifies | small | lane 13 fixing |
 | 21 | 4 | later declarators inherit `*` (`int *p, q;`), including in struct layout | small | lane 4 fixing |
 | 22 | 4 | typedef of a built-in name (`typedef char bool;`) silently ignored | small | lane 4 fixing |
@@ -40,7 +40,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 34 | 6 | the pointer comparison guard assumes a parameter is never one past the end (`eval/operators.rs:6580`); no wrong output seen at run time | LARGE | needs user decision; lane 8 measuring both fixes |
 | 35 | 20 | `false` provable for every `uint64*` with no premises: pointer offsets are exact in some rules and modulo 2^64 in others | LARGE | needs user decision |
 | 36 | 22 | C++ virtual overrides in classes nested in template instances are never checked (`tools/cpp-exporter/main.cpp`) | small | lane 22, fix drafted, after 37 |
-| 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | lane 22, fixed locally, tests running |
+| 37 | 22 | C++ class templates verified once accept bodies whose meaning changes at a concrete type (8 routes) | small | PR #7583 |
 | 38 | 20 | `memcpy`/`memset`/`memcmp` contracts accept null with size 0; GCC -O2 deletes later null tests, breaking a verified result (`library/c/string.interface.click`) | LARGE | needs user decision |
 | 39 | 14 | `fold` accepts a reversed range (`p[0..k]`, k < 0): grants ownership below the held range and proves `false` (`resource_algebra.rs:13727`) | expected small | lane 14, checking related entry points |
 | 40 | 15 | a call that rewrites a guard cell keeps the caller's open iterated-ownership fact (`memory_state.rs`, `with_call_return`) | expected small | lane 15, fix written, one PR with 2 and 69 |
