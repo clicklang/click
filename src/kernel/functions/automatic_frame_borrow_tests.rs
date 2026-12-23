@@ -32,7 +32,8 @@ fn automatic_frame_retirement_checks_its_live_borrows() {
     let caller = ExecutionState::new();
     let returned = ProgramValue::typed_pointer(slot.clone(), ProgramType::Int32.ptr()).into();
     for selected in [
-        end_inline_frame_automatic_lifetimes(&with_active_borrow).map(|end| end.memory),
+        end_inline_frame_automatic_lifetimes(&with_active_borrow, caller.memory())
+            .map(|end| end.memory),
         end_function_body_automatic_lifetimes(
             &with_active_borrow,
             &function,
@@ -59,7 +60,7 @@ fn automatic_frame_retirement_checks_its_live_borrows() {
         .unwrap();
     let recovered = state.with_borrow_ledger(Some(ended));
     assert!(
-        !end_inline_frame_automatic_lifetimes(&recovered)
+        !end_inline_frame_automatic_lifetimes(&recovered, caller.memory())
             .unwrap()
             .memory
             .has_block(&slot.base)
