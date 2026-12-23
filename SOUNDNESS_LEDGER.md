@@ -188,7 +188,7 @@ local libc++ copy, which is not included.
 | 82 | 25 | verifying a directory applies one file's contract to another file's own function of the same name (`bin/click-verify.rs:391`, `reconcile_project_externs`) | LARGE | needs user decision; option 2 measured below, lane 25 sizing a mix: reuse a contract only for an identical copy, else prove it again |
 | 83 | 16 | SEVERE: folding a resource that contains `views v(q)` holds no borrow on `q`, so its owner can still write there and the old fact survives (`surface/proof/resources.rs` ~3480-4290); also proves an out-of-bounds write (`owns p[0..*q]` unfolded after the function changes `*q`) | under 150 lines; 0 of 6,025 mdtests and no example break | needs user decision: `fold` refuses a view of something the function itself owns (recommended); deletes one sentence in `stable-views.md`; lane 16 writing it, no PR |
 | 84 | 7, 9 | SEVERE: an `exists` whose body Click cannot lower is read as false, so a true requirement proves `false` (`kernel/spec/existential.rs:117`, `spec.rs:1861`); with unsupported 128-bit operations it proves `false` from nothing | small if no proof depends on it | PR #7625 for bodies with no value at all; other routes being checked |
-| 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9, committed locally, after #7610 |
+| 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | PR #7636 |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | one design (option D); breaks 1 of 5,979 mdtests and no example | needs user decision, ready: option D recommended |
 | 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | about 125 lines | lane 15, done; after 135 |
 | 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | small: two routes, a wrapped byte count (30 lines) and a wrapped start (closed by the element index fix, 144 lines) | lane 6, two PRs, both written |
@@ -770,6 +770,9 @@ written and timed.
 
 ## Other notes
 
+- Nightly-only mdtest `resource_field_memory_endpoint_rejects_out_of_bounds_fold`
+  fails on master: still refused, with another message. Lane 19 to find which
+  merge changed it (found by lane 9).
 - Reviewer, 08:42 UTC: merged master d02a6047 gives the same verdicts as each
   PR alone on 439 cases, and no row marked fixed still verifies. #7609 and
   #7613 to #7625 merged together: no conflict, about 6,560 cases unchanged but
