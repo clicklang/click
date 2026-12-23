@@ -154,7 +154,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
 /// compilers themselves call the second: `puts` and `putchar` for `printf`,
 /// `fputc`, `fputs` and `fwrite` for `fprintf`, `strcpy` for `snprintf`, `bcmp`
 /// for `memcmp`, `calloc` for `malloc` and `memset`, `strlen` for a loop.
-const ANY_TYPE: &[&str] = &[
+pub(super) const ANY_TYPE: &[&str] = &[
     "_Exit", "_exit", "abort", "exit", //
     "bcmp", "calloc", "fputc", "fputs", "fwrite", "putchar", "puts", "strcpy", "strlen",
 ];
@@ -243,6 +243,17 @@ pub(super) fn safe_when_static(name: &str) -> bool {
         && FUNCTIONS.iter().any(|(signature, names)| {
             takes_a_pointer(signature) && names.split_whitespace().any(|known| known == name)
         })
+}
+
+/// What a message about a refused definition of `name` adds to "rename it".
+/// Compilers call the excluded names themselves, and those calls can reach a
+/// `static` one in the same file.
+pub(super) fn static_advice(name: &str) -> &'static str {
+    if ANY_TYPE.contains(&name) || matches!(name, "memcpy" | "memmove" | "memset" | "memcmp") {
+        ""
+    } else {
+        ", or give it internal linkage with `static`"
+    }
 }
 
 /// The other unmangled names that Rust 1.98.1's precompiled `std` for x86-64

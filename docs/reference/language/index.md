@@ -1245,7 +1245,7 @@ divisor.
 | an operand of a comparison that does `+`, `-`, `*` or negation, compares an Integer with a machine value, or has a `count(...)` operand | Integer |
 | an argument for an `Integer` parameter of a pure function or theorem, including a library theorem and `truncating_quotient` / `truncating_remainder` | Integer |
 | the value of `let s: Integer = ...`, an `Integer` constructor field, an `Integer` resource field's value in a `fold` map, the body of a `-> Integer` function | Integer |
-| an arm of a `match` or a branch of an `if` in an Integer position (the `if`'s condition is a proposition) | Integer |
+| an arm of a `match`, a branch of an `if` or the body of a `let` in an Integer position (the `if`'s condition is a proposition) | Integer |
 | a machine-typed parameter, constructor or resource field; `let s: int32 = ...`, whose unsuffixed literal value is an `int32` in the type's range; an index or memory range; a cast; the argument of `to_integer(...)` or `defined(...)`; an operand of `/ % << >> & \| ^`; a machine fold accumulator or body | that machine type |
 | a `decreases` measure, and each component of a lexicographic one | Integer |
 | an untyped `let s = ...` | none. The initializer needs an annotation when both exact and machine arithmetic are possible |
@@ -1371,7 +1371,9 @@ machine value is a machine operand where it is used
 (`mdtests/a_c_valued_contract_let_in_integer_arithmetic.md`). Integer
 parameters, fields and results:
 `mdtests/integer_parameters_fields_and_results_read_machine_arithmetic_exactly.md`;
-match arms: `mdtests/a_match_arm_in_an_integer_comparison_is_exact.md`.
+match arms: `mdtests/a_match_arm_in_an_integer_comparison_is_exact.md`;
+`let` bodies: `mdtests/a_let_body_in_a_comparison_is_exact.md`;
+fields of generic type: `mdtests/a_generic_field_in_a_comparison_is_exact.md`.
 
 A comparison with a pointer (a parameter of a C function or a theorem, a
 local, a struct field, a pointer `result`, or an `address(p)`) or a
@@ -1565,6 +1567,19 @@ layout. This permits `p: T*` with `T = struct Foo`; it does not introduce a
 struct-by-value logical parameter `x: T`. Instantiation supplies the declared
 stride, not original-object provenance or permission to access memory.
 See [`separation::contains_subrange`](../library/index.md#separationcontains_subrange).
+
+A generic theorem is proved once, with each `T*` stepping by 8 bytes, so it
+applies to a pointer whose elements are 8 bytes
+([`a_generic_theorem_is_proved_for_eight_byte_elements.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_theorem_is_proved_for_eight_byte_elements.md)).
+At any other size, `apply` accepts it only when its statement does not depend
+on that size: it compares `T*` values with `==` or `!=`, or relates by
+`contains` and `separate` the ranges of one pointer, whose bounds are `int32`
+parameters or literals
+([`a_generic_theorem_about_any_element_size.md`](https://github.com/clicklang/click/blob/master/mdtests/a_generic_theorem_about_any_element_size.md)).
+State any other theorem for the concrete element type. The laws of
+`click::separation` apply at every size. In a C++ template or a generic Rust function
+a `T*` has no step, in its contract or in C++ code
+([`cpp_a_template_contract_cannot_step_over_its_type_argument.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_template_contract_cannot_step_over_its_type_argument.md)).
 
 `Resource` is a theorem-parameter type for resource descriptors. For example,
 `theorem transport(A: Resource, B: Resource) { requires separate(A, B);
@@ -2120,6 +2135,13 @@ same holds operator by operator, `?:` reads as `if`, and `&&` and `||` claim
 nothing of their own, owing their right side's domain only where the left
 does not decide the result. A form with no operand expressions, such as a
 variable or a literal, is defined.
+
+`defined(...)` cannot claim an element's address: `defined(&p[i])` is refused,
+even where the object is known. C defines such an address only inside the
+object, or one past its end, and a state that does not know the object could
+not tell. State the bounds of `i`, or `defined(p[i])` for
+the element's read
+(`mdtests/defined_of_an_address_is_not_a_theorem_about_every_pointer_rejected.md`).
 
 For two object pointers, `defined(right - left)` is C's precondition for
 pointer subtraction (C11 6.5.6p9): both point into the same array object, or
@@ -5147,9 +5169,13 @@ A declared resource must be one the enclosing function already holds; a loop
 cannot own what its function does not. The loop then has the shape of a callee:
 its body executes owning exactly what the loop declared, with everything else
 the function owns viewed rather than owned, so a body store outside the loop's
-owned memory is rejected at the store. The loop's write footprint is the memory
-it owns, so the function's other owned memory keeps its pre-loop value with no
-invariant naming it. A loop that declares only `views` owns nothing and so
+owned memory is rejected at the store. As at a call, a `views` clause must be
+supplied by something the loop does not itself own: `views *p; owns *q;` is
+refused when one owned cell would have to supply both
+(`mdtests/a_loop_may_not_view_a_cell_it_owns_under_another_name.md`). The loop's
+write footprint is the memory it owns, so the function's other owned memory
+keeps its pre-loop value with no invariant naming it. A loop that declares only
+`views` owns nothing and so
 writes nothing. With no declaration, a loop inherits everything the function
 owns, which is the default footprint an omitted clause already means.
 

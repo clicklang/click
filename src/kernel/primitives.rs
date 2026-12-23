@@ -2856,6 +2856,19 @@ impl AddressBase {
         }
     }
 
+    /// Whether addresses in the two blocks are proven to differ because the
+    /// blocks do. Distinct blocks hold disjoint bytes, but a block that may be
+    /// empty, a Rust box of a zero-sized type, can share its address with
+    /// another: only nonempty blocks' addresses differ. No block's address is
+    /// null.
+    pub(in crate::kernel) fn addresses_proven_distinct(&self, other: &Self) -> bool {
+        let null = |base: &Self| matches!(base, Self::Concrete(name) if name == "null");
+        self.proven_distinct(other)
+            && (null(self)
+                || null(other)
+                || !self.is_possibly_empty_heap() && !other.is_possibly_empty_heap())
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer
@@ -5613,8 +5626,12 @@ pub enum ProgramStatement {
         access_types: [ProgramType; 2],
         label: String,
     },
+    /// With `exact`, `condition` equates two values by representation, for
+    /// which C has no operator: its `==` equates signed zeros and refuses a
+    /// NaN.
     Assert {
         condition: ProgramExpression,
+        exact: bool,
         label: Option<String>,
     },
     /// Statements run in order: a source block, or a statement region an
@@ -8213,6 +8230,9 @@ pub enum RuntimeError {
         operation: &'static str,
     },
     IndeterminatePointeeType,
+    /// `defined(&p[i])`. The address is defined where it stays in its object,
+    /// and a state need not know the object's extent.
+    ElementAddressDefinedness,
     /// Evaluation refused an operation for a reason in Click's own term
     /// representation, not in the program or proof: an internal error.
     /// `operation` names the C operation and `reason` what was refused.
@@ -8656,6 +8676,10 @@ impl RuntimeError {
         }
     }
 
+    /// Why `defined(&p[i])` was refused
+    /// ([`Self::ElementAddressDefinedness`]).
+    pub const ELEMENT_ADDRESS_DEFINEDNESS_MESSAGE: &'static str = "`defined(...)` cannot claim an element's address, which is defined only inside the object the pointer points into: state the bounds of the index, or that the element is defined, `defined(p[i])`";
+
     /// Why a heap allocation's size was refused, and which sizes are
     /// accepted ([`Self::HeapAllocationSize`]).
     pub const HEAP_ALLOCATION_SIZE_MESSAGE: &'static str = "heap allocation size must be proved to fit a heap block: a symbolic 64-bit (`size_t`) `malloc` or `realloc` size is accepted where the facts prove it at least 1 and at most PTRDIFF_MAX (9223372036854775807) bytes, `malloc(n * w)`, `realloc(p, n * w)` and `calloc(n, w)` where they prove `1 <= n <= PTRDIFF_MAX / w`, and a product of two symbolic sizes not at all";
@@ -8977,7 +9001,9 @@ pub struct LocalEnvironment {
     pub(super) slots: crate::persistent::PersistentMap<Address, BindingName>,
     /// The slots that can designate automatic storage. Value-only parameter
     /// pseudo-slots never have a block and do not participate in lifetime ends.
-    automatic_slots: crate::persistent::PersistentMap<Address, ()>,
+    /// Each is keyed after whether its local's address is never taken, so the
+    /// slots a pointer value can designate are the first ones.
+    automatic_slots: crate::persistent::PersistentMap<(bool, Address), ()>,
     /// Each scalar object's name under a fingerprint of the integer term it
     /// holds, kept with `bindings`: naming a value looks up the objects that
     /// may hold it instead of comparing it with every binding.
@@ -9485,7 +9511,7 @@ impl std::hash::Hash for SymbolicMemory {
         self.forgotten.forgotten_from.hash(state);
         self.forgotten.join_inputs.hash(state);
         // An unused record must not reshuffle ordinary state names.
-        if self.forgotten.retired_heap_blocks.len() != 0 {
+        if !self.forgotten.retired_heap_blocks.is_empty() {
             "retired_heap_blocks".hash(state);
             self.forgotten.retired_heap_blocks.hash(state);
         }

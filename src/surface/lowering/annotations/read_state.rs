@@ -7,7 +7,10 @@
 
 use super::{SpecElaborationContext, SpecPoint};
 use crate::kernel::ProgramExpression;
-use crate::surface::{SurfaceArray, SurfaceTerm, binders::SurfaceBinder};
+use crate::surface::{
+    SpecArrayRef, SurfaceArray, SurfaceTerm,
+    binders::{PersistentBinderMap, SurfaceBinder},
+};
 
 /// The refusal of a read, or of an argument its callee may read through,
 /// beside arrays of different states. `name` is the pointer, if it is a name.
@@ -52,7 +55,12 @@ impl SpecElaborationContext {
     /// Whether some array name is bound at a state of its own. Without one,
     /// every read stands at the current state and no pointer is walked.
     fn binds_array_points(&self) -> bool {
-        !self.array_refs.is_empty() || !self.array_points.is_empty()
+        !self.array_refs.is_empty()
+            || !self.array_points.is_empty()
+            || self
+                .program_arrays
+                .as_ref()
+                .is_some_and(|(refs, points)| !refs.is_empty() || !points.is_empty())
     }
 
     pub(super) fn name_read_point(&self, name: &str) -> Result<SpecPoint, String> {
@@ -84,9 +92,26 @@ impl SpecElaborationContext {
     }
 
     fn name_origin<'a>(&self, name: &'a str) -> Origin<'a> {
-        let point = match self.array_refs.get(name) {
+        Self::origin_among(name, &self.array_refs, &self.array_points)
+    }
+
+    /// Where `program::name` is bound: past the binders around it, one of
+    /// which may reuse the name for a pointer of another state.
+    fn program_name_origin<'a>(&self, name: &'a str) -> Origin<'a> {
+        match &self.program_arrays {
+            Some((refs, points)) => Self::origin_among(name, refs, points),
+            None => self.name_origin(name),
+        }
+    }
+
+    fn origin_among<'a>(
+        name: &'a str,
+        refs: &PersistentBinderMap<SpecArrayRef>,
+        points: &PersistentBinderMap<SpecPoint>,
+    ) -> Origin<'a> {
+        let point = match refs.get(name) {
             Some(array_ref) => Some(&array_ref.point),
-            None => self.array_points.get(name),
+            None => points.get(name),
         };
         point.map_or(Origin::Unknown(Some(name)), |point| {
             Origin::Bound(point.clone())
@@ -111,9 +136,8 @@ impl SpecElaborationContext {
         }
         loop {
             term = match term {
-                SurfaceTerm::Name { name, .. } | SurfaceTerm::ProgramBinding { name, .. } => {
-                    return self.name_origin(name);
-                }
+                SurfaceTerm::Name { name, .. } => return self.name_origin(name),
+                SurfaceTerm::ProgramBinding { name, .. } => return self.program_name_origin(name),
                 SurfaceTerm::Program { expression } | SurfaceTerm::Field { read: expression } => {
                     return self.program_origin(expression);
                 }

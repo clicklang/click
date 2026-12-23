@@ -1123,8 +1123,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     let mut states =
         FixedStateLowering::for_expression(elaborated, contract_environment, state, state, result);
     if logical_arguments {
-        for binding in crate::surface::lowering::contract_expression_referenced_bindings(elaborated)
-        {
+        for binding in crate::surface::lowering::contract_expression_read_bindings(elaborated) {
             if let Some(name) = binding.unresolved_name()
                 && let Some(value) = contract_environment.values.get(name)
             {
@@ -1336,7 +1335,7 @@ impl FixedStateLowering {
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
-            crate::surface::lowering::contract_expression_referenced_bindings(expression),
+            crate::surface::lowering::contract_expression_read_bindings(expression),
             contract_environment,
             pre_state,
             state,
@@ -1355,7 +1354,7 @@ impl FixedStateLowering {
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
         Self::for_names(
-            crate::surface::lowering::contract_expression_referenced_bindings(expression),
+            crate::surface::lowering::contract_expression_read_bindings(expression),
             contract_environment,
             pre_state,
             state,
@@ -1371,11 +1370,7 @@ impl FixedStateLowering {
         state: &ExecutionState,
         result: Option<FixedStateResult<'_>>,
     ) -> Self {
-        let mut names = BTreeSet::new();
-        crate::surface::lowering::collect_click_proposition_referenced_bindings(
-            proposition,
-            &mut names,
-        );
+        let names = crate::surface::lowering::click_proposition_read_bindings(proposition);
         // A running proof reads the callee's live aggregate copy. Once a
         // result is in scope, contract clauses read the immutable argument
         // image, as contract certification does, even if the proof retains

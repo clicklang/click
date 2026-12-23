@@ -4251,9 +4251,16 @@ fn execute_verified_function_applications_with_suspension(
                         budget,
                     ) == Some(true)
                 });
+            let may_be_empty =
+                fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
             let result = stated
                 .unwrap_or_else(|| {
-                    symbolic_contract_result_with_freshness(interface, result_identity, fresh)
+                    symbolic_contract_result_with_freshness(
+                        interface,
+                        result_identity,
+                        fresh,
+                        may_be_empty,
+                    )
                 })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
@@ -5744,6 +5751,7 @@ fn execute_verified_function_applications_with_suspension(
         refresh_call_written_locals(
             &mut return_state,
             &transfer.memory_effects,
+            &transfer.caller_resources_after_requirements,
             &effective_assumptions,
         );
         return_state.borrow_ledger = return_ledger;
@@ -6180,23 +6188,24 @@ pub(super) fn record_writes_through_local_aliases(
 fn refresh_call_written_locals(
     state: &mut ExecutionState,
     effects: &[MemoryRange],
+    kept: &ResourceContext,
     assumptions: &PureFactContext,
 ) {
     // A modular write changes address-backed scalar bindings as well as
-    // memory. Visit only blocks named by this effect or its checked alias
-    // class, never the caller's unrelated local environment.
-    let mut refreshed_blocks = BTreeSet::new();
+    // memory. Visit only the local this effect names, or those its pointer
+    // may reach, never the caller's unrelated local environment. The callee
+    // writes only what it was given, so a local whose cell the caller `kept`
+    // is not one of them.
+    let mut refreshed = BTreeSet::new();
     for range in effects {
-        for block in std::iter::once(range.base().base.clone()).chain(
-            assumptions
-                .equality_graph
-                .local_slot_alias_blocks(range.base()),
-        ) {
-            if !refreshed_blocks.insert(block.clone()) {
-                continue;
+        let base = range.base();
+        if base.base.is_local_block() {
+            if refreshed.insert(base.base.clone()) {
+                let slot = Address::new(base.base.clone(), AddressOffset::constant(0));
+                crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
             }
-            let slot = Address::new(block, AddressOffset::constant(0));
-            crate::kernel::eval::refresh_scalar_local_from_memory(state, &slot, assumptions);
+        } else if refreshed.insert(base.base.clone()) {
+            crate::kernel::eval::refresh_locals_a_pointer_may_reach(state, base, kept, assumptions);
         }
     }
 }
@@ -6324,6 +6333,7 @@ fn exceptional_direct_function_path(
     refresh_call_written_locals(
         &mut throw_state,
         &transfer.memory_effects,
+        &transfer.caller_resources_after_requirements,
         &post_assumptions,
     );
     throw_state.borrow_ledger = ledger;
@@ -7017,6 +7027,20 @@ fn prepare_verified_function_call<'a>(
             )));
         }
     };
+    if let Some(undefined_behavior) = argument_values.native_values().and_then(|values| {
+        stale_pointer_contract_argument(
+            caller_state,
+            contract_interface.parameters(),
+            values,
+            &path_assumptions,
+        )
+    }) {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::UndefinedBehavior(undefined_behavior),
+            facts,
+            argument_obligations,
+        )));
+    }
     let callee_identity_state = entry_state.clone();
     // A locked call from a proof that holds only a typed `mutex_use` share
     // enters the escrowed population there first, as a lock would: a fresh
@@ -19361,18 +19385,26 @@ pub(super) fn resource_context_definitionally_contains(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
+    resource_context_after_supplying(available, required, definitions, at, assumptions).is_some()
+}
+
+/// What `available` still holds once it has supplied `required`, or `None`
+/// when it does not contain it.
+fn resource_context_after_supplying(
+    available: &ResourceContext,
+    required: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
     let mut remaining = available.clone();
     let mut required = required.facts().to_vec();
     required.sort_by_key(resource_fact_transfer_priority);
     for fact in &required {
-        let Some(next) =
-            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)
-        else {
-            return false;
-        };
-        remaining = next;
+        remaining =
+            consume_resource_fact_definitionally(&remaining, fact, definitions, at, assumptions)?;
     }
-    true
+    Some(remaining)
 }
 
 pub(super) fn resource_contexts_definitionally_equivalent_by_consumption(
@@ -23179,9 +23211,10 @@ pub(in crate::kernel) fn function_exit_memory(
 /// Checks allocation support using a resource context that a caller has
 /// already lowered and checked. Both produced resources and returned borrows
 /// come from those claims, preserving the entry values the borrow used.
+/// `value` is the returned value, or `None` when a throw leaves the function.
 pub(crate) fn unreturned_allocation_with_checked_returned_resources(
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     returned_resources: &ResourceContext,
@@ -23200,7 +23233,9 @@ pub(crate) fn unreturned_allocation_with_checked_returned_resources(
         ));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     if output_state
@@ -23354,10 +23389,12 @@ pub(crate) fn check_fresh_result(
     ))
 }
 
+/// Checks allocation support at an exit whose resource claims are not all
+/// checked. `value` is the returned value, or `None` when a throw leaves.
 pub(crate) fn unreturned_allocation_at_function_exit(
     caller_state: &ExecutionState,
     state: &ExecutionState,
-    value: &StoredExecutionValue,
+    value: Option<&StoredExecutionValue>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -23390,7 +23427,9 @@ pub(crate) fn unreturned_allocation_at_function_exit(
         return Ok(Err(RuntimeError::TypeMismatch));
     };
     let mut output_state = with_contract_argument_views(state, function, &argument_values);
-    if function.return_type() != ProgramType::Void {
+    if let Some(value) = value
+        && function.return_type() != ProgramType::Void
+    {
         set_function_result(&mut output_state, function, value.clone());
     }
     let (partition, entry_clauses) = match evaluate_function_resource_context_with_metadata(
@@ -23603,6 +23642,10 @@ fn function_outcome_from_body_with_resource_transfer(
         && reestablish_population_invariants
         && function.return_aggregate_layout().is_some()
     {
+        if let Some(refusal) = aggregate_return_read_refusal(&state, function, &value, assumptions)
+        {
+            return Ok((refusal, obligations, None));
+        }
         match complete_aggregate_return(&mut state, function, value.into_native()) {
             Ok(value) => value.into(),
             Err(AggregateReturnRefusal::UninitializedRead) => {
@@ -24778,6 +24821,66 @@ pub(super) fn apply_verified_contract_resource_transition(
     }
 }
 
+/// Reads again each caller local that an inline body may have written and that
+/// has no cell to take its value from.
+///
+/// `unread` holds the locals whose cell the body removed. A local without a
+/// cell on entry shows no change, so the others come from the writes the
+/// memory history records for the body: work is the body's own steps and the
+/// locals its written addresses may reach.
+///
+/// A local whose address the program never takes was not written, even when a
+/// store through an unknown pointer dropped its cell. It keeps its value.
+fn reread_locals_an_inline_body_wrote(
+    caller_state: &mut ExecutionState,
+    entry: &crate::kernel::program_point::PathLink,
+    returned: &ExecutionState,
+    unread: Vec<Address>,
+    assumptions: &PureFactContext,
+) {
+    let mut slots = unread.into_iter().collect::<BTreeSet<_>>();
+    let mut returned = returned.clone();
+    returned.complete_staged_memory();
+    let writes = crate::kernel::RecordedWrites::between(entry, returned.path_link())
+        .filter(|writes| !writes.unbounded_loop);
+    match &writes {
+        Some(writes) => {
+            let written = writes
+                .accesses
+                .iter()
+                .map(|(pointer, _)| pointer)
+                .chain(writes.ranges.iter().map(|(range, _)| range.base()))
+                .collect::<BTreeSet<_>>();
+            for pointer in written {
+                crate::instrumentation::record_deterministic_work(1);
+                if pointer.base.is_local_block() {
+                    slots.insert(pointer.with_offset(AddressOffset::constant(0)));
+                } else {
+                    crate::kernel::eval::refresh_locals_a_pointer_may_reach(
+                        caller_state,
+                        pointer,
+                        // An inline body runs with everything its caller holds.
+                        &crate::kernel::ResourceContext::default(),
+                        assumptions,
+                    );
+                }
+            }
+        }
+        // The history does not say what the body wrote, so any local may have
+        // changed. No program is known to reach this: an inline body's path
+        // starts at its caller's, and a loop in it that cannot be bounded is
+        // refused at the call.
+        None => slots.extend(caller_state.locals().automatic_slots().cloned()),
+    }
+    for slot in slots {
+        if !caller_state.locals().address_is_never_taken(&slot)
+            && caller_state.memory().known_value(&slot).is_none()
+        {
+            crate::kernel::eval::refresh_scalar_local_from_memory(caller_state, &slot, assumptions);
+        }
+    }
+}
+
 pub(super) fn function_outcome_from_body(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -24791,6 +24894,7 @@ pub(super) fn function_outcome_from_body(
      -> Result<ExecutionState, RuntimeError> {
         let original_creation = caller_state.population_effects.creation.clone();
         let incoming_memory = caller_state.memory();
+        let incoming_state = caller_state;
         let retirement = if function.has_inline_body() {
             end_inline_frame_automatic_lifetimes(&state, incoming_memory)
         } else {
@@ -24830,7 +24934,14 @@ pub(super) fn function_outcome_from_body(
             // synchronize their named bindings during body execution.
             // Reconcile those bindings from the shared caller memory
             // before the caller resumes evaluating its next statement.
-            caller_state.sync_changed_scalar_locals(incoming_memory);
+            let unread = caller_state.sync_changed_scalar_locals(incoming_memory);
+            reread_locals_an_inline_body_wrote(
+                &mut caller_state,
+                incoming_state.path_link(),
+                &state,
+                unread,
+                assumptions,
+            );
         }
         // The body ran on its entry ledger and may have projected viewed
         // composite children into it (or, for an inline body, made calls
@@ -24906,6 +25017,11 @@ pub(super) fn function_outcome_from_body(
                 );
             };
             let value = if function.return_aggregate_layout().is_some() {
+                if let Some(refusal) =
+                    aggregate_return_read_refusal(&state, function, &value, assumptions)
+                {
+                    return (refusal, obligations);
+                }
                 match complete_aggregate_return(&mut state, function, value.into_native()) {
                     Ok(value) => value.into(),
                     Err(AggregateReturnRefusal::UninitializedRead) => {
@@ -25057,6 +25173,9 @@ mod retained_aggregate_resource_values_tests;
 
 #[cfg(test)]
 mod resource_reference_tests;
+
+#[cfg(test)]
+mod inline_body_written_locals_tests;
 
 #[cfg(test)]
 mod inline_loop_boundary_tests;

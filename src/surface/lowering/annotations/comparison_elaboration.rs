@@ -1480,14 +1480,9 @@ impl AnnotationLowerer<'_> {
                 ))
             }
             // Reads a C name the program binds.
-            SurfaceTerm::ProgramBinding { name, .. } => self.lower_binding_to_spec(
-                name.into(),
-                environment,
-                environment
-                    .program_values
-                    .as_ref()
-                    .unwrap_or(&environment.values),
-            ),
+            SurfaceTerm::ProgramBinding { name, .. } => {
+                self.lower_qualified_program_binding(name, environment)
+            }
             // Reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1538,14 +1533,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 let pointer = Box::new(self.lower_surface_native(pointer, environment)?);
                 let elements = self.lower_surface_native(elements, environment)?;
-                let elements = if *backward {
-                    SpecExpression::Subtract(
-                        Box::new(SpecExpression::int32_literal(0)),
-                        Box::new(elements),
-                    )
-                } else {
-                    elements
-                };
+                let elements = super::step_elements(elements, *backward);
                 Ok(SpecExpression::PointerOffset {
                     pointer,
                     elements: Box::new(elements),
@@ -1630,7 +1618,7 @@ impl AnnotationLowerer<'_> {
             &mut self.next_quantifier_variable,
             self.quantifier_producer,
         )?;
-        let mut body_environment = environment.clone();
+        let mut body_environment = environment.under_lexical_binding();
         body_environment.shadow(accumulator);
         body_environment.shadow(item);
         body_environment.integer_values.insert(
@@ -2400,14 +2388,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 let array = self.lower_surface_array_ref(array, environment)?;
                 let offset = self.lower_surface_native(offset, environment)?;
-                let elements = if *backward {
-                    SpecExpression::Subtract(
-                        Box::new(SpecExpression::int32_literal(0)),
-                        Box::new(offset),
-                    )
-                } else {
-                    offset
-                };
+                let elements = super::step_elements(offset, *backward);
                 Ok(SpecArrayRef {
                     point: array.point,
                     pointer: SpecExpression::PointerOffset {
@@ -3354,6 +3335,53 @@ impl Elaborator<'_> {
         })
     }
 
+    /// The type of the count `k` in a backward step `p - k`, which decides
+    /// how the step negates it.
+    pub(super) fn step_count_type(
+        &self,
+        count: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<crate::kernel::ProgramType, String> {
+        let inferred = self.infer_value_type(count, typing)?;
+        // A C fragment's operators are typed from the names it reads.
+        let fragment_type = |expression: &ProgramExpression| {
+            let mut names = BTreeSet::<crate::kernel::BindingName>::new();
+            collect_program_expression_referenced_bindings(expression, &mut names);
+            let variables = (names.into_iter())
+                .filter_map(|name| {
+                    let ty = self.program_name_type(name.clone(), typing)?;
+                    Some((name, InterfaceType::from(ty)))
+                })
+                .collect();
+            crate::surface::validation::infer_program_expression_type(expression, &variables)
+        };
+        inferred
+            .and_then(|ty| ty.interface_type())
+            .or_else(|| match count {
+                SyntaxTerm::ProgramExpression(expression) => fragment_type(expression),
+                _ => None,
+            })
+            .map(InterfaceType::to_kernel_type)
+            .ok_or_else(|| {
+                format!(
+                    "`{}`: a pointer steps back by a C integer, and this count's type is not known",
+                    diagnostics::describe_contract_expression(count)
+                )
+            })
+    }
+
+    /// The count of a backward step, elaborated, with its type.
+    fn backward_step_count(
+        &self,
+        count: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> (SurfaceTerm, Option<crate::kernel::ProgramType>) {
+        match self.step_count_type(&count, typing) {
+            Ok(ty) => (self.native_surface_term(count, typing), Some(ty)),
+            Err(message) => (SurfaceTerm::Refused { message }, None),
+        }
+    }
+
     pub(super) fn native_surface_term(
         &self,
         term: SyntaxTerm,
@@ -3835,12 +3863,15 @@ impl Elaborator<'_> {
                     None => None,
                 };
                 match (left_width, right_width) {
-                    (Some(element_width), None) => SurfaceTerm::PointerStep {
-                        pointer: boxed_native(*left),
-                        elements: boxed_native(*right),
-                        element_width,
-                        backward: true,
-                    },
+                    (Some(element_width), None) => {
+                        let (elements, backward) = self.backward_step_count(*right, typing);
+                        SurfaceTerm::PointerStep {
+                            pointer: boxed_native(*left),
+                            elements: Box::new(elements),
+                            element_width,
+                            backward,
+                        }
+                    }
                     _ => binary(Op::Subtract, boxed_native(*left), boxed_native(*right)),
                 }
             }
@@ -4498,11 +4529,16 @@ impl Elaborator<'_> {
             // reads as a pointer at the current state.
             SyntaxTerm::Add(array, elements) | SyntaxTerm::Subtract(array, elements) => {
                 let (array, element) = self.memory_or_pointer_array(array, typing)?;
+                let (elements, backward) = if matches!(base, SyntaxTerm::Subtract(..)) {
+                    self.backward_step_count((**elements).clone(), typing)
+                } else {
+                    (self.native_surface_term((**elements).clone(), typing), None)
+                };
                 Some((
                     SurfaceArray::Step {
                         array: Box::new(array),
-                        elements: Box::new(self.native_surface_term((**elements).clone(), typing)),
-                        backward: matches!(base, SyntaxTerm::Subtract(..)),
+                        elements: Box::new(elements),
+                        backward,
                     },
                     element,
                 ))
@@ -5189,7 +5225,7 @@ impl Elaborator<'_> {
                     form: Form::Step {
                         array: Box::new(array),
                         offset: self.native_surface_term(offset.clone(), typing),
-                        backward: false,
+                        backward: None,
                     },
                 };
                 if let Some(array) = self.surface_array_ref(left, typing) {
@@ -5202,12 +5238,13 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::Subtract(left, right) => {
                 if let Some(array) = self.surface_array_ref(left, typing) {
+                    let (offset, backward) = self.backward_step_count((**right).clone(), typing);
                     return Some(SurfaceArrayRef {
                         element_type: array.element_type,
                         form: Form::Step {
                             array: Box::new(array),
-                            offset: self.native_surface_term((**right).clone(), typing),
-                            backward: true,
+                            offset,
+                            backward,
                         },
                     });
                 }
@@ -6778,7 +6815,7 @@ impl Elaborator<'_> {
                 pointer: boxed_native(pointer),
                 elements: boxed_native(elements),
                 element_width,
-                backward: false,
+                backward: None,
             };
         }
         // A copied parameter's pointer field steps by the pointee of the
@@ -6795,7 +6832,7 @@ impl Elaborator<'_> {
                     pointer: Box::new(self.native_surface_term(*pointer.clone(), typing)),
                     elements: Box::new(self.native_surface_term(*elements.clone(), typing)),
                     element_width,
-                    backward: false,
+                    backward: None,
                 };
             }
         }

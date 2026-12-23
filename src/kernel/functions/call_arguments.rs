@@ -404,6 +404,40 @@ pub(super) fn freed_pointer_argument_conversion(
         .find_map(|(_, value)| freed_pointer_use(state, value, assumptions))
 }
 
+/// The undefined behavior of passing a pointer whose object is gone, itself or
+/// in a field of a struct passed by value, to a function applied by its
+/// contract. The callee was proved for arguments with a value, so its contract
+/// may say something about the pointer that no compiled program keeps; see
+/// [`freed_pointer_use`]. An executed body checks its own uses instead.
+pub(super) fn stale_pointer_contract_argument(
+    state: &ExecutionState,
+    parameters: &[ProgramParameter],
+    values: &[ProgramValue],
+    assumptions: &PureFactContext,
+) -> Option<UndefinedBehavior> {
+    if state.memory().has_no_stale_pointers() {
+        return None;
+    }
+    parameters
+        .iter()
+        .zip(values)
+        .find_map(|(parameter, value)| {
+            let (Some(layout), ProgramValue::Pointer(source)) =
+                (parameter.aggregate_layout(), value)
+            else {
+                return freed_pointer_use(state, value, assumptions);
+            };
+            layout
+                .fields()
+                .iter()
+                .filter(|field| field.program_type().is_thin_pointer())
+                .find_map(|field| {
+                    let cell = source.address().offset_by_layout(field.offset());
+                    freed_pointer_use(state, &state.memory().known_value(&cell)?, assumptions)
+                })
+        })
+}
+
 /// The refusal of a call that passes a pointer to an object whose known
 /// type the parameter's pointee type cannot designate
 /// (`design/effective-types.md`). The callee is verified accessing the
@@ -573,6 +607,7 @@ pub(super) fn symbolic_function_result(
     symbolic_contract_result(function.contract_interface(), variable)
 }
 
+#[cfg(test)]
 pub(super) fn symbolic_contract_result(
     interface: &FunctionContractInterface,
     variable: Variable,
@@ -581,16 +616,50 @@ pub(super) fn symbolic_contract_result(
         interface,
         variable,
         interface.fresh_result_allocation(),
+        interface.fresh_result_allocation_possibly_empty(),
     )
+}
+
+/// Whether the block a call returns under `allocates(result, n)` may be empty.
+/// A size over the parameters alone is read with the call's arguments, so
+/// `make(4)` returns a nonempty block. No fact decides it, and a size that
+/// reads memory is left open, because it is read after the call.
+pub(super) fn returned_block_may_be_empty(
+    interface: &FunctionContractInterface,
+    entry_state: &ExecutionState,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<bool> {
+    for bytes in interface.fresh_result_sizes_not_shown_positive() {
+        if !spec_expression_is_state_independent(bytes) {
+            return Ok(true);
+        }
+        let paths = crate::kernel::spec::evaluate_spec_expression_paths_with_loop_entry(
+            entry_state,
+            bytes,
+            Some(entry_state),
+            &PureFactContext::new(),
+            budget,
+        )?;
+        let [path] = paths.as_slice() else {
+            return Ok(true);
+        };
+        let size = SpecExpression::ProgramExpression(ProgramExpression::value(path.value.clone()));
+        if FunctionContractInterface::allocation_size_may_be_zero(&size) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The result of a call whose `allocates` holds exactly when `fresh`: a
 /// guarded `allocates`, `if sizeof(T) != 0 { allocates(result, sizeof(T));
-/// }`, makes a new block only where the call shows its guard.
+/// }`, makes a new block only where the call shows its guard. The new block's
+/// address differs from others' unless it `may_be_empty`.
 pub(super) fn symbolic_contract_result_with_freshness(
     interface: &FunctionContractInterface,
     variable: Variable,
     fresh: bool,
+    may_be_empty: bool,
 ) -> ProgramValue {
     // An aggregate returned by value is not a pointer the callee handed over:
     // it is a fresh object the C abstract machine creates for the caller to
@@ -613,7 +682,7 @@ pub(super) fn symbolic_contract_result_with_freshness(
     // it does `malloc`'s. Identities come from the kernel's one variable
     // allocator, so no other block has this one.
     if fresh && interface.return_type().is_thin_pointer() {
-        let identity = if interface.fresh_result_allocation_possibly_empty() {
+        let identity = if may_be_empty {
             AddressBase::possibly_empty_heap_identity(variable.0)
         } else {
             variable.0

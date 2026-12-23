@@ -1143,8 +1143,9 @@ or the runtime's own: rustc calls `memcpy` for a large copy, LLVM knows `abs` an
 crate does not write. The names are in
 `src/languages/c/syntax/compiler_builtins.rs`. The rule covers every source file
 of the crate, its workspace members and its generated sources, whether the roots
-reach the item or not. It also refuses either attribute in a macro the crate
-defines, where the symbol cannot be read. Click does not look for such items in
+reach the item or not. It also refuses either attribute where the symbol cannot
+be read: in a macro the crate defines, as `#![no_mangle]` inside a function, or
+with a value other than a plain string, such as `concat!(...)`. Click does not look for such items in
 the code of crates.io dependencies, or in assembly
 (`tests/rust_import.rs::rust_items_linked_under_library_symbols_are_refused`).
 
@@ -1292,7 +1293,10 @@ Rust's default field order is not assumed.
 Single-file units use Rust 2024; crate units select
 2021 or 2024. The rest of the fixed profile is compiler commit
 `923c95cdf5ba65cea505aa2ea829f578e1506ed8`, target
-`x86_64-unknown-linux-gnu`, overflow checks enabled, panic abort, and MIR optimization level zero. Click must
+`x86_64-unknown-linux-gnu`, overflow checks enabled, debug assertions enabled, panic abort, and MIR optimization level zero.
+A release build normally disables debug assertions, so code that reads
+`cfg!(debug_assertions)`, or a `debug_assert!` whose condition has an effect,
+can behave differently there than in the proof. Click must
 prove that arithmetic overflow does not occur. Compiler acceptance alone does
 not prove a functional claim or panic freedom.
 
