@@ -298,6 +298,14 @@ new capture, even when the source files are unchanged.
    a new capture. Review trusted contracts after dependency updates. A
    matching signature alone cannot establish that the behavior is unchanged.
 
+Click compiles with its own fixed flags, not the `rustflags` in Cargo's
+configuration. Capture asks Cargo which settings that configuration makes for
+the verification target and refuses a `--cfg` that Click did not compile with,
+because it could select different source; a build script's `rustc-cfg` is
+supported instead. Capture does not see a `RUSTFLAGS` environment variable,
+other flags are ignored, and a later change to the configuration requires a new
+capture. A build whose flags select other source is not the program that was proved.
+
 Click checks the dependency calls reached from the selected roots. If a
 contract is missing, the error names the function to import from an
 `.interface.click` file. Dependency types and methods are unsupported.
