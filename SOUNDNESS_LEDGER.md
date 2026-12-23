@@ -36,6 +36,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | lane 7 fixing |
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | size not settled | lane 17 sizing |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | size not settled | lane 17 sizing |
+| 33 | 16 | a store to a local array or struct field ignores that a folded resource (or live borrow) owns the bytes; proves `false` (`eval/statements.rs:618`, `memory_state.rs:4833`) | size not settled | lane 16 trying a fix |
 
 ## Large findings
 
