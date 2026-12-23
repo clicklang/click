@@ -6962,6 +6962,63 @@ impl CVariableTypes {
     }
 }
 
+/// Positions in one function body, found in a single pass over its tokens.
+#[derive(Clone, Default)]
+struct FunctionBodyIndex {
+    /// The position after the bracket that closes the one at each position.
+    after_brackets: std::collections::HashMap<usize, usize>,
+    /// Each `&` whose operand is a name, in source order. A binary `&` counts
+    /// too, which only marks more names.
+    addresses: Vec<(usize, String)>,
+    /// The last `goto` to each label.
+    last_gotos: BTreeMap<String, usize>,
+}
+
+impl FunctionBodyIndex {
+    /// Indexes the body whose opening brace is at `start`.
+    fn new(tokens: &[Token], start: usize) -> Self {
+        let mut index = Self::default();
+        let mut open = Vec::new();
+        // The last `&`, while only parentheses have followed it.
+        let mut ampersand = None;
+        let mut after_goto = false;
+        for (position, token) in tokens.iter().enumerate().skip(start) {
+            crate::instrumentation::record_deterministic_work(1);
+            match token {
+                Token::LParen | Token::LBracket | Token::LBrace => open.push(position),
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    if let Some(opening) = open.pop() {
+                        index.after_brackets.insert(opening, position + 1);
+                    }
+                }
+                _ => {}
+            }
+            match token {
+                Token::Amp => ampersand = Some(position),
+                Token::LParen => {}
+                Token::Ident(name) => {
+                    if let Some(ampersand) = ampersand.take() {
+                        index.addresses.push((ampersand, name.clone()));
+                    }
+                    if after_goto {
+                        index.last_gotos.insert(name.clone(), position);
+                    }
+                }
+                _ => ampersand = None,
+            }
+            after_goto = matches!(token, Token::Ident(word) if word == "goto");
+            if open.is_empty() {
+                break;
+            }
+        }
+        index
+    }
+
+    fn after_bracket(&self, open: usize, end: usize) -> usize {
+        self.after_brackets.get(&open).copied().unwrap_or(end)
+    }
+}
+
 #[derive(Clone)]
 struct Parser {
     tokens: Vec<Token>,
@@ -7030,6 +7087,10 @@ struct Parser {
     /// function. A call can only change an automatic scalar through such an
     /// escaped address; static-storage scalars are handled separately.
     address_taken_variables: BTreeSet<BindingName>,
+    /// Names whose address the enclosing loop or `goto` cycle takes, perhaps
+    /// after the code being parsed.
+    late_address_variables: BTreeSet<BindingName>,
+    body_index: FunctionBodyIndex,
     /// Taking the address later would invalidate the recorded sequencing argument.
     value_only_parameters: BTreeMap<BindingName, &'static str>,
     next_static_binding: u32,
@@ -7494,6 +7555,8 @@ impl Parser {
             next_local_binding: 0,
             out_of_scope_names: BTreeSet::new(),
             address_taken_variables: BTreeSet::new(),
+            late_address_variables: BTreeSet::new(),
+            body_index: FunctionBodyIndex::default(),
             value_only_parameters: BTreeMap::new(),
             next_static_binding: 0,
             file_static_bindings: BTreeMap::new(),
@@ -7626,6 +7689,73 @@ impl Parser {
                 self.out_of_scope_names.insert(name);
             }
         }
+    }
+
+    /// The position after the statement that starts at `start`, found from
+    /// its keywords and brackets alone.
+    fn statement_end(&self, start: usize) -> usize {
+        let after = |open| self.body_index.after_bracket(open, self.tokens.len());
+        match self.tokens.get(start) {
+            None => self.tokens.len(),
+            Some(Token::LBrace) => after(start),
+            Some(Token::Ident(word)) => match word.as_str() {
+                "while" | "for" | "switch" => self.statement_end(after(start + 1)),
+                "if" => {
+                    let end = self.statement_end(after(start + 1));
+                    match self.tokens.get(end) {
+                        Some(Token::Ident(word)) if word == "else" => self.statement_end(end + 1),
+                        _ => end,
+                    }
+                }
+                // The condition's parentheses, then the semicolon.
+                "do" => after(self.statement_end(start + 1) + 1) + 1,
+                _ if self.tokens.get(start + 1) == Some(&Token::Colon) => {
+                    self.statement_end(start + 2)
+                }
+                _ => self.simple_statement_end(start),
+            },
+            Some(_) => self.simple_statement_end(start),
+        }
+    }
+
+    fn simple_statement_end(&self, start: usize) -> usize {
+        let mut position = start;
+        while let Some(token) = self.tokens.get(position) {
+            crate::instrumentation::record_deterministic_work(1);
+            match token {
+                Token::Semicolon => return position + 1,
+                Token::LParen | Token::LBracket | Token::LBrace => {
+                    position = self.body_index.after_bracket(position, self.tokens.len());
+                }
+                _ => position += 1,
+            }
+        }
+        position
+    }
+
+    /// Records the visible names whose address is taken from here to `end`,
+    /// which control can run again: a loop, or a label up to the last `goto`
+    /// back to it. The address outlives the pass that takes it, so on a later
+    /// pass a call anywhere in that code may write the name. Names declared
+    /// inside are new objects on each pass.
+    fn mark_addresses_taken_before(&mut self, end: usize) {
+        let addresses = &self.body_index.addresses;
+        let first = addresses.partition_point(|(position, _)| *position < self.position);
+        for (position, name) in &addresses[first..] {
+            crate::instrumentation::record_deterministic_work(1);
+            if *position >= end {
+                break;
+            }
+            if let Some((_, binding)) = self.visible_bindings.get(name.as_str()) {
+                self.late_address_variables.insert(binding.clone());
+            }
+        }
+    }
+
+    /// Whether a pointer to `name` may exist when the code being lowered
+    /// runs.
+    fn name_may_be_pointed_to(&self, name: &BindingName) -> bool {
+        self.address_taken_variables.contains(name) || self.late_address_variables.contains(name)
     }
 
     fn resolve_name(&self, source_name: &str) -> BindingName {
@@ -8911,6 +9041,9 @@ impl Parser {
             header.return_pointee_constant,
         );
         let previous_address_taken_variables = std::mem::take(&mut self.address_taken_variables);
+        let previous_late_address_variables = std::mem::take(&mut self.late_address_variables);
+        let body_index = FunctionBodyIndex::new(&self.tokens, self.position);
+        let previous_body_index = std::mem::replace(&mut self.body_index, body_index);
         let previous_value_only_parameters = std::mem::take(&mut self.value_only_parameters);
         let previous_callback_sources = std::mem::take(&mut self.callback_statement_sources);
         let previous_source_regions = std::mem::replace(
@@ -8943,6 +9076,8 @@ impl Parser {
         } else {
             self.parse_block_statement_with_end_scope()
         };
+        self.body_index = previous_body_index;
+        self.late_address_variables = previous_late_address_variables;
         self.function_has_compound_literals = previous_literal_flag;
         self.function_has_goto = previous_goto_flag;
         self.goto_scope_start = previous_goto_scope_start;
@@ -11433,6 +11568,9 @@ impl Parser {
                 let position = self.here();
                 let name = self.expect_ident("label")?;
                 self.expect(Token::Colon)?;
+                if let Some(goto) = self.body_index.last_gotos.get(&name).copied() {
+                    self.mark_addresses_taken_before(goto);
+                }
                 let direct_function_body =
                     self.function_block_depth == 1 && self.controlled_statement_depth == 0;
                 self.controlled_statement_depth += 1;
@@ -11503,6 +11641,7 @@ impl Parser {
                     })
                 }
                 Some("while") => {
+                    self.mark_addresses_taken_before(self.statement_end(self.position));
                     self.loop_source_bindings.insert(
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -11540,6 +11679,7 @@ impl Parser {
                     })
                 }
                 Some("do") => {
+                    self.mark_addresses_taken_before(self.statement_end(self.position));
                     self.loop_source_bindings.insert(
                         self.position,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -11575,6 +11715,7 @@ impl Parser {
                     // consecutive loops may each declare `int32 i`.
                     self.push_scope();
                     let init = self.parse_for_initializer()?;
+                    self.mark_addresses_taken_before(self.statement_end(loop_start));
                     self.loop_source_bindings.insert(
                         loop_start,
                         std::sync::Arc::new(self.visible_bindings.clone()),
@@ -14653,7 +14794,7 @@ impl Parser {
         if base != other
             || (start < inner_end && inner_start < end)
             || !base.local_id().is_some_and(LocalBindingId::is_parameter)
-            || self.address_taken_variables.contains(base)
+            || self.name_may_be_pointed_to(base)
             || self.volatile_locals.contains(base)
             || !self.reads_only_locals_other_than(value, &[])
         {
@@ -14747,7 +14888,7 @@ impl Parser {
             |name: &BindingName| name.local_id().is_some_and(LocalBindingId::is_parameter);
         if cursors
             .clone()
-            .any(|name| is_parameter(name) && self.address_taken_variables.contains(name))
+            .any(|name| is_parameter(name) && self.name_may_be_pointed_to(name))
         {
             return None;
         }
@@ -14913,6 +15054,8 @@ impl Parser {
                 } else if self.address_taken_variables.contains(name) {
                     // An address-taken local's qualifiers are not tracked here.
                     return None;
+                } else if self.late_address_variables.contains(name) {
+                    self.variable_object_volatiles.contains(name)
                 } else {
                     return Some(Vec::new());
                 };
@@ -15009,7 +15152,7 @@ impl Parser {
     }
 
     fn name_is_addressable(&self, name: &BindingName) -> bool {
-        self.address_taken_variables.contains(name) || self.variable_has_static_storage(name)
+        self.name_may_be_pointed_to(name) || self.variable_has_static_storage(name)
     }
 
     fn reject_unsequenced_updated_memory_read(
@@ -19871,8 +20014,7 @@ fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool
                 .get(name)
                 .is_some_and(|ty| ty.array_parts().is_some());
             !is_array
-                && (parser.address_taken_variables.contains(name)
-                    || parser.variable_has_static_storage(name))
+                && (parser.name_may_be_pointed_to(name) || parser.variable_has_static_storage(name))
         }
         CExpression::AddressOf(target) => match kind {
             ValueRead::Runtime => true,
