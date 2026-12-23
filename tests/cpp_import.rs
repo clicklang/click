@@ -165,6 +165,17 @@ fn readonly_scalar_initialization_refuses_context_sensitive_interfaces() {
     }
 }
 
+#[test]
+fn consteval_branches_are_refused() {
+    let project = Project::with_fixture(
+        "consteval.cpp",
+        "probe",
+        "int probe() noexcept { if consteval { return 2; } return 1; }",
+    );
+    let error = refresh_import(&project.config()).unwrap_err();
+    assert!(error.contains("`if consteval` is unsupported"), "{error}");
+}
+
 fn check_readonly_scalar_initialization(tools: bool) {
     let project = Project::with_fixture(
         "readonly.cpp",
