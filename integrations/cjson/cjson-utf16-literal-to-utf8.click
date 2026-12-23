@@ -184,7 +184,7 @@ uint8 utf16_literal_to_utf8(const uint8 * const input_pointer, const uint8 * con
     requires 6i64 <= input_end - input_pointer;
     views input_pointer[0u64..(input_end - input_pointer) as uint64];
     owns output_pointer[0..1];
-    owns output_pointer[0][0..4];
+    owns uninitialized(output_pointer[0][0..4]);
     let out: uint8* = old(output_pointer[0]);
     let n = to_integer(old(input_end - input_pointer));
     let v = escape_code(old(input_pointer[2]), old(input_pointer[3]), old(input_pointer[4]), old(input_pointer[5]));
@@ -208,6 +208,142 @@ uint8 utf16_literal_to_utf8(const uint8 * const input_pointer, const uint8 * con
         and to_integer((let written: uint8* = out; written[3])) == 128 + truncating_remainder(c, 64);
 } by {
     have viewable(memory(input_pointer[0u64..(input_end - input_pointer) as uint64])) by { observe(input_pointer[0u64..(input_end - input_pointer) as uint64]); }
+    have 6u64 <= ((input_end - input_pointer) as uint64) by { close(); }
+    // Carry the four defined reads across each local declaration and initializer.
+    instantiate(forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }, 2u64);
+    have defined(input_pointer[2u64]) by { close(); }
+    instantiate(forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }, 3u64);
+    have defined(input_pointer[3u64]) by { close(); }
+    instantiate(forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }, 4u64);
+    have defined(input_pointer[4u64]) by { close(); }
+    instantiate(forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }, 5u64);
+    have defined(input_pointer[5u64]) by { close(); }
+    step();
+    have separate(statement(0).region(0).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(0).region(0).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(0).region(0).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(0).region(0).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(0).region(0).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(0).region(0).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(0).region(0).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(0).region(0).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(0).region(1).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(0).region(1).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(0).region(1).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(0).region(1).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(0).region(1).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(0).region(1).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(0).region(1).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(0).region(1).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(1).region(0).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(1).region(0).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(1).region(0).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(1).region(0).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(1).region(0).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(1).region(0).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(1).region(0).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(1).region(0).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(1).region(1).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(1).region(1).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(1).region(1).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(1).region(1).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(1).region(1).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(1).region(1).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(1).region(1).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(1).region(1).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(2).region(0).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(2).region(0).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(2).region(0).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(2).region(0).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(2).region(0).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(2).region(0).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(2).region(0).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(2).region(0).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(2).region(1).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(2).region(1).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(2).region(1).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(2).region(1).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(2).region(1).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(2).region(1).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(2).region(1).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(2).region(1).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(3).region(0).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(3).region(0).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(3).region(0).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(3).region(0).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(3).region(0).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(3).region(0).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(3).region(0).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(3).region(0).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(3).region(1).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(3).region(1).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(3).region(1).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(3).region(1).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(3).region(1).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(3).region(1).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(3).region(1).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(3).region(1).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(4).region(0).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(4).region(0).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(4).region(0).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(4).region(0).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(4).region(0).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(4).region(0).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(4).region(0).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(4).region(0).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(4).region(1).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(4).region(1).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(4).region(1).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(4).region(1).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(4).region(1).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(4).region(1).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(4).region(1).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(4).region(1).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(5).region(0).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(5).region(0).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(5).region(0).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(5).region(0).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(5).region(0).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(5).region(0).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(5).region(0).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(5).region(0).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(5).region(1).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(5).region(1).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(5).region(1).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(5).region(1).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(5).region(1).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(5).region(1).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(5).region(1).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(5).region(1).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(6).region(0).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(6).region(0).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(6).region(0).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(6).region(0).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(6).region(0).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(6).region(0).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(6).region(0).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(6).region(0).exit, defined(input_pointer[5u64])) by { close(); }
+    step();
+    have separate(statement(6).region(1).footprint, memory(input_pointer[2u64])) by { close(); }
+    have at(statement(6).region(1).exit, defined(input_pointer[2u64])) by { close(); }
+    have separate(statement(6).region(1).footprint, memory(input_pointer[3u64])) by { close(); }
+    have at(statement(6).region(1).exit, defined(input_pointer[3u64])) by { close(); }
+    have separate(statement(6).region(1).footprint, memory(input_pointer[4u64])) by { close(); }
+    have at(statement(6).region(1).exit, defined(input_pointer[4u64])) by { close(); }
+    have separate(statement(6).region(1).footprint, memory(input_pointer[5u64])) by { close(); }
+    have at(statement(6).region(1).exit, defined(input_pointer[5u64])) by { close(); }
     step_until(statement(9).entry);
     have to_integer(program::first_code) == escape_code(input_pointer[2], input_pointer[3], input_pointer[4], input_pointer[5]) by {
         if is_hex(input_pointer[2]) and is_hex(input_pointer[3]) and is_hex(input_pointer[4]) and is_hex(input_pointer[5]) {
@@ -249,6 +385,190 @@ uint8 utf16_literal_to_utf8(const uint8 * const input_pointer, const uint8 * con
             step_until(function.exit);
         } else {
             if input_pointer[6] == 92u8 and input_pointer[7] == 117u8 {
+                step_until(statement(10).statement(5).entry);
+                // The length check now justifies bytes 8 through 11 at entry.
+                // Preserve them through the first call and the local writes.
+                have 12u64 <= ((input_end - input_pointer) as uint64) by { close(); }
+                have 0u64 <= 8u64 and 8u64 < ((input_end - input_pointer) as uint64) by { close(); }
+                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }), 8u64);
+                have at(function.entry, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(0).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(0).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(0).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(0).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(1).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(1).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(1).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(1).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(2).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(2).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(2).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(2).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(3).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(3).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(3).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(3).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(4).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(4).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(4).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(4).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(5).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(5).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(5).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(5).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(6).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(6).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(6).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(6).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(8).call(parse_hex4, 0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(8).call(parse_hex4, 0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(8).assignment(first_code, 0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(8).assignment(first_code, 0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(10).statement(0).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(10).statement(0).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(10).statement(0).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(10).statement(0).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(10).statement(1).region(0).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(10).statement(1).region(0).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(10).statement(1).region(1).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(10).statement(1).region(1).exit, defined(input_pointer[8u64])) by { close(); }
+                have separate(statement(10).statement(2).footprint, memory(input_pointer[8u64])) by { close(); }
+                have at(statement(10).statement(2).exit, defined(input_pointer[8u64])) by { close(); }
+                have 0u64 <= 9u64 and 9u64 < ((input_end - input_pointer) as uint64) by { close(); }
+                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }), 9u64);
+                have at(function.entry, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(0).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(0).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(0).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(0).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(1).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(1).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(1).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(1).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(2).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(2).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(2).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(2).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(3).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(3).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(3).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(3).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(4).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(4).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(4).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(4).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(5).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(5).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(5).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(5).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(6).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(6).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(6).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(6).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(8).call(parse_hex4, 0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(8).call(parse_hex4, 0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(8).assignment(first_code, 0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(8).assignment(first_code, 0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(10).statement(0).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(10).statement(0).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(10).statement(0).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(10).statement(0).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(10).statement(1).region(0).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(10).statement(1).region(0).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(10).statement(1).region(1).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(10).statement(1).region(1).exit, defined(input_pointer[9u64])) by { close(); }
+                have separate(statement(10).statement(2).footprint, memory(input_pointer[9u64])) by { close(); }
+                have at(statement(10).statement(2).exit, defined(input_pointer[9u64])) by { close(); }
+                have 0u64 <= 10u64 and 10u64 < ((input_end - input_pointer) as uint64) by { close(); }
+                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }), 10u64);
+                have at(function.entry, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(0).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(0).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(0).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(0).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(1).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(1).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(1).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(1).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(2).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(2).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(2).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(2).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(3).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(3).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(3).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(3).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(4).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(4).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(4).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(4).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(5).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(5).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(5).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(5).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(6).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(6).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(6).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(6).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(8).call(parse_hex4, 0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(8).call(parse_hex4, 0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(8).assignment(first_code, 0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(8).assignment(first_code, 0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(10).statement(0).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(10).statement(0).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(10).statement(0).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(10).statement(0).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(10).statement(1).region(0).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(10).statement(1).region(0).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(10).statement(1).region(1).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(10).statement(1).region(1).exit, defined(input_pointer[10u64])) by { close(); }
+                have separate(statement(10).statement(2).footprint, memory(input_pointer[10u64])) by { close(); }
+                have at(statement(10).statement(2).exit, defined(input_pointer[10u64])) by { close(); }
+                have 0u64 <= 11u64 and 11u64 < ((input_end - input_pointer) as uint64) by { close(); }
+                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < ((input_end - input_pointer) as uint64) implies defined(input_pointer[k]) }), 11u64);
+                have at(function.entry, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(0).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(0).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(0).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(0).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(1).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(1).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(1).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(1).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(2).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(2).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(2).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(2).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(3).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(3).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(3).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(3).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(4).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(4).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(4).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(4).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(5).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(5).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(5).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(5).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(6).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(6).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(6).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(6).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(8).call(parse_hex4, 0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(8).call(parse_hex4, 0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(8).assignment(first_code, 0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(8).assignment(first_code, 0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(10).statement(0).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(10).statement(0).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(10).statement(0).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(10).statement(0).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(10).statement(1).region(0).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(10).statement(1).region(0).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(10).statement(1).region(1).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(10).statement(1).region(1).exit, defined(input_pointer[11u64])) by { close(); }
+                have separate(statement(10).statement(2).footprint, memory(input_pointer[11u64])) by { close(); }
+                have at(statement(10).statement(2).exit, defined(input_pointer[11u64])) by { close(); }
                 step_until(statement(10).statement(6).entry);
                 have to_integer(program::second_code) == escape_code(input_pointer[8], input_pointer[9], input_pointer[10], input_pointer[11]) by {
                     if is_hex(input_pointer[8]) and is_hex(input_pointer[9]) and is_hex(input_pointer[10]) and is_hex(input_pointer[11]) {

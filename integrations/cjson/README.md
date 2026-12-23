@@ -74,7 +74,8 @@ escape, or a surrogate pair of them, to UTF-8:
   the output pointer unchanged. The caller needs no writable output bytes.
 - [UTF-16 escape](cjson-utf16-literal-to-utf8.click): the input
   `input_pointer[0..input_end - input_pointer]` is readable and at least six
-  bytes long, and `*output_pointer` has four writable bytes. Let `v` be the
+  bytes long, and `*output_pointer` has four writable bytes that may be
+  uninitialized. Let `v` be the
   value of the four hex digits at bytes 2-5, or 0 if any is not a hex digit.
   - A low surrogate (`0xDC00`-`0xDFFF`) returns 0.
   - Any other non-surrogate returns 6. It writes the 1-, 2- or 3-byte UTF-8
