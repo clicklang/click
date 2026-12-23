@@ -257,7 +257,12 @@ results as well as existing object lvalues. These calls preserve record
 identity, const qualification, subobject bounds and backing authority; the
 returned address grants no ownership or initialization. A dangling address
 under an alias-only claim does not promise live backing; later accesses still
-check storage lifetime and permissions.
+check storage lifetime and permissions. A call through a reference to a polymorphic
+class reads the object's vtable pointer, so binding such a reference local to a
+call's result requires the object to be live. A function that gets it back from
+its own reference parameter states that, `requires viewable(memory(shape));`
+(`mdtests/cpp_returned_polymorphic_reference_to_a_live_parameter.md`,
+`mdtests/cpp_returned_polymorphic_reference_must_be_live.md`).
 
 A direct integer field read such as `return outer.get().value;` uses the
 expression observer rules, including a nonthrowing getter with a read-only
