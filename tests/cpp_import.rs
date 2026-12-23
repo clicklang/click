@@ -24158,10 +24158,11 @@ fn a_virtual_method_and_its_override_may_be_in_different_files() {
     };
     let include = "#include \"shape.h\"\n";
     for (header, source) in [
-        (String::new(), format!("{include}{shape}{square}{caller}")),
+        (String::new(), format!("{shape}{square}{caller}")),
         (shape.to_string(), format!("{include}{square}{caller}")),
         (format!("{shape}{square}"), format!("{include}{caller}")),
     ] {
+        let dependencies: &[&str] = if header.is_empty() { &[] } else { &["shape.h"] };
         for (area, verifies) in [("result == 2", true), ("result == 3", false)] {
             let project = scratch_copy("split-hierarchy");
             for (file, text) in [
@@ -24181,7 +24182,7 @@ fn a_virtual_method_and_its_override_may_be_in_different_files() {
                         "args": ["-ffreestanding", "-nostdinc", "-nostdinc++"],
                         "sources": {"main.cpp": {
                             "functions": ["caller"],
-                            "dependencies": ["shape.h"],
+                            "dependencies": dependencies,
                         }},
                     }}})
                     .to_string(),
