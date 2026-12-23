@@ -6956,6 +6956,9 @@ pub struct CompositeResourceDefinition {
     /// contains or names such a family. Computed when definitions are
     /// installed; any other family has no population effect.
     pub(super) reaches_population: bool,
+    /// Whether an instance can own a heap allocation, itself or through a
+    /// contained family. Computed when definitions are installed.
+    pub(super) may_own_allocation: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
@@ -8288,6 +8291,11 @@ pub enum RuntimeError {
     },
     InvalidFree(InvalidFree),
     UnresolvedAllocationOutcome,
+    /// A resource still folded at the exit, which the contract does not return
+    /// and whose body can own an allocation.
+    UnopenedAllocationHolder {
+        resource: Box<ResourceFact>,
+    },
     LiveAllocationLeak {
         allocation: Box<ResourceFact>,
         /// The declared resource obligation whose body keeps `allocation`

@@ -673,12 +673,51 @@ impl Elaborator<'_> {
                 right: self.sequence_surface_term(right.clone(), typing),
             });
         }
+        // C types a literal above the `int64` maximum as `uint64` and would
+        // convert the other operand to it, so `x <= -9223372036854775808`
+        // would hold of `x == 1`. The literal states an Integer, so the
+        // machine value is observed as one.
+        let observed = |term: &SyntaxTerm| SyntaxTerm::Call {
+            name: "to_integer".into(),
+            arguments: vec![term.clone()].into(),
+        };
+        let exact = if crate::surface::parser::wide_literal_results(vec![right])
+            && self.wide_literal_converts(left, typing)
+        {
+            Some((observed(left), right.clone()))
+        } else if crate::surface::parser::wide_literal_results(vec![left])
+            && self.wide_literal_converts(right, typing)
+        {
+            Some((left.clone(), observed(right)))
+        } else {
+            None
+        };
+        if let Some((left, right)) = exact {
+            return Ok(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Integer,
+                left: self.integer_surface_term(left, typing),
+                operator,
+                right: self.integer_surface_term(right, typing),
+            });
+        }
         Ok(SurfaceProposition::Comparison {
             kind: ComparisonKind::Native,
             left: self.native_surface_term(left.clone(), typing),
             operator,
             right: self.native_surface_term(right.clone(), typing),
         })
+    }
+
+    /// Whether comparing `operand` with a `uint64` literal would convert the
+    /// operand rather than the literal: a machine integer that is not itself
+    /// an unsigned type of at least 64 bits.
+    fn wide_literal_converts(&self, operand: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
+        matches!(
+            self.infer_value_type(operand, typing),
+            Ok(Some(ClickType::Program(ty)))
+                if crate::surface::integer_conversions::machine_integer_source_type(ty)
+                    && !matches!(ty, InterfaceType::UInt64(_) | InterfaceType::UInt128)
+        )
     }
 }
 
