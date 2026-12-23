@@ -35,7 +35,7 @@ finding has a row in the table, don't trace it again.
 | 94 (grown `calloc`), 106 | 17; leave the general range check to 13 |
 | 16, 45 | 12 |
 | 67 (C++ linking) | 22 |
-| 124 | 11; first after #7595 |
+| 124, 142 | 11; first after #7595 |
 | 107, 125 | 12 |
 | 68 | 22; sizing, no PR |
 | 134 | 21; measuring, no PR |
@@ -225,9 +225,10 @@ local libc++ copy, which is not included.
 | 136 | 20 | comparing a one-past-the-end pointer with another object is refused directly but accepted through a function's parameters; gcc -O2 gives 0 where 1 is proved, because it answers the pointer and integer comparisons differently | LARGE | needs user decision with 8; may be called a gcc deviation from C11 6.5.9p6 |
 | 137 | 28 | SEVERE: a predicate over two pointers reads the second one's fields in the first one's state, so `kept(old(p), p)` with `a->x == b->x` holds after `p->x` changes (`checking/predicates.rs` ~90) | expected small | lane 28, after 99 and 105 |
 | 138 | 29 | arithmetic inside a `let` in a comparison is read with C's wrapping, so `(let s = n; s + 1) <= cap` verifies where `n + 1 <= cap` is refused (`spec_arithmetic.rs`, `has_result_operation`) | small | lane 7, after checking the user's #7604 |
-| 139 | 20 | SEVERE: `memcpy` or `memset` over a struct can put any byte in a `_Bool` field, which Click still reads as 0 or 1; 255 with gcc, and an array index proved in bounds reads outside | unknown | lane 20 sizing, next PR if small |
+| 139 | 20 | SEVERE: `memcpy` or `memset` over a struct can put any byte in a `_Bool` field, which Click still reads as 0 or 1; 255 with gcc, and an array index proved in bounds reads outside; also reached by an ordinary call writing through `unsigned char *` | LARGE | needs user decision; lane 20 prototyping the option where the read owes a 0 or 1 byte |
 | 140 | 28 | SEVERE: a `let` that reuses a pointer parameter's name still reads in that parameter's recorded state; proves `0 == 1` (`comparison_elaboration.rs` ~2634 and other binders clear `array_refs` but not `array_points`) | expected small | lane 28, before 137; same kind as 120 |
 | 141 | 10 | SEVERE: a resource with a field may state a `fact` about `count(...)` it doesn't own, which stays true after a `create`; proves `0 == 1` (`surface/proof/resources.rs` ~2866; the path without a field refuses it) | expected small | lane 10 |
+| 142 | 11 | SEVERE: a callback can call itself through an external function whose contract takes it, so a function that never returns is accepted; proves `0 == 1`, and the program recurses until it crashes (`kernel/termination/obligations.rs`) | expected small | lane 11, after 124, 113, 55 and 111 |
 
 ## Large findings
 
@@ -679,6 +680,9 @@ call instead is estimated at well over 150 lines, is not constant time, and
 leaves some terms with no form a user could write.
 
 ## Other notes
+
+- Crash, not a hole (lane 20): "proof search planned a step that Click's own
+  check refused" for a `rewrite` involving a `_Bool` byte. Smallest input to come.
 
 - Independent review, no bypass found: #7581, #7593, #7596, #7597, #7600, #7601.
   #7599 was only read. #7596 refuses 3 true claims that verified before: after
