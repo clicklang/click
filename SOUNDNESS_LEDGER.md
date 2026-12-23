@@ -69,6 +69,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 63 | 11 | Rust recursion through a generic function's instance is never checked for termination, so `0 == 1` verifies; same gap as 54 | expected small | lane 11, one PR with 54 |
 | 64 | 14 | `&(*pp)[1]` in a resource fact counts as reading nothing (`definition_validation.rs:2470`) | expected small | lane 14, one PR with 62 if the corpus allows |
 | 65 | 14 | a shadowed quantifier binder widens what a resource fact may read (`definition_validation.rs` ~2030-2075) | expected small | lane 14, same PR |
+| 66 | 20 | `__builtin_expect`, `likely` and `unlikely` get the wrong value and type (`languages/c/syntax.rs` ~16815); `likely(5)` verifies as 5 but is 1 | small in code, but `c.md` and a parser test state the wrong behavior | needs user decision; lane 20 measuring |
 
 ## Large findings
 
