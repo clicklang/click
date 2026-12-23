@@ -839,6 +839,9 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Optional feature for the user: a `-ffreestanding`/`-fno-builtin` setting for C, so
+  a libc's or kernel's own `strlen`, `memcpy` or `remove` can be proved under its real
+  name; refused on master already for `mem*`, `strlen`, `calloc` (lane 20).
 - #7657's Adler regression (line 1166): any call returning a struct moved the clock
   shared by all reads through unknown pointers. Repair by lane 8, +64/-17 in `src`,
   one half checked, the rest being tested; lane 24 found the same cause.
