@@ -310,6 +310,8 @@ toolchain and front-end identity, and each source's import identity. System
 headers used during preparation are identified in the lock but need not be
 installed on the verification host. A C unit's sources and project-local
 headers are rechecked in the unit root, so a changed one is refused by name.
+A header the compiler opened through a symbolic link is also rechecked by the
+path it opened, so a link that now leads to another header is noticed.
 
 This verifies the **prepared state**. A change to the C source or an opened
 project-local header is rejected during loading. A change to external headers
