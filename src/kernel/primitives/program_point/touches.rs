@@ -371,11 +371,31 @@ impl TouchIndex {
     /// creator promises. Named any earlier, two blocks created at different
     /// times would share a state in which neither existed, and one address
     /// reused for both would make their contents equal.
+    ///
+    /// No pointer holds the address of a returned object's temporary yet, so
+    /// its creation changes nothing read through one: see
+    /// [`Self::expose_temporary`].
     pub(super) fn create(&mut self, block: &AddressBase, touch: &Touch) {
         match touch_bucket(block) {
+            Some(bucket @ AddressBase::Temporary(_)) => {
+                self.blocks
+                    .insert(bucket.clone(), TouchObject::stamped(touch));
+            }
             Some(bucket) => self.stamp(bucket, touch),
             None => self.reset(touch),
         }
+    }
+
+    /// Note that a callee received the address of `temporary`, the block of a
+    /// returned object, as an array member of the object decays to. A pointer
+    /// it hands back may hold that address, so a read through one is named no
+    /// earlier than the temporary's own bytes, when they exist. No pointer
+    /// loaded at function entry can.
+    pub(super) fn expose_temporary(&mut self, temporary: &AddressBase) {
+        self.latest = self
+            .latest
+            .clone()
+            .newer(&self.last_block_change(temporary));
     }
 
     fn reset(&mut self, touch: &Touch) {
