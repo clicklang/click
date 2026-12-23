@@ -9777,7 +9777,8 @@ impl Parser {
         if definition && !header.internal_linkage && compiler_builtins::substituted(header) {
             let name = &header.source_name;
             return Err(self.error_at_position(header.name_position.clone(), format!(
-                "definition of `{name}` with external linkage is not supported: it has the name of a library function that GCC or Clang builds in, and the compiler may treat a call to it as a call to the library's function rather than to this body, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function"
+                "definition of `{name}` with external linkage is not supported: it has the name and type of a library function that GCC or Clang knows, and the compiler may replace a call to it with the library function's effect or assume that function's promises, such as `remove` changing nothing through its pointer, unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is; rename the function{}",
+                if compiler_builtins::safe_when_static(name) { ", or give it internal linkage with `static`" } else { "" }
             )));
         }
         if let Some(previous_source) = self.function_source_names.get(header.linkage_name())
