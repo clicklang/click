@@ -1263,13 +1263,12 @@ type OverflowKey = (Domain, OverflowOperation, Affine, Affine);
 
 /// Whether a value in `(low, high)` plus `offset` stays in `domain` (and,
 /// for a conversion that keeps only non-negative values, is non-negative).
+/// The converted value is the sum: `(uint64)(x - 5)` waits on `x`, and
+/// `x >= 0` does not make `x - 5` non-negative.
 fn link_fits((low, high): (i128, i128), offset: i128, domain: Domain, nonnegative: bool) -> bool {
     let (min, max) = domain.range();
-    if nonnegative {
-        low >= 0 && high <= max
-    } else {
-        low + offset >= min && high + offset <= max
-    }
+    let min = if nonnegative { min.max(0) } else { min };
+    low + offset >= min && high + offset <= max
 }
 
 /// A cast between integer types held as `int32` values: its operand, the

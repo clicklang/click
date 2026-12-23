@@ -345,6 +345,35 @@ fn unsigned_conversion_keeps_a_nonnegative_value() {
     assert_eq!(graph.decide_stored(&length_positive), Some(true));
 }
 
+/// `(uint64)(x - 5)` waits on `x` with the offset `-5`: its operand is
+/// non-negative from `x >= 5`, not from `x >= 0`.
+#[test]
+fn a_conversion_waits_for_its_offset_operand_to_be_nonnegative() {
+    use MachineIntegerType::{Int64, UInt64};
+    for (format, spelling) in [
+        (UInt64, MachineCastSpelling::UInt64FromInt32),
+        (Int64, MachineCastSpelling::Int64FromUInt32),
+    ] {
+        let x = variable(0);
+        let wide = cast(spelling, &plus(&x, -5));
+        let tested = written(format, CompareRelation::LessEqual, &wide, &word(format, 90));
+        let at_least = |low| le(&constant(low), &x);
+        let nonnegative = graph(&[(at_least(0), true), (tested.clone(), false)]);
+        assert_eq!(nonnegative.decide_stored(&at_least(5)), None);
+        // The bound that makes the operand non-negative links it, whether
+        // it comes before the conversion or after.
+        for facts in [
+            [(at_least(5), true), (tested.clone(), true)],
+            [(tested.clone(), true), (at_least(5), true)],
+        ] {
+            assert_eq!(
+                graph(&facts).decide_stored(&le(&x, &constant(95))),
+                Some(true)
+            );
+        }
+    }
+}
+
 #[test]
 fn contradictions_are_detected_and_decide_no_order() {
     let (x, y) = (variable(0), variable(1));
