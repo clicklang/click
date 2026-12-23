@@ -19,7 +19,7 @@ finding has a row in the table, don't trace it again.
 | 29 (`#ifdef` on unknown names) | 20 measures; no PR |
 | 54, 55, 63, 111, 113 (termination) | 11; PR #7595 covers 54 and 63 |
 | 40 (stale guard cells after a call) | done, PR #7589 |
-| 44 | 6: byte distance PR, then element index PR; 88 no PR |
+| 44, 88 | 6: byte distance PR, then 88, then element index PR |
 | 46, 95 folded form (uninitialized in resources) | 13; no PR |
 | 62 | 14; no PR. 64, 65, 96, 97 may be small PRs |
 | 99 | 28; refusal PR first. 103 prototype, no PR |
@@ -82,7 +82,7 @@ local libc++ copy, which is not included.
 | 9 | 25 | `--changed-since` skips changes to tactics, `termination by` and runtime selection, and stale refinement theorems (`surface/verification.rs`, `c_incremental_selection`); full verify unaffected | small | FIXED, PR #7579 merged |
 | 10 | 23 | Rust `p = P { x: p.y, y: p.x }` stores a field before reading later operands (`rust/lowering/moves.rs`, `write_fields`) | small | PR #7581 |
 | 11 | 23 | Rust loop with a second `break` tests its guard with stale values (`moves/flow.rs`, `header_condition`) | small | PR #7581 |
-| 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | lane 19, PR #7580 |
+| 12 | 3 | float negation of calls and some dereferences lowers as `0 - e`, losing -0.0 (`languages/c/syntax.rs`, `parse_unary`) | small | FIXED, PR #7580 merged |
 | 13 | 3 | "address never taken" is decided before the whole function is parsed, so an evaluation-order conflict in a loop is missed | being sized | lane 3 sizing a version that uses the callee's contract |
 | 14 | 10 | recursive predicates are never checked for well-foundedness: `predicate P(x) { not P(x) }` proves `0 == 1` (`surface/validation/definition_validation.rs`) | small, unless existing recursive predicates depend on it | PR #7585 |
 | 15 | 12 | a `goto` out of a loop drops the guard-false exit (`kernel/loops.rs`, `execute_program_loop_exit_paths`) | small | PR #7584 |
@@ -158,7 +158,7 @@ local libc++ copy, which is not included.
 | 85 | 9 | an int32 range fold evaluated inside itself through a callback captures its own variables and proves `false` with no requirements (`kernel/spec.rs:10602`, `spec_fold_bound_variable`) | small | lane 9 fixing |
 | 86 | 8 | `==` between a parameter or loaded pointer and a fresh `malloc` block is always decided false, but a freed pointer can hold the reused address; the gcc program disagrees (`kernel/primitives.rs:2848`, `proven_distinct`) | LARGE, one design with 8 and 34 | needs user decision; lane 8 measuring options |
 | 87 | 15 | a loop body can create or destroy counted members of an authorized resource, and the loop head keeps the old count; the compiled program returns 3 where 0 is proved (`kernel/loops.rs`, `loop_state_components_match_at_back_edge_inner`) | about 125 lines | lane 15, fix written, PR after 116 |
-| 88 | 6, 27 | same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s | LARGE for now | lane 6 tracing |
+| 88 | 6, 27 | SEVERE: same wrap as 44 inside the resource algebra: `views b[n..n+1]` with `n == 536870912` gives a callee access to `b[0]` (`resource_algebra.rs`, `byte_normalized`); also with a constant range: a view of one `int32` satisfies a callee needing 2^28 `int64`s; a whole program with `malloc(16)` verifies and segfaults | being sized | lane 6, after the first 44 PR |
 | 89 | 22 | C++: a destructor that reaches a pure virtual method through a helper verifies; the program aborts | small if it refuses no harmless destructor | lane 22, fix drafted |
 | 90 | 22 | C++: a virtual call on a dead object verifies, because nothing checks that the receiver is live | small | lane 22, fix written, full C++ tests running |
 | 91 | 26, 29, 3 | a character constant has type `unsigned char` instead of `int`, so `sizeof('a')` is proved to be 1 (`languages/c/syntax.rs`, `character_constant`) | small | PR #7597 |
@@ -663,3 +663,9 @@ Lane 25 estimates that proving each contract once per source file saves about
   Click's reading looks like the standard one; 68 matches a limit `cpp.md`
   states, and counts because both files are in one sidecar; 29 is partly
   documented; 52 and 7 have no wrong output on any compiler tried.
+- Crashes, lane 19, not fixed: `double g[2] = {0.5, -0.5};` at file scope
+  (`primitives/contracts.rs:212`); `a[i] = 1.0; a[j] = 2.0; return a[i];` on a
+  double array with a false claim (`eval/memory_loads.rs:4592`). Its third,
+  `execution_value.rs:619`, is the narrow-condition bug lane 3 is fixing.
+- Lane 19 (floating point) is finished. Not reached: symbolic loops with float
+  invariants, float fields in resources, quantified float facts.
