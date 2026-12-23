@@ -1143,8 +1143,9 @@ or the runtime's own: rustc calls `memcpy` for a large copy, LLVM knows `abs` an
 crate does not write. The names are in
 `src/languages/c/syntax/compiler_builtins.rs`. The rule covers every source file
 of the crate, its workspace members and its generated sources, whether the roots
-reach the item or not. It also refuses either attribute in a macro the crate
-defines, where the symbol cannot be read. Click does not look for such items in
+reach the item or not. It also refuses either attribute where the symbol cannot
+be read: in a macro the crate defines, as `#![no_mangle]` inside a function, or
+with a value other than a plain string, such as `concat!(...)`. Click does not look for such items in
 the code of crates.io dependencies, or in assembly
 (`tests/rust_import.rs::rust_items_linked_under_library_symbols_are_refused`).
 

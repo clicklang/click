@@ -9485,7 +9485,7 @@ impl std::hash::Hash for SymbolicMemory {
         self.forgotten.forgotten_from.hash(state);
         self.forgotten.join_inputs.hash(state);
         // An unused record must not reshuffle ordinary state names.
-        if self.forgotten.retired_heap_blocks.len() != 0 {
+        if !self.forgotten.retired_heap_blocks.is_empty() {
             "retired_heap_blocks".hash(state);
             self.forgotten.retired_heap_blocks.hash(state);
         }
