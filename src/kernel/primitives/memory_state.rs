@@ -5577,11 +5577,13 @@ impl SymbolicMemory {
     /// contents, so a write the caller cannot see invalidates it exactly as
     /// it invalidates a stored cell. The blanket status is dropped for the
     /// whole allocation rather than narrowed to a prefix: the write set bounds
-    /// where a callee or loop body may store, not where it did.
+    /// where a callee or loop body may store, not where it did. An allocation
+    /// `kept` owns whole is out of the write set's reach.
     fn forget_zeroed_allocations_written_by(
         &mut self,
         mutable_ranges: &[MemoryRange],
         assumptions: &PureFactContext,
+        kept: Option<&CallKeptOwnership>,
     ) {
         if mutable_ranges.is_empty() {
             return;
@@ -5613,14 +5615,29 @@ impl SymbolicMemory {
                         .any(|(_, left, right)| covers(left, right) || covers(right, left))
                 })
         };
+        let owned_whole = |base: &Address| {
+            kept.zip(self.block_allocation_size(&base.base))
+                .is_some_and(|(kept, size)| {
+                    let allocation = size.local_storage_range(base.clone());
+                    kept.residual
+                        .owned_memory_members_with_base(base)
+                        .any(|(_, owned)| {
+                            crate::kernel::assumptions::memory_range_shallowly_contained(
+                                &allocation,
+                                owned,
+                            )
+                        })
+                })
+        };
         let written = |base: &Address| {
-            mutable_ranges.iter().any(|range| {
-                if base.base == range.base().base {
-                    heap_allocation_may_contain_pointer(base, range.base(), assumptions)
-                } else {
-                    !apart(base, range)
-                }
-            })
+            !owned_whole(base)
+                && mutable_ranges.iter().any(|range| {
+                    if base.base == range.base().base {
+                        heap_allocation_may_contain_pointer(base, range.base(), assumptions)
+                    } else {
+                        !apart(base, range)
+                    }
+                })
         };
         // An allocation based in a block proven distinct from every range
         // base contains none of them.
@@ -7007,7 +7024,11 @@ impl SymbolicMemory {
             self.replace_initialization_for_representation_copy(before, copy);
         }
         let kept_ranges = call_havoc_kept_ranges(kept);
-        self.forget_zeroed_allocations_written_by(mutable_ranges, assumptions);
+        self.forget_zeroed_allocations_written_by(
+            mutable_ranges,
+            assumptions,
+            kept.filter(|kept| kept.keeps_cells),
+        );
         std::sync::Arc::make_mut(&mut self.blocks).insert(
             format!("call-havoc:{}", variable.0).into(),
             MemoryBlock::new(memory_havoc_write_set_fingerprint(mutable_ranges)),
@@ -7374,7 +7395,11 @@ impl SymbolicMemory {
         expected.forget_zero_readings_under(
             dropped_initialized.iter().map(|(pointer, _)| &pointer.base),
         );
-        expected.forget_zeroed_allocations_written_by(mutable_ranges, assumptions);
+        expected.forget_zeroed_allocations_written_by(
+            mutable_ranges,
+            assumptions,
+            kept.filter(|kept| kept.keeps_cells),
+        );
         if !self.heap.eq_relative_to(&expected.heap, &before.heap) {
             return false;
         }
