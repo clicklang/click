@@ -271,6 +271,10 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     let post_state = bind(context.post_state);
     let bound_array_memories =
         theorem_application_bound_array_memories(&theorem, application, &array_refs);
+    // A theorem is proved for one memory. When every array argument names
+    // the same earlier state, the instance is that memory's: each clause is
+    // read there whole, however it reaches the array.
+    let read_point = one_recorded_point(&bound_array_memories, &array_refs);
     let resource_bindings = theorem_resource_argument_bindings(
         &theorem,
         application,
@@ -354,6 +358,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 integer_values: Some(&integer_values),
                 resource_values: Some(&resource_bindings),
                 bound_array_memories: Some(&bound_array_memories),
+                read_point: read_point.as_ref(),
                 ..Default::default()
             },
         )
@@ -363,6 +368,38 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         crate::surface::proof::pure_theorems::theorem_requirement_propositions(&theorem).map_err(
             |error| theorem_application_error(claim_label, path_index, tactic_index, error.message),
         )?;
+    if read_point.is_none() && !bound_array_memories.is_empty() {
+        // The arguments name different states, so each read must follow its
+        // own parameter's.
+        let ensures = theorem
+            .ensures()
+            .iter()
+            .filter_map(|ensure| match ensure.ensure() {
+                Ensure::Proposition(conclusion) => Some(conclusion),
+                _ => None,
+            });
+        if let Some(clause) = requirements.iter().chain(ensures).find(|clause| {
+            !crate::surface::validation::clause_keeps_recorded_arguments(
+                clause,
+                &theorem,
+                |name| bound_array_memories.contains_key(name),
+                spec_definitions,
+            )
+        }) {
+            return Err(theorem_application_error(
+                claim_label,
+                path_index,
+                tactic_index,
+                format!(
+                    "the arguments of theorem `{}` name arrays at different states, and its clause `{}` \
+                     has a read that would not follow its own argument; state the clause with `p[i]` \
+                     reads, or apply the theorem to arrays at one state",
+                    theorem.name(),
+                    crate::surface::diagnostics::describe_click_proposition(clause),
+                ),
+            ));
+        }
+    }
     let prepared_bindings = preparing_application().then(|| {
         Arc::<[(String, SyntaxTerm)]>::from(requirement_source_bindings(&theorem, application))
     });
@@ -544,6 +581,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                     integer_values: Some(&integer_values),
                     resource_values: Some(&resource_bindings),
                     bound_array_memories: Some(&bound_array_memories),
+                    read_point: read_point.as_ref(),
                     ..Default::default()
                 },
             )
@@ -1590,6 +1628,22 @@ pub(in crate::surface::proof) fn theorem_application_bound_array_memories(
             ))
         })
         .collect()
+}
+
+/// The one state every array argument names, when they all name an earlier
+/// state and it is the same one.
+fn one_recorded_point(
+    bound_array_memories: &BTreeMap<String, SpecPoint>,
+    array_refs: &ClickArrayRefs,
+) -> Option<SpecPoint> {
+    if bound_array_memories.len() != array_refs.len() {
+        return None;
+    }
+    let mut points = array_refs.values().map(|array_ref| &array_ref.point);
+    let first = points.next()?;
+    points
+        .all(|point| point == first)
+        .then(|| SpecPoint::At(first.clone()))
 }
 
 /// Read the element width of the expression substituted for a theorem

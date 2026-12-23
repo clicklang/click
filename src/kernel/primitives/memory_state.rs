@@ -5575,10 +5575,17 @@ impl SymbolicMemory {
         if mutable_ranges.is_empty() {
             return;
         }
+        // Keeping the zeros needs evidence of separation. A range spelled from
+        // another block, such as a pointer a call returned, can name any part
+        // of the allocation, so only proven distinct blocks are evidence.
         let written = |base: &Address| {
-            mutable_ranges
-                .iter()
-                .any(|range| heap_allocation_may_contain_pointer(base, range.base(), assumptions))
+            mutable_ranges.iter().any(|range| {
+                if base.base == range.base().base {
+                    heap_allocation_may_contain_pointer(base, range.base(), assumptions)
+                } else {
+                    !base.base.proven_distinct(&range.base().base)
+                }
+            })
         };
         // An allocation based in a block proven distinct from every range
         // base contains none of them.
@@ -12018,6 +12025,9 @@ impl ExecutionState {
                 .map(|(context, _)| context)
                 .map_err(|error| format!("member body ownership refused: {error}"))?
         };
+        if !self.keeps_open_members(&self.resources, &resources, assumptions) {
+            return Err(super::super::population_access::OPEN_MEMBER_REFUSAL.into());
+        }
         let exchange = if definition.has_fixed_exclusive_memory() {
             events.checked_exclusive_member_exchange_quantity(
                 &anchor.base,
@@ -12679,11 +12689,15 @@ impl ExecutionState {
 
     /// Ends a contract call's value effects: the state moves to the call's
     /// effect point (`call(f, j).effect`) with every staged step, even when
-    /// it staged none, so each contract call has one.
-    pub(crate) fn complete_staged_memory_as_call_effect(&mut self) {
+    /// it staged none, so each contract call has one. `created` is the block of
+    /// the object the call returns, when the call created it.
+    pub(crate) fn complete_staged_memory_as_call_effect(&mut self, created: Option<&AddressBase>) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = self.state_at().point.after_call_effect(shared, steps);
+        self.state_at_mut().point = self
+            .state_at()
+            .point
+            .after_call_effect(shared, steps, created);
     }
 
     /// The state at the effect point this state's call reached its exit

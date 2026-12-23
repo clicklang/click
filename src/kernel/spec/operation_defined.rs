@@ -36,12 +36,12 @@ pub(super) fn lower(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
-    let refused_before = internal_refusal(budget);
+    let unevaluated_before = budget.unevaluated_spec_paths;
     let paths = paths(scope, expression, assumptions, budget)?;
-    // An operation the kernel refused for its own reasons is neither defined
-    // nor undefined C. Lower no proposition, so lowering reports the internal
-    // error instead of a definedness claim that is false.
-    if !refused_before && internal_refusal(budget) {
+    // An operation the kernel could not evaluate is neither defined nor
+    // undefined C. Lower no proposition, so lowering reports the error
+    // instead of a definedness claim that is false.
+    if budget.unevaluated_spec_paths != unevaluated_before {
         return Ok(Vec::new());
     }
     Ok(paths
@@ -54,13 +54,6 @@ pub(super) fn lower(
             obligations: path.obligations,
         })
         .collect())
-}
-
-fn internal_refusal(budget: &SpecEvaluation<'_>) -> bool {
-    matches!(
-        budget.budget.dropped_runtime_error,
-        Some(RuntimeError::InternalRefusal { .. })
-    )
 }
 
 fn paths(

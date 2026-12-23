@@ -162,6 +162,64 @@ fn directory_selection_skips_declaration_modules() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// The walk skips hidden directories, `target`, and symbolic links, but a
+/// file with a claim there is selected when a selected sidecar imports it,
+/// even through a declaration module: the import assumes the claim.
+#[test]
+fn directory_selection_includes_skipped_files_a_sidecar_imports() {
+    let root = std::env::temp_dir().join(format!(
+        "click-skipped-imports-{}-{}",
+        std::process::id(),
+        std::thread::current().name().unwrap_or("test")
+    ));
+    let _ = fs::remove_dir_all(&root);
+    for directory in [".lib", "target", ".real"] {
+        fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    let root = fs::canonicalize(root).unwrap();
+    let theorem = "theorem reflexive(x: int32) { ensures x == x by { close(); } }\n";
+    for file in [
+        ".lib/used.click",
+        ".lib/unused.click",
+        "target/used.click",
+        ".real/used.click",
+    ] {
+        fs::write(root.join(file), theorem).unwrap();
+    }
+    fs::write(
+        root.join(".lib/module.click"),
+        "import \"used.click\";\nimport \"module.click\";\n",
+    )
+    .unwrap();
+    let mut imports = vec![".lib/module.click", "target/used.click"];
+    let mut expected = vec![
+        root.join(".lib/used.click"),
+        root.join("entry.click"),
+        root.join("target/used.click"),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(root.join(".real"), root.join("linked")).unwrap();
+        imports.push("linked/used.click");
+        expected.insert(1, root.join(".real/used.click"));
+        fs::write(root.join(".real/file.click"), theorem).unwrap();
+        symlink(root.join(".real/file.click"), root.join("file.click")).unwrap();
+        imports.push("file.click");
+        expected.insert(1, root.join(".real/file.click"));
+    }
+    let imports = imports
+        .iter()
+        .map(|import| format!("import \"{import}\";\n"))
+        .collect::<String>();
+    fs::write(root.join("entry.click"), format!("{imports}{theorem}")).unwrap();
+    let selection = select_sidecars(&root).unwrap();
+    let mut selected = selection.sidecars().collect::<Vec<_>>();
+    selected.sort();
+    assert_eq!(selected, expected);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// `click audit` and `click expand` load a lone sidecar's C sources under
 /// the target `click verify` selects, including one an imported module
 /// declares: under the kernel target, `__KERNEL__` brings in a header the

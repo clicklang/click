@@ -916,14 +916,15 @@ impl std::fmt::Debug for PathLink {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PointTransition {
+enum PointTransition<'a> {
     FunctionEntry,
     Execution,
     /// The state of a contract call after its value effects, before the
     /// effects on initialization, liveness and allocation that reach its
     /// exit: `call(f, j).effect`, a migration measure until reads are named
-    /// by the write that made their value.
-    CallEffect,
+    /// by the write that made their value. Holds the block of the object the
+    /// call returns, when the call created it.
+    CallEffect(Option<&'a AddressBase>),
     Provisional,
     LoopHead,
 }
@@ -1239,13 +1240,16 @@ impl PathLink {
         self.after_with_index(memory, steps, PointTransition::Execution)
     }
 
-    /// [`Self::after`], as a contract call's effect point.
+    /// [`Self::after`], as a contract call's effect point. `created` is the
+    /// block of the object the call returns, when the call created it: its
+    /// bytes begin here, so a read of them is named here or later.
     pub(crate) fn after_call_effect(
         &self,
         memory: SharedMemory,
         steps: Option<Arc<StepLog>>,
+        created: Option<&AddressBase>,
     ) -> Self {
-        self.after_with_index(memory, steps, PointTransition::CallEffect)
+        self.after_with_index(memory, steps, PointTransition::CallEffect(created))
     }
 
     /// Whether this is a contract call's effect point.
@@ -1265,7 +1269,7 @@ impl PathLink {
         &self,
         memory: SharedMemory,
         steps: Option<Arc<StepLog>>,
-        transition: PointTransition,
+        transition: PointTransition<'_>,
     ) -> Self {
         if let Some(view) = self.entry_setup_view(&memory) {
             return view;
@@ -1408,7 +1412,7 @@ impl PathLink {
         steps: Option<Arc<StepLog>>,
         predecessors: Box<[PathLink]>,
         split: Option<PathLink>,
-        transition: PointTransition,
+        transition: PointTransition<'_>,
         point_writes: Option<PointWrites>,
     ) -> Self {
         Self::reached_from_as(
@@ -1431,7 +1435,7 @@ impl PathLink {
         steps: Option<Arc<StepLog>>,
         predecessors: Box<[PathLink]>,
         split: Option<PathLink>,
-        transition: PointTransition,
+        transition: PointTransition<'_>,
         point_writes: Option<PointWrites>,
     ) -> Self {
         let predecessors = predecessors
@@ -1449,12 +1453,12 @@ impl PathLink {
             // A loop's iteration writes come before its head point, whose
             // step already stands for them, so recording them at an exit
             // changes nothing a later read is named at.
-            let touch_index = touches::after_steps(
-                &predecessors,
-                steps.as_deref(),
-                &touches::Touch::at(id, depth),
-                edge.is_some(),
-            );
+            let touch = touches::Touch::at(id, depth);
+            let mut touch_index =
+                touches::after_steps(&predecessors, steps.as_deref(), &touch, edge.is_some());
+            if let PointTransition::CallEffect(Some(created)) = transition {
+                touch_index.create(created, &touch);
+            }
             let array_block_versions = edge.and_then(|edge| ArrayBlockVersions::after(edge, id));
             let external_entry_writes = edge.and_then(|edge| ExternalEntryWrites::after(edge, id));
             // Inspect only the newly recorded edge. A join, a loop or
@@ -1474,7 +1478,7 @@ impl PathLink {
                 touch_index,
                 depth,
                 function_entry: transition == PointTransition::FunctionEntry,
-                call_effect: transition == PointTransition::CallEffect,
+                call_effect: matches!(transition, PointTransition::CallEffect(_)),
                 memory,
                 steps,
                 predecessors,
@@ -1788,7 +1792,7 @@ fn indexed_transition<'a>(
     predecessors: &'a [PathLink],
     steps: Option<&'a StepLog>,
     memory: &'a SharedMemory,
-    transition: PointTransition,
+    transition: PointTransition<'_>,
 ) -> Option<IndexedTransition<'a>> {
     let [from @ PathLink(Some(_), _, _)] = predecessors else {
         return None;
@@ -1815,7 +1819,7 @@ fn indexed_transition<'a>(
 fn point_read_index(
     edge: Option<IndexedTransition<'_>>,
     id: ProgramPointId,
-    transition: PointTransition,
+    transition: PointTransition<'_>,
 ) -> PointReadIndex {
     let Some(edge) = edge else {
         return PointReadIndex::empty(id);
@@ -3612,12 +3616,12 @@ mod tests {
         let observed = before.clone().with_memory(observe(&before));
         assert_eq!(observed.program_point_id(), Some(point));
         let mut call = observed.clone();
-        call.complete_staged_memory_as_call_effect();
+        call.complete_staged_memory_as_call_effect(None);
         assert_eq!(call.program_point().predecessor_ids(), vec![point]);
 
         let mut staged = before.clone();
         staged.stage_memory(observe(&before));
-        staged.complete_staged_memory_as_call_effect();
+        staged.complete_staged_memory_as_call_effect(None);
         assert_eq!(staged.program_point().predecessor_ids(), vec![point]);
 
         // A proof-only view names the cell at the current point; the region
@@ -3627,7 +3631,7 @@ mod tests {
             .with_materialized_memory_at_current_point(observe(&before));
         viewed.complete_staged_memory();
         assert_eq!(viewed.program_point_id(), Some(point));
-        viewed.complete_staged_memory_as_call_effect();
+        viewed.complete_staged_memory_as_call_effect(None);
         assert_eq!(viewed.program_point().predecessor_ids(), vec![point]);
     }
 

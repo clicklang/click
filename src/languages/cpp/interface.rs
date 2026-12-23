@@ -274,6 +274,20 @@ fn prepare_functions(
     layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<Vec<crate::languages::interface::ImportedFunction>, String> {
     let observers = super::schema::observer_callees(import);
+    // Each method a class only declares again as pure, with the one it
+    // overrides.
+    let redeclared = import
+        .export()
+        .all_functions()
+        .filter(|function| function.is_pure_virtual())
+        .filter_map(|function| {
+            let overridden = function.virtual_method.as_ref()?.overrides.first()?;
+            Some((
+                function.declaration_id.as_str(),
+                overridden.declaration_id.as_str(),
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
     import.export().all_functions()
         .zip(functions)
         .map(|(source, kernel)| {
@@ -339,12 +353,22 @@ fn prepare_functions(
             }
             // An override's interface is the virtual method it overrides, which a
             // call through that method assumes of it.
-            let interface = source
+            // A class that only declares the method again as pure adds
+            // nothing: the interface is the method above it.
+            let pure_override = redeclared.contains_key(source.declaration_id.as_str());
+            let mut interface = source
                 .virtual_method
                 .iter()
                 .flat_map(|method| &method.overrides)
                 .next()
-                .map(|overridden| names.require(&overridden.declaration_id).map(str::to_owned))
+                .filter(|_| !pure_override)
+                .map(|overridden| overridden.declaration_id.as_str());
+            while let Some(above) = interface.and_then(|interface| redeclared.get(interface)) {
+                crate::instrumentation::record_deterministic_work(1);
+                interface = Some(above);
+            }
+            let interface = interface
+                .map(|interface| names.require(interface).map(str::to_owned))
                 .transpose()?;
             // A generic class template's method at other type arguments is
             // an instance of its method at abstract ones.
@@ -380,6 +404,7 @@ fn prepare_functions(
                 imported = imported.with_positional_parameters();
             }
             Ok(imported
+                .with_pure_cpp_override(pure_override)
                 .with_generic_instance(generic)
                 .with_trait_interface(interface)
                 .with_read_only_contract(observers.contains(&source.declaration_id))

@@ -24,6 +24,45 @@ fn selected_scope_work_is_logarithmic_and_close_restores_the_same_root() {
     }
 }
 
+/// A step that takes no owned composite never visits the open bodies, and
+/// one that does asks once per open body whatever else the context holds.
+#[test]
+fn checking_open_members_ignores_unrelated_resources() {
+    let member = |index: usize| {
+        let Key::Family(name, arguments) = key(index) else {
+            unreachable!()
+        };
+        ResourceFact::own(Resource::Composite { name, arguments })
+    };
+    let assumptions = PureFactContext::new();
+    let mut samples = Vec::new();
+    for unrelated in [8usize, 32, 128, 512] {
+        let resources = ResourceContext::new().unchecked_with_facts((0..=unrelated).map(member));
+        let mut state = ExecutionState::new().with_resource_context(resources.clone());
+        state.population_access = state.population_access.open(key(0)).unwrap();
+        let without = |index| {
+            resources
+                .clone()
+                .without_fact_incrementally(&member(index), &assumptions)
+                .unwrap()
+        };
+        let (other_taken, open_taken) = (without(1), without(0));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(state.keeps_open_members(&resources, &other_taken, &assumptions));
+            assert!(!state.keeps_open_members(&resources, &open_taken, &assumptions));
+        });
+        samples.push(work);
+        let ((), untouched) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(state.keeps_open_members(&resources, &resources, &assumptions));
+        });
+        assert_eq!(untouched, 0);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 40),
+        "{samples:?}"
+    );
+}
+
 /// Dropping the open member's head asks one question however many unrelated
 /// folded owners the frame keeps.
 #[test]
