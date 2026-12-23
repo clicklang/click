@@ -7628,6 +7628,15 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
         let error = export(definition).unwrap_err();
         assert!(error.contains("`__divti3` is a name reserved"), "{error}");
     }
+    // GCC keeps the plain name of a `static` function of an `extern "C"` block.
+    for definition in [
+        "extern \"C\" { static __int128 __divti3(__int128, __int128) noexcept { return 5; } }",
+        "extern \"C\" { static void* memcpy(void*, const void*, unsigned long) noexcept; }\n\
+         static void* memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
+    ] {
+        let error = export(definition).expect_err(definition);
+        assert!(error.contains("in a verified unit is not"), "{error}");
+    }
     // An object takes the calls too.
     for definition in [
         "int __divti3;",
@@ -7654,6 +7663,9 @@ fn definitions_of_functions_compilers_call_implicitly_are_refused() {
         "extern \"C\" void* memcpy(void* a, const void* b, unsigned long n) noexcept;",
         "static int memcpy; namespace n { int __divti3; }",
         "extern int __divti3;",
+        "static __int128 __divti3(__int128, __int128) noexcept { return 5; }",
+        "extern \"C\" { struct s { static int __divti3() noexcept { return 5; } }; }",
+        "extern \"C\" { static int own() noexcept { return 5; } }",
         "extern \"C\" void* my_memcpy(void* a, const void*, unsigned long) noexcept { return a; }",
         "namespace n { void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
         "extern \"C\" { extern inline __attribute__((gnu_inline)) void* memcpy(void* a, const void*, unsigned long) noexcept { return a; } }",
