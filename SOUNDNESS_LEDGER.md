@@ -32,7 +32,7 @@ As reported by the workers; the coordinator has not rerun these unless noted.
 | 26 | 4 | function-like macro not expanded when its `(` comes from outside or the next line | small | lane 4 fixing |
 | 27 | 4 | self-referential object macro expands twice as a macro argument | small | lane 4 fixing |
 | 28 | 4 | backslash-space line splice in a comment differs from GCC | small | lane 4 fixing |
-| 29 | 4 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | size not settled; partly documented | lane 4 assessing |
+| 29 | 4, 20 | `#ifdef` on standard names Click's headers omit (`INT32_MAX`, `bool`, `__STDC__`) verifies the wrong branch | LARGE; design decision | needs user decision; lane 20 measuring a refusal |
 | 30 | 7 | comparisons of unsuffixed literals above INT64_MAX wrap mod 2^64 and prove `false` (`spec_arithmetic.rs`, `comparison_elaboration.rs`) | small | lane 7 fixing |
 | 31 | 17 | a verified body may promise `allocates(result, n)` while returning an old block; callers then prove false inequalities | small | lane 17, fix written, tests running |
 | 32 | 17 | with a true `allocates` contract, a pointer the callee stored is decided different from the block it returned (suspected `loaded_before`, related to 8) | small | lane 17, fix written, tests running |
@@ -413,6 +413,27 @@ decides from block identity alone. It ignores offsets (one past the end) and
 whether both objects were alive together (reuse after `free`, or a loop-body
 local). Deciding properly needs lifetime evidence from the state, because a
 term carries none. It and `blocks_proven_distinct` have about 60 references.
+
+### 29. Conditionals on macros Click does not model
+
+```c
+#include <stdint.h>
+int f(void) {
+#ifdef UINT32_MAX
+    return 1;
+#else
+    return 2;
+#endif
+}
+```
+
+`ensures result == 2;` verifies; every compiler returns 1. Of 101 macro and
+header pairs lane 20 compared with `gcc -E`, 54 differ, `__STDC__`,
+`__STDC_VERSION__`, `__GNUC__`, `SIZE_MAX`, `RAND_MAX`, `EOF` and `offsetof`
+among them. Cause: `languages/c/source.rs` treats an unknown name as undefined.
+Suggested fix: refuse a conditional that tests a name the compiler or a
+modelled header defines and Click does not, unless the program defined it.
+That could refuse real sources that test `__GNUC__`.
 
 ## Other notes
 
