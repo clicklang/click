@@ -935,8 +935,8 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
         have to_integer(j + 1) != 2 by { rewrite(to_integer(j + 1), 1); close(); }
         have to_integer(j + 1) != 0 by { rewrite(to_integer(j + 1), 1); close(); }
         apply(click::separation::separate_elements(p, j, 2));
-        apply(click::separation::separate_elements(p, j + 1, 2));
-        apply(click::separation::separate_elements(p, j + 1, 0));
+        apply(click::separation::separate_elements(p, (j + 1 : int32), 2));
+        apply(click::separation::separate_elements(p, (j + 1 : int32), 0));
         have separate(statement(3).statement(0).statement(1).footprint, memory(p[2])) by {
             deduce(separate(memory(p[j]), memory(p[2])));
         }

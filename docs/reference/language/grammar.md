@@ -450,7 +450,11 @@ their name. Write the complete list in declaration order, as in
 `identity<uint32>(x)`, `same<int, int32>()`, `apply(hidden<List<T>>())`
 or `reveal(kind<T>())`. With no list, Click infers the types from the
 value arguments. A result annotation, a `type` value or a proof about an
-`any` package cannot fill in a missing parameter.
+`any` package cannot fill in a missing parameter. A calculation such as
+`x + 1` with `x: uint32` can take its
+[arithmetic domain](index.md#integer-specification-arithmetic) from
+another argument for the same parameter. If none fixes it, write the
+type list or annotate the expression.
 
 <!-- verified-example: mdtests/explicit_generic_calls.md -->
 ```click
@@ -539,7 +543,9 @@ that leaves out its type arguments takes them from one of two places:
   binder of a `match` arm or of a proof `match` arm (typed from
   its scrutinee), a quantifier binder, a typed `let`, a resource field,
   another constructor whose type is known, a pure-function call's result,
-  or arithmetic with a typed operand (`mdtests/generic_arithmetic.md`).
+  or a calculation with a known domain (`mdtests/generic_arithmetic.md`).
+  For `a: uint8`, `Option::Some(a + 1)` needs a domain. The written
+  `Option<uint8>::Some(a + 1)` checks the sum at byte width.
 - The type its position expects: a pure function's result type, the
   parameter of the function, predicate or theorem it is passed to (once the
   call's written types or its other arguments fix the parameter type), the field of

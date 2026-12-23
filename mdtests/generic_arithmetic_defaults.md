@@ -1,6 +1,6 @@
 # Integer defaults follow the position of a calculation
 
-A literal sum in a binding is exact. A sum supplied to a generic
+A literal sum in a binding is exact. An unconstrained sum supplied to a generic
 parameter, a static type query or a package still has its promoted type.
 A bare numeral can take its type from the other argument in either order.
 
@@ -22,12 +22,13 @@ theorem defaults(x: uint32, a: uint8) {
     ensures type_of(first(1, a)) == type(uint8);
     ensures type_of(first(a, 1)) == tag(pack(first(1, a)));
     ensures type_of(exact) == type_of(identity((x + 1 : Integer)));
-    ensures type_of(next) == tag(pack(x + 1));
-    ensures type_of(identity(next)) == type_of(x + 1);
+    ensures type_of(next) == tag(pack((x + 1 : uint32)));
+    ensures type_of(identity(next)) == type_of((x + 1 : uint32));
 }
 
 theorem scopes(a: uint8) {
-    ensures type_of(let v: uint8 = a; v + 1) == tag(pack(let v: uint8 = a; v + 1));
+    ensures type_of(let v: uint8 = a; ((v as int32) + 1 : int32))
+        == tag(pack(let v: uint8 = a; ((v as int32) + 1 : int32)));
     ensures tag(pack(match Option<uint8>::Some(a) {
         Option::Some(v) => first(1, v),
         Option::None => a,
