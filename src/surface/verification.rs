@@ -3444,6 +3444,24 @@ pub struct ProjectVerificationSummary {
     /// The `extern` functions this sidecar itself declares (the standard
     /// library's declarations are not its assumptions to reconcile).
     pub external_declarations: BTreeSet<String>,
+    /// The entry module's identity, as sibling sidecars importing it name it.
+    pub entry_module: Option<String>,
+    /// The contracts this sidecar proves, by written name, each with the
+    /// `verifying` source whose definition it proved.
+    pub proved_contracts: BTreeMap<String, String>,
+    /// The contracts of functions this sidecar's own sources define, taken
+    /// from an imported module that is not an interface. The importer assumes
+    /// each one, so only the module's own verification can discharge it, and
+    /// only when that verified the same definition.
+    pub imported_contracts: BTreeMap<String, ImportedContract>,
+}
+
+/// A contract a sidecar assumes from an imported module, for a function its
+/// own `verifying` source defines.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportedContract {
+    pub module: String,
+    pub source: String,
 }
 
 fn project_verification_summary_file(
@@ -3454,7 +3472,37 @@ fn project_verification_summary_file(
     // program-entry storage, so it does not build it.
     let parsed_sources =
         parse_verified_sources_context_with_entry(file, sources, ProgramEntryStorage::Skip)?;
+    let executing_names = executing_function_names(&parsed_sources, file)?;
+    let mut proved_contracts = BTreeMap::new();
+    let mut imported_contracts = BTreeMap::new();
+    for block in file.function_blocks() {
+        let name = block.signature().name();
+        if block.is_external() || file.interface_owner(name).is_some() {
+            continue;
+        }
+        let Some((source, _)) =
+            parsed_sources.get(&executing_function_name(&executing_names, name))
+        else {
+            continue;
+        };
+        if file.function_is_selected(name) {
+            proved_contracts.insert(name.to_owned(), source.clone());
+        } else if let Some(module) =
+            file.declaration_owner(&DeclarationIdentity::ProgramFunction(name.to_owned()))
+        {
+            imported_contracts.insert(
+                name.to_owned(),
+                ImportedContract {
+                    module: module.to_owned(),
+                    source: source.clone(),
+                },
+            );
+        }
+    }
     Ok(ProjectVerificationSummary {
+        entry_module: file.entry_module.clone(),
+        proved_contracts,
+        imported_contracts,
         assumptions: program_assumptions_parsed(file, &parsed_sources, sources.library_models())?,
         interface_files: file
             .function_blocks()

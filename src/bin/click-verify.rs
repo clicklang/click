@@ -426,8 +426,43 @@ fn reconcile_project_externs(
                 display_path(sidecar, target),
             ));
         }
+        for (name, imported) in &summary.imported_contracts {
+            let Some((declaring, proved)) = summaries.iter().find_map(|(other, other_summary)| {
+                (other_summary.entry_module.as_deref() == Some(imported.module.as_str()))
+                    .then(|| (*other, other_summary.proved_contracts.get(name)))
+            }) else {
+                continue;
+            };
+            // Each sidecar names its sources relative to itself.
+            if proved.is_some_and(|proved| {
+                same_source(declaring, proved, sidecar, &imported.source)
+            }) {
+                continue;
+            }
+            return Err(format!(
+                "`{}` imports the contract of `{name}` from `{}` and defines `{name}` in its own verifying source `{}`, but `{}` {}: no sidecar checks that definition against the contract or ranks its calls for termination; verify the same source in both sidecars, or state the contract in `{}`",
+                display_path(sidecar, target),
+                display_path(declaring, target),
+                imported.source,
+                display_path(declaring, target),
+                match proved {
+                    Some(source) => format!("proves the contract for the definition in `{source}`"),
+                    None => "does not prove it".to_owned(),
+                },
+                display_path(sidecar, target),
+            ));
+        }
     }
     Ok(())
+}
+
+/// Whether two sidecars' `verifying` paths name one file.
+fn same_source(left: &Path, left_source: &str, right: &Path, right_source: &str) -> bool {
+    let resolve = |sidecar: &Path, source: &str| {
+        fs::canonicalize(sidecar.parent().unwrap_or(Path::new(".")).join(source)).ok()
+    };
+    resolve(left, left_source)
+        .is_some_and(|left| Some(left) == resolve(right, right_source))
 }
 
 fn verify_changed(

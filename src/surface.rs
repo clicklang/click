@@ -172,7 +172,7 @@ use validation::{
 pub(in crate::surface) use verification::ProgramSourceContext;
 pub(in crate::surface) use verification::*;
 pub use verification::{
-    IncrementalSelection, ModelAssumption, ModelFamily, ProgramInputs, ProjectVerificationSummary,
+    ImportedContract, IncrementalSelection, ModelAssumption, ModelFamily, ProgramInputs, ProjectVerificationSummary,
     ProjectVerifier, ProofArtifactIdentity, SorryAdmission, SummarizedVerification,
     c_external_dependencies, c_incremental_selection, c_prepared_external_dependencies,
     c_project_function_names, c_source_function_names, parse, project_selected_proof_names,
