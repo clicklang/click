@@ -15263,6 +15263,10 @@ fn evaluate_contract_return_resources(
     for resource in projected_cores_by_support {
         let borrow_source = output_borrow_sources.get(&resource.source).copied();
         let has_viewed_body = !resource.viewed_children.is_empty();
+        // A body whose guard the caller has not decided stays folded, so its
+        // expansion is the resource itself and shows no `views`.
+        let undecided_body =
+            matches!(resource.expansion.as_slice(), [only] if *only == resource.support);
         let constructed_borrowing_pieces = borrow_source
             .map(|source| resource.backed_pieces(source))
             .unwrap_or_default();
@@ -15293,8 +15297,9 @@ fn evaluate_contract_return_resources(
             escrow_boundary.record(support_occurrence, raw, body);
         }
         // Only the one-level frontier names the borrows this composite
-        // packages; a nested composite's own body is that composite's
-        // business (the 4b rule). The viewed pieces of an observed
+        // packages. A borrow deeper than that has no source the caller could
+        // check, and the caller would end its hold on the lent memory while
+        // the output still views it. The viewed pieces of an observed
         // population family, or of more than one unit, keep the observation
         // reading rather than an escaping borrow.
         let is_population = match support.resource() {
@@ -15310,6 +15315,27 @@ fn evaluate_contract_return_resources(
         {
             return Ok(Err(RuntimeError::FunctionContract(
                 "`from` requires a produced composite with a checked viewed body".into(),
+            )));
+        }
+        let definition = match support.resource() {
+            Resource::Composite { name, .. } => Some(name.as_str()),
+            Resource::Instance(instance) => Some(instance.name()),
+            _ => None,
+        }
+        .and_then(|name| interface.composite_resource_definition(name));
+        if definition.is_some_and(|definition| definition.nests_a_view) {
+            return Ok(Err(returned_borrow_error(
+                &support,
+                ReturnedBorrowReason::NestedView,
+            )));
+        }
+        if !is_population
+            && undecided_body
+            && definition.is_some_and(|definition| definition.has_a_view)
+        {
+            return Ok(Err(returned_borrow_error(
+                &support,
+                ReturnedBorrowReason::UndecidedView,
             )));
         }
         if !is_population && has_viewed_body && borrow_source.is_none() {

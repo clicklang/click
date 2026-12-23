@@ -6931,6 +6931,13 @@ pub struct CompositeResourceDefinition {
     pub(super) thread_confined: bool,
     /// Transitive mutex-authority ingredient marker; contract protocol effects are not modeled yet.
     pub(super) contains_mutex_authority: bool,
+    /// Whether the body has a `views` clause of its own. Computed when
+    /// definitions are installed.
+    pub(super) has_a_view: bool,
+    /// Whether the body owns a resource whose own body has a `views`, at any
+    /// depth. The body's own `views` clauses do not count. Computed when
+    /// definitions are installed.
+    pub(super) nests_a_view: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
@@ -8095,6 +8102,10 @@ pub struct ReturnedBorrowRefusal {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ReturnedBorrowReason {
     ExplicitSourceRequired,
+    /// The output owns a resource that has a `views` in its body.
+    NestedView,
+    /// The output's `views` are under an `if` the caller has not decided.
+    UndecidedView,
     UnevaluableSource,
     InactiveSource,
     UnrecoverableSource(ResourceFact),
