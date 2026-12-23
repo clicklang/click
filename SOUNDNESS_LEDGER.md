@@ -822,6 +822,10 @@ generated in resource bodies. Speed not measured.
 
 ## Other notes
 
+- Lane 19, 11:44 UTC: nightly-only C++ and Rust import tests, d88f6c27: 1,077 of
+  1,080 pass, and the 3 failures also fail at 8f808ba0 (its machine's
+  `limits.h`, a missing license file). 78 that failed at 8f808ba0 now pass, most
+  through #7578. Release build only. Remaining nightly groups next.
 - Lane 24, 11:43 UTC: found no Rust form of 215 (returning `&mut` can't be
   imported). It never ran the full nightly Rust import tests; lane 19 has them.
   Still open there: 170's other half (crate that never uses the library's own
