@@ -12234,6 +12234,27 @@ fn byte_normalized_memory_range(range: &MemoryRange) -> MemoryRange {
     range.byte_normalized().with_carrier_of(range)
 }
 
+/// Whether [`byte_normalized_memory_range`] names every byte of an `Int32`
+/// range: neither its element count nor that count's bytes wrap.
+fn byte_count_is_exact(range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    let width = range.element_width();
+    if let (Some(start), Some(end)) = (range.signed_constant_start(), range.signed_constant_end()) {
+        return (end - start)
+            .checked_mul(i64::from(width))
+            .is_some_and(|bytes| i32::try_from(bytes).is_ok());
+    }
+    let ends = [range.end_operand(), range.start_operand()];
+    let count = KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, ends);
+    let width = KernelTerm::int32_literal(width);
+    let exact =
+        |operation, operands| assumptions.rebuilt_offset_operation_is_exact(operation, operands);
+    exact(crate::kernel::machine_integer::Operation::Subtract, ends)
+        && exact(
+            crate::kernel::machine_integer::Operation::Multiply,
+            [&count, &width].map(MachineOperandView::Shared),
+        )
+}
+
 /// Re-spells a range in another element width, naming the same bytes.
 ///
 /// `p[2..3]` at width 4 and `p[8..12]` at width 1 are two spellings of one
@@ -12922,11 +12943,15 @@ fn memory_range_covers_by_routes(
                 memory_range_covers_by_routes(&available, required, assumptions)
             });
         }
-        return memory_range_covers_by_routes(
-            &byte_normalized_memory_range(available),
-            &byte_normalized_memory_range(required),
-            assumptions,
-        );
+        // The byte count is a 32-bit product. A wrapped one still names only
+        // bytes an available range holds, but asks for too few of a required
+        // one's.
+        return byte_count_is_exact(required, assumptions)
+            && memory_range_covers_by_routes(
+                &byte_normalized_memory_range(available),
+                &byte_normalized_memory_range(required),
+                assumptions,
+            );
     }
     if available == required {
         return true;
