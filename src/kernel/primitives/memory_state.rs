@@ -5754,6 +5754,12 @@ impl SymbolicMemory {
         self.heap.deallocated_allocations.is_empty() && self.heap.reallocating_blocks.is_empty()
     }
 
+    /// Whether no pointer value can be stale: no local's lifetime has ended,
+    /// and [`Self::heap_has_no_stale_pointers`].
+    pub(in crate::kernel) fn has_no_stale_pointers(&self) -> bool {
+        self.forgotten.ended_local_blocks.is_empty() && self.heap_has_no_stale_pointers()
+    }
+
     /// Whether `pointer` is in a block passed to a `realloc` whose outcome is
     /// undecided. Asks the entries of `pointer`'s own block only.
     pub(in crate::kernel) fn is_in_reallocating_block(&self, pointer: &Address) -> bool {
@@ -10022,7 +10028,6 @@ impl SymbolicMemory {
                 .any(|block| !block.is_local_block() && !block.is_havoc_block())
     }
 
-    #[cfg(test)]
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }

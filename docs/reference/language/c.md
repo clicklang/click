@@ -3003,7 +3003,8 @@ refer to the source name at the current proof state.
 
 A nested block, and the body of a GNU statement expression, ends the lifetimes
 of the arrays, records and address-taken scalars it declares (C11 6.2.4p6). A
-pointer into one is an invalid access after the block.
+pointer into one is an invalid access after the block. Comparing,
+offsetting, testing or converting such a pointer is refused like a freed one.
 
 <!-- verified-example: mdtests/a_nested_block_ends_its_scalar_local.md -->
 <!-- verified-example: mdtests/a_nested_block_local_is_read_through_its_address.md -->
