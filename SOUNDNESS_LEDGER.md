@@ -55,3 +55,19 @@ and `kernel_term/boolean/pointer_comparison.rs`. Pointer `==` is guarded.
 Options: guard integer address comparison by liveness and in-bounds offsets,
 or stop deciding numeric address equality from block identity. The second
 also covers `address(p) != address(q)` in contracts and may break proofs.
+
+### 18. Exact NaN bits
+
+`double zero_over_zero(void) { double z = 0.0; return z / z; }` verifies with
+`ensures result == float64_from_bits(0x7ff8000000000000u64)`. gcc -O0/-O2 and
+clang -O0 return `0xfff8000000000000`; clang -O2 returns the claimed bits.
+`x + 1.0` on NaN `0x7ff8000000000123` also verifies as the canonical NaN, but
+keeps its payload at run time. `isnan(result)` verifies, correctly.
+
+Cause: `canonical_float_nan` (`src/kernel/primitives/term_operations.rs`, near
+line 737), its callers, and the NaN branches in `float_conversion.rs`.
+
+Options: make `==` on floats stop distinguishing NaNs (changes the documented
+`==` and breaks `mdtests/float_bit_literals_preserve_ieee_values.md`), or keep
+arithmetic NaN results symbolic (two evaluations of one expression can then no
+longer be treated as identical bits when they may be NaN).
